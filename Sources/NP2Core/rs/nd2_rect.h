@@ -10,7 +10,7 @@ enum {
     // and FILL carries the original D3DCOLOR independent of scanout.
     ND2_RECT_FLOAT = 0x10001,
     // Local depth copy only. bits is 16 or 32 regardless of scanout.
-    // color is the number of consecutive sample planes (1, 2 or 4).
+    // color is the number of samples (1, 2, 4 or 9).
     ND2_RECT_DEPTH = 0x10002,
     // Read from a local texture level. Only the source can exceed
     // scanout dimensions. The bits field follows VERSION or FLOAT.
@@ -23,6 +23,9 @@ enum {
     ND2_RECT_YUY2 = 0x32595559, ND2_RECT_UYVY = 0x59565955,
     ND2_RECT_COPY = 1, ND2_RECT_FILL = 2,
     ND2_RECT_POINT = 3, ND2_RECT_LINEAR = 4, ND2_RECT_PROBE = 5,
+    // 9x colour only. Repeat a fill or resolved source on both private
+    // banks, or copy each bank from its matching multisample source.
+    ND2_RECT_REPEAT9 = 0x100, ND2_RECT_PAIR9 = 0x200,
     ND2_DD_FIRST = 3 * 1024 * 1024, ND2_DD_END = 64 * 1024 * 1024
 };
 

@@ -82,6 +82,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         // Both flip and blit presentation use the same resolve. Two
         // NONMASKABLE qualities select the same patterns as 2x and 4x.
         args[6] = kind == 1 ? 2 : kind == 2 || kind == 4;
+#ifdef RS_XPDM_DDI9
+        if (kind == 9 && primary->samples9) args[6] = 1;
+#endif
         d->dwActualSize = 28;
         break;
     }
@@ -499,6 +502,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             // Bit (n-1) offers n samples. D3D9 also requires the
             // NONMASKABLE bit or it ignores the numbered schemes.
             f.MultiSampleCaps.wFlipMSTypes = 2 | 8 | (args[5] >= 0x900 && args[5] < 0xa00);
+#ifdef RS_XPDM_DDI9
+            if (primary->samples9) f.MultiSampleCaps.wFlipMSTypes |= 1u << 8;
+#endif
             f.MultiSampleCaps.wBltMSTypes = f.MultiSampleCaps.wFlipMSTypes;
         }
 #endif

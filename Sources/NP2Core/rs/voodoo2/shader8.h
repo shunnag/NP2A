@@ -8,7 +8,7 @@ _Static_assert(RS8_GLIDE_1555 == 0x47350000, "Metal Glide 1555 control");
 _Static_assert(RS8_GLIDE_2X2 == 0x47443232 && RS8_GLIDE_4X4 == 0x47443434, "Metal Glide dither modes");
 _Static_assert(RS8_FOG_FBI == 0x400 && RS8_FOG_PREFOG == 0x800, "Metal Glide fog flags");
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
-_Static_assert(RS8_STAT_BINS == 256 && RS8_STAT_EVENTS == 5 && RS8_PIXEL_STATS == 65536 && RS8_POSITION_MASK == (127u << 9),
+_Static_assert(RS8_STAT_BINS == 256 && RS8_STAT_EVENTS == 5 && RS8_PIXEL_STATS == 4194304 && RS8_POSITION_MASK == (8191u << 9),
                "Metal Glide statistics and sample position");
 _Static_assert(RS8_SHADE_PERSPECTIVE == 6 && RS8_FOG_COLOR == 16, "Metal colour interpolation");
 _Static_assert(RS8_CLIP_Z == 1u << 29, "Metal XYZRHW depth clip");
@@ -551,7 +551,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
         float3 pixel = w, sampleWeights = w;
         float4 interior = 0.f;
-        uint pass = (hasPS20 || legacyMSAA) ? (features >> 9) & 127u : 0u;
+        uint pass = (hasPS20 || legacyMSAA) ? (features >> 9) & 8191u : 0u;
         float4 hi, lo;
         if (pass) {
             RS8SampleEdge u = {e.x >> 8, int(tail.x), c.x-b.x, c.y-b.y};
@@ -852,7 +852,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     // Stripe the counters to avoid a single contended address for a
     // screen-sized primitive. Helper invocations have no side effects.
     inline void countFragment(device atomic_uint *stats, uint features, uint2 xy, uint event) {
-        if ((features & 65536u) && event) {
+        if ((features & 4194304u) && event) {
             uint bin = (xy.x + 17u * xy.y) & 255u;
             atomic_fetch_add_explicit(stats + 5u * bin + event - 1u, 1u, memory_order_relaxed);
         }
@@ -945,7 +945,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             killed += event == 4;
             masked += event == 5;
         }
-        if (r.features & 65536u) {
+        if (r.features & 4194304u) {
             count(stats + 1, killed);
             count(stats + 3, masked);
         } else alpha += killed;

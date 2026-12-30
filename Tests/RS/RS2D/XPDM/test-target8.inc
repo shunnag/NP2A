@@ -408,6 +408,17 @@ static void test_multisample8(void)
     f.sampling.type = 2;
     assert(sample_flags8(&f,FALSE) == RS8_AA2);
     assert(!xpdm_sample_count(0x22) && !xpdm_sample_count(3) && !xpdm_sample_count(0x41));
+    assert(xpdm_sample_count(9) == 9 && !xpdm_sample_count(0x29));
+    f.sampling.type = 9;
+    for (unsigned i = 0; i < 512; ++i) {
+        assert(state8(&f,161,i & 1) && state8(&f,162,i | 0xfffffe00u));
+        unsigned op = RS8_DRAW | sample_flags8(&f,FALSE);
+        assert(op == (RS8_DRAW | RS8_AA9 | (i & 1 ? 0 : RS8_AA_CENTER)));
+        assert(rs8_sample_cards(op,1,f.sample_mask) == (1u | (i << 16)));
+        assert(sample_flags8(&f,TRUE) == RS8_AA9);
+        assert(rs8_sample_cards(RS8_CLEAR | RS8_AA9 | RS8_D24S8,1,f.sample_mask) == 1);
+        assert(rs8_sample_cards(RS8_DRAW | RS8_AA4,1,f.sample_mask) == 1);
+    }
     // The very first windowed back buffer can carry alpha. Switching
     // to a second, opaque target and back must retain both attributes.
     memset(&f, 0, sizeof f);

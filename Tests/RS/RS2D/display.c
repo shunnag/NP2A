@@ -37,7 +37,7 @@ typedef struct {
     BOOL multisample, texture4k, projected, sm3, lines, polygon_fill, smooth_lines, float_textures, fp_targets, independent_bits;
     BOOL wide_unorm, wide_snorm, cxv8u8, indexed_textures, yuv_blit, volume_npot, cube_npot;
 #ifdef RS_XPDM_DDI9
-    BOOL tall_targets, time_query, index32, opaque_blit, unorm_targets, vertex_cxv8u8;
+    BOOL tall_targets, time_query, index32, opaque_blit, unorm_targets, vertex_cxv8u8, samples9;
 #endif
     ULONG last_blank;
     ULONG lfb_window;

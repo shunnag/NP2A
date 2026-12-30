@@ -350,13 +350,13 @@ static BOOL sync_surface9(Frame *f, DWORD src, DWORD dst)
 
 #ifdef RS_XPDM_DEPTH_COPY
 // D3D9 StretchRect can copy entire, equally sampled depth surfaces
-// outside a scene. Every sample plane follows the previous one at
-// the surface pitch. There is no separate resolved depth page.
+// outside a scene. Adjacent planes use the surface pitch within
+// each bank. There is no separate resolved depth page.
 static BOOL depth_span9(const Surface8 *s, unsigned n, unsigned step, unsigned rows)
 {
     return !s->plain && !s->alpha && !s->yuv && !s->fp && !s->sample_base &&
            heap_rows_valid(s->base, s->width, s->height, s->pitch, step, rows) &&
-           n * s->pitch * s->height <= VRAM - s->base;
+           xpdm_sample_planes(n) * s->pitch * s->height <= VRAM - s->base;
 }
 
 static BOOL depth_copy9(Frame *f, const Surface8 *dst, const BYTE *p)
@@ -372,9 +372,10 @@ static BOOL depth_copy9(Frame *f, const Surface8 *dst, const BYTE *p)
     unsigned n = src->sample_type ? xpdm_sample_count(src->sample_type) : 1;
     unsigned step = src->depth == SURFACE_D16 ? 2 : 4;
     unsigned rows = n == 1 ? target_rows9(f) : YRES;
+    unsigned planes = xpdm_sample_planes(n);
     if (!n || !depth_span9(src, n, step, rows) || !depth_span9(dst, n, step, rows) ||
-        (src->base < dst->base + dst->pitch * dst->height * n &&
-         dst->base < src->base + src->pitch * src->height * n)) return FALSE;
+        (src->base < dst->base + dst->pitch * dst->height * planes &&
+         dst->base < src->base + src->pitch * src->height * planes)) return FALSE;
     ND2Rect q = {ND2_RECT_DEPTH, sizeof q, ND2_RECT_COPY, step * 8, dst->width, dst->height,
                  n, plane9(dst,b), plane9(src,a)};
     return sync_surface9(f, src->base, dst->base) && rectangle9(&q);
@@ -387,6 +388,7 @@ static BOOL sample_span9(const Surface8 *s, unsigned n, unsigned bytes)
 {
     if (!n || s->plain || !heap_valid(s->sample_base, s->width, s->height, s->pitch, bytes)) return FALSE;
     unsigned size = s->pitch * s->height;
+    n = xpdm_sample_planes(n);
     return n * size <= VRAM - s->sample_base &&
            (s->sample_base >= s->base + size || s->sample_base + n * size <= s->base);
 }
@@ -403,7 +405,8 @@ static BOOL render_rect9(Frame *f, const Surface8 *dst, const Surface8 *src, ND2
                    !sample_span9(src, n, q->bits/8))) return FALSE;
     if (!sync_surface9(f, src ? src->base : VRAM, dst->base) || !rectangle9(q)) return FALSE;
     dirty_image9(f, dst->key, dst->base);
-    for (unsigned i = 0; i < n; ++i) {
+    if (n == 9) q->operation |= paired ? ND2_RECT_PAIR9 : ND2_RECT_REPEAT9;
+    for (unsigned i = 0; i < xpdm_sample_planes(n); ++i) {
         q->target.base = dst->sample_base + i * dst->height * dst->pitch;
         if (paired) q->source.base = src->sample_base + i * src->height * src->pitch;
         if (!rectangle9(q)) return FALSE;

@@ -18,6 +18,7 @@ extern int nd2_output_test(int enabled, int restored);
 extern int nd2_vram_test(unsigned step);
 extern int nd2_lfb_test(int resume, int paired);
 extern int nd2_planes_test(unsigned count, int tall, int resume);
+extern int nd2_banks_test(int present, int resume);
 extern int storage_test(int phase);
 extern int rs_file_clock_check(void);
 extern int joy_status(void);
@@ -245,7 +246,9 @@ int main(int argc, char **argv)
         int linear = strstr(argv[2], "-lfb") != NULL;
         int paired = strstr(argv[2], "-read") != NULL;
         int tall = strstr(argv[2], "-tall") != NULL;
-        unsigned planes = strstr(argv[2], "-gpu4") ? 4 : strstr(argv[2], "-gpu2") ? 2 :
+        int banks = strstr(argv[2], "-banks") != NULL;
+        unsigned planes = strstr(argv[2], "-gpu9") ? 9 : strstr(argv[2], "-gpu4") ? 4 :
+                          strstr(argv[2], "-gpu2") ? 2 :
                           strstr(argv[2], "-gpu1") ? 1 : 0;
         const char *color = ramp ? "\x33\x55\x42" : "\x00\xff\x00";
         if (smooth) color = ramp ? "\x37\x55\x42" : "\x04\xff\x00";
@@ -261,6 +264,7 @@ int main(int argc, char **argv)
             if (stipple) REQUIRE(nd2_draw_test(11));
             if (linear) REQUIRE(nd2_lfb_test(0, paired));
             if (planes) REQUIRE(nd2_planes_test(planes, tall, 0));
+            if (banks) REQUIRE(nd2_banks_test(1, 0));
             if (overlay) REQUIRE(nd2_shape_test(2));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
             REQUIRE(!memcmp(fb.pixels, visible, 3));
@@ -282,7 +286,8 @@ int main(int argc, char **argv)
             // A pending preference must not replace the active display on load.
             REQUIRE(api->setting_set("rs_nd2", "false") == NP2A_OK);
             if (planes) {
-                REQUIRE(nd2_planes_test(4, 0, 0));
+                REQUIRE(nd2_planes_test(9, 0, 0));
+                REQUIRE(nd2_banks_test(0, 0));
                 REQUIRE(nd2_planes_test(1, !tall, 0));
             }
             REQUIRE(api->state_load(argv[3]) == NP2A_OK);
@@ -300,6 +305,7 @@ int main(int argc, char **argv)
                 if (stats) REQUIRE(nd2_draw_test(10));
                 if (linear) REQUIRE(nd2_lfb_test(1, paired));
                 if (planes) REQUIRE(nd2_planes_test(planes, tall, 1));
+                if (planes) REQUIRE(nd2_banks_test(banks, 1));
             } else {
                 REQUIRE(nd2_draw_test(2));
                 REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 1024 && fb.dirty && fb.size_changed);

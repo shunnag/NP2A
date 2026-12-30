@@ -4,10 +4,38 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 
-// Sum pairs of non-adjacent channels. Each accumulator has room for
-// four full channels and the rounding bias, including packed RGB565.
 static void rs8_resolve_row(void *dst, const void *src, unsigned width, unsigned bytes, unsigned n)
 {
+    // Dividing a packed sum by nine would leak the high channel's
+    // remainder into the low channel. Round each component separately.
+    if (n == 9) {
+        for (unsigned x = 0; x < width; ++x) {
+            unsigned r = 4, g = 4, b = 4, a = 4;
+            if (bytes == 4) {
+                const uint32_t *p = src;
+                for (unsigned i = 0; i < 9; ++i) {
+                    unsigned pixel = p[x + i * (ND2_GPU_BYTES / 4)];
+                    r += (pixel >> 16) & 255;
+                    g += (pixel >> 8) & 255;
+                    b += pixel & 255;
+                    a += pixel >> 24;
+                }
+                ((uint32_t *)dst)[x] = (a/9 << 24) | (r/9 << 16) | (g/9 << 8) | (b/9);
+            } else {
+                const uint16_t *p = src;
+                for (unsigned i = 0; i < 9; ++i) {
+                    unsigned pixel = p[x + i * (ND2_GPU_BYTES / 2)];
+                    r += pixel >> 11;
+                    g += (pixel >> 5) & 63;
+                    b += pixel & 31;
+                }
+                ((uint16_t *)dst)[x] = (uint16_t)((r/9 << 11) | (g/9 << 5) | (b/9));
+            }
+        }
+        return;
+    }
+    // For 2x and 4x the sum of non-adjacent channels fits together
+    // with the rounding bias, including packed RGB565.
     unsigned shift = n == 2 ? 1 : 2;
     if (bytes == 4) {
         const uint32_t *p = src;
@@ -56,23 +84,34 @@ static void rs8_transfer_samples(ND2 *d, XpdmSamples m, unsigned high)
     unsigned zbytes = packed ? 4 : 2;
     uint8_t *depth = packed ? (uint8_t *)rs8_packed_plane(d, bytes == 4, ND2_GPU_WORDS) :
                               (uint8_t *)(d->gpu + ND2_GPU_WORDS);
+    unsigned planes = xpdm_sample_planes(n);
+    uint8_t *rgb[9], *ds[9];
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned j = i < planes ? i : i % 3;
+        uint8_t *page = i < planes ? ram : d->banks9->data[i / 3 - 1];
+        rgb[i] = page + m.color + j * t->height * t->pitch;
+        ds[i] = page + t->depth + j * m.z_rows * t->z_pitch;
+    }
     for (unsigned y = 0; y < t->height; ++y) {
         uint8_t *row = color + y * ND2_GPU_PITCH * bytes;
         uint8_t *z = depth + y * ND2_GPU_PITCH * zbytes;
         for (unsigned i = 0; i < n; ++i) {
-            uint8_t *rgb = ram + m.color + (i * t->height + y) * t->pitch;
-            uint8_t *ds = ram + t->depth + (i * m.z_rows + y) * t->z_pitch;
+            uint8_t *c = rgb[i] + y * t->pitch, *p = ds[i] + y * t->z_pitch;
             if (store) {
-                memcpy(rgb, row + i * ND2_GPU_BYTES, t->width * bytes);
-                if (t->depth) memcpy(ds, z + i * ND2_GPU_BYTES, t->width * zbytes);
+                memcpy(c, row + i * ND2_GPU_BYTES, t->width * bytes);
+                if (t->depth) memcpy(p, z + i * ND2_GPU_BYTES, t->width * zbytes);
             } else {
-                memcpy(row + i * ND2_GPU_BYTES, rgb, t->width * bytes);
-                if (t->depth) memcpy(z + i * ND2_GPU_BYTES, ds, t->width * zbytes);
+                memcpy(row + i * ND2_GPU_BYTES, c, t->width * bytes);
+                if (t->depth) memcpy(z + i * ND2_GPU_BYTES, p, t->width * zbytes);
             }
         }
         if (store) rs8_resolve_row(ram + t->base + y * t->pitch, row, t->width, bytes, n);
     }
     if (store) {
+        if (n == 9) {
+            nd2_mark_banks9(d->banks9, m.color, m.color + planes * t->height * t->pitch);
+            if (t->depth) nd2_mark_banks9(d->banks9, t->depth, t->depth + planes * m.z_rows * t->z_pitch);
+        }
         d->texture_epoch = 0;
         if (d->written < high) d->written = high;
     } else {
@@ -95,7 +134,8 @@ static unsigned rs8_exchange_samples(ND2 *d, unsigned op, const XpdmTarget *t, u
     unsigned n = m.samples, bytes = d->state.active == ND2_RGB565 ? 2 : 4;
     bool packed = t->version == XPDM_VERSION_AA_D24S8;
     bool store = op == XPDM_STORE;
-    if ((n != 2 && n != 4) || n > d->gpu_capacity || (store && d->gpu_samples != n) ||
+    if ((n != 2 && n != 4 && n != 9) || n > d->gpu_capacity || (n == 9 && !d->banks9) ||
+        (store && d->gpu_samples != n) ||
         m.present > (unsigned)store || t->format != (bytes == 2 ? XPDM_565 : XPDM_XRGB) ||
         (t->depth ? m.z_rows < t->height || m.z_rows > 768 : packed || t->z_pitch || m.z_rows))
         return ND2_INVALID;
@@ -109,8 +149,8 @@ static unsigned rs8_exchange_samples(ND2 *d, unsigned op, const XpdmTarget *t, u
                          z ? XPDM_Z : t->format, 1, z ? t->depth : k ? m.color : t->base,
                          z ? t->z_pitch : t->pitch, t->width, z ? m.z_rows : t->height};
         if (!valid_copy(&p, k ? XPDM_HEAP : 0, XPDM_BYTES)) return ND2_INVALID;
-        unsigned rows = p.height * (k ? n : 1);
-        if (rows * p.pitch > XPDM_BYTES - p.base ||
+        unsigned rows = p.height * (k ? xpdm_sample_planes(n) : 1);
+        if (rows > (XPDM_BYTES - p.base) / p.pitch ||
             !xpdm_hidden(p.code, p.base, p.pitch, p.width, rows, w, h, d->scan_base, bytes))
             return ND2_INVALID;
         first[k] = p.base;

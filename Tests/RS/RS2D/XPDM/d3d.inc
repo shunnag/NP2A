@@ -46,6 +46,8 @@ static BOOL rectangle9(const ND2Rect *q)
         !nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_DEPTH_COPY)) {
         // The runtime does not ask for a capability before sending a
         // depth copy. Older hosts can use the same validated heap rows.
+        // A private bank cannot be reached through a CPU heap mapping.
+        if (q->color == 9) return FALSE;
         DWORD scan = primary->registers[ND2_SCAN / 4];
         unsigned rows = q->height * q->color, size = primary->pitch * primary->height;
         if (!primary->bits || size > VRAM || scan > VRAM - size ||

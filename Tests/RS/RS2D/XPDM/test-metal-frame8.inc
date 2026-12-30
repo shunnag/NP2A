@@ -361,7 +361,7 @@ static void pending_samples(ND2 *d, enum SampleTest mode)
 // them. A page flip can race an error, a guest wait or the frame boundary.
 static void sample_frame(unsigned n, bool wide, bool packed, enum SampleTest mode)
 {
-    enum { W = 640, H = 480, C = 2 * XPDM_HEAP, Z = 4 * XPDM_HEAP };
+    enum { W = 640, H = 480, C = 2 * XPDM_HEAP, Z = 6 * XPDM_HEAP };
     unsigned bytes = wide ? 4 : 2, zbytes = packed ? 4 : 2;
     ND2 d;
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -371,6 +371,10 @@ static void sample_frame(unsigned n, bool wide, bool packed, enum SampleTest mod
     d.state.address = 0x100000;
     d.gpu_finish = rs8_flush;
     d.gpu_samples = d.gpu_capacity = n;
+    if (n == 9) {
+        d.banks9 = calloc(1, sizeof *d.banks9);
+        assert(d.banks9);
+    }
     d.gpu_used = true;
     d.display_event = frame_event;
     d.present = present_frame;
@@ -388,7 +392,7 @@ static void sample_frame(unsigned n, bool wide, bool packed, enum SampleTest mod
     d.gpu = calloc(n, ND2_GPU_BYTES);
     assert(d.gpu && rs8_target(&test, NULL, 1, &d, &q));
     unsigned mask = (mode == AA_MASK || mode == AA_CARRY_MASK) ? (1u << (n-1)) : (1u << n) - 1;
-    ref.aa = test.aa = (n == 2 ? RS8_AA2 : RS8_AA4) | (mask << RS8_AA_SHIFT);
+    ref.aa = test.aa = sample_bits8(n, mask);
     RS8Vertex v[6];
     quad(v, 1.375f, 16.125f, 87.5f, 33.25f, 1);
     for (int i = 0; i < 6; ++i) {
@@ -457,9 +461,11 @@ static void sample_frame(unsigned n, bool wide, bool packed, enum SampleTest mod
         rs8_resolve_row(resolved, row, W, bytes, n);
         assert(!memcmp(resolved, ram + XPDM_HEAP + y*W*bytes, W*bytes));
         for (unsigned i = 0; i < n; ++i) {
-            assert(!memcmp(row + i*ND2_GPU_BYTES, ram + C + (i*H+y)*W*bytes, W*bytes));
+            uint8_t *mem = n < 9 || i < 3 ? ram : d.banks9->data[i/3 - 1];
+            unsigned j = n < 9 ? i : i % 3;
+            assert(!memcmp(row + i*ND2_GPU_BYTES, mem + C + (j*H+y)*W*bytes, W*bytes));
             assert(!memcmp(depth + i*ND2_GPU_BYTES + y*ND2_GPU_PITCH*zbytes,
-                           ram + Z + (i*H+y)*W*zbytes, W*zbytes));
+                           mem + Z + (j*H+y)*W*zbytes, W*zbytes));
         }
     }
     nd2_destroy(&d);

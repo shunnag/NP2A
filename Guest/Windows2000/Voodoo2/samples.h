@@ -5,9 +5,9 @@
 #pragma once
 static BOOL sample_test, aa_windowed, aa_argb, aa_textures, aa_d24x8;
 #if DIRECT3D_VERSION >= 0x0900 || defined(RS8_DDI9)
-static BOOL aa_s4;
+static BOOL aa_s4, aa_nine;
 #else
-enum { aa_s4 = 0 };
+enum { aa_s4 = 0, aa_nine = 0 };
 #endif
 static unsigned aa_frames, aa_count, aa_x, aa_y;
 static ZSurface *aa_front;
@@ -41,7 +41,8 @@ static BOOL aa_caps(ZApi *api, D3DFORMAT format, unsigned type)
 static BOOL aa_draw(float x, float y, float z, DWORD color, BOOL triangle)
 {
     // The open diagonal lies exactly on x+y=64 for a 64-pixel tile.
-    // For the two sample patterns half the positions are on each side.
+    // The pair and rotated grid cover half. Three taps of the 3x3
+    // grid are inside, three outside and three on this excluded edge.
     x -= .5f;
     y -= .5f;
     // Clip both tips to the tile before submitting the fan. Otherwise
@@ -64,8 +65,8 @@ static unsigned aa_rgb(unsigned x, unsigned y, BOOL fixed, unsigned pass)
             red = max;
             g = green;
         } else if (sum == 64 && y < 64) {
-            red = (max+1)/2;
-            g = (green+1)/2;
+            red = aa_nine ? (max+1)/3 : (max+1)/2;
+            g = aa_nine ? (green+1)/3 : (green+1)/2;
         }
     } else if (y < 64) {
         unsigned k = fixed ? aa_count : pass ? aa_count-1 : 1;
@@ -231,7 +232,8 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
         if (aa_windowed && pass && !aa_move(pass)) return FALSE;
         if (!pump(FALSE)) return aa_error("Cancelled");
         if (aa_windowed && !aa_read(fixed, pass, TRUE)) return FALSE;
-        DWORD mask = pass ? (1u << (aa_count-1)) - 1 : 1;
+        // At 9x test the highest bit alone, then its complement.
+        DWORD mask = pass ? (1u << (aa_count-1)) - 1 : aa_nine ? 256 : 1;
         AA_CALL(Clear, 0, NULL, (aa_s4 || depth == D3DFMT_D24S8) ? 7 : 3,
                 aa_argb ? 0x100000ff : 0xff0000ff, 1.f, aa_s4 ? 15 : 0);
         TRY("AA scene", dev->lpVtbl->BeginScene(dev));
@@ -328,12 +330,17 @@ static BOOL aa_run(ZApi *api)
         if (chain_test && !(ok = chain_mode(api, 1 + i/2))) break;
         BOOL packed = !aa_s4 && !aa_d24x8 && bits == 32 && SUCCEEDED(api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
                             color, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8));
+        if (aa_nine) {
+            aa_count = 9;
+            ok = aa_mode(api, aa_count, packed);
+            continue;
+        }
         for (aa_count = 2; aa_count <= 4; aa_count += 2) {
             if (!(ok = aa_mode(api, aa_count, packed))) break;
         }
     }
 #if DIRECT3D_VERSION >= 0x0900
-    if (ok && SUCCEEDED(api->lpVtbl->CheckDeviceMultiSampleType(api,0,D3DDEVTYPE_HAL,
+    if (ok && !aa_nine && SUCCEEDED(api->lpVtbl->CheckDeviceMultiSampleType(api,0,D3DDEVTYPE_HAL,
                     bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8,aa_windowed,D3DMULTISAMPLE_NONMASKABLE,NULL))) {
         for (aa_count = 2; aa_count <= 4; aa_count += 2) {
             if (!(ok = aa_mode(api, 1, FALSE))) break;
@@ -361,6 +368,9 @@ static void aa_message(char *message, unsigned version, BOOL ok)
                       "2 to 4 pages / 16 and 32 bit, front and retained backs\r\n"
                       "2x and 4x DISCARD - %u frames, %u matching pixels",
                       version, chain_frames, chain_pixels, aa_frames, samples);
+    else if (ok && aa_nine) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
+                      "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
+                      "9x, coverage, depth, ninth sample mask, flip", version, aa_frames, samples);
     else if (ok && aa_argb) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
                       "Windowed ARGB 320 x 240 and 512 x 384\r\n"
                       "2x and 4x, back buffer alpha, visible RGB, desktop border", version, aa_frames, samples);

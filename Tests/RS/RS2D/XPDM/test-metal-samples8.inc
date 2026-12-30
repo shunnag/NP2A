@@ -1,6 +1,11 @@
 // Coverage, depth, masks, ordered replay and query counts on every
 // private plane, before the display resolve can hide a discrepancy.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Independent offsets in units of 1/256 pixel for the coverage oracle.
+static const int dx8[] = {64,-64, -32,96,-96,32, -85,0,85,-85,0,85,-85,0,85};
+static const int dy8[] = {64,-64, -96,-32,32,96, -85,-85,-85,0,0,0,85,85,85};
+static unsigned origin8(unsigned n) { return n == 2 ? 0 : n == 4 ? 2 : 6; }
+
 // Two translucent passes on the same destination. Multiplication
 // and source-alpha blending do not commute. Check each sample before
 // resolve, including the strips where only one quad covers a sample.
@@ -16,7 +21,7 @@ static void layer_samples8(unsigned n, bool reverse, bool split, bool compute, b
     RS8Target cpu, gpu;
     assert(a.pixels && a.gpu && b.gpu && !rs8_pending());
     assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
-    cpu.aa = gpu.aa = (n == 2 ? RS8_AA2 : RS8_AA4) | (((1u << n) - 1) << RS8_AA_SHIFT);
+    cpu.aa = gpu.aa = sample_bits8(n, (1u<<n)-1);
     for (unsigned i = 0; i < n; ++i) {
         RS8View c = rs8_sample_view(cpu.view[0],i), g = rs8_sample_view(gpu.view[0],i);
         assert(c.d24s8 && g.d24s8 && c.stride == g.stride);
@@ -47,14 +52,13 @@ static void layer_samples8(unsigned n, bool reverse, bool split, bool compute, b
     assert(rendered == draws + (compute ? 0 : passes));
     // Round to 8 bits after each pass, including when both share
     // one encoder. Red differs by 14 and blue by 1 in the overlap.
-    const int *dx = (int[]){4,-4,-2,6,-6,2} + (n == 2 ? 0 : 2);
-    const int *dy = (int[]){4,-4,-6,-2,2,6} + (n == 2 ? 0 : 2);
+    const int *dx = dx8 + origin8(n), *dy = dy8 + origin8(n);
     for (unsigned i = 0; i < n; ++i) {
         RS8View c = rs8_sample_view(cpu.view[0],i), g = rs8_sample_view(gpu.view[0],i);
         for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
-            int px = 16*(int)x + dx[i], py = 16*(int)y + dy[i];
-            bool dark = py >= 0 && py < 32*16 && px >= 8*16+1 && px < 56*16+1;
-            bool alpha = py >= 0 && py < 32*16 && px >= 24*16+1 && px < 72*16+1;
+            int px = 256*(int)x + dx[i], py = 256*(int)y + dy[i];
+            bool dark = py >= 0 && py < 32*256 && px >= 8*256+16 && px < 56*256+16;
+            bool alpha = py >= 0 && py < 32*256 && px >= 24*256+16 && px < 72*256+16;
             unsigned want = dark && alpha ? (reverse ? 0x423555 : 0x503556) :
                             dark ? 0x2f4c69 : alpha ? 0x583757 : 0x3f4f6b;
             unsigned j = y*c.stride+x;
@@ -75,7 +79,7 @@ static void layer_samples8(unsigned n, bool reverse, bool split, bool compute, b
 static void metal_samples8(unsigned n, bool compute, bool replay)
 {
     enum { W = 128, H = 96, N = 192 };
-    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu_capacity = 4};
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu_capacity = n};
     uint16_t *gpu = calloc(n, ND2_GPU_BYTES), *cpu = calloc(n, ND2_GPU_BYTES);
     RS8Packet q = {.op=RS8_DRAW, .version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1, .width=W, .height=H,
                    .count=N, .fvf=0x44, .style={.shade=2, .cull=1, .z=1, .write_z=1, .compare_z=8,
@@ -93,8 +97,8 @@ static void metal_samples8(unsigned n, bool compute, bool replay)
     fail = replay;
     unsigned passes = 0;
     for (unsigned mode = 0; mode < 4; ++mode) {
-        unsigned mask = mode == 2 ? 1 : (1u << n) - 1;
-        a.aa = b.aa = (n == 2 ? RS8_AA2 : RS8_AA4) | (mask << RS8_AA_SHIFT) |
+        unsigned mask = mode == 2 ? 1u << (n-1) : (1u << n) - 1;
+        a.aa = b.aa = sample_bits8(n, mask) |
                       (mode == 3 ? RS8_AA_CENTER : 0);
         passes += mode == 2 ? 1 : n;
         a.samples = b.samples = 0;
@@ -152,7 +156,7 @@ static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool c
     a.pixels[XPDM_HEAP/4+1] = 0xffffffff;
     RS8Target cpu,gpu;
     assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
-    cpu.aa = gpu.aa = (n==2 ? RS8_AA2 : RS8_AA4) | (mask<<RS8_AA_SHIFT);
+    cpu.aa = gpu.aa = sample_bits8(n, mask);
     RS8Vertex v[6];
     RS8PSFace face = {0};
     quad(v,6,6,64,64,1);
@@ -191,16 +195,15 @@ static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool c
     assert(failed==replay && submissions==before+n && !rs8_pending());
     for (unsigned i=0; i<n; ++i) {
         RS8View c=rs8_sample_view(cpu.view[0],i), g=rs8_sample_view(gpu.view[0],i);
-        int dx=(int[]){4,-4,-2,6,-6,2}[(n==2 ? 0 : 2)+i];
-        int dy=(int[]){4,-4,-6,-2,2,6}[(n==2 ? 0 : 2)+i];
+        int dx=dx8[origin8(n)+i], dy=dy8[origin8(n)+i];
         for (int y=5; y<72; ++y) for (int x=5; x<72; ++x) {
-            int a16=(x-6)*16+dx, b16=(y-6)*16+dy;
-            bool inside=a16>=0 && b16>=0 && a16+b16<64*16;
+            int a256=(x-6)*256+dx, b256=(y-6)*256+dy;
+            bool inside=a256>=0 && b256>=0 && a256+b256<64*256;
             // With twice the RHW at the right end, equal weights
             // meet a third of the way across the 64-pixel span.
             bool hit=inside && (perspective ? 3*(x-6)>=64 : x>=38);
             unsigned at=y*c.stride+x, want=hit ? 0xffffff : 0;
-            unsigned depth=hit ? rs8_z(.25f+a16/2048.f) : 0;
+            unsigned depth=hit ? rs8_z(.25f+a256/32768.f) : 0;
             if (c.xrgb[at]!=want || g.xrgb[at]!=want || c.depth[at]!=depth || g.depth[at]!=depth)
                 fprintf(stderr,"MSAA texture %u %ux perspective=%d sample=%u (%d,%d): expected=%06x/%u CPU=%06x/%u Metal=%06x/%u\n",
                         mode,n,perspective,i,x,y,want,depth,c.xrgb[at],c.depth[at],g.xrgb[at],g.depth[at]);
@@ -229,7 +232,7 @@ static void color_samples8(unsigned n, unsigned mask, unsigned mode, bool comput
     RS8Target cpu,gpu;
     assert(a.pixels && a.gpu && b.gpu && !rs8_pending());
     assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
-    cpu.aa = gpu.aa = (n==2 ? RS8_AA2 : RS8_AA4) | (mask<<RS8_AA_SHIFT);
+    cpu.aa = gpu.aa = sample_bits8(n, mask);
     RS8Vertex v[6];
     quad(v,32.0625f,0,32,64,1);
     for (unsigned i=0; i<3; ++i) {
@@ -261,7 +264,7 @@ static void color_samples8(unsigned n, unsigned mask, unsigned mode, bool comput
     rs8_drain(NULL);
     fail=compute_only=false;
     assert(failed==replay && submissions==before+(unsigned)__builtin_popcount(mask) && !rs8_pending());
-    const int *offset=(int[]){4,-4,-2,6,-6,2}+(n==2 ? 0 : 2);
+    const int *offset=dx8+origin8(n);
     for (unsigned i=0; i<n; ++i) {
         RS8View c=rs8_sample_view(cpu.view[0],i), g=rs8_sample_view(gpu.view[0],i);
         for (unsigned x=32; x<=49; ++x) {
@@ -274,11 +277,11 @@ static void color_samples8(unsigned n, unsigned mask, unsigned mode, bool comput
                         break;
                     }
                 }
-                float t=((int)x-32)*16-1;
-                unsigned red=(unsigned)((t+dx)*255/512+.5f);
+                float t=((int)x-32)*256-16;
+                unsigned red=(unsigned)((t+dx)*255/8192+.5f);
                 if (255-red>127) {
                     rgb=(red<<16)|((255-red)<<8)|64;
-                    z=rs8_z(.25f+(t+offset[i])/1024);
+                    z=rs8_z(.25f+(t+offset[i])/16384);
                 }
             }
             if (c.xrgb[at]!=rgb || g.xrgb[at]!=rgb || c.depth[at]!=z || g.depth[at]!=z)

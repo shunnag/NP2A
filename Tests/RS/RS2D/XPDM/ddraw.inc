@@ -143,10 +143,10 @@ static BOOL sample_allocation8(const Display *p, PDD_SURFACE_LOCAL s, BOOL depth
     DWORD n = xpdm_sample_count(type);
     if (!p || !p->multisample || !n || !g || g->lPitch <= 0 ||
 #ifdef RS_XPDM_DDI9
-        g->wHeight > YRES ||
+        g->wHeight > YRES || (n == 9 && !p->samples9) ||
 #endif
         g->fpVidMem < XPDM_HEAP || g->fpVidMem >= VRAM) return FALSE;
-    unsigned rows = (n + !depth) * g->wHeight;
+    unsigned rows = (xpdm_sample_planes(n) + !depth) * g->wHeight;
     return g->dwBlockSizeY >= rows && rows <= (VRAM - g->fpVidMem) / (DWORD)g->lPitch;
 }
 #endif
@@ -241,11 +241,15 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         DWORD type = sample_type8(p);
         if (!tex && type) {
             unsigned n = xpdm_sample_count(type);
-            if (!display->multisample || !n || (!z && !(p->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))) {
+            if (!display->multisample || !n ||
+#ifdef RS_XPDM_DDI9
+                (n == 9 && !display->samples9) ||
+#endif
+                (!z && !(p->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))) {
                 d->ddRVal = DDERR_INVALIDPARAMS;
                 return DDHAL_DRIVER_HANDLED;
             }
-            g->dwBlockSizeY *= n + !z;
+            g->dwBlockSizeY *= xpdm_sample_planes(n) + !z;
         }
 #endif
 #ifdef RS_XPDM_DDI9
@@ -740,6 +744,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD features3 = p == primary ? p->registers[ND2_GPU_FEATURES3 / 4] : 0;
 #endif
     p->multisample = nd2_features2(more, ND2_MULTISAMPLE);
+#ifdef RS_XPDM_DDI9
+    p->samples9 = p->ddi9 && p->multisample && nd2_features6(features6, ND2_MULTISAMPLE9);
+#endif
     p->address_modes = nd2_features(features, ND2_ADDRESS_MODES);
     p->glide_depth = nd2_features(features, ND2_GLIDE_DEPTH);
     p->glide_mips = nd2_features(features, ND2_GLIDE_MIPS);

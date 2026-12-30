@@ -31,7 +31,11 @@ enum {
     // Draws select samples independently of the coverage toggle.
     RS8_AA2 = 0x80000, RS8_AA4 = 0x100000, RS8_AA_CENTER = 0x200000,
     RS8_AA_SHIFT = 22, RS8_AA_MASK = 15u << RS8_AA_SHIFT,
-    RS8_AA = RS8_AA2 | RS8_AA4 | RS8_AA_CENTER | RS8_AA_MASK,
+    // Nine samples need a wider enable mask. Only in this mode, bits
+    // 16..24 of cards carry the mask (zero on clears). The integrated
+    // adapter is always a single card. No existing packet changes size.
+    RS8_AA9 = 1u << 30, RS8_AA9_SHIFT = 16, RS8_AA9_MASK = 511u << RS8_AA9_SHIFT,
+    RS8_AA = RS8_AA2 | RS8_AA4 | RS8_AA_CENTER | RS8_AA_MASK | RS8_AA9,
     RS8_GLIDE_FOG = 1u << 26, RS8_FOG_FBI = 0x400, RS8_FOG_PREFOG = 0x800,
     RS8_TABLE_FOG = 1u << 27, RS8_FOG_PIXEL = 8, RS8_FOG_W = 4,
     RS8_CLIP_TL = 1u << 28, // DDI 9 post-transform Z clip before bias, depth and stencil
@@ -476,6 +480,14 @@ typedef struct {
     RS8Image image;
     RS8Style style;
 } RS8Packet;
+
+// Put the wide mask in the extension only during synchronous submission.
+static inline unsigned rs8_sample_cards(unsigned op, unsigned cards, unsigned mask)
+{
+    if ((op & RS8_AA9) && (op & 255) != RS8_CLEAR)
+        return cards | ((mask << RS8_AA9_SHIFT) & RS8_AA9_MASK);
+    return cards;
+}
 // On XYZBn (never XYZRHW), the final beta slot may hold four
 // matrix indices. In that case n includes the packed index slot.
 enum {

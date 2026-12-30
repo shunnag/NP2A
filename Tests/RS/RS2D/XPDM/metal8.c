@@ -1309,6 +1309,13 @@ static bool checked_complete(void)
 #include "test-metal-ps20.inc"
 #include "test-metal-ps30.inc"
 #include "test-metal-fprt.inc"
+static unsigned sample_bits8(unsigned n, unsigned mask)
+{
+    assert((n == 2 || n == 4 || n == 9) && !(mask >> n));
+    if (n == 9) return RS8_AA9 | mask;
+    return (n == 2 ? RS8_AA2 : RS8_AA4) | (mask << RS8_AA_SHIFT);
+}
+
 #include "test-metal-centroid.inc"
 #include "test-metal-volume8.inc"
 #include "test-metal-mesh8.inc"
@@ -1748,6 +1755,10 @@ int main(void)
         pixel_centroid(2,1,i & 1,i & 2,true,false);
         pixel_centroid(4,9,i & 1,i & 2,false,true);
         pixel_centroid(2,3,i & 1,i & 2,true,true);
+        pixel_centroid(9,511,i & 1,i & 2,false,false);
+        pixel_centroid(9,511,i & 1,i & 2,true,false);
+        pixel_centroid(9,0x101,i & 1,i & 2,false,false);
+        pixel_centroid(9,0x100,i & 1,i & 2,true,true);
     }
     puts("RS-GPU ps_3_0: c223, indexed v8/v9, explicit LOD, both windings and pixel centres OK");
     for (unsigned i = 0; i < 120; ++i)
@@ -1777,12 +1788,13 @@ int main(void)
     for (unsigned i = 0; i < 37; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);
     puts("RS-GPU delayed pass: scheduled flips, visibility across calls, status and replay exact");
+    const unsigned patterns[] = {2,4,9};
     for (unsigned mode = 0; mode < AA_TESTS; ++mode)
         for (unsigned format = 0; format < 4; ++format)
-            for (unsigned n = 2; n <= 4; n *= 2)
-                sample_frame(n, format & 1, format & 2, mode);
-    printf("RS-GPU 2x/4x: %d deferred pass tests, sample masks, polling, early reads and failed passes OK\n",
-           AA_TESTS * 8);
+            for (unsigned p = 0; p < 3; ++p)
+                sample_frame(patterns[p], format & 1, format & 2, mode);
+    printf("RS-GPU 2x/4x/9x: %d deferred pass tests, sample masks, polling, early reads and failed passes OK\n",
+           AA_TESTS * 12);
     for (unsigned i = 0; i < 2; ++i) {
         mesh_perspective(4, i, 0, false, 0);
         mesh_perspective(4, i, 2, false, 0);
@@ -1918,11 +1930,10 @@ int main(void)
     fail = true;
     affine_alpha();
     fail = false;
-    for (unsigned i=0; i<8; ++i)
-        for (unsigned mode=0; mode<3; ++mode) {
-            texture_samples8(i&1 ? 2 : 4, mode, false, i&2, i&4);
-            texture_samples8(i&1 ? 2 : 4, mode, true, i&2, i&4);
-        }
+    for (unsigned p=0; p<3; ++p)
+        for (unsigned i=0; i<8; ++i)
+            for (unsigned mode=0; mode<3; ++mode)
+                texture_samples8(patterns[p], mode, i&1, i&2, i&4);
     puts("RS-GPU MSAA texture cuts: fixed, ps_1_1 and ps_1_4 at pixel centres, Z per sample OK");
 
     for (unsigned mode=0; mode<3; ++mode) {
@@ -1930,12 +1941,19 @@ int main(void)
         color_samples8(4,15,mode,true,false);
         color_samples8(4,10,mode,false,false);
         color_samples8(4,15,mode,false,true);
+        color_samples8(9,511,mode,false,false);
+        color_samples8(9,256,mode,true,false);
+        color_samples8(9,427,mode,false,true);
     }
     for (unsigned mask = 0; mask < 8; ++mask) metal_samples8(mask & 1 ? 2 : 4, mask & 2, mask & 4);
+    for (unsigned i = 0; i < 4; ++i) metal_samples8(9, i & 1, i & 2);
     for (unsigned k = 0; k < 16; ++k)
         layer_samples8(k&1 ? 2 : 4, k&2, k&4, k&8, false);
     layer_samples8(4, false, false, false, true);
     layer_samples8(2, true, true, true, true);
+    for (unsigned k = 0; k < 8; ++k)
+        layer_samples8(9, k&1, k&2, k&4, false);
+    layer_samples8(9, true, false, false, true);
     puts("RS-GPU MSAA: ordered colour modulation and alpha, split draws and recovery OK");
     for (unsigned deferred = 0; deferred < 2; ++deferred) {
         mesh_samples8(false, deferred);

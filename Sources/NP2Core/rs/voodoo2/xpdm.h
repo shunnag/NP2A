@@ -79,8 +79,21 @@ _Static_assert(sizeof(XpdmSamples) == 56, "NT5 multisample layout");
 // same pair of patterns as NONMASKABLE qualities zero and one.
 static inline unsigned xpdm_sample_count(unsigned type)
 {
+#if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+    if (type == 9) return 9; // A numbered scheme only, quality zero.
+#endif
     if (type == 2 || type == 4) return type;
     return type == 1 ? 2 : type == 0x21 ? 4 : 0;
+}
+
+// Resolved colour is a separate allocation. At 9x each of the
+// three public sample planes also addresses two private copies.
+static inline unsigned xpdm_sample_planes(unsigned n)
+{
+#if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+    if (n == 9) return 3;
+#endif
+    return n;
 }
 
 static inline int xpdm_target_op(unsigned op)

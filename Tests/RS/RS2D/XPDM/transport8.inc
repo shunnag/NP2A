@@ -30,7 +30,14 @@ static BOOL send8(Frame *f, unsigned op)
     // The runtime may leave ZENABLE set when detaching the Z surface.
     DWORD z = q->style.z;
     if (!f->target.depth) q->style.z = 0;
+#ifdef RS_XPDM_DDI9
+    unsigned cards = q->cards;
+    q->cards = rs8_sample_cards(op, cards, f->sample_mask);
+#endif
     BOOL ok = packet8(primary->registers, RS8_COMMAND, q);
+#ifdef RS_XPDM_DDI9
+    q->cards = cards;
+#endif
     if (ok && (op & RS8_COUNT_SAMPLES)) f->samples += primary->registers[13];
     q->style.z = z;
     return ok;

@@ -221,6 +221,28 @@ __attribute__((visibility("default"))) int nd2_lfb_test(int resume, int paired)
     return 1;
 }
 
+// Exercise both ends of the private bank map and a stale middle page.
+__attribute__((visibility("default"))) int nd2_banks_test(int present, int resume)
+{
+    ND2Banks9 *b = rs_nd2.banks9;
+    VERIFY(b && rs_nd2.gpu_capacity == 9);
+    const unsigned at[] = {3u << 20, ND2_SIZE - 1, 32u << 20};
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned page = at[i] / ND2_PAGE;
+        int live = i < 2 && present;
+        if (resume) {
+            VERIFY(((b->bits[page/64] >> (page%64)) & 1) == (unsigned)live);
+            for (unsigned k = 0; k < 2; ++k)
+                VERIFY(b->data[k][at[i]] == (live ? 17 + 2*i + k : 0));
+        } else if (live || (!present && i == 2)) {
+            nd2_mark_banks9(b, at[i], at[i]+1);
+            for (unsigned k = 0; k < 2; ++k)
+                b->data[k][at[i]] = 17 + 2*i + k;
+        }
+    }
+    return 1;
+}
+
 __attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int tall, int resume)
 {
     unsigned active = count == 1 ? 0 : count;

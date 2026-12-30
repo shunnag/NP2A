@@ -73,9 +73,9 @@ static unsigned resolve_alpha(unsigned x, unsigned y)
 {
     if (x >= 67 && x < 110 && y >= 73 && y < 118) return 202;
     if (x >= 7 && x < 48 && y >= 9 && y < 94) return 192;
-    if (x < 64 && y < 64) return x + y < 64 ? 254 : x + y == 64 ? 135 : 16;
+    if (x < 64 && y < 64) return x + y < 64 ? 254 : x + y == 64 ? (aa_nine ? 95 : 135) : 16;
     if (x < 64 || y >= 64) return 16;
-    return 16 + 80 / aa_count;
+    return 16 + (80 + aa_count/2) / aa_count;
 }
 
 static BOOL resolve_pass(D3DFORMAT format)
@@ -96,7 +96,7 @@ static BOOL resolve_pass(D3DFORMAT format)
     RECT fill = {7,9,48,94};
     TRY("MS fill", IDirect3DDevice9_ColorFill(dev, target, &fill, 0xc000ff00));
     TRY("MS rebind", IDirect3DDevice9_SetRenderTarget(dev, 0, target));
-    TRY("Single sample", IDirect3DDevice9_SetRenderState(dev, D3DRS_MULTISAMPLEMASK, 1));
+    TRY("Single sample", IDirect3DDevice9_SetRenderState(dev, D3DRS_MULTISAMPLEMASK, aa_nine ? 256 : 1));
     TRY("MS resume", IDirect3DDevice9_BeginScene(dev));
     TRY("Begin masked count", IDirect3DQuery9_Issue(visibility[0], D3DISSUE_BEGIN));
     if (!aa_draw(64, 0, .25f, 0x60ff0000, FALSE)) return FALSE;
@@ -156,7 +156,7 @@ static BOOL resolve_run(IDirect3D9 *api)
         TRY("No depth", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, FALSE));
         TRY("No dither", IDirect3DDevice9_SetRenderState(dev, D3DRS_DITHERENABLE, FALSE));
         if (!create_visibility()) return FALSE;
-        for (aa_count = 2; aa_count <= 4; aa_count += 2) {
+        for (aa_count = aa_nine ? 9 : 2; aa_count <= (aa_nine ? 9u : 4u); aa_count += 2) {
             if (!aa_caps(api, format, aa_count) || !resolve_pass(format)) return FALSE;
             if (resolve_argb && bits == 32 &&
                 (!aa_caps(api, D3DFMT_A8R8G8B8, aa_count) || !resolve_pass(D3DFMT_A8R8G8B8))) return FALSE;

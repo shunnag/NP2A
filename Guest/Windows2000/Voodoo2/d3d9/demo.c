@@ -807,6 +807,14 @@ static BOOL run(IDirect3D9 *api)
     if (!window) return fail("Window");
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
+    if (sample_test && aa_nine) {
+        // Exercise the private samples across target switches, colour fills,
+        // query results and resolves before presenting the reference frame.
+        resolve_argb = TRUE;
+        if (!resolve_run(api)) return FALSE;
+        if (aa_frames != 3 || samples != 3*SIDE*SIDE) return aa_error("Incomplete 9x resolve");
+        aa_frames = samples = 0;
+    }
     if (sample_test) return aa_run(api);
     if (resolve_test) {
         if (!resolve_run(api)) return FALSE;
@@ -1029,6 +1037,10 @@ void start(void)
         if (!lstrcmpiA(p+1, "/chain") || !lstrcmpiA(p+1, "/chainsw")) {
             chain_test = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/chainsw");
+        }
+        if (!lstrcmpiA(p+1, "/aa9") || !lstrcmpiA(p+1, "/aa9sw")) {
+            aa_nine = sample_test = TRUE;
+            software = !lstrcmpiA(p+1, "/aa9sw");
         }
         if (!lstrcmpiA(p+1, "/aas4") || !lstrcmpiA(p+1, "/aas4sw")) {
             aa_s4 = sample_test = TRUE;

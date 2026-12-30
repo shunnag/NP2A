@@ -58,7 +58,7 @@ typedef struct {
 
 static unsigned rs8_sample_count(unsigned aa)
 {
-    return aa & RS8_AA2 ? 2 : aa & RS8_AA4 ? 4 : 0;
+    return aa & RS8_AA9 ? 9 : aa & RS8_AA2 ? 2 : aa & RS8_AA4 ? 4 : 0;
 }
 
 static RS8View rs8_sample_view(RS8View v, unsigned i)
@@ -1208,8 +1208,9 @@ static void rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState
         return;
     }
     RS8View base = r->view[0];
+    unsigned mask = rs8_sample_mask(r->aa);
     for (unsigned i = 0; i < rs8_sample_count(r->aa); ++i) {
-        if (!(r->aa & (1u << (RS8_AA_SHIFT + i)))) continue;
+        if (!(mask & (1u << i))) continue;
         r->view[0] = rs8_sample_view(base, i);
         r->pass = rs8_position(r->aa, i);
         r->offset = rs8_offset(r->pass);
@@ -1266,7 +1267,14 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     RS8Target r;
     RS8OutputFP9 state9;
     RS8Multiple9 attachments;
-    if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
+    if (!nd2_request(d, &q, sizeof q)) return ND2_INVALID;
+    unsigned mask9 = 0;
+    if (q.op & RS8_AA9) {
+        if (q.op & (RS8_AA2 | RS8_AA4 | RS8_AA_MASK)) return ND2_INVALID;
+        mask9 = (q.cards & RS8_AA9_MASK) >> RS8_AA9_SHIFT;
+        q.cards &= ~RS8_AA9_MASK;
+    }
+    if (!rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
     bool clipped = (q.op & RS8_SCISSOR) != 0;
     bool gather = (q.op & RS8_GATHER) != 0;
     bool separate = (q.op & RS8_SEPARATE_FOG) != 0;
@@ -1281,7 +1289,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool extra = (q.op & RS8_MRT) != 0;
     bool fp = (q.op & RS8_FLOAT_TARGETS) != 0;
     bool multi = extra || fp;
-    r.aa = q.op & RS8_AA;
+    r.aa = (q.op & RS8_AA) | mask9;
     unsigned samples = rs8_sample_count(r.aa);
     r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
     r.clip_tl = (q.op & RS8_CLIP_TL) != 0;
@@ -1310,8 +1318,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         q.style.bias = 0;
     }
     if (r.aa) {
-        unsigned mask = (r.aa & RS8_AA_MASK) >> RS8_AA_SHIFT;
-        if (!samples || samples > d->gpu_capacity || pair || multi || !d->gpu || !nd2_paged(d->state.active) ||
+        unsigned mask = rs8_sample_mask(r.aa);
+        if (!samples || samples > d->gpu_capacity || (samples == 9 && !d->banks9) ||
+            pair || multi || !d->gpu || !nd2_paged(d->state.active) ||
             (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565) ||
             (samples == 2 && (r.aa & RS8_AA4)) || (mask >> samples) ||
             (drawing ? q.style.z > 1 || d->gpu_samples != samples :

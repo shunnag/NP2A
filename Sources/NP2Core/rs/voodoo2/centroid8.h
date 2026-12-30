@@ -7,16 +7,19 @@ typedef float RS8Weights __attribute__((ext_vector_type(4)));
 #endif
 RS8_SAMPLE_CODE(
 // Offset from the D3D integer pixel centre in 1/256 pixel units.
-// A diagonal pair and a rotated grid. Halfway points on shared edges
-// keep the top-left rule. Only the host sets the position of a pass.
+// A diagonal pair, a rotated grid and a regular 3 by 3 grid. Shared edges
+// keep the top-left rule. Thirds round to 85 on the 1/256 grid.
 typedef struct { int x, y; } RS8Offset;
 static inline RS8Offset rs8_offset(unsigned position)
 {
-    const RS8Offset pattern[8] = {
+    const RS8Offset pattern[16] = {
         {0, 0}, {64, 64}, {-64, -64},
-        {-32, -96}, {96, -32}, {-96, 32}, {32, 96}, {0, 0}
+        {-32, -96}, {96, -32}, {-96, 32}, {32, 96},
+        {-85, -85}, {0, -85}, {85, -85},
+        {-85,   0}, {0,   0}, {85,   0},
+        {-85,  85}, {0,  85}, {85,  85}
     };
-    return pattern[position & 7];
+    return pattern[position & 15];
 }
 
 // The incoming edge value is hi * 65536 + lo at the covered sample.
@@ -57,8 +60,9 @@ static inline RS8Interpolants rs8_interpolants(RS8SampleEdge a, RS8SampleEdge b,
                                                unsigned pass, float inverse, RS8Weights rhw)
 {
     SAMPLE_MATH
-    unsigned position = pass & 7, mask = (pass >> 3) & 15;
-    unsigned first = position < 3 ? 1 : 3, count = first == 1 ? 2 : 4;
+    unsigned position = pass & 15, mask = (pass >> 4) & 511;
+    unsigned first = position < 3 ? 1 : position < 7 ? 3 : 7;
+    unsigned count = first == 1 ? 2 : first == 3 ? 4 : 9;
     RS8Offset from = rs8_offset(position);
     RS8Location p = rs8_at_position(a,b,c,from,0,inverse);
     RS8Weights w = p.weights;

@@ -93,6 +93,7 @@ void nd2_destroy(ND2 *d)
     if ((d->yuy2_blits || d->uyvy_blits) && getenv("NP2A_RS_STATS"))
         fprintf(stderr, "RS8 YUV yuy2=%u uyvy=%u linear=%u\n", d->yuy2_blits, d->uyvy_blits, d->yuv_linear);
     free(d->gpu);
+    free(d->banks9);
     free(d->scratch);
     free(d->pixels);
     free(d->vram);
@@ -910,7 +911,7 @@ static bool depth_allocation(const ND2 *d, const ND2Plane *p, const ND2Rect *q,
 {
     if (p->base < ND2_DD_FIRST || p->width != q->width || p->height != q->height ||
         !plane_bounds(d, p, q, w, h, false)) return false;
-    unsigned size = p->pitch * p->height * q->color;
+    unsigned size = p->pitch * p->height * (q->color == 9 ? 3 : q->color);
     if (size > ND2_DD_END - p->base) return false;
     *end = p->base + size;
     unsigned visible = w*h*(d->state.active == ND2_RGB565 ? 2 : 4);
@@ -920,20 +921,25 @@ static bool depth_allocation(const ND2 *d, const ND2Plane *p, const ND2Rect *q,
 static unsigned depth_copy(ND2 *d, const ND2Rect *q, unsigned w, unsigned h)
 {
     if (!d->gpu || q->operation != ND2_RECT_COPY || (q->bits != 16 && q->bits != 32) ||
-        (q->color != 1 && (q->height > ND2_GPU_ROWS || (q->color != 2 && q->color != 4)))) return INVALID;
+        (q->color != 1 && (q->height > ND2_GPU_ROWS ||
+         (q->color != 2 && q->color != 4 && !(q->color == 9 && d->banks9 && d->gpu_capacity >= 9))))) return INVALID;
     ND2Plane src = q->source, dst = q->target;
     unsigned fromEnd, toEnd;
     if (!depth_allocation(d, &src, q, w, h, &fromEnd) ||
         !depth_allocation(d, &dst, q, w, h, &toEnd) ||
         (src.base < toEnd && dst.base < fromEnd)) return INVALID;
     // Depth and stencil fields are opaque. Never copy the row padding.
-    unsigned rows = q->height * q->color, bytes = q->width * (q->bits / 8);
-    uint8_t *ram = (uint8_t *)d->pixels;
-    if (src.pitch == bytes && dst.pitch == bytes)
-        memcpy(ram + dst.base, ram + src.base, rows * bytes);
-    else for (unsigned y = 0; y < rows; ++y)
-        memcpy(ram + dst.base + y*dst.pitch, ram + src.base + y*src.pitch, bytes);
+    unsigned banks = q->color == 9 ? 3 : 1;
+    unsigned rows = q->height * (q->color / banks), bytes = q->width * (q->bits / 8);
+    for (unsigned i = 0; i < banks; ++i) {
+        uint8_t *ram = i ? d->banks9->data[i-1] : (uint8_t *)d->pixels;
+        if (src.pitch == bytes && dst.pitch == bytes)
+            memcpy(ram + dst.base, ram + src.base, rows * bytes);
+        else for (unsigned y = 0; y < rows; ++y)
+            memcpy(ram + dst.base + y*dst.pitch, ram + src.base + y*src.pitch, bytes);
+    }
     unsigned end = toEnd - dst.pitch + bytes;
+    if (banks == 3) nd2_mark_banks9(d->banks9, dst.base, end);
     if (end > d->written) d->written = end;
     d->texture_epoch = 0;
     return OK;
@@ -950,6 +956,17 @@ static unsigned dd_rectangle(ND2 *d)
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
     if (q.version == ND2_RECT_DEPTH) return depth_copy(d, &q, w, h);
+    unsigned banks = q.operation & (ND2_RECT_REPEAT9 | ND2_RECT_PAIR9);
+    q.operation &= ~banks;
+    bool paired = banks == ND2_RECT_PAIR9;
+    if (banks && (!d->gpu || !d->banks9 || d->gpu_capacity < 9 ||
+                  !nd2_paged(d->state.active) || q.target.base < ND2_DD_FIRST ||
+                  q.target.height > ND2_GPU_ROWS || q.operation == ND2_RECT_PROBE ||
+                  (paired ? (q.operation != ND2_RECT_COPY || q.source.base < ND2_DD_FIRST ||
+                             q.source.height > ND2_GPU_ROWS ||
+                             (q.version != ND2_RECT_VERSION && q.version != ND2_RECT_OPAQUE))
+                          : (banks != ND2_RECT_REPEAT9 || q.version == ND2_RECT_FLOAT ||
+                             q.version == ND2_RECT_FLOAT_TEXTURE)))) return INVALID;
     bool texture = q.version == ND2_RECT_TEXTURE || q.version == ND2_RECT_FLOAT_TEXTURE ||
                    q.version == ND2_RECT_OPAQUE_TEXTURE;
     bool opaque = q.version == ND2_RECT_OPAQUE || q.version == ND2_RECT_OPAQUE_TEXTURE;
@@ -983,12 +1000,17 @@ static unsigned dd_rectangle(ND2 *d)
         unsigned from = src.base + src.y * src.pitch + src.x * step;
         for (unsigned i = 0; i < q.height; ++i) {
             unsigned y = reverse ? q.height - i - 1 : i;
-            if (opaque) {
-                // Both rows are DWORD aligned and the allocations are disjoint.
-                const uint32_t *in = d->pixels + (from + y * src.pitch)/4;
-                uint32_t *out = d->pixels + (top + y * dst.pitch)/4;
-                for (unsigned x = 0; x < q.width; ++x) out[x] = in[x] | 0xff000000u;
-            } else memmove(ram + top + y * dst.pitch, ram + from + y * src.pitch, span);
+            for (unsigned k = 0; k < (paired ? 3u : 1u); ++k) {
+                uint8_t *page = k ? d->banks9->data[k-1] : ram;
+                uint8_t *target = page + top + y * dst.pitch;
+                const uint8_t *source = page + from + y * src.pitch;
+                if (opaque) {
+                    // Both rows are DWORD aligned and the allocations are disjoint.
+                    const uint32_t *in = (const uint32_t *)source;
+                    uint32_t *out = (uint32_t *)target;
+                    for (unsigned x = 0; x < q.width; ++x) out[x] = in[x] | 0xff000000u;
+                } else memmove(target, source, span);
+            }
         }
     } else if (q.operation == ND2_RECT_POINT || q.operation == ND2_RECT_LINEAR) {
         ND2Rect crop = q;
@@ -1025,6 +1047,18 @@ static unsigned dd_rectangle(ND2 *d)
             }
         }
     } else return UNSUPPORTED;
+    if (banks) {
+        if (!paired) {
+            // A fill, converted image or resolved source has the same
+            // value in all banks. Copy only the rectangle, not padding.
+            for (unsigned y = 0; y < q.height; ++y) {
+                unsigned at = top + y * dst.pitch;
+                memcpy(d->banks9->data[0] + at, ram + at, span);
+                memcpy(d->banks9->data[1] + at, ram + at, span);
+            }
+        }
+        nd2_mark_banks9(d->banks9, top, end);
+    }
     if (!fp && d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
         q.width == w && q.height == h && span == dst.pitch && src.base != dst.base &&
         !src.x && !src.y && src.pitch == span)
@@ -1263,6 +1297,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0) |
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
                         (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |
+                        (d->gpu && d->banks9 && d->gpu_capacity >= 9 ? ND2_MULTISAMPLE9 : 0) |
                         (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }

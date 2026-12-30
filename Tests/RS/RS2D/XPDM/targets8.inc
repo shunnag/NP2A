@@ -30,6 +30,7 @@ static unsigned sample_flags8(const Frame *f, BOOL clear)
 {
     DWORD type = f->sampling.type, n = xpdm_sample_count(type);
     if (!n) return 0;
+    if (n == 9) return RS8_AA9 | (!clear && !f->antialias ? RS8_AA_CENTER : 0);
     unsigned flags = n == 2 ? RS8_AA2 : RS8_AA4;
     if (clear) return flags;
     DWORD mask = (type & 31) == 1 ? 15 : f->sample_mask;

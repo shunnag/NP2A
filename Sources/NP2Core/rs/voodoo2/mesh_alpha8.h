@@ -421,7 +421,7 @@
         return true;
     }
     inline uint alphaPass(constant Region &region) {
-        return (region.features >> 9) & 127u;
+        return (region.features >> 9) & 8191u;
     }
     // The fan and depth belong to the covered sample, even if the
     // pixel centre falls across a clipped edge. Reuse that triangle

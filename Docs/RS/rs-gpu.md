@@ -8,7 +8,7 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.51 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.51 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.114 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.115 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -189,8 +189,12 @@ Mac 版が必要です。通常の 6 MiB とアンチエイリアス用の 12・
 
 RS-GPU 0.7.22 と 0.8.33 から、対応する Mac 版を使うと、全画面のアンチエイリアスを選べます。
 **Display and CPU Settings** の **Change** を押し、**Antialiasing** から
-**2 samples** または **4 samples** を選びます。表示と深度の設定をそろえて比較してください。
-標準は **None** です。サンプルごとに描くため、数を増やすと処理時間とビデオメモリの使用量が増えます。
+**2 samples** または **4 samples** を選びます。DDI 9 版 0.8.115 と対応する Mac 版では
+[**9 samples**](windows2000-dx9.md#08115-の-9-サンプル描画) も選べます。
+表示と深度の設定をそろえて比較してください。
+標準は **None** です。サンプルごとに描くため、数を増やすと処理時間と Mac 側のメモリ使用量が増えます。
+9 サンプルでは色と深度の一部を Mac 側に保持し、Windows の 64 MiB のビデオメモリに
+テクスチャや別の描画先を置けるようにします。
 
 セットアップ FD の `A:\RSDX8 /info` で現在の表示形式の対応を、
 `A:\RSDX8 /aa` で全画面の表示を調べられます。

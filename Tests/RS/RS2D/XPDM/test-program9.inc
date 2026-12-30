@@ -167,7 +167,7 @@ static void test_depth_blits9(void)
 {
     static Frame f;
     enum { C = FB_SIZE, A = 2*FB_SIZE, B = A + 65536, W = 32, H = 24 };
-    static const DWORD types[] = {0, 1, 2, 4, 0x21};
+    static const DWORD types[] = {0, 1, 2, 4, 0x21, 9};
     for (unsigned align = 0; align < 4; ++align)
     for (unsigned fmt = SURFACE_D16; fmt <= SURFACE_D24X4S4; ++fmt)
     for (unsigned i = 0; i < sizeof types / sizeof *types; ++i) {
@@ -204,9 +204,10 @@ static void test_depth_blits9(void)
         f.inside = TRUE;
         assert(!DEPTH9());
         f.inside = FALSE;
-        dst->base = A + n*H*f.target.zPitch - 4;
+        unsigned planes = types[i] == 9 ? 3 : n;
+        dst->base = A + planes*H*f.target.zPitch - 4;
         assert(!DEPTH9());
-        dst->base = VRAM - n*H*dst->pitch + 4;
+        dst->base = VRAM - planes*H*dst->pitch + 4;
         assert(!DEPTH9());
         dst->base = B;
         dst->depth = fmt == SURFACE_D24S8 ? SURFACE_D24X8 : SURFACE_D24S8;
@@ -542,29 +543,36 @@ static void test_blits9(void)
             f.opaque_blit = FALSE;
         }
         small->alpha = large->alpha = FALSE;
-        small->sample_type = n;
-        small->sample_base = VID + 0x20000;
-        large->sample_type = n;
-        large->sample_base = VID + 0x80000;
-        rect_count9 = 0;
-        assert(SEND9(fill) && rect_count9 == 1+n && last_rect9.target.x == 4 && last_rect9.target.y == 3 &&
-               last_rect9.target.base == small->sample_base + (n-1)*plane);
-        assert(!SEND9(upload));
-        assert(SEND9(blit) && rect_count9 == 2*(1+n) &&
-               last_rect9.source.base == small->sample_base + (n-1)*plane &&
-               last_rect9.target.base == large->sample_base + (n-1)*big);
-        rect_count9 = 0;
-        small->sample_type = 3;
-        assert(!SEND9(fill) && !SEND9(blit) && !rect_count9);
-        small->sample_type = 0;
-        assert(SEND9(blit) && rect_count9 == 1+n && last_rect9.source.base == small->base);
-        small->sample_type = n;
-        small->sample_base = VID + plane - 4;
-        rect_count9 = 0;
-        assert(!SEND9(fill) && !rect_count9);
-        small->sample_base = VRAM - n*plane + 4;
-        assert(!SEND9(fill) && !rect_count9);
-        small->sample_type = small->sample_base = large->sample_type = large->sample_base = 0;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            if (pass) n = 9;
+            unsigned planes = pass ? 3 : n;
+            small->sample_type = n;
+            small->sample_base = VID + 0x20000;
+            large->sample_type = n;
+            large->sample_base = VID + 0x80000;
+            rect_count9 = 0;
+            assert(SEND9(fill) && rect_count9 == 1+planes && last_rect9.target.x == 4 && last_rect9.target.y == 3 &&
+                   last_rect9.target.base == small->sample_base + (planes-1)*plane);
+            assert(last_rect9.operation == (n == 9 ? ND2_RECT_FILL | ND2_RECT_REPEAT9 : ND2_RECT_FILL));
+            assert(!SEND9(upload));
+            assert(SEND9(blit) && rect_count9 == 2*(1+planes) &&
+                   last_rect9.source.base == small->sample_base + (planes-1)*plane &&
+                   last_rect9.target.base == large->sample_base + (planes-1)*big);
+            assert(last_rect9.operation == (n == 9 ? ND2_RECT_COPY | ND2_RECT_PAIR9 : ND2_RECT_COPY));
+            rect_count9 = 0;
+            small->sample_type = 3;
+            assert(!SEND9(fill) && !SEND9(blit) && !rect_count9);
+            small->sample_type = 0;
+            assert(SEND9(blit) && rect_count9 == 1+planes && last_rect9.source.base == small->base);
+            assert(last_rect9.operation == (n == 9 ? ND2_RECT_COPY | ND2_RECT_REPEAT9 : ND2_RECT_COPY));
+            small->sample_type = n;
+            small->sample_base = VID + plane - 4;
+            rect_count9 = 0;
+            assert(!SEND9(fill) && !rect_count9);
+            small->sample_base = VRAM - planes*plane + 4;
+            assert(!SEND9(fill) && !rect_count9);
+            small->sample_type = small->sample_base = large->sample_type = large->sample_base = 0;
+        }
 #define REJECT9(buf, i, bad) do { DWORD save = buf[i]; buf[i] = bad; assert(!SEND9(buf)); buf[i] = save; } while (0)
         REJECT9(fill,0,82); REJECT9(fill,0,0x20052); REJECT9(fill,1,16); REJECT9(fill,2,56);
         REJECT9(fill,3,~0u); REJECT9(fill,4,65); REJECT9(upload,1,12); REJECT9(upload,6,1);

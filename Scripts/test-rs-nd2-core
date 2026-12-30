@@ -379,21 +379,40 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
 
     # Legacy GPU images have no sample flags. A flag requires a GPU image
     # with exactly the corresponding number of complete planes.
-    for count, flags, tall in ((1, 0, False), (2, 0x08000000, False),
-                               (4, 0x10000000, False), (1, 0, True)):
-        mode = f"xrgb-gpu{count}" + ("-tall" if tall else "")
+    for count, flags, tall, banks in ((1, 0, False, False), (2, 0x08000000, False, False),
+                                      (4, 0x10000000, False, False), (9, 0x18000000, False, True),
+                                      (1, 0, True, False), (1, 0, False, True)):
+        mode = f"xrgb-gpu{count}" + ("-tall" if tall else "") + ("-banks" if banks else "")
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
         size, = struct.unpack_from("<I", data, start - 4)
         tag, = struct.unpack_from("<I", data, start + 32)
         length = 0x800000 if tall else count * 0x600000
-        if (size != 36 + 0x300004 + length + 8 or tag != (0x80300004 | flags) or
-                bool(data[start+6] & 0x40) != tall):
+        tail = start + 36 + 0x300004 + length
+        bank_size = 2048 + 4*4096 if banks else 0
+        if (size != tail - start + bank_size + 8 or tag != (0x80300004 | flags) or
+                bool(data[start+6] & 0x40) != tall or bool(data[start+6] & 0x10) != (count == 9) or
+                bool(data[start+6] & 8) != banks):
             raise SystemExit(f"Unexpected {mode} layout")
         bad = []
         invalid(mode + "-rows", data[:start+6] + bytes([data[start+6] ^ 0x40]) + data[start+7:])
-        for name, value in (("missing", 0x08300004), ("both", 0x98300004),
+        invalid(mode + "-bank-tag", data[:start+6] + bytes([data[start+6] ^ 8]) + data[start+7:])
+        if banks:
+            bitmap = data[tail:tail+2048]
+            if int.from_bytes(bitmap, "little") != ((1 << 768) | (1 << 16383)):
+                raise SystemExit("Unexpected 9x dirty map")
+            if count == 1:
+                # A valid CRC must not make guest scanout memory a sample bank.
+                b = bytearray(data)
+                b[tail], b[tail+96] = 1, 0
+                checksum = start + size - 4
+                struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+                invalid(mode + "-outside", b)
+        # Combining the old count bits is valid only with the 9x mode
+        # marker. Changing either field alone must not pass as a new layout.
+        invalid(mode + "-marker", data[:start+6] + bytes([data[start+6] ^ 0x10]) + data[start+7:])
+        for name, value in (("missing", 0x08300004), ("both", 0x80300004 if count == 9 else 0x98300004),
                             ("count", 0x90300004 if count < 4 else 0x88300004)):
             invalid(mode + "-" + name, data[:start+32] + struct.pack("<I", value) + data[start+36:])
         last = start + size - 9

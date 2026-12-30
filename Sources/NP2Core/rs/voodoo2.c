@@ -141,9 +141,15 @@ void rs_v2_reset(void)
         // Reserve additional planes without touching their pages until
         // a multisampled target is used. A single plane still suffices
         // for the original adapter and all previous drivers.
-        rs_nd2.gpu = calloc(4, ND2_GPU_BYTES);
-        if (rs_nd2.gpu) rs_nd2.gpu_capacity = 4;
-        else rs_nd2.gpu = calloc(1, ND2_GPU_BYTES);
+        rs_nd2.gpu = calloc(9, ND2_GPU_BYTES);
+        if (rs_nd2.gpu) rs_nd2.banks9 = calloc(1, sizeof *rs_nd2.banks9);
+        if (rs_nd2.banks9) rs_nd2.gpu_capacity = 9;
+        else {
+            free(rs_nd2.gpu);
+            rs_nd2.gpu = calloc(4, ND2_GPU_BYTES);
+            if (rs_nd2.gpu) rs_nd2.gpu_capacity = 4;
+            else rs_nd2.gpu = calloc(1, ND2_GPU_BYTES);
+        }
         if (rs_nd2.gpu) {
             rs_gpu_active = true;
             const char *profile = getenv("NP2A_RS_GPU_RASTER");
@@ -325,6 +331,8 @@ void rs_v2_destroy(void)
     rs_gpu_active = false;
     free(rs_nd2.gpu);
     rs_nd2.gpu = NULL;
+    free(rs_nd2.banks9);
+    rs_nd2.banks9 = NULL;
     rs_nd2.gpu_capacity = rs_nd2.gpu_samples = 0;
     rs_nd2.gpu_warm = NULL;
     rs_nd2.gpu_finish = NULL;

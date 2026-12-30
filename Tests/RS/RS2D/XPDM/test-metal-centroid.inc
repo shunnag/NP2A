@@ -18,7 +18,7 @@ static void pixel_centroid(unsigned n, unsigned mask, bool replay, bool compute,
         .width=W, .height=H, .count=1, .style={.cull=1,.shade=2,.z=1,.write_z=1,.compare_z=8}};
     RS8Target cpu, gpu;
     assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
-    cpu.aa = gpu.aa = (n == 2 ? RS8_AA2 : RS8_AA4) | (mask << RS8_AA_SHIFT) |
+    cpu.aa = gpu.aa = sample_bits8(n, mask) |
                       (center_only ? RS8_AA_CENTER : 0);
     const unsigned code[] = {
         0x0200001f,0x80000005,0x90010009,
@@ -59,15 +59,16 @@ static void pixel_centroid(unsigned n, unsigned mask, bool replay, bool compute,
     assert(!rs8_pending());
     for (unsigned i=0; i<n; ++i) {
         RS8View c = rs8_sample_view(cpu.view[0],i), g = rs8_sample_view(gpu.view[0],i);
-        const int offsets[] = {64,-64,-32,96,-96,32};
+        const int offsets[] = {64,-64,-32,96,-96,32,-85,0,85,-85,0,85,-85,0,85};
+        unsigned start = n == 2 ? 0 : n == 4 ? 2 : 6;
         for (unsigned x=32; x<=34; ++x) {
             unsigned at = 16*c.stride+x, expected = 0, depth = 0;
-            int dx = center_only ? 0 : offsets[(n==2 ? 0 : 2)+i];
+            int dx = center_only ? 0 : offsets[start+i];
             if ((mask & (1u<<i)) && (x>32 || dx>0)) {
                 int offset = 0;
                 if (!center_only && (x==32 || mask!=(1u<<n)-1)) {
                     for (unsigned j=0; j<n; ++j) if (mask & (1u<<j)) {
-                        offset = offsets[(n==2 ? 0 : 2)+j];
+                        offset = offsets[start+j];
                         if (offset>0 || x>32) break;
                     }
                 }

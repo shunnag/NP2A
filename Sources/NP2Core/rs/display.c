@@ -2,6 +2,7 @@
 // Mac port adapter for NPDISP's Windows 2000 protocol.
 #include "rs_guest.h"
 #include "rs_display.h"
+#include "nd2_rect.h"
 #include "rs_mp.h"
 #include "runtime.h"
 #include "rs_voodoo2.h"
@@ -176,43 +177,76 @@ _Static_assert(sizeof(ND2Stipple) == 8, "review Glide stipple record");
 // The page width, pitches and depth plane stay 16-bit. Only the color
 // word layout changes. Old readers reject the unknown mode bit.
 #define ARGB1555_MODE 0x00200000u
+// Both sample bits are invalid on older images. Require a matching
+// mode bit as well so a damaged two- or four-sample image stays invalid.
+#define GPU_AA9_MODE 0x00100000u
+// The backing pages of an unbound 9x target outlive the active pass.
+#define GPU_BANKS_MODE 0x00080000u
 _Static_assert(sizeof(ND2PixelStats) == 20, "review pixel statistics record");
 
-static bool save_vram(STFLAGH file, uint32_t *sum)
+// The extended NPDISP aperture and the private 9x banks each have
+// their own dirty map. Preserve the original VRAM layout byte for byte.
+static bool any_banks9(const uint64_t *bits)
 {
-    const ND2VramPages *map = rs_nd2.vram;
-    if (statflag_write(file, map, sizeof *map)) return false;
-    *sum = update_crc(*sum, map, sizeof *map);
-    const uint8_t *extra = (const uint8_t *)rs_nd2.pixels + ND2_SIZE;
-    for (unsigned i = 0; i < ND2_EXTRA_PAGES; ++i) {
-        if (!(map->bits[i / 64] & (UINT64_C(1) << (i % 64)))) continue;
-        const uint8_t *page = extra + i * ND2_PAGE;
-        if (statflag_write(file, page, ND2_PAGE)) return false;
-        *sum = update_crc(*sum, page, ND2_PAGE);
+    for (unsigned i = 0; i < ND2_BANK_WORDS; ++i)
+        if (bits[i]) return true;
+    return false;
+}
+
+static bool save_pages(STFLAGH file, uint32_t *sum, const uint64_t *bits, unsigned words,
+                       const uint8_t *data, unsigned copies)
+{
+    if (statflag_write(file, bits, words * sizeof *bits)) return false;
+    *sum = update_crc(*sum, bits, words * sizeof *bits);
+    for (unsigned i = 0; i < words * 64; ++i) {
+        if (!(bits[i / 64] & (UINT64_C(1) << (i % 64)))) continue;
+        for (unsigned k = 0; k < copies; ++k) {
+            const uint8_t *page = data + k * ND2_SIZE + i * ND2_PAGE;
+            if (statflag_write(file, page, ND2_PAGE)) return false;
+            *sum = update_crc(*sum, page, ND2_PAGE);
+        }
     }
     return true;
 }
 
-static bool load_vram(STFLAGH file, uint32_t *sum, unsigned *bytes, bool restore)
+static bool load_pages(STFLAGH file, uint32_t *sum, unsigned *bytes, bool restore,
+                       uint64_t *bits, unsigned words, uint8_t *data, unsigned copies)
 {
-    ND2VramPages map;
-    if (!rs_nd2.vram || *bytes < sizeof map || statflag_read(file, &map, sizeof map)) return false;
-    *bytes -= sizeof map;
-    *sum = update_crc(*sum, &map, sizeof map);
-    uint8_t scratch[ND2_PAGE], *extra = (uint8_t *)rs_nd2.pixels + ND2_SIZE;
-    for (unsigned i = 0; i < ND2_EXTRA_PAGES; ++i) {
+    uint64_t map[ND2_EXTRA_PAGES / 64];
+    unsigned size = words * sizeof *bits;
+    if (size > sizeof map || *bytes < size || statflag_read(file, map, size)) return false;
+    *bytes -= size;
+    *sum = update_crc(*sum, map, size);
+    if (copies == 2) {
+        if (!any_banks9(map)) return false;
+        for (unsigned i = 0; i < ND2_DD_FIRST / ND2_PAGE / 64; ++i)
+            if (map[i]) return false;
+    }
+    uint8_t scratch[ND2_PAGE];
+    for (unsigned i = 0; i < words * 64; ++i) {
         uint64_t bit = UINT64_C(1) << (i % 64);
-        uint8_t *page = restore ? extra + i * ND2_PAGE : scratch;
-        if (map.bits[i / 64] & bit) {
-            if (*bytes < ND2_PAGE || statflag_read(file, page, ND2_PAGE)) return false;
-            *bytes -= ND2_PAGE;
-            *sum = update_crc(*sum, page, ND2_PAGE);
-        } else if (restore && (rs_nd2.vram->bits[i / 64] & bit)) {
-            memset(page, 0, ND2_PAGE);
+        if (!((map[i / 64] | bits[i / 64]) & bit)) continue;
+        for (unsigned k = 0; k < copies; ++k) {
+            uint8_t *page = restore ? data + k * ND2_SIZE + i * ND2_PAGE : scratch;
+            if (map[i / 64] & bit) {
+                if (*bytes < ND2_PAGE || statflag_read(file, page, ND2_PAGE)) return false;
+                *bytes -= ND2_PAGE;
+                *sum = update_crc(*sum, page, ND2_PAGE);
+            } else if (restore) memset(page, 0, ND2_PAGE);
         }
     }
-    if (restore) *rs_nd2.vram = map;
+    if (restore) memcpy(bits, map, size);
     return true;
+}
+
+static void clear_banks9(ND2Banks9 *banks)
+{
+    for (unsigned i = 0; i < ND2_BANK_WORDS * 64; ++i) {
+        if (!(banks->bits[i / 64] & (UINT64_C(1) << (i % 64)))) continue;
+        for (unsigned k = 0; k < 2; ++k)
+            memset(banks->data[k] + i * ND2_PAGE, 0, ND2_PAGE);
+    }
+    memset(banks->bits, 0, sizeof banks->bits);
 }
 
 bool rs_nd2_save(STFLAGH file)
@@ -227,12 +261,13 @@ bool rs_nd2_save(STFLAGH file)
     bool tall = rs_nd2.gpu_tall;
     if (tall && (!rs_nd2.gpu_used || samples || !nd2_tall_targets(&rs_nd2))) return false;
     if (samples && (!rs_nd2.gpu_used || samples > rs_nd2.gpu_capacity ||
-                    (samples != 2 && samples != 4))) return false;
+                    (samples != 2 && samples != 4 && samples != 9))) return false;
     if (rs_nd2.gpu_used) {
         if (!rs_nd2.gpu || !rs_nd2.gpu_finish) return false;
         rs_nd2.gpu_finish();
         header.size |= GPU_IMAGE;
-        if (samples) header.size |= samples == 2 ? GPU_AA2_IMAGE : GPU_AA4_IMAGE;
+        if (samples == 9) header.size |= GPU_AA2_IMAGE | GPU_AA4_IMAGE;
+        else if (samples) header.size |= samples == 2 ? GPU_AA2_IMAGE : GPU_AA4_IMAGE;
     }
     if (programmed) {
         if (!rs_mix_valid(&mixer)) return false;
@@ -244,6 +279,7 @@ bool rs_nd2_save(STFLAGH file)
         header.size |= LFB_IMAGE;
     }
     if (tall) header.state.mode |= GPU_TALL_MODE;
+    if (samples == 9) header.state.mode |= GPU_AA9_MODE;
     if (rs_nd2.recording_swaps) {
         if (!rs_nd2.gpu || !rs_nd2.display_clock || header.state.active != ND2_RGB565) return false;
         header.state.mode |= HISTORY_MODE;
@@ -270,6 +306,9 @@ bool rs_nd2_save(STFLAGH file)
         header.state.mode |= POINTER_MODE;
     }
     if (rs_nd2.vram) header.state.mode |= VRAM_MODE;
+    ND2Banks9 *banks = rs_nd2.banks9;
+    bool banked = banks && any_banks9(banks->bits);
+    if (banked) header.state.mode |= GPU_BANKS_MODE;
     if (rs_nd2.submit) {
         if (rs_nd2.submit_status > ND2_UNSUPPORTED) return false;
         header.state.mode |= SUBMIT_MODE | (uint32_t)rs_nd2.submit_status << 28;
@@ -287,8 +326,11 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE);
-    if (rs_nd2.vram && !save_vram(file, &crc)) return false;
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE);
+    if (rs_nd2.vram && !save_pages(file, &crc, rs_nd2.vram->bits, ND2_EXTRA_PAGES / 64,
+                                   (const uint8_t *)rs_nd2.pixels + ND2_SIZE, 1)) return false;
+    if (banked && !save_pages(file, &crc, banks->bits, ND2_BANK_WORDS,
+                              (const uint8_t *)banks->data, 2)) return false;
     if (nd2_paged(header.state.active)) {
         if (pointer_bytes) {
             if (statflag_write(file, &pointer_bytes, sizeof pointer_bytes)) return false;
@@ -344,6 +386,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header))) return false;
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
     bool tall = !!(header.state.mode & GPU_TALL_MODE);
+    bool nine = !!(header.state.mode & GPU_AA9_MODE);
+    bool banked = !!(header.state.mode & GPU_BANKS_MODE);
+    ND2Banks9 *banks = rs_nd2.banks9;
+    if ((nine || banked) && (!banks || !rs_nd2.gpu || rs_nd2.gpu_capacity < 9)) return false;
     bool paged_pointer = !!(header.state.mode & POINTER_MODE);
     if (paged_pointer && (!nd2_paged(header.state.active) || !rs_nd2.gpu || !rs_nd2.pointer)) return false;
     bool recording = !!(header.state.mode & HISTORY_MODE);
@@ -360,12 +406,13 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
     unsigned aa = header.size & (GPU_AA2_IMAGE | GPU_AA4_IMAGE);
-    unsigned samples = aa == GPU_AA2_IMAGE ? 2 : aa == GPU_AA4_IMAGE ? 4 : 0;
+    if (nine != (aa == (GPU_AA2_IMAGE | GPU_AA4_IMAGE))) return false;
+    unsigned samples = nine ? 9 : aa == GPU_AA2_IMAGE ? 2 : aa == GPU_AA4_IMAGE ? 4 : 0;
     if (tall && (!gpu || aa || !nd2_tall_targets(&rs_nd2))) return false;
     if (aa && (!gpu || !samples || samples > rs_nd2.gpu_capacity)) return false;
     header.size &= ~(GPU_IMAGE | MIX_IMAGE | LFB_IMAGE | aa);
@@ -402,7 +449,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (statflag_read(file, &saved, sizeof saved) || !rs_mix_valid(&saved)) return false;
         sum = update_crc(sum, &saved, sizeof saved);
     }
-    if (expanded && !load_vram(file, &sum, &extra, restore)) return false;
+    if (expanded && !load_pages(file, &sum, &extra, restore, rs_nd2.vram->bits, ND2_EXTRA_PAGES / 64,
+                                 (uint8_t *)rs_nd2.pixels + ND2_SIZE, 1)) return false;
+    if (banked && !load_pages(file, &sum, &extra, restore, banks->bits, ND2_BANK_WORDS,
+                               (uint8_t *)banks->data, 2)) return false;
     uint32_t pointer_bytes = 0;
     if (paged_pointer) {
         if (extra < sizeof pointer_bytes || statflag_read(file, &pointer_bytes, sizeof pointer_bytes) ||
@@ -513,6 +563,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
                            rs_nd2.gpu_capacity * ND2_GPU_BYTES : ND2_GPU_BYTES;
             if (bytes_gpu < old) memset((uint8_t *)rs_nd2.gpu + bytes_gpu, 0, old - bytes_gpu);
         }
+        if (banks && !banked && any_banks9(banks->bits)) clear_banks9(banks);
         rs_nd2.gpu_samples = samples;
         // A query spanning a restore must report a discontinuity.
         if (rs_nd2.gpu_clock) rs_nd2.gpu_epoch = rs_nd2.gpu_clock();

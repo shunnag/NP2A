@@ -40,7 +40,10 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.114の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.51が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.115の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.51が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+
+0.8.115 では、対応する Mac 版と組み合わせて、Direct3D 8 と 9 で
+[9 サンプル描画](#08115-の-9-サンプル描画)を選べます。標準の設定は変わりません。
 
 0.8.114 では、対応する Mac 版と `GLIDE3X.DLL` で
 [Glide 3 の ARGB1555 表示](glide-windows.md#glide-3-の-argb1555-表示)を選べます。
@@ -1352,6 +1355,39 @@ Direct3D 8 にも `D3DCAPS2_DYNAMICTEXTURES` を報告します。Direct3D 9 の
 両方変えます。DDI 8 と DDI 9 の Windows 2000 で各 18 画面、442,368 画素が一致しました。
 通常版の `--rsdx8-dynamic` では Mac の最終表示 24,576 画素も確認します。
 
+### 0.8.115 の 9 サンプル描画
+
+DDI 9 版 0.8.115 では Direct3D 8 と 9 に
+[`D3DMULTISAMPLE_9_SAMPLES`](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dmultisample-type)
+を追加しました。品質は 0 のみです。3DMark2001 SE の **Antialiasing** で **9 samples** を選べます。
+Mac 側で必要な領域を確保できないときや、片方が旧版のときはこの選択肢を出しません。
+DDI 8 版 0.7.51 と `NONMASKABLE` の品質段階は従来どおりです。
+
+- 1 画素を縦横 3 点ずつの格子で調べます。[各点の位置](../../Sources/NP2Core/rs/voodoo2/centroid8.h)は
+  画素中心から各軸に −85/256、0、+85/256 画素です。左上から横方向に並べ、右下がマスクのビット 8 です。
+  この並びは RS の実装で選んだものです。色はチャンネルごとに 9 点を平均して四捨五入します。
+- 1024×768、32 ビット色、D24S8 のダブルバッファでは、表示と合成に 6 MiB、
+  色と深度の各 9 面に計 54 MiB 必要です。全てを Windows の 64 MiB に置くと、
+  3DMark2001 SE の画質試験で描画先の作成が `D3DERR_OUTOFVIDEOMEMORY` で止まりました。
+  [色と深度を各 3 面ずつ Windows に置き](../../Tests/RS/RS2D/XPDM/ddraw.inc)、
+  [残りを Mac に保持](../../Sources/NP2Core/rs/voodoo2/resolve8.h)すると、
+  Windows 側で使うのは計 24 MiB です。従来のアドレス範囲や NPDISP の拡張領域は変わりません。
+- 別の描画先に切り替えている間もサンプルを保持します。保存状態には書き込んだ分だけを
+  4 KiB 単位で追加します。9 サンプルを使った保存状態の復元には対応する Mac 版が必要です。
+
+| 頂点処理 | Direct3D 8 | Direct3D 9 |
+| --- | --- | --- |
+| ハードウェア | `A:\RSDX8 /aa9` | `A:\RSDX9 /aa9` |
+| ソフトウェア | `A:\RSDX8 /swaa9` | `A:\RSDX9 /aa9sw` |
+
+[全画面試験](../../Guest/Windows2000/Voodoo2/samples.h)では下記の 6 モードで、
+9 番目の 1 点だけに書き込む場合と、残り 8 点に書き込む場合を試します。
+12 枚で 196,608 画素を比較します。Direct3D 9 ではその前に RGB565、XRGB、ARGB の
+[画面外の描画先](../../Guest/Windows2000/Voodoo2/d3d9/resolve.inc)で、
+部分塗りつぶしと再描画を経た 49,152 画素を読み戻します。可視サンプル数は 64×64 の 1 点指定で
+4,096、43×45 の全点指定で 17,415 です。通常版の検査には
+`Scripts/test-rs-app-win2000` の `--rsdx8-aa9` または `--rsdx9-aa9` を使います。
+
 ### 全画面のアンチエイリアス
 
 0.7.22 と 0.8.33 から、Mac 側も対応しているときに、フリップする全画面の描画先で
@@ -1365,7 +1401,8 @@ Direct3D 8 にも `D3DCAPS2_DYNAMICTEXTURES` を報告します。Direct3D 9 の
 [表示ドライバ](../../Tests/RS/RS2D/XPDM/caps8.inc)は、Direct3D 9 に
 [`NONMASKABLE` の品質段階](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_dd_multisamplequalitylevelsdata)
 も 2 段階返します。品質 0 が 2 倍、品質 1 が 4 倍です。この場合は全サンプルが有効です。
-番号を指定する 2 倍と 4 倍では `D3DRS_MULTISAMPLEMASK` で書き込むサンプルを選べます。
+番号を指定する 2 倍、4 倍、[対応する構成での 9 倍](#08115-の-9-サンプル描画)では、
+[`D3DRS_MULTISAMPLEMASK`](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3drenderstatetype) で書き込むサンプルを選べます。
 `D3DRS_MULTISAMPLEANTIALIAS` をオフにすると中心位置で判定します。
 
 2 倍は対角の 2 点、4 倍は回転した格子の 4 点です。シェーダーはサンプルごとに実行し、

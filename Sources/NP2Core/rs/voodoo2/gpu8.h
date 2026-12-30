@@ -92,8 +92,8 @@ typedef struct {
 } RS8Region;
 enum { RS8_NEEDS_EXTENDED = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
        RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256,
-       RS8_POSITION_SHIFT = 9, RS8_POSITION_MASK = 127u << RS8_POSITION_SHIFT,
-       RS8_PIXEL_STATS = 1u << 16 };
+       RS8_POSITION_SHIFT = 9, RS8_POSITION_MASK = 8191u << RS8_POSITION_SHIFT,
+       RS8_PIXEL_STATS = 1u << 22 };
 
 static inline unsigned rs8_region_pass(const RS8Region *r)
 {
@@ -111,11 +111,18 @@ static inline bool rs8_extended_format(unsigned format)
 
 #include "centroid8.h"
 
+// The decoded AA word has nine spare low bits, separate from the
+// operation code. Keep the two legacy masks in their original slots.
+static inline unsigned rs8_sample_mask(unsigned aa)
+{
+    return aa & RS8_AA9 ? aa & 511u : (aa & RS8_AA_MASK) >> RS8_AA_SHIFT;
+}
+
 static inline unsigned rs8_position(unsigned aa, unsigned sample)
 {
     if (aa & RS8_AA_CENTER) return 0;
-    unsigned enabled = (aa & RS8_AA_MASK) >> RS8_AA_SHIFT;
-    return (sample + (aa & RS8_AA2 ? 1 : 3)) | (enabled << 3);
+    unsigned first = aa & RS8_AA9 ? 7 : aa & RS8_AA2 ? 1 : 3;
+    return (sample + first) | (rs8_sample_mask(aa) << 4);
 }
 
 typedef struct {

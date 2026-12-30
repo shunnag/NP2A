@@ -1383,16 +1383,27 @@ static void depth_rectangles(void)
     ND2Rect q = {ND2_RECT_DEPTH, sizeof q, ND2_RECT_COPY, 16, W, H, 1,
                  {B, 64, W, H, 0, 0}, {A, 60, W, H, 0, 0}};
     assert(!device.gpu && rectangle(q) == ND2_INVALID);
-    device.gpu = calloc(1, ND2_GPU_BYTES);
+    device.gpu = calloc(9, ND2_GPU_BYTES);
     assert(device.gpu && nd2_features5(get(ND2_GPU_FEATURES5), ND2_DEPTH_COPY));
     uint8_t *src = (uint8_t *)pixels + A, *dst = (uint8_t *)pixels + B;
     uint8_t original[SIZE], expected[SIZE];
     for (unsigned i = 0; i < SIZE; ++i) original[i] = (uint8_t)(i*19 + i/47);
     memcpy(src, original, SIZE);
+    q.color = 9;
+    assert(rectangle(q) == ND2_INVALID && !device.gpu_capacity);
+    device.gpu_capacity = 9;
+    assert(rectangle(q) == ND2_INVALID);
+    device.banks9 = calloc(1, sizeof *device.banks9);
+    assert(device.banks9);
+    for (unsigned k = 0; k < 2; ++k) {
+        uint8_t *data = device.banks9->data[k];
+        for (unsigned i = 0; i < SIZE; ++i) data[A+i] = original[i] ^ (41+k);
+    }
+    const unsigned counts[] = {1, 2, 4, 9};
     for (unsigned bits = 16; bits <= 32; bits += 16)
-        for (unsigned n = 1; n <= 4; n *= 2)
+        for (unsigned i = 0; i < sizeof counts / sizeof *counts; ++i)
             for (unsigned padding = 0; padding < 4; ++padding) {
-                unsigned width = W*(bits/8);
+                unsigned n = counts[i], width = W*(bits/8);
                 q.bits = bits;
                 q.color = n;
                 q.source.pitch = width + (padding & 1 ? 12 : 0);
@@ -1401,10 +1412,19 @@ static void depth_rectangles(void)
                 device.texture_epoch = 7;
                 memset(dst, 0x6d, SIZE);
                 memset(expected, 0x6d, SIZE);
-                for (unsigned y = 0; y < H*n; ++y)
+                unsigned rows = H*(n == 9 ? 3 : n);
+                for (unsigned k = 0; k < 2; ++k) memset(device.banks9->data[k]+B, 0x6d, SIZE);
+                for (unsigned y = 0; y < rows; ++y)
                     memcpy(expected + y*q.target.pitch, original + y*q.source.pitch, width);
                 assert(rectangle(q) == ND2_OK && !device.dirty && !device.texture_epoch);
-                assert(device.written == B + (H*n-1)*q.target.pitch + width);
+                assert(device.written == B + (rows-1)*q.target.pitch + width);
+                for (unsigned k = 0; k < 2; ++k) {
+                    uint8_t *data = device.banks9->data[k];
+                    for (unsigned j = 0; j < SIZE; ++j) {
+                        int copied = n == 9 && j / q.target.pitch < rows && j % q.target.pitch < width;
+                        assert(data[B+j] == (copied ? expected[j] ^ (41+k) : 0x6d));
+                    }
+                }
                 assert(!memcmp(dst, expected, SIZE) && !memcmp(src, original, SIZE));
             }
 
@@ -1422,18 +1442,51 @@ static void depth_rectangles(void)
     BAD_DEPTH(target.x, 1); BAD_DEPTH(source.y, 1);
     BAD_DEPTH(target.width, W+1); BAD_DEPTH(source.height, H+1);
     BAD_DEPTH(target.base, 0); BAD_DEPTH(source.base, 0);
-    BAD_DEPTH(source.base, B); BAD_DEPTH(target.base, A + 3*H*q.source.pitch);
+    BAD_DEPTH(source.base, B); BAD_DEPTH(target.base, A + 2*H*q.source.pitch);
     BAD_DEPTH(target.pitch, 4); BAD_DEPTH(source.pitch, 4097);
-    BAD_DEPTH(target.base, ND2_DD_END - 3*H*q.target.pitch);
-    BAD_DEPTH(source.base, ND2_DD_END - 4*H*q.source.pitch + 4);
-    device.scan_base = B + 3*H*q.target.pitch;
+    BAD_DEPTH(target.base, ND2_DD_END - 2*H*q.target.pitch);
+    BAD_DEPTH(target.base, ND2_DD_END - 3*H*q.target.pitch + 4);
+    BAD_DEPTH(source.base, ND2_DD_END - 3*H*q.source.pitch + 4);
+    BAD_DEPTH(target.base, A + 3*H*q.source.pitch - 4);
+    device.scan_base = B + 2*H*q.target.pitch;
     assert(rectangle(q) == ND2_INVALID);
-    device.scan_base = A + 3*H*q.source.pitch;
+    device.scan_base = A + 2*H*q.source.pitch;
     BAD_DEPTH(target.base, ND2_DD_END - 4*H*q.target.pitch);
     device.scan_base = 0;
 #undef BAD_DEPTH
     assert(device.texture_epoch == 7 && !device.written && !device.dirty);
     assert(!memcmp(dst, expected, SIZE) && !memcmp(src, original, SIZE));
+    unsigned active = device.state.active;
+    device.state.active = ND2_XRGB;
+    q.version = ND2_RECT_VERSION;
+    q.operation = ND2_RECT_COPY | ND2_RECT_PAIR9;
+    q.width = q.height = 3;
+    q.target.x = q.target.y = 1;
+    q.source.x = q.source.y = 2;
+    assert(rectangle(q) == ND2_OK);
+    for (unsigned k = 0; k < 2; ++k) {
+        uint8_t *data = device.banks9->data[k];
+        for (unsigned y = 0; y < 3; ++y)
+            assert(!memcmp(data+B+(y+1)*q.target.pitch+4, data+A+(y+2)*q.source.pitch+8, 12));
+    }
+    q.operation = ND2_RECT_FILL | ND2_RECT_PAIR9;
+    assert(rectangle(q) == ND2_INVALID);
+    q.operation |= ND2_RECT_REPEAT9;
+    assert(rectangle(q) == ND2_INVALID);
+    q.operation = ND2_RECT_FILL | ND2_RECT_REPEAT9;
+    q.color = 0xab3038dc;
+    assert(rectangle(q) == ND2_OK);
+    for (unsigned k = 0; k < 2; ++k) {
+        uint8_t *data = device.banks9->data[k];
+        for (unsigned y = 0; y < 3; ++y)
+            assert(!memcmp(data+B+(y+1)*q.target.pitch+4, dst+(y+1)*q.target.pitch+4, 12));
+    }
+    q.target.base = 0;
+    assert(rectangle(q) == ND2_INVALID);
+    device.state.active = active;
+    free(device.banks9);
+    device.banks9 = NULL;
+    device.gpu_capacity = 0;
     free(device.gpu);
     device.gpu = NULL;
 }
