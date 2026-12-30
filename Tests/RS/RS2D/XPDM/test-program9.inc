@@ -572,6 +572,38 @@ static void test_ps9(void)
     assert(PS9(0x10008, 47, RS8_GLIDE_PAGE_TAG));
     assert(f.glide_swap == RS8_GLIDE_PAGE_TAG && f.packet.style.bias == token);
     f.glide_swap = 0;
+#ifdef RS_XPDM_GLIDE_8888
+    // The desktop and ordinary XRGB draws are unchanged. Only an
+    // explicit request on a matching non-MSAA chain preserves alpha.
+    {
+        BOOL alpha = f.alpha_target, argb = f.argb, rgb565 = f.target.rgb565;
+        f.argb = TRUE;
+        f.alpha_target = f.target.rgb565 = FALSE;
+        assert(PS9(0x10008, 47, RS8_GLIDE_8888_TAG));
+        assert(!f.glide_rgba && !alpha_target8(&f) && f.packet.style.bias == RS8_GLIDE_8888_TAG);
+        f.glide_chain32 = TRUE;
+        f.sampling.type = 2;
+        assert(PS9(0x10008, 47, RS8_GLIDE_8888_TAG));
+        assert(!f.glide_rgba && !alpha_target8(&f));
+        f.sampling.type = 0;
+        assert(PS9(0x10027, 0, 4, 0, 0x10008, 47, RS8_GLIDE_8888_TAG, 0x10027, 1, 4, 0));
+        assert(!f.glide_rgba && !alpha_target8(&f));
+        assert(PS9(0x10027, 3, 4, 0, 0x10027, 2, 4, 0));
+        assert(!f.glide_rgba);
+        assert(PS9(0x10008, 47, token, 0x10008, 47, RS8_GLIDE_8888_TAG));
+        assert(f.glide_rgba && f.packet.style.bias == token && alpha_target8(&f));
+        assert(!f.alpha_target && target_version8(&f) == XPDM_VERSION);
+        f.glide_front = TRUE;
+        assert(target_version8(&f) == XPDM_VERSION_FRONT8888);
+        f.packed_depth = SURFACE_D24S8;
+        assert(target_version8(&f) == XPDM_VERSION_FRONT8888_D24S8);
+        f.packed_depth = 0;
+        f.glide_front = f.glide_rgba = f.glide_chain32 = FALSE;
+        f.argb = argb;
+        f.alpha_target = alpha;
+        f.target.rgb565 = rgb565;
+    }
+#endif
     DWORD dithered = rs8_glide_mip_tag(2, -7, 2 | (1 << 2));
     assert(rs8_glide_mip_tag(4, -1, 0) == token && !rs8_glide_selectors(token));
     assert(!rs8_glide_selectors(rs8_glide_mip_tag(5, 0, 1)));
@@ -883,6 +915,15 @@ static void test_ps9(void)
     assert(f.packet.output == address8(&f.packed_output) && !f.packed_output.depth.func);
     assert(PS9(0x10027, 3, 10, 0, 0x2a, 7, 0, 0x3f800000, 0x123));
     assert(f.packet.op == (RS8_CLEAR | RS8_D24S8) && f.packet.clear_stencil == 0x23);
+#ifdef RS_XPDM_GLIDE_8888
+    assert(f.packet.clear == 7); // A D3D clear ignores the current stencil mask.
+    f.glide_chain32 = f.glide_rgba = TRUE;
+    assert(PS9(0x10008, 168, 9, 0x2a, 7, 0, 0x3f800000, 0x123));
+    assert(f.packet.op == (RS8_CLEAR | RS8_ARGB | RS8_D24S8));
+    assert(f.packet.clear == rs8_glide_clear(7, 9, 0xf0));
+    assert(PS9(0x10008, 168, 15));
+    f.glide_chain32 = f.glide_rgba = FALSE;
+#endif
     assert(PS9(0x10034, 4, 0, 1) && f.stencil);
     RS8Depth9 ds = {1, 5, 2, 3, 4, 0xa7, 0x3f, 0xf0};
     assert(!memcmp(&ds, &f.packed_output.depth, sizeof ds) && f.packed_output.output.channels == 0x3f);

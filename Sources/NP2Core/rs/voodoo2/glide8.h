@@ -44,7 +44,11 @@ enum {
     RS8_GLIDE_PAGE_QUERY = 0x52534750, RS8_GLIDE_PAGE_REPLY = 0x47500001,
     RS8_GLIDE_PAGE_TAG = 0x47575000,
     RS8_GLIDE_TRIPLE_QUERY = 0x52534754, RS8_GLIDE_TRIPLE_REPLY = 0x47540001,
-    RS8_GLIDE_PAGE_STEP = 0x47575432
+    RS8_GLIDE_PAGE_STEP = 0x47575432,
+    // D3D8 only exposes XRGB for the chain. A Glide 3 context may
+    // opt in to alpha storage after checking the display driver.
+    RS8_GLIDE_8888_QUERY = 0x52534738, RS8_GLIDE_8888_REPLY = 0x47380001,
+    RS8_GLIDE_8888_ACTIVE = 0x52534739, RS8_GLIDE_8888_TAG = 0x47384131
 };
 
 // A Glide fast fill honors the individual colour and stencil write

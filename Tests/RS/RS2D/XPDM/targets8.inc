@@ -135,8 +135,20 @@ static void attach_initial8(Frame *f)
     if (z) z->sample_type = f->sampling.type;
 }
 
+static inline BOOL alpha_target8(const Frame *f)
+{
+#ifdef RS_XPDM_GLIDE_8888
+    if (f->glide_rgba && !f->fp_target && !f->sampling.type && !f->target.rgb565) return TRUE;
+#endif
+    return f->alpha_target;
+}
+
 static DWORD target_version8(const Frame *f)
 {
+#ifdef RS_XPDM_GLIDE_8888
+    if (f->glide_front && f->glide_rgba)
+        return f->packed_depth ? XPDM_VERSION_FRONT8888_D24S8 : XPDM_VERSION_FRONT8888;
+#endif
     if (f->glide_front) return XPDM_VERSION_FRONT565;
     return f->packed_depth ? XPDM_VERSION_D24S8 : XPDM_VERSION;
 }
@@ -151,6 +163,11 @@ static BOOL prepare_target8(Frame *f, BOOL clearing)
     const Render *r = &f->target;
     const RS8Packet *q = &f->packet;
     DWORD all = f->packed_depth ? 7 : r->depth ? 3 : 1;
+#ifdef RS_XPDM_GLIDE_8888
+    // A masked fast fill retains the other channels, including on
+    // the first full-screen clear after a page change.
+    if (q->clear > 7) clearing = FALSE;
+#endif
     if (!clearing || (q->clear & all) != all || q->left || q->top ||
         q->right != r->draw.width || q->bottom != r->draw.height) {
         XpdmTarget t = {target_version8(f), sizeof t, XPDM_BIND, target_format9(f, f->fp_target),

@@ -104,7 +104,16 @@ static BOOL present8(Frame *f)
     // SETRENDERTARGET. Only exchange its depth plane. A conventional
     // scan-format copy would overwrite the shader's floating output.
     if (f->glide_front || f->sampling.type || f->fp_target) {
-        if (f->glide_front && (!r->rgb565 || f->packed_depth || f->sampling.type)) return FALSE;
+        if (f->glide_front) {
+#ifdef RS_XPDM_GLIDE_8888
+            if (f->glide_rgba) {
+                if (r->rgb565 || f->fp_target || f->sampling.type) return FALSE;
+            } else
+#endif
+            {
+                if (!r->rgb565 || f->packed_depth || f->sampling.type) return FALSE;
+            }
+        }
         XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, target_format9(f, f->fp_target),
                         r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
         if (!send8(f, RS8_END) || !exchange_target8(f, &t, f->sampling, TRUE)) return FALSE;

@@ -187,7 +187,12 @@ static void clear_context(void)
 static DWORD glide_swap_for(DWORD target)
 {
     if (!owner || owner->failed || !owner->glide_timing ||
-        !owner->target.rgb565 || owner->target.base != target) return 0;
+#ifdef RS_XPDM_DDI9
+        (!owner->target.rgb565 && !owner->glide_rgba) ||
+#else
+        !owner->target.rgb565 ||
+#endif
+        owner->target.base != target) return 0;
     return owner->glide_swap;
 }
 #endif
@@ -302,6 +307,11 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->glide_timing = rgb565 && primary->glide_depth && queue_supported(primary) &&
                               rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         owner->glide_pages = owner->glide_timing && primary->front565;
+#ifdef RS_XPDM_DDI9
+        owner->glide_chain32 = !rgb565 && (caps & DDSCAPS_FLIP) && !type && primary->front8888 &&
+                               primary->bpp == 32 && primary->glide_depth && queue_supported(primary) &&
+                               rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
+#endif
         owner->glide_mips = primary->glide_mips;
         owner->glide_tmu = primary->glide_tmu;
         owner->glide_combine = primary->glide_combine;

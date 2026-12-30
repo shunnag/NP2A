@@ -51,7 +51,14 @@ static BOOL send8(Frame *f, unsigned op)
         assert(!!f->packet.fog_table == ((sent_style.fog & 3) == 2));
         op &= ~RS8_GLIDE_FOG;
     }
-    assert(!!(op & RS8_ARGB) == !!f->alpha_target);
+    BOOL alpha = f->alpha_target;
+#ifdef RS_XPDM_GLIDE_8888
+    if (f->glide_rgba) {
+        assert(f->glide_chain32 && !f->target.rgb565 && !f->sampling.type && !f->fp_target);
+        alpha = TRUE;
+    }
+#endif
+    assert(!!(op & RS8_ARGB) == !!alpha);
     if (op & RS8_USER_CLIP)
         assert((op & RS8_OUTPUT9) && f->user_clip && f->clipping && f->planes.mask == f->clip_mask);
     op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP |

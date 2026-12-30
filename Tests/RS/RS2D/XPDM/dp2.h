@@ -29,6 +29,7 @@ typedef struct {
 #define RS_XPDM_WRAP_SM3 1
 #define RS_XPDM_FIXED8 1
 #define RS_XPDM_PACKED_RGB 1
+#define RS_XPDM_GLIDE_8888 1
 #define RS_XPDM_SRGB_CHANNELS 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
@@ -275,6 +276,9 @@ typedef struct {
     // One-shot presentation request. Never captured as render state.
     BOOL glide_timing, glide_pages, glide_front, glide_filter, glide_stats;
     DWORD glide_swap;
+#ifdef RS_XPDM_GLIDE_8888
+    BOOL glide_chain32, glide_rgba;
+#endif
 #endif
     RS8Image images[RS8_HANDLES];
 #endif

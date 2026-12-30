@@ -308,6 +308,13 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case 34: return scalar_state8(f, &s->fog_color, value);
     case 47:
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_GLIDE_8888
+        if (value == RS8_GLIDE_8888_TAG && f->glide_chain32 && !f->target.rgb565 &&
+            !f->sampling.type && !f->fp_target && f->argb) {
+            if (!f->recording) f->glide_rgba = f->glide_timing = f->glide_pages = TRUE;
+            return TRUE;
+        }
+#endif
         if ((f->glide_timing && rs8_glide_swap_valid(value)) ||
             (f->glide_pages && rs8_glide_page_valid(value))) {
             if (!f->recording) f->glide_swap = value;
@@ -798,11 +805,11 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         (f->split_constants && !f->active_vs && (q->fvf & 14) != 4 && f->tl.fog_mode)))
         op |= RS8_SEPARATE_FOG;
     if (!prepare_target8(f, FALSE)) return FALSE;
-    if (f->alpha_target) op |= RS8_ARGB;
+    if (alpha_target8(f)) op |= RS8_ARGB;
     if (fp) op |= RS8_FLOAT_TARGETS;
     if (f->srgb_write && !f->target.rgb565 && !f->fp_target) op |= RS8_SRGB_WRITE;
     DWORD channels = f->color_write | (f->blend_op << 4);
-    if (f->alpha_target && f->separate_alpha && q->style.blend && (f->color_write & 8))
+    if (alpha_target8(f) && f->separate_alpha && q->style.blend && (f->color_write & 8))
         channels |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
     if (f->packed_depth || user || multi || fp) {
         f->packed_output.output = f->output_state;
@@ -832,7 +839,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         f->output_state.channels = channels;
         q->output = address8(&f->output_state);
         op |= RS8_OUTPUT9;
-    } else if (f->output_ops && ((f->color_write & 7) != 7 || (f->alpha_target && !(f->color_write & 8)) ||
+    } else if (f->output_ops && ((f->color_write & 7) != 7 || (alpha_target8(f) && !(f->color_write & 8)) ||
                                  (q->style.blend && f->blend_op != 1))) {
         q->output = channels;
         op |= RS8_OUTPUT;
@@ -1205,7 +1212,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             unsigned clear_op = RS8_CLEAR;
 #ifdef RS_XPDM_GPU
             clear_op |= sample_flags8(f, TRUE);
-            if (f->alpha_target && (!f->fp_target || (q->clear & 1))) clear_op |= RS8_ARGB;
+            if (alpha_target8(f) && (!f->fp_target || (q->clear & 1))) clear_op |= RS8_ARGB;
             if ((f->extra_bound || f->fp_bound) && (q->clear & 1)) {
                 if (f->extra_bound) clear_op |= RS8_MRT;
                 if (f->fp_bound) clear_op |= RS8_FLOAT_TARGETS;
@@ -1220,6 +1227,14 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 if (f->packed_depth == SURFACE_D24X8 && (q->clear & 2)) q->clear |= 4;
                 q->clear_stencil = f->packed_depth == SURFACE_D24S8 ? wide(p + 12) & 255 : 0;
             }
+#ifdef RS_XPDM_GLIDE_8888
+            if (f->glide_rgba) {
+                if (f->fp_target || f->sampling.type || f->extra_bound || f->fp_bound || f->target.rgb565)
+                    return FALSE;
+                q->clear = rs8_glide_clear(q->clear, f->color_write, f->stencil_state.write_mask);
+                if (!q->clear) return FALSE;
+            }
+#endif
 #endif
             p += 16;
             for (DWORD i = 0; i < (n ? n : 1); ++i) {
