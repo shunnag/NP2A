@@ -977,6 +977,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 float a = src.w;
                 if (s->specular) src = rs8_normalize(src + second);
                 if (s->fog & RS8_FOG_FBI) {
+                    if (s->fog & RS8_FOG_PREFOG) prefog = rs8_pack(src);
                     float f = rs8_depth_plane(v[0].fog, v[1].fog, v[2].fog, w0, w1, w2);
                     unsigned amount = rs8_glide_density(s->fog, f, r->fog_table);
                     src.x = rs8_glide_fog_channel(s->fog, amount, src.x, s->fog_color >> 16);
@@ -1003,7 +1004,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 rs8_float_fragment(&r->multiple->first, s, r->output.factor, src, x, y);
             } else if (written & 1u) {
                 unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;
-                unsigned rgb = rs8_shade_color(s, s->blend, r->output.factor, src, old, wide, x, y);
+                unsigned factor = s->fog & RS8_FOG_PREFOG ? prefog : r->output.factor;
+                unsigned rgb = rs8_shade_color(s, s->blend, factor, src, old, wide, x, y);
                 if (wide) view->xrgb[row + x] = rgb;
                 else out[x] = (uint16_t)rgb;
             }
@@ -1245,8 +1247,17 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     } else if (glide_fog) {
         if (pair || !d->gpu || separate || ((packed || extended) && !glide_rgba) || r.aa || q.primitive == RS8_POINTS ||
             (q.fvf & 255) != 0xe4 || (q.fvf & RS8_FVF_FOG) || !(q.style.fog & 3) ||
-            (q.style.fog & ~0x303u) || (q.op != RS8_DRAW && q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW))
+            (q.style.fog & ~(0x303u | RS8_FOG_PREFOG)) || (q.op != RS8_DRAW && q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW))
             return ND2_INVALID;
+        if (q.style.fog & RS8_FOG_PREFOG) {
+            // Replace only the destination SRCCOLOR weight. The source
+            // term keeps the fogged fragment. No other weight may share
+            // the per-pixel factor with this private operation.
+            if (!glide_rgba || !(q.style.blend & 7) || q.style.destination != 3 ||
+                q.style.source > 11 || ((q.style.blend >> 12) & 15) > 11 ||
+                ((q.style.blend >> 16) & 15) > 11) return ND2_INVALID;
+            q.style.destination = 14;
+        }
         if ((q.style.fog & 3) == 2) {
             ND2 request = *d;
             request.state.address = q.fog_table;

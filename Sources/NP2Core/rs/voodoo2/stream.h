@@ -32,7 +32,7 @@ enum {
     RS8_AA2 = 0x80000, RS8_AA4 = 0x100000, RS8_AA_CENTER = 0x200000,
     RS8_AA_SHIFT = 22, RS8_AA_MASK = 15u << RS8_AA_SHIFT,
     RS8_AA = RS8_AA2 | RS8_AA4 | RS8_AA_CENTER | RS8_AA_MASK,
-    RS8_GLIDE_FOG = 1u << 26, RS8_FOG_FBI = 0x400,
+    RS8_GLIDE_FOG = 1u << 26, RS8_FOG_FBI = 0x400, RS8_FOG_PREFOG = 0x800,
     RS8_TABLE_FOG = 1u << 27, RS8_FOG_PIXEL = 8, RS8_FOG_W = 4,
     RS8_CLIP_TL = 1u << 28, // DDI 9 post-transform Z clip before bias, depth and stencil
     RS8_FLOAT_TARGETS = 1u << 29, // RS8OutputFP9 on draw, targets + formats on clear

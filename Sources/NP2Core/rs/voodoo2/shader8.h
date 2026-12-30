@@ -5,6 +5,7 @@
 #include "glide8.h"
 _Static_assert(RS8_GLIDE_ALPHA == 0x5805, "Metal auxiliary alpha mode");
 _Static_assert(RS8_GLIDE_2X2 == 0x47443232 && RS8_GLIDE_4X4 == 0x47443434, "Metal Glide dither modes");
+_Static_assert(RS8_FOG_FBI == 0x400 && RS8_FOG_PREFOG == 0x800, "Metal Glide fog flags");
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
 _Static_assert(RS8_STAT_BINS == 256 && RS8_STAT_EVENTS == 5 && RS8_PIXEL_STATS == 65536 && RS8_POSITION_MASK == (127u << 9),
                "Metal Glide statistics and sample position");
@@ -390,7 +391,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint4 v = uint4(saturate(src) * 255.f + .5f);
         return (v.x << 16) | (v.y << 8) | v.z | (v.w << 24);
     }
-    template<class M> inline uint finishOutput(M &m, float4 src, uint dst, bool wide, uint2 xy, uint blend) {
+    template<class M> inline uint finishOutput(M &m, float4 src, uint dst, bool wide, uint2 xy, uint blend, uint factor) {
         auto &s = m.s;
         uint op = blend & 7;
         if (op && !wide && (s.dither == RS8_GLIDE_4X4 || s.dither == RS8_GLIDE_2X2)) {
@@ -400,7 +401,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             return rs8_color_write(blend, dst, v2_dither(c, xy.x, xy.y, small), false);
         }
         if (op) src = rs8_blend_result(blend, s.source, s.destination, src,
-                                       wide ? rgba(dst | rs8_opaque_mask(blend)) : expand(dst, 1), m.output.factor);
+                                       wide ? rgba(dst | rs8_opaque_mask(blend)) : expand(dst, 1), factor);
         uint rgb;
         if (wide) {
             if (blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
@@ -421,7 +422,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
     }
     template<class M> inline uint finishColor(M &m, float4 src, uint dst, bool wide, uint2 xy) {
-        return finishOutput(m, src, dst, wide, xy, m.s.blend);
+        return finishOutput(m, src, dst, wide, xy, m.s.blend, m.output.factor);
     }
     template<class T> inline int2 grid(T &v) {
         return int2(float2(v.x, v.y) * 256.0f);
@@ -744,6 +745,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (s.specular || s.fog) {
             if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
             if (s.fog & 0x400u) {
+                if (s.fog & 0x800u) prefog = glidePack(src);
                 float plane = rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z);
                 uint amount = rs8_glide_density(s.fog, plane, m.fogTable);
                 src.r = rs8_glide_fog_channel(s.fog, amount, src.r, s.fogColor >> 16);
@@ -768,7 +770,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uint c = rs8_glide_aux_color(glidePack(src), rgb, oldAlpha, prefog, s.bias, pattern, xy.x, xy.y);
                 rgb = rs8_color_write(s.blend, rgb, c, false);
             } else if (fp & 1u) extra[3] = src;
-            else rgb = finishColor(m, src, rgb, wide, xy);
+            else rgb = finishOutput(m, src, rgb, wide, xy, s.blend, s.fog & 0x800u ? prefog : m.output.factor);
         }
         return 1;
     }
@@ -882,7 +884,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         float4 value = extra[(k + 3) & 3];
                         uint blend = k ? r.targets[k - 1] : m.s.blend;
                         if (f) finishFloat(m, value, outputs + at, f, blend);
-                        else outputs[at] = finishOutput(m, value, outputs[at], wide, xy, blend);
+                        else outputs[at] = finishOutput(m, value, outputs[at], wide, xy, blend, m.output.factor);
                     }
                     base += words * r.width * r.height;
                 }

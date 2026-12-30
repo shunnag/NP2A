@@ -310,10 +310,56 @@ static void check_glide_depth24(ND2 *d)
     assert(issue8(d, &q, draw) == ND2_UNSUPPORTED);
 }
 
+// With full blue fog the ordinary SRCCOLOR factor is blue. PREFOG
+// must instead use the unfogged red/blue components while retaining
+// the fogged source contribution and the independent alpha equation.
+static void check_glide_prefog(ND2 *d)
+{
+    Machine *m = d->context;
+    typedef struct { float x, y, z, rw, fog; uint32_t color, secondary; } FogTL;
+    FogTL v[4];
+    for (unsigned i = 0; i < 4; ++i)
+        v[i] = (FogTL){(i&1)*8.f, (i>>1)*8.f, .5f, 1.f, 255.f, 0x73ff0080, 0};
+    RS8Packet q = {.size=sizeof q, .version=RS8_VERSION_XRGB, .cards=1, .width=8, .height=8,
+                   .vertices=0x5201, .bytes=sizeof v, .stride=sizeof *v, .fvf=0xe4, .output=0x5000,
+                   .primitive=RS8_STRIP, .count=2,
+                   .style={.shade=2,.cull=1,.blend=1,.source=1,.destination=3,.fog=1,.fog_color=0xff}};
+    RS8OutputDS9 ds = {.output={.channels=31 | rs8_alpha_channels(1,2,1)}};
+    unsigned op = RS8_DRAW | RS8_OUTPUT9 | RS8_ARGB | RS8_GLIDE_FOG;
+    memcpy(m->pages[1], &ds, sizeof ds);
+    memcpy(m->pages[1] + 0x201, v, sizeof v);
+    uint32_t *color = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+    for (unsigned i = 0; i < 4; ++i) {
+        q.style.fog = 1 | (i & 1 ? RS8_FOG_PREFOG : 0);
+        q.style.source = i & 2 ? 2 : 1;
+        for (unsigned j = 0; j < 64; ++j) color[(j/8)*ND2_GPU_PITCH+j%8] = 0x505194ff;
+        assert(issue8(d, &q, op) == ND2_OK);
+        unsigned expected = i == 1 ? 0x73510080 : i == 3 ? 0x735100ff : 0x730000ff;
+        for (unsigned j = 0; j < 64; ++j) assert(color[(j/8)*ND2_GPU_PITCH+j%8] == expected);
+    }
+    q.style.source = 14;
+    assert(issue8(d, &q, op) == ND2_INVALID);
+    q.style.source = 1;
+    q.style.destination = 2;
+    assert(issue8(d, &q, op) == ND2_INVALID);
+    q.style.destination = 3;
+    q.style.blend = 0;
+    ds.output.channels = 31;
+    memcpy(m->pages[1], &ds, sizeof ds);
+    assert(issue8(d, &q, op) == ND2_INVALID);
+    q.style.blend = 1;
+    assert(issue8(d, &q, op ^ RS8_ARGB) == ND2_INVALID);
+    assert(issue8(d, &q, op ^ RS8_OUTPUT9) == ND2_INVALID);
+    ds.output.channels |= rs8_alpha_channels(1,14,1);
+    memcpy(m->pages[1], &ds, sizeof ds);
+    assert(issue8(d, &q, op) == ND2_INVALID);
+}
+
 static void check_d24s8(ND2 *d)
 {
     check_stencil_math();
     check_glide_depth24(d);
+    check_glide_prefog(d);
     Machine *m = d->context;
     typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
     const Vertex v[] = {{0,0,.25f,1,0xffff0000}, {8,0,.25f,1,0xffff0000},

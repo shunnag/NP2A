@@ -215,6 +215,18 @@ static void metal_depth9(bool wide, bool compute, bool replay, bool glide)
         if (glide) {
             q.style.z = RS8_GLIDE_Z + 1 + i/8;
             q.style.bias = i & 2 ? 0xff7812 : 0x21403a;
+            if (i & 4) {
+                q.fvf = 0xe4;
+                q.style.fog = RS8_FOG_FBI | RS8_FOG_PREFOG | 1;
+                q.style.fog_color = 0x63bf1d;
+                q.style.blend = RS8_DEST_ALPHA | rs8_alpha_channels(1, 2, 1) | (1 + i%3);
+                q.style.source = 2;
+                q.style.destination = 14;
+                for (unsigned k = 0; k < 6; ++k) {
+                    v[k].diffuse = 0x7100ff82;
+                    v[k].fog = v[k].x < 64.f ? 0.f : 255.f;
+                }
+            } else q.fvf = 0;
             if ((q.style.z & 1) == 0)
                 for (unsigned k = 0; k < 6; ++k) v[k].z *= 0x1p-24f;
         }
