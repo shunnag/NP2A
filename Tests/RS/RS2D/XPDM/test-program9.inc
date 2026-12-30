@@ -597,6 +597,38 @@ static void test_ps9(void)
         assert(target_version8(&f) == XPDM_VERSION_FRONT8888);
         f.packed_depth = SURFACE_D24S8;
         assert(target_version8(&f) == XPDM_VERSION_FRONT8888_D24S8);
+        f.glide_front = FALSE;
+        BOOL packed = f.d24s8, output9 = f.output9;
+        DWORD ref = f.stencil_state.reference, blend = f.packet.style.blend, mask = f.color_write;
+        f.d24s8 = f.output9 = TRUE;
+        DWORD ctl = rs8_glide_control(0x53, 0x350000, 3, 8, 5);
+        for (unsigned i = 0; i < 256; ++i) {
+            DWORD word = (ctl & ~0xff00u) | (i << 8);
+            unsigned x = (i >> 3) & 7, y = i & 7;
+            assert(rs8_glide_control_valid(word) ==
+                   (i < 192 && x != 2 && x != 3 && y != 2 && y != 3));
+        }
+        assert(PS9(0x10008, 57, ctl));
+        assert(!f.glide_control && f.stencil_state.reference == 0x53);
+        f.glide_z24 = TRUE;
+        assert(PS9(0x10008, 57, ctl));
+        assert(f.glide_control == ctl && f.stencil_state.reference == 0x53);
+        f.color_write = 15;
+        f.packet.style.blend = 1;
+        assert(PS9(0x10034, 4, 0, 1));
+        assert(sent_style.z == RS8_GLIDE_Z + 4 && sent_style.bias == 0x35ffff);
+        assert((f.packed_output.output.channels & ~255u) == rs8_alpha_channels(3, 8, 5));
+        assert(f.packet.style.bias == token);
+        assert(PS9(0x10008, 57, ctl | 0xc000));
+        assert(!f.glide_control && f.stencil_state.reference == 0x53);
+        assert(PS9(0x10034, 4, 0, 1));
+        assert(sent_style.z == 1 && sent_style.bias == token);
+        f.glide_z24 = FALSE;
+        f.d24s8 = packed;
+        f.output9 = output9;
+        f.stencil_state.reference = ref;
+        f.packet.style.blend = blend;
+        f.color_write = mask;
         f.packed_depth = 0;
         f.glide_front = f.glide_rgba = f.glide_chain32 = FALSE;
         f.argb = argb;

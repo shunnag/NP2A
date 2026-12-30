@@ -277,7 +277,8 @@ typedef struct {
     BOOL glide_timing, glide_pages, glide_front, glide_filter, glide_stats;
     DWORD glide_swap;
 #ifdef RS_XPDM_GLIDE_8888
-    BOOL glide_chain32, glide_rgba;
+    BOOL glide_chain32, glide_rgba, glide_z24;
+    DWORD glide_control;
 #endif
 #endif
     RS8Image images[RS8_HANDLES];

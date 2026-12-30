@@ -311,6 +311,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->glide_chain32 = !rgb565 && (caps & DDSCAPS_FLIP) && !type && primary->front8888 &&
                                primary->bpp == 32 && primary->glide_depth && queue_supported(primary) &&
                                rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
+        owner->glide_z24 = owner->glide_chain32 && primary->glide_z24;
 #endif
         owner->glide_mips = primary->glide_mips;
         owner->glide_tmu = primary->glide_tmu;

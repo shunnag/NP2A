@@ -745,6 +745,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
 #ifdef RS_XPDM_DDI9
     p->front8888 = p == primary && p->ddi9 && p->front565 && p->output9 && p->d24s8 &&
                    p->argb && p->alpha_blend && nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_FRONT_8888);
+    p->glide_z24 = p->front8888 && p->glide_depth && p->glide_mips && p->output_ops &&
+                   nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_Z24);
     p->fixed8 = p == primary && p->ps20 &&
                 nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_FIXED8);
     p->srgb_channels = p == primary && p->ddi9 && p->srgb &&

@@ -48,8 +48,28 @@ enum {
     // D3D8 only exposes XRGB for the chain. A Glide 3 context may
     // opt in to alpha storage after checking the display driver.
     RS8_GLIDE_8888_QUERY = 0x52534738, RS8_GLIDE_8888_REPLY = 0x47380001,
-    RS8_GLIDE_8888_ACTIVE = 0x52534739, RS8_GLIDE_8888_TAG = 0x47384131
+    RS8_GLIDE_8888_ACTIVE = 0x52534739, RS8_GLIDE_8888_TAG = 0x47384131,
+    RS8_GLIDE_Z24_QUERY = 0x5253475a, RS8_GLIDE_Z24_REPLY = 0x475a0002,
+    RS8_GLIDE_CONTROL_TAG = 0x47000000
 };
+
+// D3D8 has no separate alpha states. In an opted-in 32-bit context
+// the eight stencil bits stay in place. The reserved upper bits carry
+// the high byte of the Z bias, the alpha equation and two D3DBLEND
+// factors (1, 2, 5, 6, 7 or 8). A zero control uses ordinary D3D rules.
+static inline unsigned rs8_glide_control(unsigned ref, int level, unsigned op, unsigned src, unsigned dst)
+{
+    if (!op || op > 3 || !src || src > 8 || src == 3 || src == 4 ||
+        !dst || dst > 8 || dst == 3 || dst == 4) return 0;
+    return RS8_GLIDE_CONTROL_TAG | ((unsigned)level & 0xff0000) | ((op - 1) << 14) |
+           ((src - 1) << 11) | ((dst - 1) << 8) | (ref & 255);
+}
+
+static inline unsigned rs8_glide_control_valid(unsigned word)
+{
+    return word && word == rs8_glide_control(word, (int)(word & 0xff0000), 1 + ((word >> 14) & 3),
+                                              1 + ((word >> 11) & 7), 1 + ((word >> 8) & 7));
+}
 
 // A Glide fast fill honors the individual colour and stencil write
 // masks. Keep ordinary Direct3D clears in their original encoding.

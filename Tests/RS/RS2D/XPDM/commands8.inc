@@ -332,6 +332,10 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
         return value && value <= 8 && scalar_state8(f, field, value);
     }
     case 57: case 58: case 59: {
+#ifdef RS_XPDM_GLIDE_8888
+        if (id == 57 && f->glide_rgba && f->glide_z24 &&
+            !scalar_state8(f, &f->glide_control, rs8_glide_control_valid(value) ? value : 0)) return FALSE;
+#endif
         RS8Depth9 *ds = &f->stencil_state;
         unsigned *field = id == 57 ? &ds->reference : id == 58 ? &ds->read_mask : &ds->write_mask;
         return !f->d24s8 || scalar_state8(f, field, value & 255);
@@ -811,6 +815,13 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     DWORD channels = f->color_write | (f->blend_op << 4);
     if (alpha_target8(f) && f->separate_alpha && q->style.blend && (f->color_write & 8))
         channels |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
+#ifdef RS_XPDM_GLIDE_8888
+    DWORD control = f->glide_rgba && f->glide_z24 && !f->target.rgb565 && !user && !multi && !fp &&
+                    !f->sampling.type && !f->srgb_write ? f->glide_control : 0;
+    if (control && q->style.blend && (f->color_write & 8))
+        channels = (channels & 255) | rs8_alpha_channels(1 + ((control >> 14) & 3),
+                                                        1 + ((control >> 11) & 7), 1 + ((control >> 8) & 7));
+#endif
     if (f->packed_depth || user || multi || fp) {
         f->packed_output.output = f->output_state;
         f->packed_output.output.channels = channels;
@@ -845,10 +856,14 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op |= RS8_OUTPUT;
     }
     // Preserve the DP2 state for subsequent draws and state blocks. The
-    // private mode only travels with this transformed D16 draw.
+    // private mode only travels with this transformed draw.
     DWORD bias = q->style.bias, token = bias, dither = q->style.dither;
     BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind <= RS8_FAN &&
                  !(op & RS8_OUTPUT9);
+#ifdef RS_XPDM_GLIDE_8888
+    if (control && f->glide_depth && (q->fvf & 14) == 4 && kind <= RS8_FAN)
+        glide = TRUE;
+#endif
     unsigned aux = glide && f->glide_alpha && f->target.rgb565 && q->style.z == 1 &&
                    q->style.compare_z == 8 ? rs8_glide_alpha_base(token) : 0;
     if (aux) token = aux;
@@ -880,6 +895,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     if (mode) q->style.z = aux ? RS8_GLIDE_ALPHA : mode;
     if (mode || selectors || tmu || fog || matrix)
         q->style.bias = !mode ? 0 : aux ? bias & 1023 : token & 65535;
+#ifdef RS_XPDM_GLIDE_8888
+    if (mode && f->packed_depth) q->style.bias |= control & 0xff0000;
+#endif
     unsigned old_fog = q->style.fog, old_table = q->fog_table;
     unsigned short table[32];
     RS8PixelFog parameters;
