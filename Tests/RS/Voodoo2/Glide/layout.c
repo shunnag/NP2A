@@ -213,6 +213,9 @@ static void chain(int a, int begin, int end, int format, unsigned stride, unsign
         } else assert(m.offset == ABSENT_MIP);
         if (actual) {
             const Mip *s = sampled_mip(&l, i - begin);
+            int chosen = i;
+            if (!(mask & (i % 2 ? 2u : 1u))) chosen += i == end ? -1 : 1;
+            assert(s == &l.level[chosen - begin]);
             assert(s->offset != ABSENT_MIP && s->offset + s->row * s->height <= actual);
             assert(mip_coordinate(w - 1, s->width, w) < s->width);
             assert(mip_coordinate(h - 1, s->height, h) < s->height);

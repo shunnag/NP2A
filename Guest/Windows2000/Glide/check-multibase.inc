@@ -127,7 +127,8 @@ static BOOL multibase_tiles(void)
     // The even chain needs no 128 register. The second TMU uses the
     // same base address as the first with independent contents.
     grTexSource(0, base[0], 1, &chain);
-    multi_draw(62, 2);
+    // The requested 128 level is absent. Use 64 (blue), not 256 (red).
+    multi_draw(62, 1);
     for (unsigned i = 0; i < 16384; ++i) data[i] = 0xffff;
     grTexDownloadMipMap(1, 0, 2, &green);
     grTexMultibaseAddress(1, multi_range(1), 0, 2, &green);

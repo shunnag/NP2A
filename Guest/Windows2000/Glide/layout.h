@@ -132,9 +132,10 @@ static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned
 static inline const Mip *sampled_mip(const Layout *layout, unsigned level)
 {
     const Mip *m = layout->level + level;
-    // A split chain has a populated neighbour on at least one side.
     if (m->offset != ABSENT_MIP) return m;
-    return level ? m - 1 : m + 1;
+    // Follow the TMU's split-LOD selection. Advance to the next
+    // coarser resident level, except at the end of the chain.
+    return level + 1 < layout->count ? m + 1 : m - 1;
 }
 
 static inline unsigned mip_coordinate(unsigned i, unsigned src, unsigned dst)
