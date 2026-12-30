@@ -116,10 +116,19 @@ static bool rs8_set_scissor(id<MTLRenderCommandEncoder> encoder, const RS8Region
 // Only one build runs at a time, including all its dispatch_apply lanes.
 static atomic_uint_fast64_t rs8_generation;
 static uint_fast64_t rs8_compiling;
-// Published once, after both batches of projected pipelines have joined.
-// The worker starts writing only mesh slots from this point onward.
-static atomic_uint_fast64_t rs8_projected;
-static uint_fast64_t rs8_warming; // serial owner only, zero when inactive
+// The worker publishes disjoint groups after joining their last jobs.
+// Only the bus owner keeps the generation it is still waiting for.
+static atomic_uint_fast64_t rs8_projected, rs8_specialized;
+static uint_fast64_t rs8_warming, rs8_waiting;
+
+// Monotonic between resets. Once acquired, no further polling is needed.
+bool rs8_metal_specializing(void)
+{
+    if (!rs8_waiting) return false;
+    if (atomic_load_explicit(&rs8_specialized, memory_order_acquire) != rs8_waiting) return true;
+    rs8_waiting = 0;
+    return false;
+}
 
 static bool rs8_cancelled(void)
 {
@@ -150,9 +159,9 @@ static bool rs8_build_done(void);
 #include "mesh_metal8.h"
 #ifdef RS8_VERIFY
 // Set before warm-up and clear only after joining the last group.
-static void (*rs8_gate)(void *, bool);
+static void (*rs8_gate)(void *, unsigned);
 static void *rs8_gate_context;
-void rs8_metal_test_gate(void (*hook)(void *, bool), void *context)
+void rs8_metal_test_gate(void (*hook)(void *, unsigned), void *context)
 {
     rs8_gate_context = context;
     rs8_gate = hook;
@@ -166,7 +175,7 @@ unsigned rs8_metal_pipeline_count(void)
                  !!rs8_point_argb + !!rs8_point_tint + !!rs8_alpha_render + !!rs8_alpha_tint +
                  !!rs8_alpha_diffuse;
     for (unsigned i = 0; i < RS8_CACHED_FORMATS; ++i) n += !!rs8_alpha_format[i];
-    n += !!rs8_alpha_dxt5;
+    n += !!rs8_alpha_dxt5 + !!rs8_alpha_cut;
     for (unsigned i = 0; i < RS8_ALPHA_KERNELS; ++i) n += !!rs8_alpha_prepare[i];
     for (unsigned k = 0; k < RS8_OBJECT_KINDS; ++k)
         n += !!rs8_alpha_program[k] + !!rs8_object_alt[0][k] + !!rs8_object_alt[1][k];
@@ -249,7 +258,7 @@ void rs8_metal_close(void)
     if (rs8_submitted) (void)rs8_metal_complete();
     if (!rs8_tried) return;
     rs8_tried = false;
-    rs8_warming = 0;
+    rs8_warming = rs8_waiting = 0;
     if (!rs8_build_done()) {
         // The worker retains its own device. Release the partial set
         // after all in-flight Metal calls and before any replacement.
@@ -258,7 +267,7 @@ void rs8_metal_close(void)
             @autoreleasepool { rs8_drop_pipelines(); }
         });
     } else rs8_drop_pipelines();
-    // The owner may have used these even while mesh shaders were
+    // The owner may have used these even while other shaders were
     // compiling. No build worker accesses the workspace.
     DROP(rs8_cut_buffer);
     DROP(rs8_alpha_vertices);
@@ -323,16 +332,24 @@ static void rs8_compile(id<MTLDevice> device, uint_fast64_t generation)
     if (!library && error) fprintf(stderr, "RS3D Metal: %s\n", error.localizedDescription.UTF8String);
 #endif
     if (!library) return;
-    // These four slots decide which optional formats are usable. A failed
-    // compute pipeline must still leave the CPU fallback available.
-    rs8_build_batch(library, 4, ^(unsigned job) {
-        unsigned i = job & 1 ? RS8_GENERAL : RS8_PIXEL;
-        if (job < 2) rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
+    // GENERAL also covers the narrower 565 and layered specializations.
+    // Publish six slots first. The second batch must never write them.
+    static const unsigned common[] = {RS8_PIXEL, RS8_GENERAL, RS8_EXTENDED};
+    rs8_build_batch(library, 6, ^(unsigned job) {
+        unsigned i = common[job % 3];
+        if (job < 3) rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
         else rs8_build_render(library, i);
     });
-    if (rs8_pipelines[RS8_GENERAL]) {
+    if (rs8_pipelines[RS8_GENERAL] && !rs8_cancelled()) {
+#ifdef RS8_VERIFY
+        if (rs8_gate) rs8_gate(rs8_gate_context, 0);
+#endif
+        atomic_store_explicit(&rs8_projected, generation, memory_order_release);
+#ifdef RS8_VERIFY
+        if (rs8_gate) rs8_gate(rs8_gate_context, 1);
+#endif
         static const unsigned variants[] = {
-            RS8_PIXEL20, RS8_MSAA, RS8_EXTENDED, RS8_BASE, RS8_LAYER_565, RS8_BASE_LAYERS,
+            RS8_PIXEL20, RS8_MSAA, RS8_BASE, RS8_LAYER_565, RS8_BASE_LAYERS,
             RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT, RS8_DIRECT_DXT5
         };
         enum { Count = sizeof variants / sizeof variants[0] };
@@ -352,12 +369,9 @@ static void rs8_compile(id<MTLDevice> device, uint_fast64_t generation)
             else rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
         });
         if (!rs8_cancelled()) {
+            atomic_store_explicit(&rs8_specialized, generation, memory_order_release);
 #ifdef RS8_VERIFY
-            if (rs8_gate) rs8_gate(rs8_gate_context, false);
-#endif
-            atomic_store_explicit(&rs8_projected, generation, memory_order_release);
-#ifdef RS8_VERIFY
-            if (rs8_gate) rs8_gate(rs8_gate_context, true);
+            if (rs8_gate) rs8_gate(rs8_gate_context, 2);
 #endif
             if (rs8_render[RS8_GENERAL] && !rs8_cancelled()) rs8_build_mesh(library);
         }
@@ -373,7 +387,7 @@ void rs8_metal_warm(void)
     rs8_tried = true;
     id<MTLDevice> device = queue.device;
     uint_fast64_t generation = atomic_fetch_add_explicit(&rs8_generation, 1, memory_order_relaxed) + 1;
-    rs8_warming = generation;
+    rs8_warming = rs8_waiting = generation;
     rs8_enqueue_build(^{
         @autoreleasepool { rs8_compile(device, generation); }
     });
@@ -475,14 +489,24 @@ static unsigned rs8_variant(const RS8Region *r)
                (r->features & RS8_NEEDS_EXTENDED) ? RS8_EXTENDED : RS8_GENERAL;
         break;
     }
+    if (rs8_waiting && (kind == RS8_BASE || kind == RS8_LAYER_565 || kind == RS8_BASE_LAYERS))
+        return RS8_GENERAL;
     return kind;
+}
+
+// Raw submitters must also avoid the optional slots, even if they do
+// not use the queue's early CPU path.
+static bool rs8_region_ready(const RS8Region *r)
+{
+    return !rs8_metal_specializing() ||
+           (!r->mask && !(r->features & (RS8_PIXEL_PROGRAM20 | RS8_POSITION_MASK)));
 }
 
 // PCI uses compute for the per-board counters. The integrated device
 // can collect its optional Glide counters in the render pass.
 bool rs8_metal_triangles(const RS8Region *r)
 {
-    return rs8_target_image && rs8_render[rs8_variant(r)] && r->cards == 1;
+    return rs8_target_image && rs8_region_ready(r) && rs8_render[rs8_variant(r)] && r->cards == 1;
 }
 
 // Mixing fixed texture stages and pixel programs in a single render pass
@@ -495,7 +519,7 @@ unsigned rs8_metal_projected_formats(void) { return rs8_projected_mask; }
 static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback, const RS8Region *r)
 {
     // A projected draw in a mixed mesh pass still needs the AA variant.
-    if (r->features & RS8_POSITION_MASK) return fallback;
+    if (rs8_waiting || (r->features & RS8_POSITION_MASK)) return fallback;
     if (m->program) {
         if (m->direct_dxt5 && rs8_render[RS8_DIRECT_DXT5]) {
 #ifdef RS8_VERIFY
@@ -544,7 +568,7 @@ static bool rs8_face_uniforms(const RS8Region *r, unsigned kind)
 #ifdef RS8_VERIFY
     if (rs8_no_uniform) return false;
 #endif
-    if (kind >= RS8_VARIANTS || !rs8_large_face[kind] || r->faces > 256 || r->width * r->height < 65536) return false;
+    if (rs8_waiting || kind >= RS8_VARIANTS || !rs8_large_face[kind] || r->faces > 256 || r->width * r->height < 65536) return false;
     const RS8Face *f = rs8_buffers[0].contents;
     unsigned large = 0;
     for (unsigned i = 0; i < r->faces; ++i) {
@@ -620,6 +644,7 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
             r->height > RS8_ROWS || r->top > RS8_ROWS - r->height || (r->cards != 1 && r->cards != 2))
             return false;
         if ((r->features & RS8_PIXEL_STATS) && r->cards != 1) return false;
+        if (!rs8_region_ready(r)) return false;
         unsigned kind = rs8_variant(r);
         if (r->mask && (r->cards != 1 || defer || !rs8_output_bytes(r) ||
                         rs8_output_buffer.length < rs8_output_bytes(r) || (r->features & RS8_RENDER))) return false;

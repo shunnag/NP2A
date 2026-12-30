@@ -67,19 +67,21 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
     };
     static const unsigned points[] = {RS8_EXTENDED, RS8_ONLY_ARGB, RS8_ARGB_TINT};
     enum { PerType = sizeof variants / sizeof variants[0], Points = sizeof points / sizeof points[0] };
-    rs8_build_batch(lib, 1 + Points + 2 * PerType + RS8_CACHED_FORMATS, ^(unsigned job) {
-        if (job == 0) {
-            rs8_alpha_open(lib);
-        } else if (job > Points + 2 * PerType) {
-            rs8_cached_open(lib, job - (1 + Points + 2 * PerType));
-        } else if (job <= Points) {
-            unsigned k = points[job - 1];
+    // Keep the same worker limit for all pipelines. In particular, no
+    // worker has to compile the whole transform cache serially.
+    unsigned cached = lib.device.supportsShaderBarycentricCoordinates &&
+                      [lib.functionNames containsObject:@"rs8AlphaVertex"] ? RS8_CACHE_JOBS : 0;
+    rs8_build_batch(lib, cached + Points + 2 * PerType, ^(unsigned job) {
+        if (job < cached) {
+            rs8_alpha_open(lib, job);
+        } else if (job < cached + Points) {
+            unsigned k = points[job - cached];
             id<MTLRenderPipelineState> pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", k);
             if (k == RS8_EXTENDED) rs8_point_pipeline = pipeline;
             else if (k == RS8_ONLY_ARGB) rs8_point_argb = pipeline;
             else rs8_point_tint = pipeline;
         } else {
-            unsigned n = job - 1 - Points;
+            unsigned n = job - cached - Points;
             unsigned p = n < PerType, k = variants[n % PerType];
             if (!p && (k == RS8_FIXED_VS || k == RS8_DIRECT_DXT5 ||
                        k == RS8_INDEXED_PS14 || k == RS8_INDEXED_PS20)) return;
@@ -218,8 +220,9 @@ bool rs8_metal_mesh_map(RS8MeshArena *a)
 {
     @autoreleasepool {
         RS8Workspace map;
-        // A mapped workspace only guarantees the projected pipelines.
-        if (!rs8_metal_map(&map) || !rs8_target_image || !rs8_build_done() || !rs8_mesh_pipeline) return false;
+        // The first successful map only guarantees common projected draws.
+        if (!rs8_metal_map(&map) || !rs8_target_image || !rs8_build_done() ||
+            rs8_metal_specializing() || !rs8_mesh_pipeline) return false;
         if (!rs8_mesh_data)
             rs8_mesh_data = [queue.device newBufferWithLength:RS8_MESH_BYTES options:MTLResourceStorageModeShared];
         if (!rs8_mesh_uniforms)

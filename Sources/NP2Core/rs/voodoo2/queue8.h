@@ -429,6 +429,10 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
     // Glide submits projected vertices. If another client submits object
     // space draws during measurement, use the projected path for those too.
     if (mesh && r->perf) return false;
+    // These draws require pipelines outside the first projected set.
+    // Keep their original CPU path instead of submitting them for replay.
+    if ((r->aa || (r->multiple && (r->multiple->mask || r->multiple->first.format))) &&
+        rs8_metal_specializing()) return false;
     // The rotating mask has a serial dependency between covered pixels
     // and even between primitives. Keep that mode in raster order.
     if (r->stipple && r->stipple->mode == ND2_STIPPLE_ROTATE) return false;

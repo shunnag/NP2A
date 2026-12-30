@@ -147,6 +147,7 @@ static inline unsigned rs8_output_bytes(const RS8Region *r)
 // CPU owns these mappings outside GPU execution. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.
 bool rs8_metal_map(RS8Workspace *);
+bool rs8_metal_specializing(void);
 uint32_t *rs8_metal_outputs(const RS8Region *);
 bool rs8_metal_triangles(const RS8Region *);
 bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);

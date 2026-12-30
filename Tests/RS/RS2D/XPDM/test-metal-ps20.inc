@@ -5,7 +5,7 @@
 #include "test-cube-lod.inc"
 
 // The two rows of a quad sample a single face or start at its edge.
-static void cube_span_metal8(unsigned mode, unsigned test, bool replay)
+static void cube_span_path8(unsigned mode, unsigned test, bool replay, bool warming)
 {
     enum { W = 32, H = 24 };
     ND2 d = {.pixels=calloc(1,XPDM_BYTES), .gpu=calloc(1,ND2_GPU_BYTES)};
@@ -28,7 +28,21 @@ static void cube_span_metal8(unsigned mode, unsigned test, bool replay)
     state = seed;
     for (unsigned i = 0; i < H; ++i) assert(rs8_ps_coords(&s.base,v+3*i,faces+i));
     RS8PSBatch batch = {.position=v, .face=faces, .visible=H, .capacity=H};
-    assert(rs8_ps_enqueue(&target,&s.base,&batch));
+    if (warming) {
+        // A missing pipeline is an ordinary CPU draw. Never submit a
+        // partially built PS 2.0 or sample-position pipeline for replay.
+        target.aa = RS8_AA2;
+        assert(!rs8_enqueue(&target, v) && !rs8_pending());
+        target.aa = 0;
+        assert(!rs8_ps_enqueue(&target, &s.base, &batch) && !rs8_pending());
+        RS8Stats before = rs8_stats;
+        rs8_submit_expanded(&target, &q, &s.base, &batch);
+        assert(!rs8_pending() && rs8_stats.direct == before.direct + H &&
+               rs8_stats.metal == before.metal && rs8_stats.replays == before.replays &&
+               rs8_stats.refused == before.refused);
+    } else {
+        assert(rs8_ps_enqueue(&target,&s.base,&batch));
+    }
     memset(pixels,0xee,6*CUBE_SPAN_WORDS*sizeof *pixels);
     fail = replay;
     failed = false;
@@ -46,6 +60,11 @@ static void cube_span_metal8(unsigned mode, unsigned test, bool replay)
     free(d.gpu);
 }
 
+
+static void cube_span_metal8(unsigned mode, unsigned test, bool replay)
+{
+    cube_span_path8(mode, test, replay, false);
+}
 
 // Keep each direction inside one implicit quad or cross a seam in the
 // middle of it. Also vary only Z (two texels) and only the vector length.

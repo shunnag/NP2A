@@ -27,52 +27,51 @@ unsigned rs8_metal_alpha_hits(bool vs) { return rs8_alpha_hits[vs]; }
 void rs8_metal_alpha_disable(bool disabled) { rs8_alpha_disabled = disabled; }
 #endif
 
-static void rs8_alpha_open(id<MTLLibrary> lib)
+// Each slot has one writer. The caller publishes the whole batch
+// together. A missing base pipeline still disables the entire cache
+// in rs8_prepare_alpha even if an optional pipeline succeeded.
+enum {
+    RS8_CACHE_PS20, RS8_CACHE_PS14, RS8_CACHE_EXTENDED, RS8_CACHE_BASE,
+    RS8_CACHE_DIFFUSE, RS8_CACHE_TINT, RS8_CACHE_DXT5,
+    RS8_CACHE_CUT, RS8_CACHE_KERNEL,
+    RS8_CACHE_FORMAT = RS8_CACHE_KERNEL + RS8_ALPHA_KERNELS,
+    RS8_CACHE_JOBS = RS8_CACHE_FORMAT + RS8_CACHED_FORMATS
+};
+
+static void rs8_alpha_open(id<MTLLibrary> lib, unsigned job)
 {
-    if (!lib.device.supportsShaderBarycentricCoordinates ||
-        ![lib.functionNames containsObject:@"rs8AlphaVertex"]) return;
-    rs8_alpha_render = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_FIXED_VS);
-    if (!rs8_alpha_render || rs8_cancelled()) return;
-    id<MTLFunction> clip = [lib newFunctionWithName:@"rs8PrepareCuts"];
-    NSError *clipError = nil;
-    if (clip) rs8_alpha_cut = [lib.device newComputePipelineStateWithFunction:clip error:&clipError];
-#ifdef RS8_VERIFY
-    if (!rs8_alpha_cut) fprintf(stderr, "RS-GPU clipped mesh: %s\n",
-                                clipError.localizedDescription.UTF8String ?: "missing shader");
-#endif
-    DROP(clip);
-    const unsigned variants[] = {RS8_EXTENDED, RS8_INDEXED_PS14, RS8_INDEXED_PS20};
-    for (unsigned i = 0; i < sizeof variants / sizeof variants[0]; ++i) {
-        if (rs8_cancelled()) return;
-        unsigned kind = variants[i];
+    if (job < RS8_CACHE_BASE) {
+        static const unsigned variants[] = {RS8_INDEXED_PS20, RS8_INDEXED_PS14, RS8_EXTENDED};
+        _Static_assert(sizeof variants / sizeof variants[0] == RS8_CACHE_BASE, "cached shaders");
+        unsigned kind = variants[job];
         rs8_alpha_program[kind] = rs8_object_pipeline(lib, @"rs8ProgramVertex", @"rs8VSFragment",
                                                        RS8_CACHED_PROGRAM | kind);
-    }
-    if (rs8_cancelled()) return;
-    rs8_alpha_diffuse = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_DIFFUSE_ONLY);
-    if (rs8_cancelled()) return;
-    rs8_alpha_tint = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ARGB_TINT);
-    if (rs8_cancelled()) return;
-    rs8_alpha_dxt5 = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_DIRECT_DXT5);
-    NSString *names[RS8_ALPHA_KERNELS] = {@"rs8PrepareMesh", @"rs8PrepareVS", @"rs8PrepareProgram"};
-    for (unsigned i = 0; i < RS8_ALPHA_KERNELS; ++i) {
-        if (rs8_cancelled()) return;
-        id<MTLFunction> f = [lib newFunctionWithName:names[i]];
+    } else if (job == RS8_CACHE_BASE) {
+        rs8_alpha_render = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_FIXED_VS);
+    } else if (job == RS8_CACHE_DIFFUSE) {
+        rs8_alpha_diffuse = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_DIFFUSE_ONLY);
+    } else if (job == RS8_CACHE_TINT) {
+        rs8_alpha_tint = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ARGB_TINT);
+    } else if (job == RS8_CACHE_DXT5) {
+        rs8_alpha_dxt5 = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_DIRECT_DXT5);
+    } else if (job >= RS8_CACHE_FORMAT) {
+        unsigned i = job - RS8_CACHE_FORMAT;
+        rs8_alpha_format[i] = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ONLY_DXT1 + i);
+    } else {
+        NSString *names[1 + RS8_ALPHA_KERNELS] =
+            {@"rs8PrepareCuts", @"rs8PrepareMesh", @"rs8PrepareVS", @"rs8PrepareProgram"};
+        NSString *name = names[job - RS8_CACHE_CUT];
+        id<MTLFunction> f = [lib newFunctionWithName:name];
         NSError *error = nil;
-        if (f) rs8_alpha_prepare[i] = [lib.device newComputePipelineStateWithFunction:f error:&error];
+        id<MTLComputePipelineState> state = f ? [lib.device newComputePipelineStateWithFunction:f error:&error] : nil;
 #ifdef RS8_VERIFY
-        if (!rs8_alpha_prepare[i]) fprintf(stderr, "RS-GPU alpha transform %u: %s\n",
-                                           i, error.localizedDescription.UTF8String ?: "missing shader");
+        if (!state) fprintf(stderr, "RS-GPU %s: %s\n", name.UTF8String,
+                             error.localizedDescription.UTF8String ?: "missing shader");
 #endif
+        if (job == RS8_CACHE_CUT) rs8_alpha_cut = state;
+        else rs8_alpha_prepare[job - RS8_CACHE_KERNEL] = state;
         DROP(f);
     }
-}
-
-static void rs8_cached_open(id<MTLLibrary> lib, unsigned i)
-{
-    if (lib.device.supportsShaderBarycentricCoordinates &&
-        [lib.functionNames containsObject:@"rs8AlphaVertex"])
-        rs8_alpha_format[i] = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ONLY_DXT1 + i);
 }
 
 static void rs8_alpha_drop_pipelines(void)

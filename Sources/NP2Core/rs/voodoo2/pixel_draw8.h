@@ -653,6 +653,7 @@ static bool rs8_fixed_planes(const RS8Target *r, const RS8PSBatch *batch)
 // immutable snapshot for both Metal and recovery on the CPU.
 static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
 {
+    if (ps->model20 && ps->model20 != RS8_FIXED_WIDE && rs8_metal_specializing()) return false;
     // For an indexed packet Metal produces the attributes directly.
     unsigned faces = batch ? batch->visible : 0;
     if ((batch && (faces != r->q->count || !faces || faces > RS8_GROUP)) ||

@@ -1391,18 +1391,20 @@ static void warm_reset(unsigned expected, RS8MetalTiming *prior)
     assert(rs8_metal_pipeline_count() == 0);
 }
 
-extern void rs8_metal_test_gate(void (*hook)(void *, bool), void *context);
+extern void rs8_metal_test_gate(void (*hook)(void *, unsigned), void *context);
 
 typedef struct {
     dispatch_semaphore_t arrived, resume;
     long expired;
-    unsigned steps;
+    unsigned steps, next;
 } WarmStages;
 
-static void hold_stage(void *context, bool projected)
+static void hold_stage(void *context, unsigned stage)
 {
     WarmStages *s = context;
-    assert(projected == (bool)(s->steps++ & 1));
+    assert(stage == s->next);
+    ++s->steps;
+    s->next = stage + 1;
     dispatch_semaphore_signal(s->arrived);
     s->expired |= dispatch_semaphore_wait(s->resume, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC));
 }
@@ -1449,6 +1451,7 @@ static void warm_draw(RS8Workspace *w, bool reset)
         dispatch_semaphore_signal(stages.resume);
         assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)));
         assert(!rs8_metal_map(w));
+        stages.next = 0;
         dispatch_semaphore_signal(stages.resume);
         assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 60*NSEC_PER_SEC)));
     }
@@ -1463,8 +1466,24 @@ static void warm_draw(RS8Workspace *w, bool reset)
     assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)));
     RS8MeshArena arena;
     assert(rs8_metal_map(w) && !rs8_metal_mesh_map(&arena));
+    assert(rs8_metal_specializing());
+    RS8Region probe = {.cards = 1, .width = W, .height = H, .faces = 1};
+    for (unsigned i = 0; i < 8; ++i) {
+        probe.features = i;
+        assert(rs8_metal_triangles(&probe));
+    }
+    probe.features = RS8_PIXEL_PROGRAM;
+    assert(rs8_metal_triangles(&probe));
+    probe.features = RS8_PIXEL_PROGRAM20;
+    assert(!rs8_metal_triangles(&probe));
+    probe.features = RS8_POSITION_MASK;
+    assert(!rs8_metal_triangles(&probe));
+    probe.features = 0;
+    probe.mask = 1;
+    assert(!rs8_metal_triangles(&probe));
     extern unsigned rs8_metal_pipeline_count(void);
     assert(!rs8_metal_pipeline_count());
+    cube_span_path8(CUBE_PS20, 0, false, true);
     // The point path must still expand sprites on the CPU. Render them
     // on Metal, keeping the depth written by the first CPU draw.
     for (unsigned i = 0; i < N; ++i) {
@@ -1480,6 +1499,14 @@ static void warm_draw(RS8Workspace *w, bool reset)
         assert((r.view[0].xrgb[at] & 0xffffff) == (i & 1 ? 0xcc3333 : 0x3377dd));
         assert(r.view[0].depth[at] == rs8_z(i & 1 ? .5f : .25f));
     }
+    dispatch_semaphore_signal(stages.resume);
+    assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 60*NSEC_PER_SEC)));
+    assert(!rs8_metal_specializing() && !rs8_metal_mesh_map(&arena));
+    probe.mask = 0;
+    probe.features = RS8_PIXEL_PROGRAM20;
+    assert(rs8_metal_triangles(&probe));
+    probe.features = RS8_POSITION_MASK;
+    assert(rs8_metal_triangles(&probe));
     // Both projected ps_2_0 paths must be usable without mesh shaders.
     for (unsigned pass = 0; pass < 2; ++pass) {
         compute_only = pass != 0;
@@ -1512,12 +1539,13 @@ static void warm_draw(RS8Workspace *w, bool reset)
             assert(r.view[0].depth[at] == rs8_z(i & 1 ? .375f : .25f));
         }
     }
+    assert(!rs8_metal_specializing());
     rs8_metal_test_gate(NULL, NULL);
     dispatch_release(stages.arrived);
     dispatch_release(stages.resume);
     printf("RS-GPU first draw: CPU to projected to %s, timeout=%u %.3f ms\n",
            reset ? "reset" : "points", !!stages.expired, dt*1.e-6);
-    assert(!stages.expired && stages.steps == (reset ? 4u : 2u));
+    assert(!stages.expired && stages.steps == (reset ? 5u : 3u));
     free(input);
     free(d.pixels);
     free(d.gpu);
