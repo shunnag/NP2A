@@ -1991,6 +1991,12 @@ static void mesh_far_depth(void)
         // Even rounding the final 1 - distance before D16 loses a code.
         {3, 2.992164373f, 2.976539373f, 65278, false},
         {3, 2.972571850f, 2.956946850f, 64851, false},
+        // The distance, or the sum of the base and gradient, fits
+        // between adjacent floats at the D24 rounding boundary.
+        {1, .984375f - 0x1p-24f, .96875f - 0x3p-24f, 16449534, true},
+        {1, .96875f - 0x1p-24f, .984375f - 0x3p-24f, 16318462, true},
+        {1, .75f, .75f - 0x3p-24f, 12582911, true},
+        {3, 2.26171875f, 2.24609375f, 12626602, true},
         {3, 2.96875f, 2.984375f, 16624298, true}, {3, 2.75f, 2.875f, 15553876, true},
         {12.125f, 12.10546875f, 12.10546875f + 0x1p-19f, 16750191, true},
         {12.125f, 12.09765625f, 12.09765625f - 0x1p-19f, 16739379, true}
@@ -2052,6 +2058,24 @@ static void mesh_far_depth(void)
         p[1].z = p[0].z;
         assert(!rs8_far_plane(&r, p));
     }
+    // At (12,8) two weights are 3/8. A rounded product can put
+    // these two vertex orders on opposite sides of a D24 boundary.
+    // W=1 and the 32-pixel legs make all weights exact in binary.
+    const Vertex ramp[] = {{-1,1,.5f,~0u}, {1,1,1.f-0x1p-23f,~0u}, {-1,-1,.625f,~0u}};
+    t.projection[15] = 0x3f800000;
+    q.op = RS8_MODEL | RS8_D24S8;
+    q.count = 192;
+    for (unsigned pass = 0; pass < 12; ++pass) {
+        memcpy(input, ramp, sizeof ramp);
+        RS8Target r;
+        RS8View v = mesh_clip_pass(&d, &r, &q, &t, pass/2, pass%2, false);
+        for (unsigned y = 0; y < 32; ++y) for (unsigned x = 0; x + y < 32; ++x) {
+            double z = ((32.-x-y)*ramp[0].z + (double)x*ramp[1].z + (double)y*ramp[2].z)/32.;
+            unsigned want = (unsigned)(z * 16777215. + .5);
+            assert(v.d24s8[y*v.stride+x] == want << 8);
+        }
+    }
+    q.count = 1;
     // XYZRHW may carry a fog value even when the state disables fog.
     // Neither decoder may interpret that extra word as projected depth.
     float raw[] = {8, 8, .9375f, 1, .25f};

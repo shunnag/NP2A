@@ -289,9 +289,9 @@
                 bool shallow = clipZ.y < clipZ.x && (dtail > 0.f || dw > 0.f) &&
                                dw <= w * 0x1p-23f;
                 if (slope > 0.f || shallow) {
-                    if (!m.depth.d24s8 && clipZ.x >= clipZ.y && depthRange.x == 0.f &&
+                    if (m.s.z == 1 && clipZ.x >= clipZ.y && depthRange.x == 0.f &&
                         depthRange.y == 1.f && m.s.fog != 2)
-                        return rs8_plane_depth(saturate(projectedDivide(clipZ.y, w)), dz, true, false);
+                        return rs8_plane_depth(saturate(projectedDivide(clipZ.y, w)), dz, true, m.depth.d24s8);
                     z = clipZ.x < clipZ.y ? depthRange.x + range * saturate(clipZ.x / w)
                                           : depthRange.y - range * saturate(clipZ.y / w);
                 } else if (dw == 0.f) {

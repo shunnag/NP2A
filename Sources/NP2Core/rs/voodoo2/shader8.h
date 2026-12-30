@@ -526,7 +526,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float plane = farZ
                 ? rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z)
                 : rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
-            z = s.z <= 1 ? rs8_plane_depth(plane, dz, farZ, m.depth.d24s8) :
+            z = farZ && m.depth.d24s8 ?
+                rs8_far24_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z, dz) :
+                s.z <= 1 ? rs8_plane_depth(plane, dz, farZ, m.depth.d24s8) :
                 m.depth.d24s8 ? rs8_glide_depth24(plane, s.z, s.bias) : rs8_glide_depth(plane, s.z, s.bias);
             if (!m.depth.d24s8 && !compare(s.compareZ, rs8_depth_ref(z, s.z, s.bias), depth)) {
                 return 2;

@@ -196,15 +196,64 @@ static inline unsigned rs8_z24(float z)
     return whole + (delta >= .5f) - (delta < -.5f);
 }
 
-// A distant surface can straddle a D16 boundary even when rounding
-// 1 - distance to float puts both samples on the same side. Below
-// 0.5 no binary float is an exact half code for the odd scale 65535.
-// At and above 0.5 the subtraction is exact in the unit interval.
+// TwoSum recovers the part lost when adding two floats, even when
+// the two contributions to a slope have opposite signs.
+static inline float rs8_depth_error(float x, float y, float sum)
+{
+    DS_PRECISE
+    float part = sum - x;
+    return (x - (sum - part)) + (y - part);
+}
+
+// Compare (d + error) * (2^24 - 1) to whole +/- 0.5. A tie
+// belongs to the larger Z, i.e. to the smaller distance.
+static inline unsigned rs8_far24(float distance, float error, float bias)
+{
+    DS_PRECISE
+    float d = distance - bias;
+    if (!(d < 1.f)) return 0;
+    if (d <= 0.f) return 0xffffffu;
+    error += rs8_depth_error(distance, -bias, d);
+    float scaled = d * 16777216.f;
+    unsigned whole = (unsigned)scaled;
+    float fraction = scaled - (float)whole;
+    return 0xffffffu - whole - (DS_FMA(error, 16777215.f, (fraction - .5f) - d) > 0.f)
+                             + (DS_FMA(error, 16777215.f, (fraction + .5f) - d) <= 0.f);
+}
+
+// Keep the multiplication and addition errors until conversion to
+// D24. Rounding the distance first can move a sample by one code.
+static inline unsigned rs8_far24_edges(float start, float a, float b, float u, float v, float bias)
+{
+    DS_PRECISE
+    float x = a*u, y = b*v;
+    float delta = x + y, distance = start + delta;
+    float error = DS_FMA(a, u, -x) + DS_FMA(b, v, -y);
+    error += rs8_depth_error(x, y, delta);
+    error += rs8_depth_error(start, delta, distance);
+    return rs8_far24(distance, error, bias);
+}
+
+// Anchor at the largest weight so that only the two smaller,
+// rounded weights enter the sum. Break ties by distance to make
+// this independent of the order of vertices.
+static inline unsigned rs8_far24_plane(float a, float b, float c, float u, float v, float w, float bias)
+{
+    DS_PRECISE
+    if ((u > v || (u == v && a <= b)) && (u > w || (u == w && a <= c)))
+        return rs8_far24_edges(a, b-a, c-a, v, w, bias);
+    if (v > w || (v == w && b <= c)) return rs8_far24_edges(b, a-b, c-b, u, w, bias);
+    return rs8_far24_edges(c, a-c, b-c, u, v, bias);
+}
+
+// In D16 a binary float below 0.5 cannot land exactly on a half
+// code. At and above 0.5 the subtraction is exact in [0,1] and
+// preserves the upward tie. D24 also needs the low bits of bias.
 static inline unsigned rs8_plane_depth(float value, float bias, unsigned far_plane, unsigned packed)
 {
     DS_PRECISE
-    if (packed) return rs8_z24((far_plane ? 1.f - value : value) + bias);
-    if (!far_plane) return rs8_z(value + bias);
+    if (!far_plane) return packed ? rs8_z24(value + bias) : rs8_z(value + bias);
+    if (packed) return rs8_far24(value, 0.f, bias);
     float distance = value - bias;
     return distance < .5f ? 65535u - rs8_z(distance) : rs8_z(1.f - distance);
 }

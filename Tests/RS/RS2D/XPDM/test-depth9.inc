@@ -8,6 +8,29 @@ static void check_stencil_math(void)
         assert(rs8_glide_depth24(z, 1, 0) == (i < 0x1000000 ? i : 0xffffff));
     }
     assert(!rs8_z24(-1.f) && rs8_z24(2.f) == 0xffffff);
+    // Each D24 midpoint and the adjacent floats, from both ends.
+    // Even if d is representable, 1-d need not be. At d == .5 the
+    // midpoint goes to the larger Z, not to the larger distance.
+    for (unsigned i = 0; i < 0xffffff; ++i) {
+        float mid = (float)((i + .5) / 16777215.);
+        float values[] = {nextafterf(mid, 0.f), mid, nextafterf(mid, 1.f)};
+        for (unsigned j = 0; j < 3; ++j) {
+            float d = values[j];
+            assert(rs8_z24(d) == (unsigned)((double)d * 16777215 + .5));
+            assert(rs8_plane_depth(d, 0.f, true, true) == (unsigned)((1. - d) * 16777215 + .5));
+        }
+    }
+    assert(rs8_plane_depth(.5f, 0.f, true, true) == 0x800000);
+    assert(rs8_plane_depth(.25f, 0x1.2p-26f, true, true) == 0xc00000);
+    assert(rs8_plane_depth(.25f, 1.f, true, true) == 0xffffff);
+    assert(!rs8_plane_depth(.25f, -1.f, true, true));
+    // Two equal largest weights. The exact depth in D24 units is
+    // about 12058622.531. Rounding each product can move this sample
+    // across the midpoint when the vertices are reordered.
+    float a = .5f, b = 0x1p-23f, c = .375f;
+    assert(rs8_far24_plane(a, b, c, .375f, .375f, .25f, 0.f) == 12058623);
+    assert(rs8_far24_plane(b, a, c, .375f, .375f, .25f, 0.f) == 12058623);
+    assert(rs8_far24_plane(c, a, b, .25f, .375f, .375f, 0.f) == 12058623);
     // Each D16 midpoint and its two adjacent floats. A rounded float
     // product can make the lower neighbour pass EQUAL on the next code.
     assert(!rs8_z(NAN) && !rs8_z(-INFINITY) && rs8_z(INFINITY) == 65535);

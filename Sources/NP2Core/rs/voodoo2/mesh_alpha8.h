@@ -400,7 +400,9 @@
                         all(d >= .5f) && (d.x != d.y || d.y != d.z);
             if (farZ) d = float3(a.depth.y, b.depth.y, c.depth.y);
             float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
-            depth = rs8_plane_depth(plane, depthOffset(m), farZ, m.depth.d24s8);
+            float dz = depthOffset(m);
+            depth = farZ && m.depth.d24s8 ? rs8_far24_plane(d.x, d.y, d.z, w.x, w.y, w.z, dz)
+                                         : rs8_plane_depth(plane, dz, farZ, m.depth.d24s8);
         }
         return true;
     }

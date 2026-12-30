@@ -941,7 +941,9 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 continue;
             }
             bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
-            unsigned z = aux_alpha ? 0 : s->z <= 1 ? rs8_plane_depth(value, dz, far_plane, packed) :
+            unsigned z = aux_alpha ? 0 :
+                         packed && far_plane ? rs8_far24_plane(za, zb, zc, w0, w1, w2, dz) :
+                         s->z <= 1 ? rs8_plane_depth(value, dz, far_plane, packed) :
                          packed ? rs8_glide_depth24(plane, s->z, s->bias) :
                                   rs8_glide_depth(plane, s->z, s->bias);
             if (!packed && s->z && !aux_alpha && !(ps && ps->program.writes_depth) &&
