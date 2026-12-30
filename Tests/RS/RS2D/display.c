@@ -329,6 +329,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != ND2_LFB_ARGB_QUERY &&
+                escape != RS8_GLIDE_S8Z24_QUERY &&
 #endif
                 escape != RS8_GLIDE_COMBINE_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
@@ -345,7 +346,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     // command stream, never through the shared desktop DC.
     if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
         escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
-        escape == RS8_GLIDE_AUX_QUERY || escape == ND2_LFB_ARGB_QUERY) {
+        escape == RS8_GLIDE_AUX_QUERY || escape == ND2_LFB_ARGB_QUERY ||
+        escape == RS8_GLIDE_S8Z24_QUERY) {
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
                   rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         if (escape == RS8_GLIDE_8888_ACTIVE)
@@ -357,11 +359,16 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         } else if (escape == RS8_GLIDE_PREFOG_QUERY) {
             ok = ok && primary->glide_prefog;
             reply = RS8_GLIDE_PREFOG_REPLY;
-        } else if (escape == ND2_LFB_ARGB_QUERY) {
-            ok = ok && primary->bpp == 32 && owner && !owner->failed && owner->glide_rgba &&
-                 owner->glide_prefog && nd2_features2(primary->registers[ND2_GPU_FEATURES2 / 4], ND2_PIXEL_PIPE) &&
+        } else if (escape == RS8_GLIDE_S8Z24_QUERY || escape == ND2_LFB_ARGB_QUERY) {
+            ok = ok && primary->glide_prefog &&
+                 nd2_features2(primary->registers[ND2_GPU_FEATURES2 / 4], ND2_PIXEL_PIPE) &&
                  nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_LFB32);
-            reply = ND2_LFB_ARGB;
+            reply = RS8_GLIDE_S8Z24_REPLY;
+            if (escape == ND2_LFB_ARGB_QUERY) {
+                ok = ok && primary->bpp == 32 && owner && !owner->failed &&
+                     owner->glide_rgba && owner->glide_prefog;
+                reply = ND2_LFB_ARGB;
+            }
         } else if (escape == RS8_GLIDE_AUX_QUERY) {
             ok = ok && owner && !owner->failed && owner->glide_rgba &&
                  owner->glide_z24 && owner->packed_depth == SURFACE_D24S8;
