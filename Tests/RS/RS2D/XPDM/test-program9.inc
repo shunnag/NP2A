@@ -89,7 +89,9 @@ static ND2Rect last_rect9;
 static unsigned rect_count9;
 static BOOL rectangle9(const ND2Rect *q)
 {
-    assert(q->size == sizeof *q && (q->version == ND2_RECT_VERSION || q->version == ND2_RECT_DEPTH || nd2_rect_yuv(q->version)));
+    assert(q->size == sizeof *q && (q->version == ND2_RECT_VERSION || q->version == ND2_RECT_DEPTH ||
+        q->version == ND2_RECT_FLOAT || q->version == ND2_RECT_TEXTURE ||
+        q->version == ND2_RECT_FLOAT_TEXTURE || nd2_rect_yuv(q->version)));
     last_rect9 = *q;
     ++rect_count9;
     return TRUE;
@@ -178,11 +180,114 @@ static void test_depth_blits9(void)
     stores = rect_count9 = 0;
 }
 
+// StretchRect names a sublevel of the registered local texture.
+// A plain surface and a staging handle with the same dimensions
+// are not interchangeable with that texture.
+static void test_texture_blits9(void)
+{
+    static Frame f;
+    enum { RT = 2*FB_SIZE, A = RT + 65536, B = A + 32768, C = B + 8192 };
+    for (unsigned align = 0; align < 4; ++align)
+    for (unsigned color = 0; color < 3; ++color) {
+        unsigned step = color ? 4 : 2;
+        unsigned format = !color ? RS8_565 : color == 1 ? RS8_X8888 : RS8_8888;
+        memset(&f, 0, sizeof f);
+        f.argb = TRUE;
+        f.target.rgb565 = !color;
+        assert(keep_color9(&f, 25, RT, 128*step, 128, 96, format, FALSE));
+        RS8Image *tex = replace8(&f, 31);
+        assert(tex);
+        *tex = (RS8Image){.width=64, .height=48, .format=format};
+        assert(rs8_append_level(tex, A, 64*step+8));
+        assert(rs8_append_level(tex, B, 32*step+4));
+        assert(rs8_append_level(tex, C, 16*step));
+        DWORD blit[] = {0x10051, 31,1,2,15,11,0, 25,3,4,115,76,0, 2};
+#define TCOPY9() block_send8(&f, blit, sizeof blit, align)
+        rect_count9 = 0;
+        unsigned count = f.surfaces;
+        for (unsigned level = 0; level < 3; ++level) {
+            blit[6] = level;
+            assert(TCOPY9() && rect_count9 == level+1);
+            assert(last_rect9.version == ND2_RECT_VERSION);
+            assert(last_rect9.operation == ND2_RECT_LINEAR && last_rect9.bits == step*8);
+            assert(last_rect9.source.base == (level == 0 ? A : level == 1 ? B : C));
+            assert(last_rect9.source.width == (64u >> level) && last_rect9.source.height == (48u >> level));
+            assert(last_rect9.source.pitch == rs8_pitch_at(tex, level));
+            assert(last_rect9.source.x == 1 && last_rect9.source.y == 2);
+            assert(last_rect9.color == (14u | 9u<<16) && last_rect9.target.base == RT);
+            assert(f.surfaces == count && !surface8(&f,31));
+        }
+        blit[13] = 1;
+        assert(TCOPY9() && last_rect9.operation == ND2_RECT_POINT);
+        blit[10] = 17;
+        blit[11] = 13;
+        assert(TCOPY9() && last_rect9.operation == ND2_RECT_COPY);
+        rect_count9 = 0;
+        blit[6] = 3;
+        assert(!TCOPY9());
+        blit[6] = ~0u;
+        assert(!TCOPY9());
+        blit[6] = 2;
+        blit[4] = 17;
+        assert(!TCOPY9());
+        blit[4] = 15;
+        blit[12] = 1;
+        assert(!TCOPY9());
+        blit[12] = 0;
+        tex->format = color == 1 ? RS8_8888 : RS8_X8888;
+        assert(!TCOPY9());
+        tex->format = format;
+        tex->offset[2] = VRAM - 4;
+        assert(!TCOPY9());
+        tex->offset[2] = C;
+        unsigned slot = (unsigned)(tex - f.images);
+        f.volume_depth[slot] = 1;
+        assert(!TCOPY9());
+        f.volume_depth[slot] = 0;
+        f.mip_filter[slot] = 1;
+        assert(!TCOPY9());
+        f.mip_filter[slot] = 0;
+        assert(!rect_count9);
+        blit[6] = 0;
+        *tex = (RS8Image){.width=4096, .height=16, .format=format};
+        assert(rs8_append_level(tex, A, 4096*step));
+        blit[4] = 4096;
+        assert(TCOPY9() && last_rect9.version == ND2_RECT_TEXTURE &&
+               last_rect9.source.pitch == 4096*step && last_rect9.operation == ND2_RECT_POINT);
+        blit[4] = 4097;
+        assert(!TCOPY9());
+        blit[4] = 15;
+        rect_count9 = 0;
+        forget8(&f, 31, 0);
+        assert(!TCOPY9() && !rect_count9);
+#undef TCOPY9
+    }
+    for (unsigned format = RS8_R16F; format <= RS8_ABGR32F; ++format) {
+        unsigned step = rs8_float_bytes(format);
+        memset(&f, 0, sizeof f);
+        f.fp_targets = TRUE;
+        assert(keep_color9(&f, 25, RT, 128*step, 128, 16, format, FALSE));
+        RS8Image *tex = replace8(&f, 31);
+        assert(tex);
+        *tex = (RS8Image){.width=4096, .height=16, .format=format};
+        assert(rs8_append_level(tex, A, 4096*step));
+        assert(rs8_append_level(tex, A+4096*16*step, 2048*step));
+        DWORD p[] = {0x10051, 31,0,0,2048,8,1, 25,0,0,128,16,0, 2};
+        rect_count9 = 0;
+        assert(block_send8(&f, p, sizeof p, 0) && rect_count9 == 1);
+        assert(last_rect9.version == ND2_RECT_FLOAT_TEXTURE && last_rect9.bits == format &&
+               last_rect9.source.base == A+4096*16*step && last_rect9.source.pitch == 2048*step);
+        f.fp_targets = FALSE;
+        assert(!block_send8(&f, p, sizeof p, 0) && rect_count9 == 1);
+    }
+}
+
 static void test_blits9(void)
 {
     static Frame f;
     enum { VID = 3*FB_SIZE, SYS = 0x00500000 };
     test_depth_blits9();
+    test_texture_blits9();
     DWORD local, other;
     for (unsigned a = 0; a < 4; ++a) {
         memset(&f, 0, sizeof f);

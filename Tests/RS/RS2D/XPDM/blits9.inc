@@ -410,6 +410,40 @@ static BOOL render_rect9(Frame *f, const Surface8 *dst, const Surface8 *src, ND2
     return TRUE;
 }
 
+#ifdef RS_XPDM_TEXTURE_BLIT
+// Unlike a render target, a default-pool texture can be registered
+// only as an image. Use the current allocation for the requested face
+// and mip. Never retain this transient view in the render-target table.
+static BOOL texture_source_rect9(Frame *f, DWORD key, unsigned level, Surface8 *out, ND2Rect *q)
+{
+    unsigned face = 0, slot = image_face9(f, key, &face);
+    if (!slot || f->volume_depth[slot-1] || (level && f->mip_filter[slot-1])) return FALSE;
+    const Cube8 *cube = f->cube[slot-1];
+    const RS8Image *im = cube ? &cube->map.face[face] : &f->images[slot-1];
+    if (level >= im->levels || !rs8_image_valid(im, FB_SIZE, VRAM)) return FALSE;
+    unsigned base = rs8_offset_at(im, level), pitch = rs8_pitch_at(im, level);
+    unsigned w = im->width >> level, h = im->height >> level;
+    if (!w) w = 1;
+    if (!h) h = 1;
+    unsigned fp = rs8_float_bytes(im->format);
+    BOOL alpha = im->format == RS8_8888;
+    if (fp) {
+        if (!f->fp_targets) return FALSE;
+        if (!xpdm_float_surface(base, pitch, w, h, fp)) q->version = ND2_RECT_FLOAT_TEXTURE;
+        alpha = rs8_float_alpha(im->format);
+    } else {
+        if (alpha ? (!f->argb || f->target.rgb565) :
+            im->format != (f->target.rgb565 ? RS8_565 : RS8_X8888)) return FALSE;
+        // Retain the old wire format whenever the source fits a
+        // regular surface. Image bounds were checked above.
+        if (!heap_valid(base, w, h, pitch, f->target.rgb565 ? 2 : 4)) q->version = ND2_RECT_TEXTURE;
+    }
+    *out = (Surface8){.key=key, .base=base, .pitch=pitch, .width=w, .height=h,
+                      .alpha=alpha, .fp=fp ? im->format : 0};
+    return TRUE;
+}
+#endif
+
 static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
 {
     const BYTE *out = op == FILL9 ? p : p+24;
@@ -433,7 +467,11 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         return render_rect9(f, dst, NULL, &q);
     }
     DWORD key = wide(p), flags = wide(p+48);
+#ifdef RS_XPDM_TEXTURE_BLIT
+    if (!key || (op != BLT9 && wide(p+20)) || wide(p+44) || flags > 2) return FALSE;
+#else
     if (!key || wide(p+20) || wide(p+44) || flags > 2) return FALSE;
+#endif
     if (op == SURFACE_BLT9) {
         const Staging9 *entry = *staged9(f->dd_local, key);
         if (!entry || !entry->plain || flags || dst->sample_type) return FALSE;
@@ -453,6 +491,13 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         return TRUE;
     }
     const Surface8 *src = surface8(f, key);
+#ifdef RS_XPDM_TEXTURE_BLIT
+    Surface8 mip;
+    if (!src || wide(p+20)) {
+        if (op != BLT9 || dst->plain || !texture_source_rect9(f, key, wide(p+20), &mip, &q)) return FALSE;
+        src = &mip;
+    }
+#endif
     if (src && src->yuv) {
         if (!f->yuv_blit || !nd2_rect_yuv(src->yuv) || !src->plain || src->depth || src->sample_type ||
             src->fp || dst->fp || dst->sample_type || dst->base == src->base ||
