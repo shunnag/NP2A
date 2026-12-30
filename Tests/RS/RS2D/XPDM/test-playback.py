@@ -1473,6 +1473,26 @@ with TemporaryDirectory() as folder:
                                         b"require --rsdx8-fd" in bad.stderr), bad.stderr
     default = app["options"](base_args)
     assert default.subpixel_bits is None
+    assert default.mip_lod is None
+    mip_log = log.with_suffix(".mip.log")
+    for mode, other in (("standard", "legacy"), ("legacy", "standard")):
+        args = app["options"]([*base_args, "--mip-lod", mode, "--subpixel-bits", "4"])
+        assert args.mip_lod == mode and args.subpixel_bits == 4
+        line = f"RS-GPU mip_lod={mode}\n".encode("ascii")
+        mip_log.write_bytes(b"other output\n" + line * 2)
+        app["check_mip_lod"](mip_log, mode)
+        for payload in (b"", line + f"RS-GPU mip_lod={other}\n".encode("ascii")):
+            mip_log.write_bytes(payload)
+            try:
+                app["check_mip_lod"](mip_log, mode)
+            except SystemExit as error:
+                assert "mip selection" in str(error)
+            else:
+                raise AssertionError("unconfirmed mip selection")
+    for invalid in ([*window_args, "--mip-lod", "unknown"],
+                    ["--disk", str(dummy), "--display", "native", "--mip-lod", "legacy"]):
+        bad = subprocess.run([*cmd[:2], *invalid], capture_output=True)
+        assert bad.returncode == 2 and b"--mip-lod" in bad.stderr
     grid_log = log.with_suffix(".grid.log")
     for bits in (4, 8):
         args = app["options"]([*base_args, "--subpixel-bits", str(bits)])

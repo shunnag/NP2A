@@ -309,6 +309,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define GRAD_BITS(x) as_type<uint>(x)
 #define GRAD_RECIP gradientReciprocal
 #define GRAD_MAX max
+#define GRAD_MIN min
 #include "gradient8.h"
     MSL8(typedef float4 RS8Weights;)
 #define RS8_SAMPLE_CODE(...) MSL8(__VA_ARGS__)
@@ -625,11 +626,17 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 bool vary1 = !baseOnly && !tintARGB && varyingLod(m.second, m.t1);
                 bool vary2 = !baseOnly && !tintARGB && varyingLod(m.third, m.t2);
                 if (vary0 || vary1 || vary2) {
-                    step = projectedSteps(f, w, xy, basis);
-                    if (vary0) lod = rs8_quad_lod(step, u0.xy, u1.xy, u2.xy, m.image.width, m.image.height);
-                    if (vary1) lod1 = rs8_quad_lod(step, u0.zw, u1.zw, u2.zw, m.second.width, m.second.height);
+                    bool legacy = !m.program && m.direct > 1;
+                    if (legacy) {
+                        float2 a(v[0].x, v[0].y), b(v[1].x, v[1].y), c(v[2].x, v[2].y);
+                        uint origin = rs8_legacy_origin(a, b, c, m.direct);
+                        step = rs8_coarse_steps(origin, xy.x, xy.y, a, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
+                                                basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse);
+                    } else step = projectedSteps(f, w, xy, basis);
+                    if (vary0) lod = rs8_quad_lod(step, u0.xy, u1.xy, u2.xy, m.image.width, m.image.height, legacy);
+                    if (vary1) lod1 = rs8_quad_lod(step, u0.zw, u1.zw, u2.zw, m.second.width, m.second.height, legacy);
                     if (vary2) lod2 = rs8_quad_lod(step, float2(v[0].u2, v[0].v2), float2(v[1].u2, v[1].v2),
-                                                  float2(v[2].u2, v[2].v2), m.third.width, m.third.height);
+                                                  float2(v[2].u2, v[2].v2), m.third.width, m.third.height, legacy);
                 }
             }
             bool bump1 = !baseOnly && !tintARGB && (s.t.color == 22 || s.t.color == 23) &&
@@ -663,7 +670,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
                 uv = projectedDivide(uv, d);
             }
-            if (!m.program && m.direct) {
+            if (!m.program && m.direct == 1) {
                 uv.xy = rs8_sprite_uv(float2(xy), u0.zw, v[0].u2);
                 g0 = rs8_sprite_gradient(v[0].u2);
             } else uv.xy = rs8_constant_uv(uv.xy, float2(v[0].u, v[0].v), float2(v[1].u, v[1].v), float2(v[2].u, v[2].v));

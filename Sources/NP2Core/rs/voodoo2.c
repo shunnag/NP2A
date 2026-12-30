@@ -135,6 +135,7 @@ void rs_v2_reset(void)
 {
     rs_v2_destroy();
     rs8_four_bit_grid = false;
+    rs8_legacy_mips = false;
     // The integrated RS-GPU uses the NPDISP transport directly. No
     // emulated PCI function, 3dfx registers, WDM board driver or SLI.
     if ((!pcidev.enable || !rs_v2_requested) && rs_nd2.pixels) {
@@ -146,6 +147,10 @@ void rs_v2_reset(void)
         else rs_nd2.gpu = calloc(1, ND2_GPU_BYTES);
         if (rs_nd2.gpu) {
             rs_gpu_active = true;
+            const char *lod = getenv("NP2A_RS_GPU_LOD");
+            rs8_legacy_mips = rs8_use_legacy_mips(lod);
+            if (lod && *lod)
+                fprintf(stderr, "RS-GPU mip_lod=%s\n", rs8_legacy_mips ? "legacy" : "standard");
             const char *bits = getenv("NP2A_RS_GPU_SUBPIXEL");
             rs8_four_bit_grid = rs8_use_four_bits(bits);
             if (bits && *bits)

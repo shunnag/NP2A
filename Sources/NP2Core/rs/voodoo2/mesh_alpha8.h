@@ -481,6 +481,13 @@
         float4 step = affine ? float4(t.y, -u.y, -t.x, u.x) * (65536.f * inverse) :
             rs8_quad_steps(uint(point.x) >> 8, uint(point.y) >> 8, float4(w, 0.f), rhw, u.x, u.y, t.x, t.y,
                            65536.f * inverse);
+        if (!affine && !m.program && m.direct > 1) {
+            float2 base = float2(a.grid) * (1.f / 256.f);
+            uint origin = rs8_legacy_origin(base, float2(first.grid) * (1.f / 256.f),
+                                            float2(last.grid) * (1.f / 256.f), m.direct);
+            step = rs8_coarse_steps(origin, uint(point.x) >> 8, uint(point.y) >> 8, base, rhw,
+                                    u.x, u.y, t.x, t.y, 65536.f * inverse);
+        }
         // A bump map with just one level can still select a mip on
         // the next stage. Use the same snapped plane for both slopes.
         bool bump1 = !directDXT5 && !tintARGB && (m.s.t.color == 22 || m.s.t.color == 23) &&
@@ -543,10 +550,15 @@
         bool snapColors = snappedZ || (!m.s.z && m.s.fog == 1);
         int2 point = int2(uint2(v.position.xy))*256;
         alphaInterpolate(v, g, point, pass, m, src, indices + 3u*face, state, z, snappedZ, snapColors, cuts, face);
-        // Alpha rejection must precede stencil FAIL and ZFAIL updates.
-        // With stencil disabled the fragment can only lose a depth test.
+        // With stencil off, a failed depth test cannot modify either
+        // word. Discard the fragment: writing back the fetched pair on
+        // this early exit can zero both words on M4 Max. Keep the test
+        // here for D16; finishDepth only compares packed D24S8.
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
-            !compare(m.s.compareZ, z, m.depth.d24s8 ? pixel.value.y >> 8 : pixel.value.y)) return pixel;
+            !compare(m.s.compareZ, z, m.depth.d24s8 ? pixel.value.y >> 8 : pixel.value.y)) {
+            discard_fragment();
+            return pixel;
+        }
         meshColors(v, m.s);
         if (!diffuseOnly && (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2)))) return pixel;
         float4 color;

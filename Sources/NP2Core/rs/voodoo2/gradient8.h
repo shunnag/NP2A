@@ -5,6 +5,7 @@
 #define RS8_GRADIENT(...) __VA_ARGS__
 #define GRAD_MATH _Pragma("clang fp contract(off)")
 #define GRAD_MAX fmaxf
+#define GRAD_MIN fminf
 #define GRAD_BITS(x) __builtin_bit_cast(unsigned, x)
 #define GRAD_RECIP(x) (1.f / (x))
 #endif
@@ -170,10 +171,92 @@ static inline float rs8_gradient_lod(RS8Color g, unsigned width, unsigned height
     return rs8_footprint_lod(GRAD_MAX(dx.x*dx.x + dx.y*dx.y, dy.x*dy.x + dy.y*dy.y));
 }
 
-static inline float rs8_quad_lod(RS8Color step, RS8UV uv0, RS8UV uv1, RS8UV uv2,
-                                 unsigned width, unsigned height)
+// The compatibility path estimates a vector length using the 2D case
+// of Jack Ritter's 3D distance approximation (Graphics Gems, 1990).
+// Round the mantissa to five fractional bits and use it as the fraction
+// of log2. Carrying 32 into the exponent also works below level zero.
+static inline float rs8_legacy_length(RS8UV v)
 {
-    return rs8_gradient_lod(rs8_quad_gradient(step, uv0, uv1, uv2), width, height);
+    GRAD_MATH
+    float a = GRAD_MAX(v.x, -v.x), b = GRAD_MAX(v.y, -v.y);
+    return GRAD_MAX(a, b) + GRAD_MIN(a, b) * (11.f / 32.f);
+}
+
+static inline float rs8_legacy_lod(RS8Color g, unsigned width, unsigned height)
+{
+    GRAD_MATH
+    RS8UV size = {(float)width, (float)height};
+    float length = GRAD_MAX(rs8_legacy_length(g.xy * size), rs8_legacy_length(g.zw * size));
+    unsigned bits = GRAD_BITS(length);
+    if (bits < 0x00800000u || bits > 0x7f800000u) return -0x1.fffffep127f;
+    if (bits == 0x7f800000u) return 0x1.fffffep127f;
+    unsigned fraction = ((bits & 0x7fffffu) + 0x20000u) >> 18;
+    return (float)((int)(bits >> 23) - 127) + (float)fraction * (1.f / 32.f);
+}
+
+// Find the minimum along one axis after clipping the other to the
+// target. The first and last pixel centres are 0 and extent - 1.
+// Never clip to a tile or a Metal work group: every fragment of the
+// triangle must use the same origin, including helper lanes.
+static inline float rs8_legacy_end(RS8UV a, RS8UV b, float upper)
+{
+    GRAD_MATH
+    if (a.y >= -.5f && a.y <= upper) return a.x;
+    float bound = a.y < -.5f ? -.5f : upper;
+    if ((a.y < bound && b.y < bound) || (a.y > bound && b.y > bound)) return 0x1.fffffep127f;
+    return a.x + (b.x - a.x) * ((bound - a.y) * GRAD_RECIP(b.y - a.y));
+}
+
+static inline unsigned rs8_legacy_parity(RS8UV a, RS8UV b, RS8UV c, unsigned extent)
+{
+    GRAD_MATH
+    float upper = (float)extent - .5f;
+    float x = GRAD_MIN(a.x, GRAD_MIN(b.x, c.x));
+    if ((a.x == x && (a.y < -.5f || a.y > upper)) ||
+        (b.x == x && (b.y < -.5f || b.y > upper)) ||
+        (c.x == x && (c.y < -.5f || c.y > upper))) {
+        float ax = rs8_legacy_end(a, b, upper), bx = rs8_legacy_end(b, c, upper);
+        float cx = rs8_legacy_end(c, a, upper), ay = rs8_legacy_end(a, c, upper);
+        float by = rs8_legacy_end(b, a, upper), cy = rs8_legacy_end(c, b, upper);
+        x = GRAD_MIN(GRAD_MIN(ax, GRAD_MIN(bx, cx)), GRAD_MIN(ay, GRAD_MIN(by, cy)));
+    }
+    if (!(x > 0.f && x < 65536.f)) return 0;
+    unsigned whole = (unsigned)x;
+    float tail = x - (float)whole;
+    return tail == .5f ? 0 : (whole + (tail > .5f ? 1u : 0u)) & 1u;
+}
+
+static inline unsigned rs8_legacy_origin(RS8UV a, RS8UV b, RS8UV c, unsigned extent)
+{
+    return rs8_legacy_parity(a, b, c, extent >> 16) |
+           (rs8_legacy_parity(a.yx, b.yx, c.yx, extent & 65535u) << 1);
+}
+
+// Share the top-left lane's footprint over each 2x2 group. Compute its
+// weights from the snapped triangle, independently of the current lane.
+// The colour and the sample location still use the original weights.
+static inline RS8Color rs8_coarse_steps(unsigned origin, unsigned x, unsigned y, RS8UV a, RS8Color rhw,
+                                         float x1, float y1, float x2, float y2, float inverse)
+{
+    GRAD_MATH
+    float u = (float)((int)x - (int)((x ^ origin) & 1u)) - a.x;
+    float v = (float)((int)y - (int)((y ^ (origin >> 1)) & 1u)) - a.y;
+    float p = (u*y2 - v*x2) * inverse, q = (v*x1 - u*y1) * inverse;
+    RS8Color w = {1.f - (p + q), p, q, 0.f};
+    // The whole group can start outside the triangle. A helper at
+    // or behind the pole cannot provide a perspective derivative.
+    if (!(w.x * rhw.x + w.y * rhw.y + w.z * rhw.z > 0.f)) {
+        RS8Color zero = {0.f, 0.f, 0.f, 0.f};
+        return zero;
+    }
+    return rs8_quad_steps(0, 0, w, rhw, x1, y1, x2, y2, inverse);
+}
+
+static inline float rs8_quad_lod(RS8Color step, RS8UV a, RS8UV b, RS8UV c,
+                                   unsigned width, unsigned height, int legacy)
+{
+    RS8Color g = rs8_quad_gradient(step, a, b, c);
+    return legacy ? rs8_legacy_lod(g, width, height) : rs8_gradient_lod(g, width, height);
 }
 )
 #undef RS8_GRADIENT
@@ -181,3 +264,4 @@ static inline float rs8_quad_lod(RS8Color step, RS8UV uv0, RS8UV uv1, RS8UV uv2,
 #undef GRAD_BITS
 #undef GRAD_RECIP
 #undef GRAD_MAX
+#undef GRAD_MIN

@@ -365,7 +365,7 @@ static bool rs8_ps_coords_for(const RS8PSState *ps, const RS8Vertex *v, RS8PSFac
                 if (ps->map[j].stage.min <= 3)
                     face->lod[j] = rs8_ps_lod(ps->map+j, rs8_affine_step(basis),
                                               face->v[0].t[j], face->v[1].t[j], face->v[2].t[j], &gradient);
-            } else face->lod[j] = rs8_lod(ps->map[j].face, tri, basis, 0);
+            } else face->lod[j] = rs8_lod(ps->map[j].face, tri, basis, 0, 0);
         }
     }
     return true;

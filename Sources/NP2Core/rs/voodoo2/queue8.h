@@ -76,7 +76,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
         uint8_t trim = face->edges.remainder >> RS8_LINE_SHIFT;
         r.skip_last = &trim;
         r.clip_tl = (face->edges.remainder & RS8_CLIP_Z) != 0;
-        r.sprite = !m->program && m->sprite;
+        r.sprite = !m->program && m->fixed_sampling == 1;
         r.fog_table = m->fog_table;
         if (m->style.fog & RS8_FOG_PIXEL) r.pixel_fog = m->pixel_fog;
         r.output = m->output;
@@ -532,7 +532,8 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
     unsigned index = a->materials++;
     RS8Material *m = a->map.materials + index;
     m->program = 0;
-    m->sprite = r->sprite;
+    unsigned extent = rs8_legacy_extent(r);
+    m->fixed_sampling = r->sprite ? 1 : extent;
     m->first = b->faces;
     rs8_mesh_draws[index].count = 0;
     rs8_mesh_draws[index].scissor = r->scissor;
@@ -593,9 +594,9 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
         if (face->edges.remainder & RS8_BACK_FACE) rs8_reverse(face->v, NULL);
         face->inverse = 1.f / (float)rs8_batch[i].area;
         RS8Basis basis = rs8_basis(face->v, RS8_UNIT_AREA * face->inverse, m->style.cull == RS8_SMOOTH_CULL);
-        face->lod = r->sprite ? rs8_sprite_lod(image[0], face->v) : rs8_lod(image[0], face->v, basis, 0);
-        face->lod1 = rs8_lod(image[1], face->v, basis, 1);
-        if (image[2]->levels) face->lod2 = rs8_lod(image[2], face->v, basis, 2);
+        face->lod = r->sprite ? rs8_sprite_lod(image[0], face->v) : rs8_lod(image[0], face->v, basis, 0, extent);
+        face->lod1 = rs8_lod(image[1], face->v, basis, 1, extent);
+        if (image[2]->levels) face->lod2 = rs8_lod(image[2], face->v, basis, 2, extent);
         else face->colors = 0;
     }
     return true;

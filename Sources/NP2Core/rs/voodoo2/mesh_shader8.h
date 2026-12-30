@@ -324,9 +324,9 @@
     struct Gradients { float4 a, b, c, d; };
     inline float4 gradient(float2 uv) { return float4(dfdx(uv), dfdy(uv)); }
     template<class I, class S>
-    inline float vsLod(float4 g, I &im, S &s) {
+    inline float vsLod(float4 g, I &im, S &s, bool legacy = false) {
         if (!rs8_lod_varies(im.levels, s.mip, s.minFilter, s.mag)) return 0.f;
-        return rs8_gradient_lod(g, im.width, im.height);
+        return legacy ? rs8_legacy_lod(g, im.width, im.height) : rs8_gradient_lod(g, im.width, im.height);
     }
     inline float4 meshLayers(float4 diffuse, float4 second, float2 uv, float2 uv1, float2 uv2,
                              Gradients g, constant Material &m, device const uchar *ram, uint2 xy) {
@@ -335,8 +335,9 @@
         if (diffuseOnly || !activeStage(m.image) || s.t.color == 1) return src;
         float4 factor = rgba(s.factor);
         float4 temp = 0.f;
-        float lod1 = vsLod(g.b, m.second, m.t1), lod2 = vsLod(g.c, m.third, m.t2);
-        float lod = vsLod(g.a, m.image, s.t);
+        bool legacy = !m.program && m.direct > 1;
+        float lod1 = vsLod(g.b, m.second, m.t1, legacy), lod2 = vsLod(g.c, m.third, m.t2, legacy);
+        float lod = vsLod(g.a, m.image, s.t, legacy);
         float4 t = filteredGrad(ram, m.image, s.t, uv, lod, g.a);
         if (tintARGB) {
             float4 c = t * diffuse;

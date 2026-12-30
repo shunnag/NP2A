@@ -62,8 +62,9 @@ typedef struct {
     unsigned program, first;
     // Host-only sampler hint. Never populated from the wire packet.
     // RS8_DXT5_XY needs only T0.xy and can use the clipped vertex cache.
-    // In fixed-function draws this word flags generated sprite UVs.
-    union { unsigned direct_dxt5; unsigned sprite; };
+    // Fixed sampling is zero normally, one for generated sprite UVs,
+    // or the packed target width and height for legacy mip selection.
+    union { unsigned direct_dxt5; unsigned fixed_sampling; };
     RS8Output9 output;
     RS8Depth9 depth;
     // The two APIs never fog the same draw. Both snapshots fit in
@@ -151,14 +152,14 @@ typedef struct {
     unsigned x, y, width, height;
     float near_z, far_z;
     unsigned program; // byte offset + 1 into the checked mesh arena
-    bool ps14, ps20, sample_colors;
+    bool ps14, ps20, needs_cache;
     unsigned vertices; // number of complete records in the rebased span
     RS8Rect scissor; // guest rectangle for this draw, including projected runs
 } RS8MeshDraw;
 typedef struct {
     unsigned char *bytes;
     RS8MeshState *uniforms;
-    bool points, programs, ps14, ps20, sample_colors;
+    bool points, programs, ps14, ps20, cache_available;
 } RS8MeshArena;
 enum { RS8_MESH_BYTES = 40 * 1024 * 1024 };
 // The transformed vertices live in a separate, lazily grown Metal

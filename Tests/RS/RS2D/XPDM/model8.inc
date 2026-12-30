@@ -341,6 +341,84 @@ static void model_grid_precision(void)
     assert(rs8_face(&q, thin, &budget, &keep) && keep);
 }
 
+static void model_legacy_mips(void)
+{
+    assert(!rs8_legacy_mips && rs8_use_legacy_mips("legacy"));
+    assert(!rs8_use_legacy_mips(NULL) && !rs8_use_legacy_mips("") &&
+           !rs8_use_legacy_mips("standard") && !rs8_use_legacy_mips("legacy1"));
+    assert(rs8_legacy_length((RS8UV){-32, 16}) == 37.5f);
+    assert(rs8_legacy_length((RS8UV){16, -32}) == 37.5f);
+    assert(rs8_legacy_lod((RS8Color){0,0,0,0}, 4, 8) < -100);
+    for (int i=-12; i<=12; ++i) {
+        float limit = ldexpf(111.f/64, i);
+        float below = nextafterf(limit, 0), above = nextafterf(limit, INFINITY);
+        assert(rs8_legacy_lod((RS8Color){0,0,0,below}, 1, 1) == i + 23.f/32);
+        assert(rs8_legacy_lod((RS8Color){0,0,-limit,0}, 1, 1) == i + .75f);
+        assert(rs8_legacy_lod((RS8Color){0,above,0,0}, 1, 1) == i + .75f);
+        assert(rs8_legacy_lod((RS8Color){ldexpf(1.f,i),0,0,0}, 1, 1) == i);
+    }
+    RS8UV a = {1.5f, 2.5f}, b = {4, 5}, c = {6, 2.5f};
+    assert(rs8_legacy_origin(a,b,c,8u | 8u<<16) == 0); // nearest even
+    a = (RS8UV){1,-2.5f};
+    b = (RS8UV){5,5.5f};
+    c = (RS8UV){9,-2.5f};
+    assert(rs8_legacy_origin(a,b,c,8u | 8u<<16) == 0); // left edge enters at x=2
+    assert(rs8_legacy_origin(b,c,a,8u | 8u<<16) == 0);
+    RS8Color rhw = {1, 2, 1, 0};
+    RS8Color pole = rs8_coarse_steps(1, 0, 0, (RS8UV){0,0}, rhw, 1,0,0,1,1);
+    assert(!pole.x && !pole.y && !pole.z && !pole.w);
+    // Helper lanes at x=-1 and y=-1 must stay signed. The four
+    // covered lanes all use the same footprint, including the one at
+    // the opposite corner, while another pair gets a different slope.
+    rhw = (RS8Color){1, .75f, .5f, 0};
+    RS8UV base = {1, 1};
+    RS8Color steps = rs8_coarse_steps(3, 1, 1, base, rhw, 8, 0, 0, 8, 1.f/64);
+    for (unsigned y=1; y<=2; ++y) for (unsigned x=1; x<=2; ++x) {
+        RS8Color group = rs8_coarse_steps(3, x, y, base, rhw, 8, 0, 0, 8, 1.f/64);
+        assert(!memcmp(&steps, &group, sizeof steps));
+    }
+    assert(steps.x == .75f / 7.75f && steps.w == .5f / 7.5f);
+    RS8Color next = rs8_coarse_steps(3, 3, 1, base, rhw, 8, 0, 0, 8, 1.f/64);
+    assert(next.x > steps.x);
+    RS8Color corner = rs8_coarse_steps(3, 0, 0, base, rhw, 8, 0, 0, 8, 1.f/64);
+    assert(corner.x > 0 && corner.x < steps.x && corner.w > 0 && corner.w < steps.w);
+
+    RS8Stage stage = {.min=2, .mag=2, .mip=2};
+    RS8Packet q = {.width=1024, .height=768, .primitive=RS8_SINGLE, .style={.stage=stage},
+                   .image={.levels=4}};
+    RS8Target r = {.q=&q};
+    assert(!rs8_legacy_extent(&r));
+    rs8_legacy_mips = true;
+    unsigned extent = 1024 | 768u<<16;
+    assert(rs8_legacy_extent(&r)==extent);
+    q.image.levels=1;
+    assert(!rs8_legacy_extent(&r));
+    r.next=(RS8Layer){.stage=stage, .image={.levels=2}};
+    assert(rs8_legacy_extent(&r)==extent);
+    r.third=r.next;
+    r.third.stage.mip=3;
+    assert(!rs8_legacy_extent(&r));
+    r.third=r.next;
+    q.style.stage.color=RS8_BUMP;
+    assert(!rs8_legacy_extent(&r));
+    q.style.stage=stage;
+    q.style.stage.min=1;
+    assert(!rs8_legacy_extent(&r));
+    q.style.stage=stage;
+    r.next.stage.v=RS8_MIP_DITHER;
+    assert(!rs8_legacy_extent(&r));
+    r.next.stage.v=RS8_MIP_FLOOR;
+    assert(!rs8_legacy_extent(&r));
+    r.next.stage=stage;
+    q.primitive=RS8_POINTS;
+    assert(!rs8_legacy_extent(&r));
+    q.primitive=RS8_LINES;
+    assert(!rs8_legacy_extent(&r));
+    q.primitive=RS8_SINGLE;
+    assert(rs8_legacy_extent(&r)==extent);
+    rs8_legacy_mips = false;
+}
+
 // D3D lists the outer vertex first on fans, and keeps the leading
 // strip vertex in place when reversing the odd triangles.
 static void model_flat_order(void)
@@ -626,6 +704,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_wide_span();
     model_snapped_attributes();
     model_grid_precision();
+    model_legacy_mips();
     model_flat_order();
     model_matrix_rounding();
     model_projection_precision();

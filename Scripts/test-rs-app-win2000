@@ -1997,13 +1997,23 @@ def playback_log(log, timed, capacity=32 * 1024 * 1024):
                     drain.result()
 
 
-def check_subpixel_grid(log, bits):
-    # A build without this option could otherwise appear to have passed.
+def check_gpu_option(log, key, value, label):
+    # An older app can accept the environment but ignore the option.
+    prefix = f"RS-GPU {key}=".encode("ascii")
     with log.open("rb") as stream:
-        grids = {line.strip() for line in stream if line.startswith(b"RS-GPU subpixel_bits=")}
-    require(grids == {f"RS-GPU subpixel_bits={bits}".encode("ascii")},
-            "App did not confirm the requested RS-GPU subpixel grid")
+        values = {line.strip() for line in stream if line.startswith(prefix)}
+    require(values == {prefix + str(value).encode("ascii")},
+            f"App did not confirm the requested RS-GPU {label}")
+
+
+def check_subpixel_grid(log, bits):
+    check_gpu_option(log, "subpixel_bits", bits, "subpixel grid")
     print(f"RS-GPU triangle vertices: 1/{1 << bits} pixel")
+
+
+def check_mip_lod(log, mode):
+    check_gpu_option(log, "mip_lod", mode, "mip selection")
+    print(f"RS-GPU mip selection: {mode}")
 
 
 def playback(args, binary, path, profile=None):
@@ -2111,6 +2121,8 @@ def playback(args, binary, path, profile=None):
         env["NP2A_RS_VOODOO2_METAL"] = "0"
     if args.subpixel_bits is not None:
         env["NP2A_RS_GPU_SUBPIXEL"] = str(args.subpixel_bits)
+    if args.mip_lod is not None:
+        env["NP2A_RS_GPU_LOD"] = args.mip_lod
     if not args.defaults:
         env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_SMP="auto")
     if args.trace_pacing:
@@ -2143,6 +2155,8 @@ def playback(args, binary, path, profile=None):
     r = json.loads(report.read_bytes())
     if args.subpixel_bits is not None:
         check_subpixel_grid(path / "log", args.subpixel_bits)
+    if args.mip_lod is not None:
+        check_mip_lod(path / "log", args.mip_lod)
     if args.playback_timeout is not None:
         require(r.get("playbackLimitSeconds") == args.playback_timeout, "Unexpected app playback deadline")
     require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
@@ -2645,6 +2659,8 @@ def options(argv=None, *, training=False):
                            const=mode, help=description)
     p.add_argument("--rsdx8-sw", action="store_true",
                    help="use software vertex processing for a supported Direct3D 8 scene")
+    p.add_argument("--mip-lod", choices=("standard", "legacy"),
+                   help="set and verify RS-GPU fixed-function mip selection")
     p.add_argument("--subpixel-bits", type=int, choices=(4, 8),
                    help="set and verify the RS-GPU triangle vertex grid (4 for 1/16, 8 for 1/256 pixel)")
     p.add_argument("--rsdx8-renderer", "--renderer", choices=("auto", "metal", "cpu"), default="auto",
@@ -2867,6 +2883,8 @@ def options(argv=None, *, training=False):
         p.error("--flips requires --display rs-gpu on a single build")
     if (args.rsdx8_mode == "aawin" or args.rsdx9_aawin) and (args.flips or args.gpu_log):
         p.error("Windowed AA uses blits. Omit --flips and --gpu-log for windowed AA tests")
+    if args.mip_lod is not None and args.display != "rs-gpu":
+        p.error("--mip-lod requires --display rs-gpu")
     if args.subpixel_bits is not None and args.display != "rs-gpu":
         p.error("--subpixel-bits requires --display rs-gpu")
     if args.display == "rs-gpu" and args.voodoo2:

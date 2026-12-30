@@ -169,6 +169,196 @@ static void repeat_boundary(unsigned sampler, bool replay)
     free(d.pixels);
 }
 
+// Distinct, solid mips make a one-pixel change in the switch visible.
+// Screen-space u in texels is 32*x/(64-7*x/8). With a -1/4 bias the
+// ordinary switch is at 2^(3/4), on screen-aligned pairs. The legacy
+// switch is at 1+47/64, on pairs relative to this odd viewport origin.
+static void discrete_mips(unsigned path, bool legacy, bool affine)
+{
+    enum { X=5, Y=3, W=64, H=16, Faces=192 };
+    bool model = path >= 4;
+    if (model && legacy && !rs8_metal_alpha_supported()) return;
+    uint8_t *input = calloc(1, MESH8_DATA), *ram = calloc(1, XPDM_BYTES);
+    ND2 d = {.pixels=(uint32_t *)ram, .page=mesh_page, .context=input,
+             .gpu=calloc(1, ND2_GPU_BYTES)};
+    assert(input && ram && d.gpu && !rs8_pending());
+    RS8Packet q = {.op=RS8_MODEL, .version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1,
+        .width=80, .height=24, .count=model ? Faces : 2, .primitive=RS8_SINGLE,
+        .vertices=0x101000, .indices=0x102000, .index_stride=6, .bytes=80, .stride=20, .fvf=0x102,
+        .style={.cull=1, .shade=2, .stage={.color=2, .color1=2, .alpha=2, .alpha1=2,
+                                        .u=1, .v=1, .min=1, .mag=1, .mip=2}},
+        .image={.width=W, .height=1, .format=RS8_8888}};
+    rs8_set_levels(&q.style.stage, __builtin_bit_cast(unsigned, -.25f), 0);
+    assert(rs8_append_level(&q.image, XPDM_HEAP, W*4));
+    assert(rs8_append_level(&q.image, XPDM_HEAP+W*4, W*2));
+    for (unsigned i=0; i<W+W/2; ++i)
+        d.pixels[XPDM_HEAP/4+i] = i<W ? 0xffff0000 : 0xff00ff00;
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    rs8_legacy_mips = legacy;
+    assert(!!rs8_legacy_extent(&target) == legacy);
+    RS8Transform t = {.x=X, .y=Y, .width=W, .height=H, .far_z=0x3f800000};
+    for (unsigned i=0; i<4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[14] = 0x3f000000;
+    uint16_t indices[] = {0,1,2, 2,1,3};
+    RS8Vertex v[6];
+    for (unsigned i=0; i<6; ++i) {
+        unsigned j = indices[i];
+        float w = !affine && (j&1) ? 8.f : 1.f;
+        float u = (j&1) ? (affine ? 1.7f : 4.f) : 0.f;
+        float a[] = {(j&1) ? w : -w, (j&2) ? -w : w, w, u, .5f};
+        memcpy(input+4096+20*j, a, sizeof a);
+        v[i] = (RS8Vertex){.x=X+((j&1) ? W : 0), .y=Y+((j&2) ? H : 0),
+                           .rw=1.f/w, .z=.5f/w, .u=u, .v=.5f};
+    }
+    for (unsigned j=0; j<Faces/2; ++j) memcpy(input+8192+j*sizeof indices, indices, sizeof indices);
+    RS8Stats before = rs8_stats;
+    compute_only = path == 2;
+    mesh_error = path == 5;
+    fail = path == 3;
+    failed = false;
+    if (model) assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+    else if (path) assert(rs8_enqueue(&target, v));
+    else for (unsigned i=0; i<6; i+=3) rs8_triangle(&target, v+i);
+    assert(!!rs8_queue.mesh_bytes == model && rs8_pending() == (path != 0));
+    memset(input, 0xcc, MESH8_DATA);
+    memset(ram+XPDM_HEAP, 0xcc, W*6);
+    // Lose the transform cache after the draw and the texture have
+    // been queued. Native gradients cannot recover this mip pattern.
+    lose_mesh_cache = path == 6;
+    rs8_metal_alpha_disable(lose_mesh_cache);
+    rs8_flush();
+    rs8_metal_alpha_disable(false);
+    lose_mesh_cache = false;
+    assert(failed == fail && rs8_stats.replays == before.replays + (fail || mesh_error || path == 6));
+    assert(rs8_stats.refused == before.refused && rs8_stats.object_draws == before.object_draws + (path == 4));
+    compute_only = fail = mesh_error = rs8_legacy_mips = false;
+    unsigned errors = 0;
+    for (unsigned y=0; y<q.height; ++y) for (unsigned x=0; x<q.width; ++x) {
+        unsigned expected = 0;
+        if (x-X<W && y-Y<H) {
+            int k = legacy ? (int)((x-X)&~1u) : (int)(x&~1u)-X;
+            double span = affine ? 1.7 : 2048. / ((64.-.875*k) * (64.-.875*(k+1)));
+            bool coarse = legacy ? span >= 111./64 : span >= exp2(.75);
+            expected = coarse ? 0x00ff00 : 0xff0000;
+        }
+        unsigned got = target.view[0].xrgb[y*ND2_GPU_PITCH+x] & 0xffffff;
+        if (got == expected) continue;
+        if (!errors++)
+            fprintf(stderr, "mips path %u legacy %d affine %d (%u,%u) expected %06x got %06x\n",
+                    path, legacy, affine, x, y, expected, got);
+    }
+    assert(!errors);
+    free(d.gpu); free(ram); free(input);
+}
+
+// Keep front colour and depth when just some fragments in a group
+// fail the early depth test. Vary rejected runs from one to 32 pixels.
+// Add a thin triangle behind every cell in the same draw, with
+// three active DXT1 stages. Both mip levels contain only white.
+static void mesh_hidden_texels(bool packed, bool legacy, bool replay)
+{
+    if (legacy && !rs8_metal_alpha_supported()) return;
+    enum { W=256, H=128, S=16, Cols=W/S, Rows=H/S, Base=(Cols+1)*(Rows+1), Count=Cols*Rows };
+    typedef struct { float x,y,w,u,v; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels=calloc(1, XPDM_BYTES), .page=mesh_page, .context=input,
+             .gpu=calloc(1, ND2_GPU_BYTES)};
+    assert(d.pixels && d.gpu && input && !rs8_pending());
+    RS8Packet q = {.op=RS8_MODEL | (packed ? RS8_D24S8 : 0), .version=RS8_VERSION_XRGB,
+        .cards=1, .size=sizeof q, .width=W, .height=H, .vertices=0x100000,
+        .bytes=(Base+3*Count)*sizeof(Vertex), .stride=sizeof(Vertex), .indices=0x110000,
+        .index_stride=6, .primitive=RS8_SINGLE, .count=3*Count, .fvf=0x102,
+        .style={.z=1, .write_z=1, .compare_z=4, .cull=3, .shade=2,
+                .stage={.color=2, .color1=2, .alpha=2, .alpha1=2,
+                        .u=1, .v=1, .min=2, .mag=2, .mip=2}},
+        .image={.width=8, .height=8, .format=RS8_DXT1}};
+    assert(rs8_append_level(&q.image, XPDM_HEAP, 16));
+    assert(rs8_append_level(&q.image, XPDM_HEAP+32, 8));
+    for (unsigned i=0; i<5; ++i) d.pixels[XPDM_HEAP/4+2*i] = 0xffff;
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8Transform t = {.width=W, .height=H, .far_z=0x3f800000};
+    for (unsigned i=0; i<4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[10] = 0x3f800000; // z/w = 1 - 1/w
+    t.projection[14] = 0xbf800000;
+    Vertex *v = (Vertex *)input;
+    uint16_t *index = (uint16_t *)(input + 0x10000);
+    for (unsigned y=0; y<=Rows; ++y) for (unsigned x=0; x<=Cols; ++x) {
+        float w = 16;
+        unsigned i = y*(Cols+1)+x;
+        v[i] = (Vertex){(x*(2.f/Cols)-1)*w, (1-y*(2.f/Rows))*w, w, 2.f*x, 2.f*y};
+        if (x==Cols || y==Rows) continue;
+        unsigned b = i+Cols+1;
+        *index++ = i; *index++ = i+1; *index++ = b;
+        *index++ = b; *index++ = i+1; *index++ = b+1;
+    }
+    for (unsigned j=0; j<Count; ++j) {
+        float cx = (j%Cols)*S, cy = (j/Cols)*S;
+        float dx = (j%7)*.125f;
+        float px[] = {cx+1+dx, cx+10-dx, cx+3+dx};
+        float py[] = {cy+2.5f, cy+2.625f, cy+5.5f};
+        for (unsigned k=0; k<3; ++k) {
+            unsigned i = Base + 3*j + k;
+            float w = 17.f + k*.125f;
+            v[i] = (Vertex){(px[k]*(2.f/W)-1)*w, (1-py[k]*(2.f/H))*w, w, k==1, k==2};
+            *index++ = i;
+        }
+    }
+    target.next = (RS8Layer){.image=q.image, .stage=q.style.stage};
+    target.third = target.next;
+    RS8View view = target.view[0];
+    for (unsigned y=0; y<H; ++y) for (unsigned x=0; x<W; ++x) {
+        unsigned at = y*view.stride+x;
+        bool front = ((x >> (y%6)) ^ y) & 1;
+        view.xrgb[at] = 0x2266a2;
+        if (packed) view.d24s8[at] = front ? 0x4000005a : 0xffffff5a;
+        else view.depth[at] = front ? 0x4000 : 0xffff;
+    }
+    unsigned cached = rs8_metal_alpha_hits(false);
+    RS8Stats before = rs8_stats;
+    rs8_four_bit_grid = rs8_legacy_mips = legacy;
+    mesh_error = replay;
+    assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+    assert(rs8_queue.mesh_bytes && rs8_pending());
+    rs8_flush();
+    mesh_error = rs8_four_bit_grid = rs8_legacy_mips = false;
+    assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+    assert(rs8_stats.object_draws == before.object_draws + !replay);
+    if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(false) == cached + 1);
+    unsigned errors = 0;
+    for (unsigned y=0; y<H; ++y) for (unsigned x=0; x<W; ++x) {
+        unsigned at = y*view.stride+x;
+        bool front = ((x >> (y%6)) ^ y) & 1;
+        unsigned color = front ? 0x2266a2 : 0xffffff;
+        unsigned depth = packed ? (front ? 0x4000005a : 0xefffff5a) : (front ? 0x4000 : 0xefff);
+        unsigned got = view.xrgb[at] & 0xffffff;
+        unsigned z = packed ? view.d24s8[at] : view.depth[at];
+        if (got == color && z == depth) continue;
+        if (!errors++) fprintf(stderr, "hidden (%u,%u) expected %06x/%08x got %06x/%08x\n",
+                               x, y, color, depth, got, z);
+    }
+    printf("RS-GPU occluded D%u, %s, %s: %u of %u wrong\n", packed ? 24 : 16,
+           legacy ? "legacy" : "standard", replay ? "replay" : "Metal", errors, W*H);
+    assert(!errors);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
+static void check_discrete_mips(void)
+{
+    for (unsigned path=0; path<6; ++path)
+        for (unsigned mode=0; mode<4; ++mode) discrete_mips(path, mode&1, mode&2);
+    discrete_mips(6, true, false);
+    discrete_mips(6, true, true);
+    for (unsigned mask=0; mask<8; ++mask)
+        mesh_hidden_texels(mask&1, mask&2, mask&4);
+    puts("RS-GPU discrete mips: affine and perspective, both origins, CPU, projected, indexed and replay OK");
+}
+
 // The three input layouts, both RHW paths and both signs of the
 // divisor must all yield u = 64t/(1+t). Compute the footprint in
 // double precision across the independently aligned pair of pixels.

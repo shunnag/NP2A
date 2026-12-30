@@ -37,9 +37,14 @@ static bool checked(const RS8Region *r, uint32_t *stats)
     }
     return !fail;
 }
-static bool mesh_error;
+static bool mesh_error, lose_mesh_cache;
 static bool checked_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Region *r)
 {
+    if (lose_mesh_cache) {
+        assert(count == 1 && draw->needs_cache && !mesh_error);
+        assert(!rs8_metal_mesh_run(draw, count, r));
+        return false;
+    }
     assert(rs8_metal_mesh_run(draw, count, r));
     if (mesh_error) {
         RS8Workspace w;
@@ -1596,6 +1601,16 @@ int main(void)
     geometry_test(0, 2, false, true, MIXED);
     geometry_test(0, 2, true, true, SUBPIXEL);
     mip_lookup();
+    check_discrete_mips();
+    // The legacy setting must leave pixel programs, trilinear and
+    // anisotropic samples, and both Glide LOD modes unchanged.
+    rs8_legacy_mips = true;
+    perspective_mips(3, 2, false, false, -.25f, 0, 0, 0);
+    perspective_mips(2, 3, true, false, 0, 0, 0, 0);
+    perspective_mips(1, 2, false, true, .25f, 0, 0, 8);
+    perspective_mips(1, 2, true, false, .25f, 0, RS8_MIP_FLOOR, 0);
+    perspective_mips(0, 2, false, false, .25f, 0, RS8_MIP_DITHER, 0);
+    rs8_legacy_mips = false;
     for (unsigned sampler = 0; sampler < 6; ++sampler) {
         projected_mips(sampler, false);
         projected_mips(sampler, true);
