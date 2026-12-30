@@ -70,7 +70,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
             } else if (((arg >> 20) & 3) == 3) t.z = t.w;
             t.w = 0.f;
             if (i->op == 64) {
-                r[dst] = PS_LIMIT(t, -8.f, 8.f);
+                r[dst] = rs8_ps1_limit(t, m->cubes);
                 break;
             }
             if (!(PS_ABS(t.x) <= 1.e30f && PS_ABS(t.y) <= 1.e30f && PS_ABS(t.z) <= 1.e30f)) {

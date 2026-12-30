@@ -16,7 +16,7 @@ static void metal_float_texel(uint8_t *p, unsigned f, unsigned index)
 }
 
 // Standard channels, then three layouts each for FP, wide UNORM,
-// signed (including CxV8U8) indexed textures and packed YUV.
+// signed (including CxV8U8) indexed textures and packed YUV and RGB.
 // Exercise a padded square, a wide base level and its final 1x1 mip.
 static void metal_channels(bool linear, bool compute, bool replay, unsigned layout, bool shader)
 {
@@ -41,7 +41,7 @@ static void metal_channels(bool linear, bool compute, bool replay, unsigned layo
     compute_only = compute;
     unsigned first = snorm ? RS8_A2W10V10U10 : floating ? RS8_R16F : unorm ? RS8_A2B10G10R10 : RS8_L8;
     unsigned end = snorm ? RS8_SNORM_END : floating ? RS8_FLOAT_END : unorm ? RS8_CHANNEL_END : RS8_A2B10G10R10;
-    if (packed) { first = RS8_YUY2; end = first + 2; }
+    if (packed) { first = RS8_YUY2; end = RS8_GRGB + 1; }
     if (indexed) { first = RS8_P8; end = first + 4; }
     for (unsigned i = 0; i < end - first; ++i) {
         // Issue two draws at the same address with identical indices
@@ -95,8 +95,24 @@ static void metal_channels(bool linear, bool compute, bool replay, unsigned layo
         }
         if (shader) {
             RS8PS20State s = {0};
-            mesh_pole_program(&s, POLE_PS20);
+            if (rs8_raw_rgb(rs8_program_format(f))) {
+                RS8PS20Info info;
+                RS8PS20Code fn = {.size=17, .code={
+                    0x0200001f,0x80000000,0xb00f0000, 0x0200001f,0x90000000,0xa00f0800,
+                    0x03000042,0x800f0000,0xb0e40000,0xa0e40800,
+                    0x03000005,0x800f0001,0x80e40000,0xa0e40000,
+                    0x02000001,0x800f0800,0x80e40001}};
+                assert(rs8_ps20_decode(&info, s.inst, &fn));
+                s.helpers = info.dependent;
+                s.outputs = info.outputs;
+                s.base.model20 = 1;
+                s.base.program.count = info.count;
+                s.base.program.coords = info.coords;
+                s.base.program.samples = info.samples;
+                s.constants[0] = (RS8Color){1.f/255,1.f/255,1.f/255,1.f};
+            } else mesh_pole_program(&s, POLE_PS20);
             s.base.map[0].face[0] = q.image;
+            s.base.map[0].face[0].format = rs8_program_format(f);
             s.base.map[0].stage = q.style.stage;
             q.image = (RS8Image){0}; // PS samplers replace fixed-function textures.
             RS8PSFace extra[2] = {0};

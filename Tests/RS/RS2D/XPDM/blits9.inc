@@ -204,8 +204,8 @@ static BOOL upload_region9(Upload9 *u, const RS8Image *src, unsigned si, const R
         rect.top >>= 2;
         rect.right = (rect.right + 3) >> 2;
         rect.bottom = (rect.bottom + 3) >> 2;
-#ifdef RS8_TEXTURE_422
-    } else if (rs8_422(dst->format)) {
+#ifdef RS8_TEXTURE_PAIRS
+    } else if (rs8_pair_format(dst->format)) {
         // Dirty managed mips refresh the full chroma pair. At a
         // different destination never replace a neighbouring pixel.
         if (x != rect.left || y != rect.top) {

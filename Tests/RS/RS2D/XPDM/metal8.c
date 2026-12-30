@@ -1730,7 +1730,7 @@ int main(void)
         metal_channels(mask & 1, mask & 2, mask & 4, layout, false);
         if (layout >= 10) metal_channels(mask & 1, mask & 2, mask & 4, layout, true);
     }
-    puts("RS-GPU YUY2/UYVY: point, linear, PS 2.0 and final mip exact on Metal, compute and replay");
+    puts("RS-GPU YUY2/UYVY and RGBG/GRGB: point, linear, PS 2.0 and final mip exact on Metal, compute and replay");
     puts("RS-GPU P8/A8P8: palette changes, point, linear and final mip exact on Metal, compute and replay");
     puts("RS-GPU CxV8U8: point and linear, 256-square, 4096-wide and final mip exact on Metal, compute and replay");
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");

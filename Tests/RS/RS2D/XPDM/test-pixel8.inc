@@ -487,6 +487,8 @@ static void pixel_draw14(ND2 *d)
     call.vertex.binding.layers = 6;
     assert(pixel_issue(d, &call) == ND2_INVALID);
     call.vertex.binding.layers = 8;
+    call.pixel.cubes = RS8_PS_RANGE_255;
+    assert(pixel_issue(d, &call) == ND2_INVALID);
     call.pixel.cubes = RS8_PS_PROJECTED;
     eight.pair[1].extra[1].transform = 0x102;
     memcpy(ram + 0xff1, &eight, sizeof eight);
@@ -532,6 +534,30 @@ static void pixel_draw(ND2 *d, V2Card *pair, unsigned cards)
     }
     RS8PSCode code = {.size=5, .code = {66,0xb00f0000,1,0x800f0000,0xb0e40000}};
     memcpy(ram + 0x12ff, &code, sizeof code);
+    // The same sampler must pass through as UNORM in a cascade and
+    // deliver byte magnitudes for a program. Only PS 1.x may opt in to
+    // the wider legacy ALU range. Do not accept raw dispatch codes.
+    for (unsigned f = RS8_RGBG; f <= RS8_GRGB; ++f) {
+        RS8PSDraw rgb = call;
+        RS8Image im = cube.face[0];
+        RS8PS20State s = {0};
+        im.format = f;
+        memcpy(ram + 0xf1b, &im, sizeof im);
+        rgb.pixel.cubes = RS8_PS_RANGE_255;
+        assert(rs8_ps_open(d, &rgb, &s, RS8_PS_DRAW));
+        assert(s.base.cubes == RS8_PS_RANGE_255 && s.base.map[0].face[0].format == rs8_program_format(f));
+        rgb.vertex.triple.env.dual.model.packet.style.stage.color = 2;
+        rgb.vertex.triple.env.dual.model.packet.style.stage.color1 = 2;
+        rgb.vertex.binding.layers = 1;
+        assert(!rs8_ps_open(d, &rgb, &s, RS8_PS_CASCADE));
+        rgb.pixel.cubes = 0;
+        memset(&s, 0, sizeof s);
+        assert(rs8_ps_open(d, &rgb, &s, RS8_PS_CASCADE));
+        assert(!s.base.cubes && s.base.map[0].face[0].format == f);
+        im.format = rs8_program_format(f);
+        memcpy(ram + 0xf1b, &im, sizeof im);
+        assert(!rs8_ps_open(d, &rgb, &s, RS8_PS_DRAW));
+    }
     // A valid volume accepts all packed 1x-16x min filters. Keep
     // malformed descriptors out of both the CPU and Metal samplers.
     RS8Volume volume = {.image=cube.face[0], .depth=4, .address_w=3};

@@ -127,7 +127,7 @@ static inline RS8Color rs8_compressed(const uint8_t *p, unsigned format, unsigne
 static inline RS8Color rs8_tap(const uint8_t *p, const uint8_t *table, unsigned format, unsigned pitch,
                                unsigned step, int x, int y, unsigned border, bool srgb)
 {
-    if (x < 0 || y < 0) return rs8_rgba(border);
+    if (x < 0 || y < 0) return rs8_raw_rgb(format) ? rs8_byte_rgb(border) : rs8_rgba(border);
     if (table) {
         const uint8_t *q = p + x * step + y * pitch;
         unsigned value = q[0], entry;
@@ -135,10 +135,11 @@ static inline RS8Color rs8_tap(const uint8_t *p, const uint8_t *table, unsigned 
         memcpy(&entry, table + 4 * q[0], sizeof entry);
         return rs8_rgba(rs8_palette_color(format, value, entry));
     }
-    if (rs8_422(format)) {
+    if (rs8_pair_format(format) || rs8_raw_rgb(format)) {
         unsigned pair;
         memcpy(&pair, p + y*pitch + (x & ~1u)*2, sizeof pair);
-        return rs8_rgba(rs8_422_color(pair, x, format == RS8_UYVY));
+        unsigned c = rs8_pair_color(pair, x, format);
+        return rs8_raw_rgb(format) ? rs8_byte_rgb(c) : rs8_rgba(c);
     }
     RS8Color c = step ? rs8_texel(p + x * step + y * pitch, format)
                       : rs8_compressed(p, format, pitch, x, y);

@@ -201,6 +201,48 @@ static void check_wide_normalized(void)
 
 // One palette belongs to a whole chain. Its alpha is ignored only
 // when the index itself has an accompanying alpha byte.
+static void check_rgb_pairs(void)
+{
+    RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
+    for (unsigned f = RS8_RGBG; f <= RS8_GRGB; ++f) {
+        // G0 = 30, R = 127, G1 = 215, B = 223. Reversing each
+        // little-endian word must preserve the two sampled colours.
+        const uint8_t rgbg[] = {30,127,215,223, 19,17,25,23};
+        const uint8_t grgb[] = {127,30,223,215, 17,19,23,25};
+        const uint8_t *ram = f == RS8_RGBG ? rgbg : grgb;
+        RS8Image im = {.width=2, .height=1, .format=f, .levels=2, .offset={0,4}, .pitch={4,4}};
+        assert(rs8_pixel_bytes(f) == 2 && rs8_matches_image(2, f));
+        assert(!rs8_matches_image(RS8_BUMP, f) && !rs8_srgb_format(f));
+        assert(!rs8_volume_format(f, 1) && !rs8_auto_format(f));
+        assert(rs8_image_valid(&im, 0, 8) && !rs8_image_valid(&im, 0, 7));
+        im.pitch[1] = 2;
+        assert(!rs8_image_valid(&im, 0, 8));
+        im.pitch[1] = 4;
+        RS8UV uv = {.25f,.5f};
+        assert(rs8_pack(rs8_sample(ram, &im, &stage, uv, 0, false)) == 0xff7f1edf);
+        uv.x = .75f;
+        assert(rs8_pack(rs8_sample(ram, &im, &stage, uv, 0, false)) == 0xff7fd7df);
+        im.format = rs8_program_format(f);
+        assert(!rs8_image_valid(&im, 0, 8)); // Internal codes must not work on the wire.
+        for (unsigned i = 0; i < 256; ++i) {
+            uint8_t solid[4] = {i,i,i,i};
+            RS8Color t = rs8_sample(solid, &im, &stage, uv, 0, false);
+            assert(t.x == i && t.y == i && t.z == i && t.w == 1.f);
+        }
+        uv.x = .5f;
+        RS8Color t = rs8_sample(ram, &im, &stage, uv, 0, true);
+        assert(t.x == 127.f && t.y == 122.5f && t.z == 223.f && t.w == 1.f);
+        t = rs8_sample(ram, &im, &stage, uv, 1, false);
+        assert(t.x == 17.f && t.y == 19.f && t.z == 23.f && t.w == 1.f);
+    }
+    RS8Color a = {-512.f, -64.f, 16.f, 512.f};
+    RS8Color b = rs8_ps1_limit(a, RS8_PS_RANGE_255);
+    assert(b.x == -255.f && b.y == -64.f && b.z == 16.f && b.w == 255.f);
+    b = rs8_ps1_limit(a, 0);
+    assert(b.x == -8.f && b.y == -8.f && b.z == 8.f && b.w == 8.f);
+    puts("RS-GPU RGBG/GRGB: byte order, normalized RGB, raw shader lanes, PS 1.x range and filtering OK");
+}
+
 static void check_422_textures(void)
 {
     RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
@@ -325,5 +367,6 @@ static void check_channel_textures(void)
     check_cxv8u8();
     check_indexed_textures();
     check_422_textures();
+    check_rgb_pairs();
     printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes OK\n", checked);
 }

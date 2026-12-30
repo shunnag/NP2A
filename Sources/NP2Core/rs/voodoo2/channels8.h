@@ -60,14 +60,27 @@ static inline unsigned rs8_palette_color(unsigned f, unsigned pixel, unsigned en
     return f == RS8_A8P8 ? ((pixel & 0xff00u) << 16) | (entry & 0x00ffffffu) : entry;
 }
 
-// Packed 4:2:2 stores one chroma pair and two luma samples per word.
+// A 32-bit word holds two pixels. Only the first four codes are on
+// the wire. After validation the D3D pixel shader path requests raw
+// R/G/B bytes so that filtering preserves both integer and half steps.
+enum { RS8_YUY2 = 44, RS8_UYVY, RS8_RGBG, RS8_GRGB, RS8_RAW_RGBG, RS8_RAW_GRGB };
+static inline int rs8_pair_format(unsigned f)
+{
+    return f >= RS8_YUY2 && f <= RS8_GRGB;
+}
+static inline int rs8_raw_rgb(unsigned f)
+{
+    return f == RS8_RAW_RGBG || f == RS8_RAW_GRGB;
+}
+static inline unsigned rs8_program_format(unsigned f)
+{
+    return f == RS8_RGBG || f == RS8_GRGB ? f + (RS8_RAW_RGBG - RS8_RGBG) : f;
+}
+// Only in a ps_1_x binding. In ps_2_0 and later bit 29 denotes volume sampler 13.
+enum { RS8_PS_RANGE_255 = 1u << 29 };
+
 // Match the NT5 StretchRect path: convert studio-range BT.601 to bytes,
 // then filter the RGB samples. The first column of a crop can be odd.
-enum { RS8_YUY2 = 44, RS8_UYVY };
-static inline int rs8_422(unsigned f)
-{
-    return f == RS8_YUY2 || f == RS8_UYVY;
-}
 static inline unsigned rs8_yuv_byte(int v)
 {
     return v <= 0 ? 0 : v >= 255*256 ? 255 : (unsigned)(v + 128) >> 8;
@@ -83,6 +96,18 @@ static inline unsigned rs8_422_color(unsigned pair, unsigned x, int uyvy)
     unsigned shift = uyvy ? 0 : 8;
     return rs8_yuv_rgb((pair >> ((shift ^ 8) + 16*(x & 1))) & 255u,
                        (pair >> shift) & 255u, (pair >> (shift + 16)) & 255u);
+}
+
+// D3DFORMAT names list the high byte first in each 16-bit word.
+// RGBG: G0 R G1 B in memory. GRGB: R G0 B G1.
+static inline unsigned rs8_pair_color(unsigned pair, unsigned x, unsigned f)
+{
+    if (f == RS8_YUY2 || f == RS8_UYVY)
+        return rs8_422_color(pair, x, f == RS8_UYVY);
+    unsigned shift = f == RS8_RGBG || f == RS8_RAW_RGBG ? 8u : 0u;
+    unsigned g = (pair >> ((shift ^ 8u) + 16*(x & 1u))) & 255u;
+    unsigned rb = pair >> shift;
+    return 0xff000000u | ((rb & 255u) << 16) | (g << 8) | ((rb >> 16) & 255u);
 }
 
 // Convert an IEEE binary32 word to binary16 with round-to-nearest-even.

@@ -5,6 +5,15 @@
 #define RS8_UNORM_CODE(...) __VA_ARGS__
 #endif
 RS8_UNORM_CODE(
+// RGBG/GRGB pixel shader lookups keep unscaled RGB, including the
+// border. Alpha is normalized as usual. The fixed pipeline uses rgba.
+static inline RS8Color rs8_byte_rgb(unsigned c)
+{
+    RS8Color v = {(float)((c >> 16) & 255u), (float)((c >> 8) & 255u),
+                  (float)(c & 255u), (float)(c >> 24) * (1.f / 255)};
+    return v;
+}
+
 static inline RS8Color rs8_wide_unorm(unsigned lo, unsigned hi, unsigned f)
 {
     if (f == RS8_G16R16 || f == RS8_ABGR16) {

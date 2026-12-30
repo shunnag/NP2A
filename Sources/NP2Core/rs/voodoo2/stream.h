@@ -473,13 +473,13 @@ _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layou
 
 // Keep the DDI 8 guest's descriptor checks and binary unchanged.
 #if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
-#define RS8_TEXTURE_422 1
+#define RS8_TEXTURE_PAIRS 1
 #endif
 
 static inline unsigned rs8_pixel_bytes(unsigned format)
 {
-#ifdef RS8_TEXTURE_422
-    if (rs8_422(format)) return 2;
+#ifdef RS8_TEXTURE_PAIRS
+    if (rs8_pair_format(format)) return 2;
 #endif
     if (format >= RS8_P8) return rs8_index_bytes(format);
     if (format >= RS8_A2W10V10U10) return rs8_snorm_bytes(format);
@@ -512,8 +512,8 @@ static inline int rs8_matches_image(unsigned op, unsigned format)
 {
     if (rs8_bump(op))
         return format >= (op == RS8_BUMP_LUMINANCE ? RS8_L6V5U5 : RS8_V8U8) && format <= RS8_X8L8V8U8;
-#ifdef RS8_TEXTURE_422
-    if (rs8_422(format)) return 1;
+#ifdef RS8_TEXTURE_PAIRS
+    if (rs8_pair_format(format)) return 1;
 #endif
     return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format) ||
            rs8_channel_bytes(format) || rs8_float_bytes(format) || rs8_snorm_bytes(format) ||
@@ -551,9 +551,9 @@ static inline int rs8_image_layout(const RS8Image *s, unsigned first, unsigned e
     for (unsigned i = 0; i < s->levels; ++i) {
         unsigned base = rs8_offset_at(s, i), pitch = rs8_pitch_at(s, i);
         unsigned columns = block ? (w + 3) / 4 : w;
-#ifdef RS8_TEXTURE_422
-        if (rs8_422(s->format)) {
-            // Even the 1x1 mip owns a complete Y0/Cb/Y1/Cr pair.
+#ifdef RS8_TEXTURE_PAIRS
+        if (rs8_pair_format(s->format)) {
+            // Even the 1x1 mip owns a complete four-byte pair.
             if ((base | pitch) & 3u) return 0;
             columns += w & 1;
         }

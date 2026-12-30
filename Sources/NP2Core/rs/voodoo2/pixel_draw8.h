@@ -31,6 +31,8 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
             if ((im->width > im->height ? im->width : im->height) != (256u >> top) ||
                 im->levels > 9 - top) return false;
         }
+        if (!cascade && !tmu)
+            m->face[0].format = rs8_program_format(m->face[0].format);
         if (ps->model20 && (((RS8PS20State *)ps)->helpers & (1u << j)) && !rs8_ps14_vary(m))
             ((RS8PS20State *)ps)->helpers &= ~(1u << j);
     }
@@ -147,8 +149,9 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PS20State *storage, un
     ND2 request = *d;
     bool project = (p->cubes & RS8_PS_PROJECTED) != 0;
     bool h5 = op == RS8_PS14_DRAW && p->cubes == RS8_PS_H5;
+    unsigned range = cascade ? 0u : RS8_PS_RANGE_255;
     if ((project && op == RS8_PS14_DRAW) ||
-        (!h5 && (p->cubes & ~(RS8_PS_PROJECTED | rs8_sampler_mask((1u << units) - 1))))) return false;
+        (!h5 && (p->cubes & ~(range | RS8_PS_PROJECTED | rs8_sampler_mask((1u << units) - 1))))) return false;
     request.state.address = p->program;
     if (extended) {
         if (cascade) {
@@ -190,7 +193,7 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PS20State *storage, un
             ps->constants[j] = __builtin_elementwise_max((RS8Vec)(-1.f), __builtin_elementwise_min(v, (RS8Vec)1.f));
         }
     }
-    ps->cubes = p->cubes & rs8_sampler_mask(ps->program.samples);
+    ps->cubes = p->cubes & (range | rs8_sampler_mask(ps->program.samples));
     ps->projection = 0;
     if (project) {
         const unsigned flags[] = {dual->model.tl.transform, dual->second.transform, t->third.transform,
@@ -539,7 +542,7 @@ static bool rs8_ps_direct_dxt5(const RS8PSState *ps)
     const RS8Stage *t = &ps->map[0].stage;
     const RS8Image *im = &ps->map[0].face[0];
     if (ps->model20 || ps->projection || p->phase14 || (p->addressing != 1 && p->addressing != 2)) return false;
-    if (p->count != p->addressing + 1 || ps->cubes || p->samples != 1 ||
+    if (p->count != p->addressing + 1 || (ps->cubes & ~RS8_PS_RANGE_255) || p->samples != 1 ||
         p->inst[0].op != 66 || (p->inst[0].dst & 255) != RS8_PS_T) return false;
     if (p->addressing == 2) {
         unsigned unit = (p->inst[1].dst & 255) - RS8_PS_T;

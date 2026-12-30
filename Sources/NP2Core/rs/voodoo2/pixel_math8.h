@@ -57,6 +57,12 @@ static inline float rs8_ps_dot(RS8Color a, RS8Color b)
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
+static inline RS8Color rs8_ps1_limit(RS8Color v, unsigned binding)
+{
+    float bound = (binding & RS8_PS_RANGE_255) ? 255.f : 8.f;
+    return PS_LIMIT(v, -bound, bound);
+}
+
 static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS8PSInstruction *i,
                                   PS_SHARED const RS8PSState *m)
 {
@@ -103,7 +109,7 @@ static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS
     if (shift) v *= shift == 1 ? 2.f : shift == 2 ? 4.f : shift == 3 ? 8.f :
                     shift == 13 ? .125f : shift == 14 ? .25f : .5f;
     if (i->dst & 0x100000u) return PS_LIMIT(v, 0.f, 1.f);
-    return PS_LIMIT(v, -8.f, 8.f);
+    return rs8_ps1_limit(v, m->cubes);
 }
 
 static inline void rs8_ps_put(PS_LOCAL RS8Color *r, unsigned dst, RS8Color v)

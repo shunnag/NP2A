@@ -187,8 +187,8 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         if (tex) {
             DWORD format = local_format(display, p);
 #ifdef RS_XPDM_DDI9
-            if ((rs8_index_bytes(format) || rs8_422(format)) &&
-                ((rs8_422(format) && sample_type8(p)) || automatic9(p) ||
+            if ((rs8_index_bytes(format) || rs8_pair_format(format)) &&
+                ((rs8_pair_format(format) && sample_type8(p)) || automatic9(p) ||
                  (cube_flags8(p) & (DDSCAPS2_VOLUME | DDSCAPS2_CUBEMAP)) ||
                  (p->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))) {
                 d->ddRVal = DDERR_INVALIDPIXELFORMAT;

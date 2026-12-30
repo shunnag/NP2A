@@ -951,6 +951,8 @@ static void integrated_gpu(void)
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4, 0);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4, 0);
     assert(nd2_features5(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_GLIDE_COMBINE));
+    assert(!nd2_features5(ND2_FEATURE_TAG5 | 127u, ND2_PACKED_RGB));
+    assert(nd2_features5(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_PACKED_RGB));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | 63u, ND2_TEXTURE_422));
     assert(nd2_features5(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_TEXTURE_422));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | 31u, ND2_FIXED8));
