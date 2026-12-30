@@ -5,7 +5,7 @@
 #include "../../../Sources/NP2Core/rs/nd2_lfb.h"
 
 enum { LFB_ORDER = 3, LFB_BYTES = 4, LFB_WORDS = 8 };
-enum { LFB_Z565 = 12, LFB_Z555, LFB_Z1555, LFB_ZA16 };
+enum { LFB_Z32 = 8, LFB_Z565 = 12, LFB_Z555, LFB_Z1555, LFB_ZA16 };
 
 // DdMapMemory maps one 64 MiB aperture per process. VirtualQuery
 // guarantees the suffix beginning at the page it was asked about.
@@ -36,6 +36,9 @@ static inline int lfb_combined(unsigned format)
 
 static inline int lfb_write_format(unsigned buffer, unsigned format)
 {
+#ifdef RS_GLIDE3
+    if (buffer == AUX_BUFFER && format == LFB_Z32) return 1;
+#endif
     if (buffer == AUX_BUFFER) return format == LFB_ZA16;
     return buffer <= BACK && (format <= 2 || format == 4 || format == 5 || lfb_combined(format));
 }

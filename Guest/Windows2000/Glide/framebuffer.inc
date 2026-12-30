@@ -74,13 +74,22 @@ static BOOL unlock_surface(void)
     if (g.linear_texture) ok = linear_end();
 #ifdef RS_GLIDE3
     else if (g.rgba) {
-        if (g.lock_type == WRITE_BUFFER && g.rgba_mapped) map_rgba(TRUE);
+        if (g.lock_type == WRITE_BUFFER && g.rgba_mapped) {
+            if (g.lock_target == AUX_BUFFER) map_aux(TRUE);
+            else map_rgba(TRUE);
+        }
         g.rgba_mapped = FALSE;
     }
 #endif
     else if (g.lock_type == WRITE_BUFFER && (g.lock_origin || g.lock_format || g.lock_layout))
         map_linear(TRUE);
     if (g.locked_z && !release_mapping(g.locked_z)) ok = FALSE;
+#ifdef RS_GLIDE3
+    if (g.rgba && g.lock_target == AUX_BUFFER && g.lock_type == WRITE_BUFFER) {
+        ok = success(IDirect3DSurface8_UnlockRect(g.locked)) && aux_transfer(g.locked, RS8_GLIDE_AUX_WRITE);
+        IDirect3DSurface8_Release(g.locked);
+    } else
+#endif
     if (!release_mapping(g.locked)) ok = FALSE;
     g.locked = g.locked_z = NULL;
     g.rect = g.rect_z = (D3DLOCKED_RECT){0};
@@ -94,9 +103,17 @@ static BOOL unlock_surface(void)
 static IDirect3DSurface8 *acquire_mapping(BOOL depth, unsigned mode, D3DLOCKED_RECT *view)
 {
     IDirect3DSurface8 *surface = NULL;
-    HRESULT hr = depth ? IDirect3DDevice8_GetDepthStencilSurface(g.dev, &surface) :
-                         IDirect3DDevice8_GetBackBuffer(g.dev, 0, D3DBACKBUFFER_TYPE_MONO, &surface);
-    if (!success(hr) || !surface) return NULL;
+#ifdef RS_GLIDE3
+    if (g.rgba && depth) {
+        surface = aux_snapshot();
+        if (!surface) return NULL;
+    } else
+#endif
+    {
+        HRESULT hr = depth ? IDirect3DDevice8_GetDepthStencilSurface(g.dev, &surface) :
+                             IDirect3DDevice8_GetBackBuffer(g.dev, 0, D3DBACKBUFFER_TYPE_MONO, &surface);
+        if (!success(hr) || !surface) return NULL;
+    }
     if (!success(IDirect3DSurface8_LockRect(surface, view, NULL, mode ? 0 : D3DLOCK_READONLY))) {
         IDirect3DSurface8_Release(surface);
         return NULL;
@@ -119,15 +136,19 @@ static IDirect3DSurface8 *acquire_mapping(BOOL depth, unsigned mode, D3DLOCKED_R
 static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipeline)
 {
     unsigned w = g.state.width, h = g.state.height;
-#ifdef RS_GLIDE3
-    if (g.rgba && (buffer > BACK || lfb_combined(format) || pipeline)) return FALSE;
+#ifndef RS_GLIDE3
+    static const D3DFORMAT depth_format = D3DFMT_D16_LOCKABLE;
+#else
+    D3DFORMAT depth_format = g.rgba ? D3DFMT_D24S8 : D3DFMT_D16_LOCKABLE;
+    if (format == LFB_Z32 && !g.rgba) return FALSE;
+    if (g.rgba && (lfb_combined(format) || pipeline)) return FALSE;
 #endif
     BOOL pair = lfb_combined(format) || (pipeline && buffer != AUX_BUFFER &&
                                         g.pp.EnableAutoDepthStencil &&
                                         (g.state.depth || g.state.write_z || use_aux_alpha(&g.state)));
     if (mode > 1 || !lfb_write_format(buffer, format) || (buffer == FRONT && !g.pages) ||
         ((pair || buffer == AUX_BUFFER) && (!g.pp.EnableAutoDepthStencil ||
-         g.pp.AutoDepthStencilFormat != D3DFMT_D16_LOCKABLE)) ||
+         g.pp.AutoDepthStencilFormat != depth_format)) ||
         !w || !h || w > 1024 || (w & 1) || h > 768 || g.locked ||
         !end_scene() || !available() || (buffer != AUX_BUFFER && !select_page(buffer == FRONT)))
         return FALSE;
@@ -159,7 +180,7 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
     if (mode == READ_BUFFER || format == 0xff) {
         format = buffer == AUX_BUFFER ? LFB_ZA16 : 0;
 #ifdef RS_GLIDE3
-        if (g.rgba && buffer <= BACK) format = 5;
+        if (g.rgba) format = buffer == AUX_BUFFER ? LFB_Z32 : 5;
 #endif
     }
     if (!begin_lfb(mode, buffer, format, pipeline)) return FALSE;
@@ -174,14 +195,18 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
         unsigned layout = mode == WRITE_BUFFER ? g.state.lfb : 0;
         *out = (Mapping2){sizeof *out, g.rect.pBits, g.rect.Pitch, format, origin};
         if (mode == WRITE_BUFFER) g.stats_incomplete = g.pixel_stats;
-        if (origin || format != 5 || layout) {
+        BOOL aux = buffer == AUX_BUFFER;
+        if (aux) layout &= ~LFB_ORDER;
+        if (origin || format != (aux ? LFB_Z32 : 5) || layout) {
             g.lock_origin = origin;
             g.lock_format = format;
             g.lock_layout = layout;
             g.rgba_mapped = TRUE;
-            map_rgba(FALSE);
-            out->pixels = format < 4 ? (void *)linear.narrow : (void *)linear.wide;
-            out->stride = (format < 4 ? 2 : 4) * g.state.width;
+            if (aux) map_aux(FALSE);
+            else map_rgba(FALSE);
+            BOOL narrow = format < 4 || format == LFB_ZA16;
+            out->pixels = narrow ? (void *)linear.narrow : (void *)linear.wide;
+            out->stride = (narrow ? 2 : 4) * g.state.width;
         }
         return TRUE;
     }
@@ -245,7 +270,10 @@ static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned forma
     if (!begin_lfb(WRITE_BUFFER, buffer, format, FALSE)) return FALSE;
     unsigned layout = g.state.lfb;
     if (buffer == AUX_BUFFER) {
-        format = 0;
+#ifdef RS_GLIDE3
+        if (!g.rgba)
+#endif
+            format = 0;
         layout &= ~LFB_ORDER;
     }
     unsigned swap = lfb_pair_swap(layout);
@@ -261,7 +289,10 @@ static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned forma
                 if (bytes == 4) __builtin_memcpy(&v, row + 4*i, 4);
                 else { WORD t; __builtin_memcpy(&t, row + 2*i, 2); v = t; }
                 unsigned target = (x + i) ^ (bytes == 2 ? swap : 0);
-                dest[target] = lfb_rgba_decode(v, layout, format, g.state.lfb_alpha);
+                if (format == LFB_Z32) dest[target] = lfb_shuffle32(v, layout);
+                else if (format == LFB_ZA16)
+                    dest[target] = aux_widen(layout & LFB_BYTES ? __builtin_bswap16((WORD)v) : (WORD)v);
+                else dest[target] = lfb_rgba_decode(v, layout, format, g.state.lfb_alpha);
             }
             continue;
         }

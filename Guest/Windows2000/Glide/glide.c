@@ -115,7 +115,7 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
-    BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog;
+    BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog, aux_detached;
     RS8H5State h5;
     ND2Stipple stipple;
 #endif
@@ -573,6 +573,9 @@ unsigned WINAPI grSstScreenHeight(void) { return g.state.height; }
 static BOOL available(void)
 {
     if (!g.dev || g.locked) return FALSE;
+#ifdef RS_GLIDE3
+    if (g.aux_detached && !g.lost) return FALSE;
+#endif
     if (!g.lost) return TRUE;
     invalidate_linear();
     HRESULT hr = IDirect3DDevice8_TestCooperativeLevel(g.dev);
@@ -586,6 +589,7 @@ static BOOL available(void)
         hr = IDirect3DDevice8_Reset(g.dev, &g.pp);
         if (SUCCEEDED(hr)) {
 #ifdef RS_GLIDE3
+            g.aux_detached = FALSE;
             if (g.rgba && !enable_rgba()) { g.lost = TRUE; return FALSE; }
 #endif
             g.page = g.swap_phase = 0;
@@ -608,6 +612,9 @@ static BOOL available(void)
             IDirect3DDevice8_SetGammaRamp(g.dev, 0, &g.current_gamma);
     }
     if (!success(hr)) return FALSE;
+#ifdef RS_GLIDE3
+    if (g.aux_detached) return FALSE;
+#endif
     g.lost = FALSE;
     g.dirty = TRUE;
     g.combine.inputs = 0;

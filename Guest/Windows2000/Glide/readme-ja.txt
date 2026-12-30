@@ -144,6 +144,10 @@ Glide 3 の /prefog は霧をかける前の色と、合成元・合成先それ
 対応する Mac 版と RS-GPU 0.8.96 以降（DDI 9）が必要です。
 例  A:\RSGL3TST.EXE /prefog
 
+Glide 3 の /aux32 は 32 ビット表示で深度を読み書きし、ステンシルが残るか調べます。
+対応する Mac 版と RS-GPU 0.8.97 以降（DDI 9）が必要です。
+例  A:\RSGL3TST.EXE /aux32
+
 Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
 対応する Mac 版と RS-GPU 0.8.14 以降が必要です。
 例  A:\RSGLTEST.EXE /depth

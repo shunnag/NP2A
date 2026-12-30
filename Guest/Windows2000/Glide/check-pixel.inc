@@ -270,6 +270,117 @@ static BOOL pixel_scene(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 o
            stencil_chart(clear, func, write, op);
 }
 
+static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
+{
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grColorMask(TRUE, TRUE);
+    grDepthBufferMode(1);
+    grDepthBufferFunction(2);
+    grDepthMask(TRUE);
+    grEnable(7);
+    write(255);
+    func(2, 0xa5, 255);
+    op(0, 0, 0);
+    clear(0x183549, 0x41, 0x123456, 0xa5);
+    Mapping2 m = {.size = sizeof m};
+    DWORD data[2][3] = {{0, 0, 0x10101010}, {0, 0, 0x10101010}};
+    step = "AUX Z32 read";
+    wanted = 0x123456a5; actual = 0;
+    if (!grLfbReadRegion(AUX_BUFFER, 1, 2, 2, 2, sizeof data[0], data)) return FALSE;
+    step = "AUX Z32 clear";
+    for (unsigned i = 0; i < 2; ++i) {
+        if (data[i][2] != 0x10101010) return FALSE;
+        for (unsigned x = 0; x < 2; ++x) {
+            actual = data[i][x];
+            if (wanted != actual) return FALSE;
+            ++samples;
+        }
+    }
+    step = "AUX invalid format";
+    if (grLfbLock(WRITE_BUFFER, BACK, 8, 0, FALSE, &m) ||
+        grLfbLock(WRITE_BUFFER, AUX_BUFFER, 5, 0, FALSE, &m) ||
+        grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, TRUE, &m) ||
+        grLfbWriteRegion(AUX_BUFFER, 0, 0, 8, 2, 2, FALSE, 7, data) ||
+        grLfbWriteRegion(AUX_BUFFER, 0, 0, 255, 1, 1, FALSE, 4, data)) return FALSE;
+    unsigned height = width * 3 / 4;
+    step = "AUX Z32 region";
+    // Bottom-up source with a guard word in each line. A raw Z32
+    // update uses the upper 24 bits only, regardless of colour order.
+    DWORD src[2][3] = {{0xfedcba00, 0x67af33ff, 0}, {0, 0xffffffee, 0}};
+    grLfbWriteColorFormat(3);
+    if (!grLfbWriteRegion(AUX_BUFFER, 1, 2, 8, 2, 2, FALSE, -12, src[1]) ||
+        !grLfbLock(READ_BUFFER, AUX_BUFFER, 15, 1, FALSE, &m) ||
+        m.format != 8 || m.origin != 1 || m.stride < width*4) return FALSE;
+    for (unsigned y = 0; y < 2; ++y) {
+        DWORD *p = (DWORD *)((BYTE *)m.pixels + (height - 3 - y) * m.stride);
+        for (unsigned x = 0; x < 4; ++x) {
+            wanted = x == 0 || x == 3 ? 0x123456a5 : (src[1-y][x-1] & ~255u) | 0xa5;
+            actual = p[x];
+            if (actual != wanted) return FALSE;
+            ++samples;
+        }
+    }
+    if (grLfbUnlock(READ_BUFFER, BACK) || !grLfbUnlock(READ_BUFFER, AUX_BUFFER)) return FALSE;
+    step = "AUX ZA16";
+    WORD narrow[3] = {0x3481, 0x129a, 0xbeef};
+    grLfbWriteColorSwizzle(TRUE, FALSE);
+    if (!grLfbWriteRegion(AUX_BUFFER, 0, 0, 15, 2, 1, FALSE, 6, narrow) ||
+        !grLfbLock(WRITE_BUFFER, AUX_BUFFER, 15, 1, FALSE, &m) ||
+        m.format != 15 || m.stride != 2*width || m.origin != 1) return FALSE;
+    WORD *first = (WORD *)((BYTE *)m.pixels + (height-1) * m.stride);
+    if (first[0] != narrow[0] || first[1] != narrow[1]) return FALSE;
+    first[2] = 0xd04d;
+    grLfbWriteColorSwizzle(FALSE, FALSE); // ignored while locked
+    if (!grLfbUnlock(WRITE_BUFFER, AUX_BUFFER)) return FALSE;
+    grLfbWriteColorSwizzle(FALSE, TRUE);
+    DWORD swapped = 0x23940b11;
+    if (!grLfbWriteRegion(AUX_BUFFER, 2, 0, 8, 1, 1, FALSE, 4, &swapped)) return FALSE;
+    grLfbWriteColorSwizzle(FALSE, FALSE);
+    grLfbWriteColorFormat(0);
+    DWORD row[6];
+    const DWORD expect[5] = {0x9a129aa5, 0x813481a5, 0x0b1123a5, 0x4dd04da5, 0x123456a5};
+    if (!grLfbReadRegion(AUX_BUFFER, 0, 0, 5, 1, sizeof row, row)) return FALSE;
+    for (unsigned x = 0; x < 5; ++x) {
+        actual = row[x]; wanted = expect[x];
+        if (actual != wanted) return FALSE;
+        ++samples;
+    }
+    if (!rgba_pixel(BACK, 1, 2, 0x41183549)) return FALSE;
+    step = "AUX Z32 write";
+    if (!grLfbLock(WRITE_BUFFER, AUX_BUFFER, 255, 1, FALSE, &m) ||
+        m.format != 8 || m.stride < width * 4 || m.origin != 1) return FALSE;
+    for (unsigned y = 0; y < height; ++y) {
+        DWORD *row = (DWORD *)((BYTE *)m.pixels + (height - 1 - y) * m.stride);
+        for (unsigned x = 0; x < width; ++x) {
+            unsigned index = (y/(width/4))*8 + x/(width/8);
+            row[x] = (0x2849c0u + index) * 256 + 0x6c;
+        }
+    }
+    step = "AUX Z32 upload";
+    if (!grLfbUnlock(WRITE_BUFFER, AUX_BUFFER)) return FALSE;
+    step = "AUX Z32 compare";
+    for (unsigned i = 0; i < 24; ++i)
+        rectangle_z3(i%8, i/8, pixel_color(i%8, i/8), (float)(0x2849c0+i));
+    if (!check_chart(pixel_color)) return FALSE;
+    step = "AUX after swap";
+    actual = 0; wanted = 0x2849d7a5;
+    if (!grLfbReadRegion(AUX_BUFFER, width - 1, height - 1, 1, 1, sizeof row, row)) return FALSE;
+    actual = row[0];
+    if (actual != wanted) return FALSE;
+    ++samples;
+    step = "AUX front retained";
+    const DWORD replace = 0x65a93c77;
+    grLfbWriteColorSwizzle(TRUE, TRUE);
+    if (!grLfbWriteRegion(AUX_BUFFER, 7, 7, 8, 1, 1, FALSE, 4, &replace)) return FALSE;
+    grLfbWriteColorSwizzle(FALSE, FALSE);
+    if (!grLfbReadRegion(AUX_BUFFER, 7, 7, 1, 1, 4, row)) return FALSE;
+    wanted = 0xa96577a5; actual = row[0];
+    if (actual != wanted) return FALSE;
+    ++samples;
+    return rgba_pixel(FRONT, 7, 7, pixel_color(0, 0));
+}
+
 static BOOL pixel_screens(HWND window)
 {
     static const unsigned modes[] = {7, 8, 12};
@@ -298,7 +409,14 @@ static BOOL pixel_screens(HWND window)
         step = "RGBA with D24S8";
         unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, !prefog_test || i != 0);
         if (!context || !setup3(context)) return FALSE;
-        if (prefog_test ? !prefog_chart(blend) : !pixel_scene(clear, func, write, op, blend)) return FALSE;
+        if (prefog_test && !i) {
+            Mapping2 m = {.size = sizeof m};
+            step = "No auxiliary surface";
+            if (grLfbLock(READ_BUFFER, AUX_BUFFER, 255, 0, FALSE, &m) ||
+                grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, FALSE, &m)) return FALSE;
+        }
+        if (aux32_test ? !aux_chart(clear, func, write, op) :
+            prefog_test ? !prefog_chart(blend) : !pixel_scene(clear, func, write, op, blend)) return FALSE;
         if (i == 2) hold_screen();
         if (!grSstWinClose(context)) return FALSE;
     }

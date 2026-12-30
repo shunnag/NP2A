@@ -22,3 +22,76 @@ static void map_rgba(BOOL commit)
         }
     }
 }
+
+// H5 32 bpp auxiliary access. D3D8 never locks the D24S8 surface.
+// Pair it with a lockable XRGB staging target, then restore the
+// previous binding before returning control to the caller.
+static BOOL aux_transfer(IDirect3DSurface8 *stage, DWORD action)
+{
+    unsigned serial = display_query(RS8_GLIDE_AUX_QUERY);
+    if ((serial & 0xffff0000u) != RS8_GLIDE_AUX_REPLY) return FALSE;
+    IDirect3DSurface8 *saved = NULL, *depth = NULL;
+    BOOL ok = success(IDirect3DDevice8_GetRenderTarget(g.dev, &saved)) && saved &&
+              success(IDirect3DDevice8_GetDepthStencilSurface(g.dev, &depth)) && depth &&
+              success(IDirect3DDevice8_SetRenderTarget(g.dev, stage, depth));
+    if (ok) {
+        ok = success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, action)) &&
+             success(IDirect3DDevice8_Clear(g.dev, 0, NULL, D3DCLEAR_TARGET, action, 1.f, 0));
+        // A previous ZBIAS can be a consumed page-rotation request.
+        // The next draw reinstalls the Glide bias with the other state.
+        if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, 0))) ok = FALSE;
+        if (!success(IDirect3DDevice8_SetRenderTarget(g.dev, saved, depth))) {
+            g.aux_detached = TRUE;
+            ok = FALSE;
+        }
+        g.dirty = TRUE;
+    }
+    if (depth) IDirect3DSurface8_Release(depth);
+    if (saved) IDirect3DSurface8_Release(saved);
+    // Flush any DP2 records retained by the runtime. A successful
+    // Clear alone does not prove the transfer reached the driver.
+    D3DLOCKED_RECT view;
+    if (!ok || !success(IDirect3DSurface8_LockRect(stage, &view, NULL, D3DLOCK_READONLY)) ||
+        !success(IDirect3DSurface8_UnlockRect(stage))) return FALSE;
+    return display_query(RS8_GLIDE_AUX_QUERY) == (RS8_GLIDE_AUX_REPLY | ((serial + 1) & 0xffff));
+}
+
+static IDirect3DSurface8 *aux_snapshot(void)
+{
+    IDirect3DSurface8 *stage = NULL;
+    if (!g.wide_pixel || g.pp.AutoDepthStencilFormat != D3DFMT_D24S8 ||
+        (display_query(RS8_GLIDE_AUX_QUERY) & 0xffff0000u) != RS8_GLIDE_AUX_REPLY ||
+        !success(IDirect3DDevice8_CreateRenderTarget(g.dev, g.state.width, g.state.height,
+                 D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, TRUE, &stage)) || !stage) return NULL;
+    if (aux_transfer(stage, RS8_GLIDE_AUX_READ)) return stage;
+    IDirect3DSurface8_Release(stage);
+    return NULL;
+}
+
+static DWORD aux_widen(WORD v)
+{
+    return ((DWORD)v << 16) | (v & 0xff00u);
+}
+
+static void map_aux(BOOL commit)
+{
+    unsigned layout = g.lock_layout;
+    unsigned flip = lfb_pair_swap(layout);
+    for (unsigned y = 0; y < g.state.height; ++y) {
+        DWORD *video = (DWORD *)((BYTE *)g.rect.pBits + y * g.rect.Pitch);
+        unsigned offset = mapped_offset(y);
+        for (unsigned x = 0; x < g.state.width; ++x) {
+            if (g.lock_format == LFB_ZA16) {
+                WORD *out = linear.narrow + offset + (x ^ flip);
+                WORD v = commit ? *out : (WORD)(video[x] >> 16);
+                if (layout & LFB_BYTES) v = __builtin_bswap16(v);
+                if (!commit) *out = v;
+                else if (v != video[x] >> 16) video[x] = aux_widen(v);
+            } else {
+                uint32_t *out = linear.wide + offset + x;
+                if (!commit) *out = lfb_shuffle32(video[x], layout);
+                else video[x] = lfb_shuffle32(*out, layout);
+            }
+        }
+    }
+}
