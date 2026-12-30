@@ -43,7 +43,7 @@ For the separately downloaded `FluidR3_GM_GS.sf2`, see the
 unchanged and is not included in the application bundle.
 
 Official releases use [Sparkle](https://sparkle-project.org/) for software
-updates. The release bundle reproduces the [upstream notices](https://github.com/sparkle-project/Sparkle/blob/2.11.1/LICENSE)
+updates. The release bundle reproduces the [upstream notices](https://github.com/sparkle-project/Sparkle/blob/2.11.2/LICENSE)
 in `Notices/Sparkle.txt`. Local builds, including the fmgen edition, omit Sparkle.
 
 ## NP2 developer team (Neko Project II / NP2kai core)
