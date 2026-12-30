@@ -19,7 +19,7 @@ static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
 static BOOL wrap_test, wrap_fallback, wrap_sm3;
-static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
+static BOOL output_ops, multipass, bias, stencil, stencil4, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, linear_textures, rgb_pair, video_texture, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, volnpot, cubenpot, cubeaniso, volaniso, volfallback, psmip, sprites, bumpmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
@@ -350,9 +350,9 @@ static BOOL mode(IDirect3D9 *api)
     pp.hDeviceWindow = window;
     pp.EnableAutoDepthStencil = TRUE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
-    if (depth24 && !check_d24x8_format(api, pp.BackBufferFormat)) return FALSE;
+    if (depth24 && !check_d24_format(api, pp.BackBufferFormat, D3DFMT_D24X8)) return FALSE;
     pp.AutoDepthStencilFormat = depth24 ? D3DFMT_D24X8 : lockz ? D3DFMT_D16_LOCKABLE :
-                                stencil ? D3DFMT_D24S8 : D3DFMT_D16;
+                                stencil4 ? D3DFMT_D24X4S4 : stencil ? D3DFMT_D24S8 : D3DFMT_D16;
     if (vs30 && !software) TRY("VS30 texture format", IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,
         pp.BackBufferFormat,D3DUSAGE_QUERY_VERTEXTEXTURE,D3DRTYPE_TEXTURE,D3DFMT_A8R8G8B8));
     if (fptex && !fp_formats(api, pp.BackBufferFormat)) return FALSE;
@@ -417,12 +417,7 @@ static BOOL mode(IDirect3D9 *api)
                 0, D3DRTYPE_VOLUMETEXTURE, c->format));
         }
     }
-    if (stencil) {
-        TRY("Check D24S8", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
-            D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8));
-        TRY("Match D24S8", IDirect3D9_CheckDepthStencilMatch(api, 0, D3DDEVTYPE_HAL,
-            pp.BackBufferFormat, pp.BackBufferFormat, D3DFMT_D24S8));
-    }
+    if (stencil && !check_d24_format(api, pp.BackBufferFormat, pp.AutoDepthStencilFormat)) return FALSE;
     if (rtt) {
         TRY("Check RT texture", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
             D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, bits == 32 ? D3DFMT_A8R8G8B8 : pp.BackBufferFormat));
@@ -439,6 +434,7 @@ static BOOL mode(IDirect3D9 *api)
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
+    if (stencil4 && !check_d24_surface(D3DFMT_D24X4S4, D3DMULTISAMPLE_NONE)) return FALSE;
     if (palette_test && !check_palette()) return FALSE;
     if (tween_test && !check_tween()) return FALSE;
     if ((texblend_test || texargs_test || premod_test) && !check_texblend()) return FALSE;
@@ -940,6 +936,10 @@ void start(void)
             chain_test = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/chainsw");
         }
+        if (!lstrcmpiA(p+1, "/aas4") || !lstrcmpiA(p+1, "/aas4sw")) {
+            aa_s4 = sample_test = TRUE;
+            software = !lstrcmpiA(p+1, "/aas4sw");
+        }
         if (!lstrcmpiA(p+1, "/aax8") || !lstrcmpiA(p+1, "/aax8sw")) {
             aa_d24x8 = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/aax8sw");
@@ -1012,7 +1012,12 @@ void start(void)
         }
         for (unsigned i = 0; i < sizeof probes / sizeof probes[0]; ++i) {
             BOOL sw = !lstrcmpiA(p+1, probes[i].sw);
-            if (!sw && lstrcmpiA(p+1, probes[i].hw)) continue;
+            // D24X4S4 runs the two-sided sequence with narrower stencil arithmetic.
+            if (probes[i].enabled == &two_sided &&
+                (!lstrcmpiA(p+1, "/d24x4s4") || !lstrcmpiA(p+1, "/d24x4s4sw"))) {
+                stencil4 = TRUE;
+                sw = !lstrcmpiA(p+1, "/d24x4s4sw");
+            } else if (!sw && lstrcmpiA(p+1, probes[i].hw)) continue;
             software = sw;
             for (unsigned j = 0; j <= i; ++j) *probes[j].enabled = TRUE;
             break;
@@ -1097,7 +1102,7 @@ void start(void)
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames + viewport_frames, samples + viewport_samples,
-                      depth24 ? "D24X8" : lockz ? "D16 lock" : stencil ? "D24S8" : "D16",
+                      depth24 ? "D24X8" : lockz ? "D16 lock" : stencil4 ? "D24X4S4" : stencil ? "D24S8" : "D16",
                       software ? "software" : "hardware",
                       wrap_sm3 ? "vs_3_0 TEXCOORD8-15" : vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       wrap_sm3 ? "ps_3_0 v9.x and v2.w" : vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :

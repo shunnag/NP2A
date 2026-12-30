@@ -15,7 +15,7 @@ SOURCE = ROOT / "Guest/Windows2000/Voodoo2"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, desktop16=False):
+def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, desktop16=False, ddi9=False):
     if sum(map(bool, (d3d7, d3d8, d3d9, desktop16))) > 1 or (hold_last and not (d3d8 or d3d9)):
         raise ValueError("select one floppy, hold_last is for Direct3D 8 or 9 only")
     tools = llvm / "bin"
@@ -34,6 +34,9 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, des
         ("RSDX7.EXE", "dxdemo.c"), ("RSTEX.EXE", "texdemo.c"))
     if d3d8 or d3d9:
         version = 9 if d3d9 else 8
+        if d3d8 and (ddi9 or hold_last):
+            # The normal DDI 8 floppy keeps the existing RSDX8 binary.
+            flags.append("-DRS8_DDI9")
         if hold_last:
             flags.append(f"-DRS{version}_HOLD_LAST")
         programs = ((f"RSDX{version}.EXE", f"d3d{version}/demo.c"),)
@@ -92,7 +95,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
     if set(files) != expected:
         raise SystemExit("Unexpected setup file list")
     if d3d8:
-        files.update(build(work, llvm, d3d8=True))
+        files.update(build(work, llvm, d3d8=True, ddi9=ddi9))
         guide = "setup-tl-ja.txt" if hardware_tl else "setup-ja.txt"
         docs = (SOURCE / "d3d8" / guide).read_text()
         if rs_gpu:
@@ -121,8 +124,11 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /texblend 色と透明度の合成9種類を検査（ソフトウェア頂点処理は /texblendsw）\n"
                          "A:\\RSDX9.EXE /tween   2 組の位置と法線の補間を検査（対応本体が必要）\n"
                          "A:\\RSDX9.EXE /tweensw 位置・法線を両方指定してソフトウェア頂点処理を検査\n"
+                         "A:\\RSDX9.EXE /d24x4s4  4 ビットステンシルの全演算、両面、深度面の切り替えを検査（/d24x4s4sw でソフトウェア頂点処理）\n"
                          "A:\\RSDX9.EXE /d24x8  ステンシルのない 24 ビット深度の精度と部分消去を検査（DDI 9）\n"
                          "A:\\RSDX9.EXE /d24x8sw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX8.EXE /aas4   D24X4S4 の 2 倍と 4 倍のステンシルを検査（/swaas4 でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /aas4   同じ試験と NONMASKABLE の 2 段階の検査（/aas4sw でソフトウェア頂点処理）\n"
                          "A:\\RSDX9.EXE /aax8   D24X8 の 2 倍と 4 倍の深度を検査（/aax8sw でソフトウェア頂点処理）\n"
                          "A:\\RSDX9.EXE /aatex 2 倍と 4 倍で透明部分の切り抜きと重ね描きの深度を検査（/aatexsw でソフトウェア頂点処理）\n"
                          "A:\\RSDX9.EXE /aa  全画面の 2 倍と 4 倍、深度、マスク、表示を検査（DDI 8 も可）\n"

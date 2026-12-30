@@ -206,6 +206,7 @@ for sw in (False, True):
 with TemporaryDirectory() as folder:
     path = Path(folder)
     for dx9, frames, draws, metal, direct in ((False, 24, 120, 648, 288), (True, 28, 136, 768, 328),
+                                              (False, 24, 168, 936, 384), (True, 28, 192, 1104, 440),
                                               (True, 32, 148, 836, 356), (True, 34, 154, 870, 370),
                                               (True, 34, 162, 886, 378),
                                               (False, 24, 432, 75528, 25248), (True, 28, 500, 88128, 29448),
@@ -223,7 +224,7 @@ with TemporaryDirectory() as folder:
                 try:
                     app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, chain=frames > 48,
                                          resolve=draws in (148, 154, 162), centroid=draws == 162,
-                                         aatex=draws in (432, 500),
+                                         aatex=draws in (432, 500), aas4=draws in (168, 192),
                                          resolve_alpha=draws in (154, 162), aawin=frames < 10, aargb=frames == 0)
                 except SystemExit:
                     assert (n, calls, delta, refused) != (frames, draws, 0, 0)
@@ -1160,6 +1161,10 @@ with TemporaryDirectory() as folder:
     sides = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-twoside"])
     assert sides.rsdx9_mode == "twoside" and not sides.rsdx9_sw
     assert not sides.rsdx9_address
+    s4 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                         "--rsdx9-d24x4s4", "--rsdx9-sw"])
+    assert s4.rsdx9_mode == "d24x4s4" and s4.rsdx9_sw
+    assert s4.rsdx9_twoside and s4.rsdx9_stencil and s4.rsdx9_ddi9 and not s4.rsdx9_address
     addr = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-address"])
     assert addr.rsdx9_mode == "address" and addr.rsdx9_twoside
     assert not addr.rsdx9_channels
@@ -1268,6 +1273,9 @@ with TemporaryDirectory() as folder:
         aax = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aax8", opt + "sw"])
         assert getattr(aax, f"rsdx{version}_mode") == "aax8" and getattr(aax, f"rsdx{version}_sw")
         assert version == 8 or aax.rsdx9_aa
+        aas = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aas4", opt + "sw"])
+        assert getattr(aas, f"rsdx{version}_mode") == "aas4" and getattr(aas, f"rsdx{version}_sw")
+        assert version == 8 or aas.rsdx9_aa
         fog = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "fog", opt + "sw"])
         assert getattr(fog, f"rsdx{version}_mode") == "fog" and getattr(fog, f"rsdx{version}_sw")
         assert not any(getattr(fog, "rsdx9_" + name) for name in app["DX9_PROBES"])
@@ -1605,6 +1613,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fprt"], b"--rsdx9-fprt requires"),
         (["--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-d24x4s4"], b"--rsdx9-d24x4s4 requires"),
         (["--rsdx9-d24x8"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-palette"], b"--rsdx9-palette requires"),
         (["--rsdx9-texblend"], b"--rsdx9-texblend requires"),
@@ -1682,6 +1691,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lineaa", "--rsdx9-polygon"], b"--rsdx9-lineaa requires"),
         (["--rsdx9-lines", "--rsdx9-fog"], b"--rsdx9-lines requires"),
         (["--rsdx9-fog", "--rsdx9-lockz"], b"--rsdx9-fog requires"),
+        (["--rsdx9-d24x4s4", "--rsdx9-twoside"], b"--rsdx9-d24x4s4 requires"),
+        (["--rsdx9-d24x4s4", "--rsdx9-d24x8"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-d24x8", "--rsdx9-lockz"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-palette", "--rsdx9-d24x8"], b"--rsdx9-palette requires"),
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
@@ -1715,6 +1726,9 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fptex", "--rsdx9-fprt"], b"--rsdx9-fprt requires"),
         (["--rsdx9-fprt", "--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
+        (["--rsdx9-aas4", "--rsdx9-aa"], b"--rsdx9-aas4 requires"),
+        (["--rsdx9-aas4", "--rsdx9-d24x4s4"], b"--rsdx9-aas4 requires"),
+        (["--rsdx9-aas4", "--rsdx9-aax8"], b"--rsdx9-aas4 requires"),
         (["--rsdx9-aax8", "--rsdx9-aa"], b"--rsdx9-aax8 requires"),
         (["--rsdx9-aax8", "--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aatex", "--rsdx9-aa"], b"--rsdx9-aatex requires"),

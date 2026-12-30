@@ -1,15 +1,16 @@
-/* A D24X8 HAL depth test shared by Direct3D 8 and 9 on NT5.
+/* Packed depth checks and a D24X8 precision test shared by Direct3D 8 and 9 on NT5.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
 
 static BOOL depth24;
 
-static BOOL check_d24x8_format(ZApi *api, D3DFORMAT color)
+static BOOL check_d24_format(ZApi *api, D3DFORMAT color, D3DFORMAT depth)
 {
-    TRY("Check D24X8", api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, color,
-        D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24X8));
-    TRY("Match D24X8", api->lpVtbl->CheckDepthStencilMatch(api, 0, D3DDEVTYPE_HAL,
-        color, color, D3DFMT_D24X8));
+    TRY(depth == D3DFMT_D24X8 ? "Check D24X8" : depth == D3DFMT_D24S8 ? "Check D24S8" : "Check D24X4S4",
+        api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, color,
+            D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, depth));
+    TRY(depth == D3DFMT_D24X8 ? "Match D24X8" : depth == D3DFMT_D24S8 ? "Match D24S8" : "Match D24X4S4",
+        api->lpVtbl->CheckDepthStencilMatch(api, 0, D3DDEVTYPE_HAL, color, color, depth));
     return TRUE;
 }
 
@@ -70,18 +71,19 @@ static BOOL depth24_read(ZSurface *color)
     return ok;
 }
 
-static BOOL check_d24x8_surface(D3DMULTISAMPLE_TYPE type)
+static BOOL check_d24_surface(D3DFORMAT depth, D3DMULTISAMPLE_TYPE type)
 {
     ZSurface *z;
     D3DSURFACE_DESC desc;
-    TRY("Get D24X8", dev->lpVtbl->GetDepthStencilSurface(dev, &z));
+    BOOL x8 = depth == D3DFMT_D24X8;
+    TRY(x8 ? "Get D24X8" : "Get D24X4S4", dev->lpVtbl->GetDepthStencilSurface(dev, &z));
     HRESULT description = z->lpVtbl->GetDesc(z, &desc);
     z->lpVtbl->Release(z);
-    TRY("Describe D24X8", description);
-    if (desc.Format != D3DFMT_D24X8 || desc.Width != width || desc.Height != height ||
+    TRY(x8 ? "Describe D24X8" : "Describe D24X4S4", description);
+    if (desc.Format != depth || desc.Width != width || desc.Height != height ||
         desc.MultiSampleType != type ||
-        dev->lpVtbl->Clear(dev, 0, NULL, D3DCLEAR_STENCIL, 0, 1, 0) != D3DERR_INVALIDCALL) {
-        operation = "D24X8 without stencil";
+        (x8 && dev->lpVtbl->Clear(dev, 0, NULL, D3DCLEAR_STENCIL, 0, 1, 0) != D3DERR_INVALIDCALL)) {
+        operation = x8 ? "D24X8 without stencil" : "D24X4S4 surface";
         hr = E_FAIL;
         return FALSE;
     }
@@ -91,7 +93,7 @@ static BOOL check_d24x8_surface(D3DMULTISAMPLE_TYPE type)
 static BOOL check_depth24(void)
 {
     ZSurface *target;
-    if (!check_d24x8_surface(D3DMULTISAMPLE_NONE)) return FALSE;
+    if (!check_d24_surface(D3DFMT_D24X8, D3DMULTISAMPLE_NONE)) return FALSE;
     TRY("Clear D24X8", dev->lpVtbl->Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0, 1, 0));
     const DWORD fvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
 #if DIRECT3D_VERSION >= 0x0900
