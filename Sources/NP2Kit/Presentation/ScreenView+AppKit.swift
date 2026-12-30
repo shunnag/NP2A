@@ -17,7 +17,7 @@ struct PlatformScreenView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> EmulatorMTKView {
         let view = EmulatorMTKView(frame: .zero, device: renderer.device)
-        renderer.configure(view)
+        renderer.configure(view, automaticRefresh: false)
         view.input = input
         // An NSView is no accessibility element by itself: the picture is
         // one image element.
@@ -33,11 +33,13 @@ struct PlatformScreenView: NSViewRepresentable {
             view.setAccessibilityLabel(accessibilityName)
         }
         if view.delegate !== renderer {
-            renderer.configure(view)
+            renderer.configure(view, automaticRefresh: false)
         }
     }
 
     static func dismantleNSView(_ view: EmulatorMTKView, coordinator: ()) {
+        view.stopRefresh()
+        view.delegate = nil
         view.input?.focusLost()
         view.input = nil
     }
@@ -76,6 +78,21 @@ final class EmulatorMTKView: MTKView {
     private var seamlessArea: NSTrackingArea?
     private var hidesHostPointer = false
     private var observers: [any NSObjectProtocol] = []
+    private var refreshLink: CADisplayLink?
+
+    // In the SwiftUI window, MetalKit's automatic loop can remain idle
+    // even after the view has a visible window and a valid drawable size.
+    // Drive this view in MTKView's explicit drawing mode on its own screen.
+    fileprivate func stopRefresh() {
+        refreshLink?.invalidate()
+        refreshLink = nil
+    }
+
+    @objc private func refreshScreen(_ link: CADisplayLink) {
+        guard link === refreshLink, let window, window.isVisible, !window.isMiniaturized,
+              !isHiddenOrHasHiddenAncestor, drawableSize.width > 0, drawableSize.height > 0 else { return }
+        draw()
+    }
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -95,6 +112,7 @@ final class EmulatorMTKView: MTKView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        stopRefresh()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -103,8 +121,23 @@ final class EmulatorMTKView: MTKView {
             input?.focusLost()
             return
         }
+        if isPaused, let renderer = delegate as? MetalScreenRenderer {
+            let link = displayLink(target: self, selector: #selector(refreshScreen(_:)))
+            let rate = Float(MetalScreenRenderer.preferredFramesPerSecond)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: rate, preferred: rate)
+            refreshLink = link
+            link.add(to: .main, forMode: .common)
+            renderer.resetWindowPresentation()
+        }
         window.makeFirstResponder(self)
         let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                            object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.window?.occlusionState.contains(.visible) == true else { return }
+                (self.delegate as? MetalScreenRenderer)?.resetWindowPresentation()
+            }
+        })
         observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.input?.focusLost() }
         })

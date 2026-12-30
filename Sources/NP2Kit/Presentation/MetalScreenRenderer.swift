@@ -61,6 +61,9 @@ public final class MetalScreenRenderer: NSObject {
         public var framesNotShown = 0
         /// Pictures encoded and handed to the drawable for presentation.
         public var draws = 0
+        /// First nonzero presentation time on the current window surface.
+        /// Clears, offscreen rendering and detached layers do not count.
+        public var firstWindowPresentationTime: CFTimeInterval?
         /// Refreshes with something new that could not draw because three
         /// earlier draws were still on the GPU.
         public var droppedBusy = 0
@@ -89,6 +92,8 @@ public final class MetalScreenRenderer: NSObject {
     private var currentTexture: (any MTLTexture)? { currentFrame?.texture }
     private var lastSequence: UInt64 = 0
     private var needsRedraw = true
+    private var windowGeneration: UInt64 = 0
+    private var retriedWindowFrame = false
     private var lastDrawableSize = CGSize.zero
     private let inFlight = DispatchSemaphore(value: 3)
 
@@ -146,20 +151,33 @@ public final class MetalScreenRenderer: NSObject {
     /// the display's rate).
     public static let preferredFramesPerSecond = 120
 
+    func resetWindowPresentation() {
+        windowGeneration &+= 1
+        retriedWindowFrame = false
+        statistics.firstWindowPresentationTime = nil
+        needsRedraw = true
+    }
+
     /// Prepares a view for this renderer and makes the renderer its delegate.
     public func configure(_ view: MTKView) {
+        configure(view, automaticRefresh: true)
+    }
+
+    /// A view with its own display link calls MTKView.draw() explicitly.
+    func configure(_ view: MTKView, automaticRefresh: Bool) {
         view.device = device
         view.colorPixelFormat = Self.pixelFormat
         view.framebufferOnly = true
         view.clearColor = clearColor
         view.preferredFramesPerSecond = Self.preferredFramesPerSecond
         view.enableSetNeedsDisplay = false
-        view.isPaused = false
+        view.isPaused = !automaticRefresh
         view.autoResizeDrawable = true
         if let layer = view.layer as? CAMetalLayer {
             Self.configureLayer(layer)
         }
         view.delegate = self
+        resetWindowPresentation()
     }
 
     /// Prepares a stand-alone layer the way configure(_:) prepares a view's,
@@ -226,15 +244,16 @@ public final class MetalScreenRenderer: NSObject {
 
     /// Encodes the picture into a render pass whose target is targetSize
     /// pixels.
-    private func encode(into pass: MTLRenderPassDescriptor, targetSize: CGSize, commandBuffer: any MTLCommandBuffer) {
+    @discardableResult
+    private func encode(into pass: MTLRenderPassDescriptor, targetSize: CGSize, commandBuffer: any MTLCommandBuffer) -> Bool {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = clearColor
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         defer { encoder.endEncoding() }
-        guard let texture = currentTexture else { return }
+        guard let texture = currentTexture else { return false }
         let rect = viewport(in: targetSize)
-        guard rect.width >= 1, rect.height >= 1 else { return }
+        guard rect.width >= 1, rect.height >= 1 else { return false }
         encoder.setViewport(MTLViewport(originX: rect.minX, originY: rect.minY,
                                         width: rect.width, height: rect.height, znear: 0, zfar: 1))
         var uniforms = Uniforms(
@@ -247,6 +266,7 @@ public final class MetalScreenRenderer: NSObject {
         encoder.setFragmentSamplerState(filter == .nearest ? nearestSampler : linearSampler, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        return true
     }
 
     // MARK: Offscreen rendering
@@ -358,7 +378,7 @@ extension MetalScreenRenderer: MTKViewDelegate {
     }
 
     private func drawFrame(in view: MTKView) {
-        drawRefresh(drawableSize: view.drawableSize) {
+        drawRefresh(drawableSize: view.drawableSize, window: view.window != nil) {
             guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return nil }
             return (pass, drawable)
         }
@@ -385,9 +405,30 @@ extension MetalScreenRenderer {
         for _ in 0..<3 { inFlight.signal() }
     }
 
+    // A new layer can skip its first drawable even in a visible window.
+    // Retry a static picture once. A newer submission already replaces it,
+    // and an old window's notifications must not affect its replacement.
+    private func observeFirstPicture(_ drawable: any MTLDrawable) {
+        let generation = windowGeneration
+        let draw = statistics.draws + 1
+        drawable.addPresentedHandler { [weak self] shown in
+            let time = shown.presentedTime
+            Task { @MainActor [weak self] in
+                guard let self, self.windowGeneration == generation,
+                      self.statistics.firstWindowPresentationTime == nil else { return }
+                if time > 0 {
+                    self.statistics.firstWindowPresentationTime = time
+                } else if self.statistics.draws == draw && !self.retriedWindowFrame {
+                    self.retriedWindowFrame = true
+                    self.needsRedraw = true
+                }
+            }
+        }
+    }
+
     /// One display refresh. acquire returns the render pass and drawable to
     /// present, or nil when there is no drawable.
-    func drawRefresh(drawableSize: CGSize,
+    func drawRefresh(drawableSize: CGSize, window: Bool = false,
                      acquire: () -> (MTLRenderPassDescriptor, any MTLDrawable)?) {
         statistics.ticks += 1
         if drawableSize != lastDrawableSize {
@@ -414,7 +455,10 @@ extension MetalScreenRenderer {
         commandBuffer.addCompletedHandler { [currentFrame] _ in
             withExtendedLifetime(currentFrame) { _ = semaphore.signal() }
         }
-        encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
+        let drew = encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
+        if drew && window && statistics.firstWindowPresentationTime == nil {
+            observeFirstPicture(drawable)
+        }
         commandBuffer.present(drawable)
         commandBuffer.commit()
         needsRedraw = false
