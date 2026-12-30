@@ -21,6 +21,8 @@ unsigned WINAPI grDeviceQueryExt(Device3 *list, unsigned count)
     return 1;
 }
 
+#include "settings3.inc"
+
 static void enable_mode3(unsigned mode, BOOL enabled)
 {
     if (mode == 6) { // GR_TEXTURE_UMA_EXT is also valid before opening a context.

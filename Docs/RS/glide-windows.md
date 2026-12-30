@@ -1016,6 +1016,27 @@ Glide 3 では `grGetProcAddress("grDeviceQueryExt")` で画面の対応を調�
 主モニターとの一致を調べます。Windows 2000 で RS-GPU 0.8.94 と 0.8.109 を使い、
 `/rgba` の 640×480、800×600、1024×768 の各段階で確認しました。
 
+Glide 3 は [`grGetRegistryOrEnvironmentStringExt`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/diget.c#L917-L944)
+でゲストの設定を読めます。MesaFX の `fxapi.c` はこの関数を使い、テクスチャユニット数
+(`FX_GLIDE_NUM_TMU`)、保留する画面数 (`FX_GLIDE_SWAPPENDINGCOUNT`)、
+画面を切り替える間隔 (`FX_GLIDE_SWAPINTERVAL`) などを調べます。
+画面を開く前でも呼び出せます。戻り値の文字列は DLL が保持するため、
+次の問い合わせを行う前に必要な値をコピーしてください。
+
+[Windows 2000 用の処理](../../Guest/Windows2000/Glide/settings3.inc)は
+プロセスの環境変数を優先します。変数がなければ
+[H5 の Windows NT 版](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/minihwc/minihwc.c#L6532-L6658)
+と同じく、`HKLM\HARDWARE\DEVICEMAP\VIDEO` の `\Device\Video0` が指すパスから
+`\Registry\Machine\` を除き、末尾に `\glide` を付けます。対応する文字列が
+ない場合は `SYSTEM\CurrentControlSet\Services\3Dfx\Device0\glide` を使います。
+このパスを `HKCU`、`HKLM` の順に読み、`REG_SZ` の値だけを返します。
+指定された名前の値が見つからない場合や、パスの先頭が想定と異なる場合は
+`NULL` を返します。Mac の設定にはアクセスしません。
+
+`RSGL3TST.EXE` は試験プロセス内の環境変数だけを一時的に変更します。
+[レジストリの試験](../../Tests/RS/Voodoo2/Glide/settings3.c)では Win32 の呼び出しを置き換え、
+画面の設定やユーザーのレジストリを変更せずに検索順と文字列の長さを確認します。
+
 Glide 3 では `grVertexLayout` で頂点内の各属性のバイト位置を設定できます。
 ポインタの配列と一定間隔で並ぶ頂点、三角形ストリップとファンの継続に対応します。
 ウィンドウ座標とクリップ座標を切り替えられます。後者では同次座標で

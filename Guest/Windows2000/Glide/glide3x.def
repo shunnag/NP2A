@@ -58,6 +58,7 @@ EXPORTS
     _grGet@12
     _grGetGammaTableExt@16
     _grGetProcAddress@4
+    _grGetRegistryOrEnvironmentStringExt@4
     _grGetString@4
     _grGlideGetState@4
     _grGlideGetVertexLayout@4

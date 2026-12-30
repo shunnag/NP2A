@@ -111,6 +111,30 @@ static BOOL extensions3(void)
 typedef struct { DWORD id; HMONITOR monitor; DWORD reserved; } DeviceRecord3;
 typedef unsigned (WINAPI *QueryDevices3)(DeviceRecord3 *, unsigned);
 
+typedef char *(WINAPI *Setting3)(const char *);
+
+static BOOL settings3(void)
+{
+    const char *before = step;
+    step = "Glide 3 settings";
+    Setting3 query = (Setting3)grGetProcAddress("grGetRegistryOrEnvironmentStringExt");
+    if (!query || query(NULL) || query("")) return FALSE;
+
+    // Use a new name in this process only. Leave user settings alone.
+    char name[64];
+    wsprintfA(name, "FX_GLIDE_RS_TEST_%08lx", GetCurrentProcessId());
+    if (query(name) || !SetEnvironmentVariableA(name, "17")) return FALSE;
+    const char *p = query(name);
+    BOOL ok = p && !lstrcmpA(p, "17") && SetEnvironmentVariableA(name, "3");
+    if (ok) {
+        p = query(name);
+        ok = p && !lstrcmpA(p, "3");
+    }
+    if (!SetEnvironmentVariableA(name, NULL) || !ok || query(name)) return FALSE;
+    step = before;
+    return TRUE;
+}
+
 static BOOL devices3(void)
 {
     const char *before = step;
@@ -135,7 +159,7 @@ static BOOL devices3(void)
 
 static BOOL query3(void)
 {
-    if (!extensions3() || !devices3()) return FALSE;
+    if (!extensions3() || !devices3() || !settings3()) return FALSE;
     if (texchroma_test && (!grGetProcAddress("grTexChromaRangeExt") || !grGetProcAddress("grTexChromaModeExt"))) {
         step = "TEXCHROMA entry points";
         return FALSE;
@@ -193,7 +217,7 @@ static BOOL query3(void)
 
 static BOOL setup3(unsigned context)
 {
-    if (!extensions3() || !devices3()) return FALSE;
+    if (!extensions3() || !devices3() || !settings3()) return FALSE;
     int v[4];
     if (!grSelectContext(context) || grSelectContext(0) || grSstWinClose(context+1) ||
         grGet(0x26, sizeof v, v) != sizeof v || v[0] || v[1] || (unsigned)v[2] != width ||
