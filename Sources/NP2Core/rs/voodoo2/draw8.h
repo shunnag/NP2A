@@ -511,7 +511,7 @@ bad:
     return NULL;
 }
 
-static inline void rs8_clear_ds(uint32_t *dst, unsigned count, unsigned mask, unsigned fill)
+static inline void rs8_clear_words(uint32_t *dst, unsigned count, unsigned mask, unsigned fill)
 {
     if (mask == 0xffffffffu) {
         if (!fill || fill == mask) memset(dst, fill & 255u, count * sizeof(*dst));
@@ -529,6 +529,11 @@ static void rs8_clear(RS8Target *r)
     memcpy(&depth, &q->clear_z, 4);
     uint16_t z = (uint16_t)rs8_z(depth);
     unsigned mask = (q->clear & 2 ? 0xffffff00u : 0) | (q->clear & 4 ? 255u : 0);
+    unsigned rgba = ~0u;
+    if (q->clear > 7) {
+        rgba = rs8_color_write((~(q->clear >> 4) & 15) << 3, 0, ~0u, true);
+        mask &= 0xffffff00u | ((q->clear >> 8) & 255);
+    }
     unsigned fill = r->depth.d24s8 ? (rs8_z24(depth) << 8) | (q->clear_stencil & 255u) : 0;
     // The RS-GPU planes have a fixed pitch. A full-width clear
     // needs no row walks or per-pixel loads of packet fields. The
@@ -539,16 +544,14 @@ static void rs8_clear(RS8Target *r)
         unsigned at = q->top * v->stride, n = (q->bottom - q->top) * v->stride;
         if (color) {
             if (v->xrgb) {
-                uint32_t *out = v->xrgb + at;
-                if (!wide) memset(out, 0, n * sizeof(*out));
-                else for (unsigned i = 0; i < n; ++i) out[i] = wide;
+                rs8_clear_words(v->xrgb + at, n, rgba, wide);
             } else {
                 uint16_t *out = v->color + at;
                 if (!rgb) memset(out, 0, n * sizeof(*out));
                 else for (unsigned i = 0; i < n; ++i) out[i] = rgb;
             }
         }
-        if (v->d24s8 && mask) rs8_clear_ds(v->d24s8 + at, n, mask, fill);
+        if (v->d24s8 && mask) rs8_clear_words(v->d24s8 + at, n, mask, fill);
         else if (q->clear & 2) {
             uint16_t *out = v->depth + at;
             if (z == 65535 || !z) memset(out, z & 255, n * sizeof(*out));
@@ -564,8 +567,7 @@ static void rs8_clear(RS8Target *r)
         uint16_t *aux = s->depth + row;
         if (color) {
             if (s->xrgb) {
-                for (unsigned x = q->left; x < q->right; ++x)
-                    s->xrgb[row + x] = wide;
+                rs8_clear_words(s->xrgb + row + q->left, q->right - q->left, rgba, wide);
             } else for (unsigned x = q->left; x < q->right; ++x) dst[x] = rgb;
             if (r->chip) {
                 r->chip[i].fragments += q->right - q->left;
@@ -573,7 +575,7 @@ static void rs8_clear(RS8Target *r)
             }
         }
         if (s->d24s8 && mask)
-            rs8_clear_ds(s->d24s8 + row + q->left, q->right - q->left, mask, fill);
+            rs8_clear_words(s->d24s8 + row + q->left, q->right - q->left, mask, fill);
         else if (q->clear & 2) for (unsigned x = q->left; x < q->right; ++x) aux[x] = z;
     }
 }
@@ -1302,7 +1304,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #endif
         return ND2_OK;
     case RS8_CLEAR:
-        if (!q.clear || q.clear > (packed ? 7u : 3u) || ((q.clear & 4) && q.clear_stencil > 255) ||
+        if (q.clear > 7 && (!alpha || srgb || samples || multi || fp ||
+            q.clear != rs8_glide_clear(q.clear & 7, q.clear >> 4, q.clear >> 8))) return ND2_INVALID;
+        if (!(q.clear & 7) || (!packed && (q.clear & 4)) || ((q.clear & 4) && q.clear_stencil > 255) ||
             q.left >= q.right || q.top >= q.bottom ||
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
         // A new sample layout needs a bind or a complete clear. A

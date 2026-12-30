@@ -1028,6 +1028,8 @@ static void integrated_gpu(void)
     q.width = 1024;
     assert(issue8(&d, &q, RS8_TARGET_PROBE) == ND2_OK);
     front_exchange(&d);
+    front32_exchange(&d);
+    masked_clear32(&d);
     target_exchange(&d);
     assert(issue8(&d, &q, RS8_POINT_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_SCISSOR_PROBE) == ND2_OK);

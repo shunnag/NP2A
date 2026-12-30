@@ -47,6 +47,16 @@ enum {
     RS8_GLIDE_PAGE_STEP = 0x47575432
 };
 
+// A Glide fast fill honors the individual colour and stencil write
+// masks. Keep ordinary Direct3D clears in their original encoding.
+static inline unsigned rs8_glide_clear(unsigned flags, unsigned rgba, unsigned stencil)
+{
+    if (!flags || flags > 7) return 0;
+    unsigned c = flags & 1 ? rgba & 15 : 15;
+    unsigned s = flags & 4 ? stencil & 255 : 255;
+    return c == 15 && s == 255 ? flags : 0x47380000u | (s << 8) | (c << 4) | flags;
+}
+
 static inline unsigned rs8_glide_beam_valid(unsigned sample)
 {
     return (sample & 0xc8007c00u) == RS8_GLIDE_BEAM_TAG;

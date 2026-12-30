@@ -82,8 +82,9 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (t.version == XPDM_VERSION_AA || t.version == XPDM_VERSION_AA_D24S8)
         return rs8_exchange_samples(d, op, &t, w, h);
     if (t.size != sizeof t || (op == XPDM_STORE && d->gpu_samples)) return ND2_INVALID;
-    bool packed = t.version == XPDM_VERSION_D24S8;
-    bool front = t.version == XPDM_VERSION_FRONT565;
+    bool packed = t.version == XPDM_VERSION_D24S8 || t.version == XPDM_VERSION_FRONT8888_D24S8;
+    bool front32 = t.version == XPDM_VERSION_FRONT8888 || t.version == XPDM_VERSION_FRONT8888_D24S8;
+    bool front = front32 || t.version == XPDM_VERSION_FRONT565;
     if (packed ? !t.depth : !front && t.version != XPDM_VERSION) return ND2_INVALID;
     unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
     unsigned step = rs8_float_bytes(t.format);
@@ -93,8 +94,9 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (step ? !xpdm_float_surface(t.base, t.pitch, t.width, t.height, step) :
                !valid_copy(&surface, 0, XPDM_BYTES)) return ND2_INVALID;
     if (front) {
-        if (bytes != 2 || t.base != d->scan_base || t.width != w || t.height != h ||
-            t.pitch != 2 * w || d->swap.request || d->fence) return ND2_INVALID;
+        if (d->state.active != (front32 ? ND2_XRGB : ND2_RGB565) ||
+            t.base != d->scan_base || t.width != w || t.height != h ||
+            t.pitch != bytes * w || d->swap.request || d->fence) return ND2_INVALID;
     } else if (!xpdm_hidden(step ? XPDM_Z : t.format, t.base, t.pitch, t.width, t.height, w, h, d->scan_base, bytes))
         return ND2_INVALID;
     unsigned end = t.base + t.pitch * t.height;

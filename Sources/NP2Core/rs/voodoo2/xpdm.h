@@ -12,7 +12,9 @@ enum {
     // Explicit whole-page RGB565 access on the integrated device.
     // Valid only with BIND / STORE. Z always stays offscreen.
     XPDM_VERSION_FRONT565 = 0x10002,
-    XPDM_VERSION_AA = 0x10003, XPDM_VERSION_AA_D24S8 = 0x10004
+    XPDM_VERSION_AA = 0x10003, XPDM_VERSION_AA_D24S8 = 0x10004,
+    // Whole 32-bit scan page, optionally with a separate depth plane.
+    XPDM_VERSION_FRONT8888 = 0x10005, XPDM_VERSION_FRONT8888_D24S8 = 0x10006
 };
 typedef struct {
     unsigned version, size, code, cards, base, pitch, width, height;
@@ -20,7 +22,7 @@ typedef struct {
 _Static_assert(sizeof(CopyRequest) == 32, "NT5 transfer layout");
 
 // Flush the current render target into display memory or restore a
-// validated pair. Only FRONT565 updates an already visible page.
+// validated pair. Only explicit FRONT transfers may write the scan page.
 enum { XPDM_BIND = 0x42565352u, XPDM_STORE = 0x53565352u };
 typedef struct {
     unsigned version, size, code, format;

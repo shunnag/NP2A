@@ -76,6 +76,117 @@ static void front_exchange(ND2 *d)
     puts("RS-GPU: whole visible RGB565 page access, both scan bases and isolated Z OK");
 }
 
+// A four-byte page includes destination alpha, even when scanout ignores
+// it. A bound depth plane is either D16 or explicitly packed D24S8.
+static void front32_exchange(ND2 *d)
+{
+    assert(nd2_features5(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_FRONT_8888));
+    assert(!nd2_features5(ND2_FEATURE_TAG5 | (ND2_FRONT_8888 - 1), ND2_FRONT_8888));
+    DWORD *mem = d->pixels;
+    for (unsigned page = 0; page < 2; ++page) for (unsigned mode = 0; mode < 3; ++mode)
+    for (unsigned z = 0; z <= 4; z += 2) {
+        d->state.active = ND2_XRGB;
+        d->state.mode = mode;
+        d->scan_base = page ? XPDM_HEAP : 0;
+        unsigned w, h;
+        assert(nd2_geometry(d, &w, &h));
+        XpdmTarget t = {z == 4 ? XPDM_VERSION_FRONT8888_D24S8 : XPDM_VERSION_FRONT8888,
+                        sizeof t, 0, XPDM_XRGB, d->scan_base, w*4, z ? 2*XPDM_HEAP : 0, w*z, w, h};
+        DWORD *color = mem + t.base / 4, *back = mem + (page ? 0 : XPDM_HEAP / 4);
+        DWORD *gpu = (DWORD *)d->gpu + ND2_GPU_WORDS, *packed = (DWORD *)d->gpu;
+        uint16_t *short_z = d->gpu + ND2_GPU_WORDS;
+        unsigned n = w*h-1, last = (h-1)*ND2_GPU_PITCH+w-1;
+        color[0] = color[n] = 0x326598ab;
+        back[0] = back[n] = 0x19573351;
+        memset(mem + 2*XPDM_HEAP/4, 0x23, w*h*4);
+        if (z == 4) mem[t.depth/4 + n] = 0x98765432;
+        d->dirty = false;
+        d->composited = true;
+        assert(target_request(d, XPDM_BIND, t) == ND2_OK && !d->dirty);
+        assert(gpu[0] == 0x326598ab && gpu[last] == 0x326598ab);
+        if (z == 4) assert(packed[last] == 0x98765432);
+        if (z == 2) assert(short_z[last] == 0x2323);
+        gpu[0] = gpu[last] = 0xcdae5405;
+        if (z == 4) packed[last] = 0x7123fecd;
+        if (z == 2) short_z[last] = 0xab89;
+        for (unsigned op = 0; op < 2; ++op) {
+            DWORD code = op ? XPDM_BIND : XPDM_STORE;
+#define INVALID_FRONT(field, value) do { XpdmTarget b = t; b.field = (value); \
+    assert(target_request(d, code, b) == ND2_INVALID); } while (0)
+            INVALID_FRONT(version, z == 4 ? XPDM_VERSION_D24S8 : XPDM_VERSION);
+            INVALID_FRONT(version, XPDM_VERSION_FRONT565);
+            INVALID_FRONT(base, page ? 0 : XPDM_HEAP);
+            INVALID_FRONT(base, t.base + 4);
+            INVALID_FRONT(pitch, w * 4 + 4);
+            INVALID_FRONT(width, w - 1);
+            INVALID_FRONT(height, h - 1);
+            INVALID_FRONT(format, XPDM_565);
+            INVALID_FRONT(depth, t.base + 4);
+            if (z) INVALID_FRONT(depth, 0);
+            else INVALID_FRONT(version, XPDM_VERSION_FRONT8888_D24S8);
+            INVALID_FRONT(z_pitch, z ? w * z - 4 : w * 2);
+            d->state.active = ND2_RGB565;
+            assert(target_request(d, code, t) == ND2_INVALID);
+            d->state.active = ND2_XRGB;
+#undef INVALID_FRONT
+        }
+        CopyRequest q = {t.version, sizeof q, XPDM_XRGB, 1, t.base, t.pitch, w, h};
+        assert(issue(d, XPDM_XRGB, &q) == ND2_INVALID);
+        assert(!d->dirty && d->composited && color[0] == 0x326598ab && gpu[0] == 0xcdae5405);
+        assert(target_request(d, XPDM_STORE, t) == ND2_OK);
+        assert(d->dirty && !d->composited && d->scan_base == t.base);
+        assert(color[0] == 0xcdae5405 && color[n] == 0xcdae5405);
+        assert(back[0] == 0x19573351 && back[n] == 0x19573351);
+        if (z == 4) assert(mem[t.depth/4 + n] == 0x7123fecd);
+        if (z == 2) assert(((uint16_t *)(mem + t.depth/4))[n] == 0xab89);
+        if (!z) assert(mem[2*XPDM_HEAP/4 + n] == 0x23232323);
+    }
+    puts("RS-GPU: whole visible 32-bit pages, alpha, D16 and D24S8 OK");
+}
+
+static void masked_clear32(ND2 *d)
+{
+    RS8Packet q = {.size = sizeof q, .version = RS8_VERSION_XRGB, .cards = 1,
+                   .width = 8, .height = 4, .left = 2, .right = 3, .bottom = 1,
+                   .background = 0xbabe6720, .clear_stencil = 0xb6, .clear_z = 0x3f800000};
+    unsigned op = RS8_CLEAR | RS8_ARGB | RS8_D24S8;
+    d->state.active = ND2_XRGB;
+    d->scan_base = 0;
+    uint32_t *z = (uint32_t *)d->gpu, *p = z + ND2_GPU_WORDS;
+    p[1] = p[3] = 0x778899aa;
+    z[1] = z[3] = 0xaabbccff;
+    for (unsigned c = 0; c < 16; ++c) for (unsigned s = 0; s < 256; ++s) {
+        p[2] = 0x12345678;
+        z[2] = 0x2961444d;
+        q.clear = rs8_glide_clear(7, c, s);
+        assert(issue8(d, &q, op) == ND2_OK);
+        unsigned expected = (c & 1 ? 0xbe0000 : 0x340000) | (c & 2 ? 0x6700 : 0x5600) |
+                            (c & 4 ? 0x20 : 0x78) | (c & 8 ? 0xba000000 : 0x12000000);
+        assert(p[2] == expected && z[2] == (0xffffff00 | (0xb6 & s) | (0x4d & ~s)));
+    }
+    assert(p[1] == 0x778899aa && p[3] == p[1] && z[1] == 0xaabbccff && z[3] == z[1]);
+    q.clear = rs8_glide_clear(1, 10, 0);
+    assert(q.clear > 7 && issue8(d, &q, RS8_CLEAR) == ND2_INVALID);
+    assert(issue8(d, &q, op | RS8_SRGB_WRITE) == ND2_INVALID);
+    for (unsigned bit = 16; bit < 32; ++bit) {
+        q.clear ^= 1u << bit;
+        assert(issue8(d, &q, op) == ND2_INVALID);
+        q.clear ^= 1u << bit;
+    }
+    q.clear |= 8;
+    assert(issue8(d, &q, op) == ND2_INVALID);
+    assert(p[2] == q.background && z[2] == 0xffffffb6);
+    q.left = 0;
+    q.width = q.right = ND2_GPU_PITCH;
+    p[0] = p[q.width-1] = 0x5a2bcdef;
+    q.clear = rs8_glide_clear(1, 10, 0);
+    assert(issue8(d, &q, RS8_CLEAR | RS8_ARGB) == ND2_OK);
+    assert(p[0] == 0xba2b67ef && p[q.width-1] == p[0]);
+    assert(rs8_glide_clear(1, 15, 0) == 1 && rs8_glide_clear(2, 0, 0) == 2);
+    assert(rs8_glide_clear(4, 0, 255) == 4 && !rs8_glide_clear(0, 1, 1) && !rs8_glide_clear(8, 1, 1));
+    puts("RS-GPU: all 4096 RGBA/stencil clear masks, full row and clipped rectangle OK");
+}
+
 static void target_exchange(ND2 *d)
 {
     for (unsigned b = 2; b <= 4; b += 2) {
