@@ -198,6 +198,18 @@ static void ps_sampling_modes(void)
         rs8_ps_sampling(&target, &ps);
         assert(!ps.map[0].sampling);
     }
+    q.op = RS8_PS_CASCADE;
+    base.program.count = 0;
+    base.projection = 4;
+    for (unsigned k = 0; k < 4; ++k) {
+        RS8PSState ps = base;
+        if (k == 1) ps.cubes = 1;
+        if (k == 2) ps.map[0].stage.color = RS8_BUMP;
+        if (k == 3) ps.program.phase14 = 1;
+        rs8_ps_sampling(&target, &ps);
+        unsigned expected = RS8_FILTER_5 | RS8_FIXED_LOD | q.width | (q.height << 16);
+        assert(ps.map[0].sampling == (k ? 0 : expected));
+    }
     rs8_configure_raster(NULL, NULL, NULL, NULL);
 }
 

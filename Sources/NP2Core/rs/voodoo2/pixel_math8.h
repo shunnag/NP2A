@@ -477,10 +477,10 @@ static inline RS8Color rs8_project_texture(RS8Color p, unsigned count)
     return uv;
 }
 
-static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
-                                      PS_SHARED const RS8PSFace *f, RS8Color weights,
-                                      PS_LOCAL RS8Color *src, RS8Color secondary,
-                                      int perspective, RS8Color step, PS_LOCAL float *depth, unsigned phase)
+static inline int rs8_ps_fragment_group(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                         PS_SHARED const RS8PSFace *f, RS8Color weights, RS8Color helper,
+                                         PS_LOCAL RS8Color *src, RS8Color secondary,
+                                         int perspective, RS8Color step, PS_LOCAL float *depth, unsigned phase)
 {
     PS_MATH
     if (!PS_DIRECT && m->program.phase14 && m->program.count)
@@ -500,8 +500,14 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
             // Divide the neighbours before measuring the footprint:
             // q may vary even for a triangle with constant RHW.
             if ((m->program.samples & (1u << j)) && rs8_ps14_vary(map)) {
-                RS8Color dx = rs8_ps14_coord(f, j, weights, perspective, step, 1);
-                RS8Color dy = rs8_ps14_coord(f, j, weights, perspective, step, 2);
+                // Keep the sample at this pixel. In coarse mode project
+                // the anchor and both neighbours of its group separately.
+                int coarse = count && rs8_mip_extent(map->sampling);
+                RS8Color origin = coarse ? helper : weights;
+                RS8Color center = coarse ?
+                    rs8_project_texture(rs8_ps14_coord(f, j, origin, perspective, step, 0), count) : tc[j];
+                RS8Color dx = rs8_ps14_coord(f, j, origin, perspective, step, 1);
+                RS8Color dy = rs8_ps14_coord(f, j, origin, perspective, step, 2);
                 if (count) {
                     dx = rs8_project_texture(dx, count);
                     dy = rs8_project_texture(dy, count);
@@ -511,7 +517,7 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
                     level = rs8_direction_lod(map, tc[j], dx - tc[j], dy - tc[j], grad + j);
                 else {
                     RS8Color axes = {1.f, 0.f, 0.f, 1.f};
-                    level = rs8_ps_lod(map, axes, tc[j], dx, dy, grad + j);
+                    level = rs8_ps_lod(map, axes, center, dx, dy, grad + j);
                 }
                 if (j < 4) lod[j] = level;
                 else high[j-4] = level;
@@ -556,6 +562,14 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
         return rs8_ps_pixel_lanes(ram, m, tc, lod, grad, src, secondary, depth, adj);
     }
     return rs8_ps_pixel(ram, m, tc, lod, grad, src, secondary, depth);
+}
+
+static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                      PS_SHARED const RS8PSFace *f, RS8Color weights,
+                                      PS_LOCAL RS8Color *src, RS8Color secondary,
+                                      int perspective, RS8Color step, PS_LOCAL float *depth, unsigned phase)
+{
+    return rs8_ps_fragment_group(ram, m, f, weights, weights, src, secondary, perspective, step, depth, phase);
 }
 
 static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,

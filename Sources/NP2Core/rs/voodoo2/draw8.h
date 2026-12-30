@@ -810,7 +810,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     unsigned extent = rs8_mip_extent(ps ? ps->map[0].sampling : sampling);
     bool five_bits = (sampling & RS8_FILTER_5) != 0;
     RS8UV anchor = {v[0].x, v[0].y};
-    unsigned origin = extent && !affine ? rs8_legacy_origin(anchor, (RS8UV){v[1].x, v[1].y},
+    bool coarse_projected = extent && ps && ps->projection;
+    unsigned origin = extent && (!affine || coarse_projected) ? rs8_legacy_origin(anchor, (RS8UV){v[1].x, v[1].y},
                                                             (RS8UV){v[2].x, v[2].y}, extent) : 0;
     float lod = r->sprite ? rs8_sprite_lod(&q->image, v) : rs8_lod(&q->image, v, basis, 0, extent);
     const RS8Layer *next = &r->next;
@@ -920,16 +921,21 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 second = rs8_color_at(t, extra[0], extra[1], extra[2]);
                 if (s->fog == 1) second.w = ramp;
             }
-            RS8Color step = flat_step;
-            if ((ps && (!affine || ps->program.phase14 || ps->model20)) || vary0 || vary1 || vary2) {
-                RS8Color w = pixel, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
-                step = extent ? rs8_coarse_steps(origin, x, y, anchor, rhw, basis.x1, basis.y1,
-                                                  basis.x2, basis.y2, basis.inverse)
-                              : rs8_quad_steps(x, y, w, rhw, basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse);
+            RS8Color step = flat_step, helper = pixel;
+            if (coarse_projected || (ps && (!affine || ps->program.phase14 || ps->model20)) ||
+                vary0 || vary1 || vary2) {
+                RS8Color rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
+                if (extent) {
+                    RS8Footprint group = rs8_coarse_group(origin, x, y, anchor, rhw, basis.x1, basis.y1,
+                                                           basis.x2, basis.y2, basis.inverse, affine);
+                    step = group.step;
+                    helper = group.weights;
+                } else step = rs8_quad_steps(x, y, pixel, rhw, basis.x1, basis.y1,
+                                              basis.x2, basis.y2, basis.inverse);
             }
             // A projected affine coordinate still needs the other lane
             // in this quad. Its divisor can vary even with constant RHW.
-            if (ps && (ps->program.phase14 || ps->model20 || ps->projection || ps->legacy_steps)) {
+            if (ps && !extent && (ps->program.phase14 || ps->model20 || ps->projection || ps->legacy_steps)) {
                 if (x & 1) step.xy = -step.xy;
                 if (y & 1) step.zw = -step.zw;
             }
@@ -961,8 +967,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     keep = rs8_ps20_shade(r->ram, wide, face, w, &src, second, !affine, step, &depth,
                                           colors, r->multiple ? targets : NULL, &written,
                                           r->multiple ? r->multiple->floating : 0);
-                } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth,
-                                                 rs8_phase(x, y));
+                } else keep = rs8_ps_fragment_group(r->ram, ps, face, w, helper, &src, second,
+                                                    !affine, step, &depth, rs8_phase(x, y));
                 if (!keep) {
                     // Glide uses texkill for the FBI chroma test.
                     ++killed;

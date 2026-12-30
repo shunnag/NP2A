@@ -245,21 +245,35 @@ static inline unsigned rs8_legacy_origin(RS8UV a, RS8UV b, RS8UV c, unsigned ext
 // Share the top-left lane's footprint over each 2x2 group. Compute its
 // weights from the snapped triangle, independently of the current lane.
 // The colour and the sample location still use the original weights.
-static inline RS8Color rs8_coarse_steps(unsigned origin, unsigned x, unsigned y, RS8UV a, RS8Color rhw,
-                                         float x1, float y1, float x2, float y2, float inverse)
+typedef struct { RS8Color weights, step; } RS8Footprint;
+
+static inline RS8Footprint rs8_coarse_group(unsigned origin, unsigned x, unsigned y, RS8UV a, RS8Color rhw,
+                                             float x1, float y1, float x2, float y2, float inverse, int affine)
 {
     GRAD_MATH
     float u = (float)((int)x - (int)((x ^ origin) & 1u)) - a.x;
     float v = (float)((int)y - (int)((y ^ (origin >> 1)) & 1u)) - a.y;
     float p = (u*y2 - v*x2) * inverse, q = (v*x1 - u*y1) * inverse;
     RS8Color w = {1.f - (p + q), p, q, 0.f};
+    if (affine) {
+        RS8Color delta = {y2, -y1, -x2, x1};
+        RS8Footprint group = {w, delta * inverse};
+        return group;
+    }
     // The whole group can start outside the triangle. A helper at
     // or behind the pole cannot provide a perspective derivative.
     if (!(w.x * rhw.x + w.y * rhw.y + w.z * rhw.z > 0.f)) {
-        RS8Color zero = {0.f, 0.f, 0.f, 0.f};
-        return zero;
+        RS8Footprint group = {{1.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 0.f}};
+        return group;
     }
-    return rs8_quad_steps(0, 0, w, rhw, x1, y1, x2, y2, inverse);
+    RS8Footprint group = {w * rhw, rs8_quad_steps(0, 0, w, rhw, x1, y1, x2, y2, inverse)};
+    return group;
+}
+
+static inline RS8Color rs8_coarse_steps(unsigned origin, unsigned x, unsigned y, RS8UV a, RS8Color rhw,
+                                         float x1, float y1, float x2, float y2, float inverse)
+{
+    return rs8_coarse_group(origin, x, y, a, rhw, x1, y1, x2, y2, inverse, 0).step;
 }
 
 static inline float rs8_quad_lod(RS8Color step, RS8UV a, RS8UV b, RS8UV c,

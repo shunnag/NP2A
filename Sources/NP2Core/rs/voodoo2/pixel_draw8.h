@@ -342,21 +342,25 @@ static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8
 
 // ps_1_1 through ps_1_3 can read a dependent texture using a single
 // level, including a reflection cube. Use a common policy for all
-// stages. Variable dependent reads still need their own derivatives.
+// stages. Short fixed cascades can also project each UV before the
+// footprint is measured. Dependent reads with multiple levels still
+// need derivatives of the perturbed coordinates.
 static void rs8_ps_sampling(const RS8Target *r, RS8PSState *ps)
 {
     const RS8Packet *q = r->q;
-    if (!rs8_legacy_profile || (!rs8_legacy_mips && !rs8_legacy_filter) ||
-        q->op != RS8_PS_DRAW || !ps->program.count ||
+    bool fixed = q->op == RS8_PS_CASCADE && !ps->program.count && !ps->cubes;
+    bool shader = q->op == RS8_PS_DRAW && ps->program.count && !ps->projection;
+    if (!rs8_legacy_profile || (!rs8_legacy_mips && !rs8_legacy_filter) || (!fixed && !shader) ||
         r->chip || r->sprite || q->primitive == RS8_POINTS || rs8_is_line(q->primitive) ||
         rs8_polygon_fill(q->primitive) || q->style.cull == RS8_SMOOTH_CULL ||
-        ps->model20 || ps->program.phase14 || ps->projection || ps->legacy_steps ||
+        ps->model20 || ps->program.phase14 || ps->legacy_steps ||
         ps->program.writes_depth) return;
     bool linear = false, mip = false;
     for (unsigned j = 0; j < RS8_PS_SAMPLERS; ++j) {
         if (!(ps->program.samples & (1u << j))) continue;
         const RS8PSMap *map = ps->map + j;
         const RS8Stage *s = &map->stage;
+        if (fixed && rs8_bump(s->color)) return;
         if (map->depth || s->min != s->mag || s->min > 2 || (s->v & RS8_GLIDE_MIP_BITS)) return;
         if (s->min == 2) linear = true;
         if (map->face->levels > 1 && (s->mip & 3) > 1) {
@@ -365,6 +369,8 @@ static void rs8_ps_sampling(const RS8Target *r, RS8PSState *ps)
         }
     }
     unsigned sampling = mip && rs8_legacy_mips ? q->width | (q->height << 16) : 0;
+    _Static_assert(ND2_GPU_MAX_ROWS < 16384, "target extent leaves two bits for sampling");
+    if (sampling && fixed) sampling |= RS8_FIXED_LOD;
     if (linear && rs8_legacy_filter) sampling |= RS8_FILTER_5;
     for (unsigned j = 0; j < RS8_PS_SAMPLERS; ++j) ps->map[j].sampling = sampling;
 }

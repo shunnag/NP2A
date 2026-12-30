@@ -551,9 +551,12 @@ static void check_discrete_mips(void)
 // The three input layouts, both RHW paths and both signs of the
 // divisor must all yield u = 64t/(1+t). Compute the footprint in
 // double precision across the independently aligned pair of pixels.
-static void projected_mips(unsigned unit, bool replay)
+static void projected_mips(unsigned unit, unsigned path, bool legacy)
 {
-    enum { W = 128, H = 16, X = 8, Y = 6 };
+    enum { W = 128, H = 16, Y = 6 };
+    unsigned X = legacy ? 9 : 8;
+    bool replay = path == 2;
+    rs8_configure_raster(legacy ? "legacy" : NULL, NULL, NULL, NULL);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
     assert(d.pixels && d.gpu && !rs8_pending());
     RS8Image image = {.width = 8, .height = 8, .format = RS8_8888};
@@ -568,26 +571,35 @@ static void projected_mips(unsigned unit, bool replay)
                       .u = 1, .v = 1, .mag = 1, .min = 1, .mip = 2};
     RS8Packet q = {.version = RS8_VERSION_XRGB, .size = sizeof q, .cards = 1,
         .width = 160, .height = 128, .count = 2, .style = {.cull = 1, .shade = 2}};
+    if (legacy) {
+        q.op = RS8_PS_CASCADE;
+        q.primitive = RS8_SINGLE;
+        rs8_set_levels(&stage, __builtin_bit_cast(unsigned, -.1f), 0);
+    }
     RS8Target target;
     assert(rs8_target(&target, NULL, 1, &d, &q));
     uint32_t seed = state;
     for (unsigned strip = 0; strip < 6; ++strip) {
         unsigned count = 2 + strip/2;
         RS8Vertex v[6];
-        quad(v, X-.5f, Y+strip*H-.5f, W, H, 1);
+        quad(v, legacy ? (float)X : X-.5f, Y+strip*H-.5f, W, H, 1);
         RS8PSFace faces[2] = {0};
         RS8PSBatch batch = {.position=v, .face=faces, .visible=2, .capacity=2};
         RS8PSState ps = {.projection = count << (3*unit)};
         ps.program.addressing = unit + 1;
         ps.program.samples = ps.program.coords = (1u << (unit+1)) - 1;
         ps.program.phase14 = unit >= 4;
-        if (!unit && count == 4) {
+        if (!legacy && !unit && count == 4) {
             RS8PSCode fn = {.size=5, .code={66,0xb00f0000,1,0x800f0000,0xb0e40000}};
             assert(rs8_ps_decode(&ps.program, &fn));
         }
         for (unsigned j = 0; j <= unit; ++j) {
             ps.map[j].face[0] = image;
             ps.map[j].stage = stage;
+        }
+        if (legacy) {
+            rs8_ps_sampling(&target, &ps);
+            assert(ps.map[unit].sampling == (RS8_FIXED_LOD | q.width | (q.height << 16)));
         }
         for (unsigned i = 0; i < 6; ++i) {
             bool right = v[i].x > X;
@@ -601,7 +613,11 @@ static void projected_mips(unsigned unit, bool replay)
             faces[i/3].v[i%3].t[unit] = scale*t;
         }
         for (unsigned i = 0; i < 2; ++i) assert(rs8_ps_coords(&ps, v + i*3, faces + i));
-        assert(rs8_ps_enqueue(&target, &ps, &batch));
+        if (path) assert(rs8_ps_enqueue(&target, &ps, &batch));
+        else {
+            target.ram = (const uint8_t *)d.pixels;
+            for (unsigned i=0; i<2; ++i) rs8_raster(&target, v+i*3, &ps, faces+i);
+        }
     }
     state = seed;
     fail = replay;
@@ -609,17 +625,22 @@ static void projected_mips(unsigned unit, bool replay)
     rs8_flush();
     fail = false;
     assert(failed == replay);
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
     unsigned errors = 0, seen = 0;
     for (unsigned x = 0; x < W; ++x) {
-        double t = ((x & ~1u) + .5) / W, u = t + 1. / W;
+        double t = ((x & ~1u) + (legacy ? 0. : .5)) / W, u = t + 1. / W;
         double extent = 8. * (64.*u/(1.+u) - 64.*t/(1.+t));
-        unsigned l = (unsigned)(log2(extent) + .5);
+        // With bias -0.1 the rounded fraction must reach 20/32.
+        // At an odd left edge, the first pair begins at X, not X-1.
+        unsigned l = legacy ? (extent >= 1.+19.5/32.) + (extent >= 2.+39./32.) :
+                              (unsigned)(log2(extent) + .5);
         seen |= 1u << l;
         unsigned expected = 0xbca014 + l*0x00010320;
         for (unsigned y = 0; y < 6*H; ++y)
             errors += (target.view[0].xrgb[(y+Y)*ND2_GPU_PITCH + X+x] & 0xffffff) != expected;
     }
-    printf("RS-GPU projected stage %u %s: %u of %u wrong\n", unit, replay ? "replay" : "Metal", errors, W*6*H);
+    printf("RS-GPU projected stage %u %s %s: %u of %u wrong\n", unit, legacy ? "legacy" : "standard",
+           !path ? "CPU" : replay ? "replay" : "Metal", errors, W*6*H);
     assert(!errors && seen == 7);
     free(d.gpu);
     free(d.pixels);

@@ -444,12 +444,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return (uint3(e) & 255u) * 256u + lo;
     }
     template<class F>
-    inline float4 coarseSteps(F &f, uint2 xy, RS8Basis b, uint extent) {
+    inline RS8Footprint coarseGroup(F &f, uint2 xy, RS8Basis b, uint extent, bool affine) {
         auto &v = f.v;
         float2 a(v[0].x, v[0].y), p(v[1].x, v[1].y), q(v[2].x, v[2].y);
         uint origin = rs8_legacy_origin(a, p, q, extent);
-        return rs8_coarse_steps(origin, xy.x, xy.y, a, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
-                                b.x1, b.y1, b.x2, b.y2, b.inverse);
+        return rs8_coarse_group(origin, xy.x, xy.y, a, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
+                                b.x1, b.y1, b.x2, b.y2, b.inverse, affine);
     }
     template<class F>
     inline float4 projectedSteps(F &f, float3 w, uint2 xy, RS8Basis b) {
@@ -588,11 +588,15 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 weights = float4(pixel, 0.f);
             float4 step = float4(0.f);
             uint extent = rs8_mip_extent(ps->map[0].sampling);
-            if (!affine && extent) step = coarseSteps(f, xy, basis, extent);
-            else if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy, basis);
+            float4 helper = weights;
+            if (extent && (!affine || ps->projection)) {
+                RS8Footprint group = coarseGroup(f, xy, basis, extent, affine);
+                step = group.step;
+                helper = group.weights;
+            } else if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy, basis);
             else step = rs8_affine_step(basis);
             if (!affine) weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
-            if (ps->program.phase14 || wide || ps->projection || ps->legacy_steps) {
+            if (!extent && (ps->program.phase14 || wide || ps->projection || ps->legacy_steps)) {
                 if (xy.x & 1) step.xy = -step.xy;
                 if (xy.y & 1) step.zw = -step.zw;
             }
@@ -624,8 +628,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 auto uv = ps->model20 == RS8_FIXED_WIDE ?
                     reinterpret_cast<device const RS8PSFace *>(reinterpret_cast<device const RS8PS20State *>(ps)->inst) :
                     reinterpret_cast<device const RS8PSFace *>(ps + 1);
-                if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
-                                        !affine, step, &shaderDepth, rs8_phase(xy.x, xy.y))) return 4;
+                if (!rs8_ps_fragment_group(ram, ps, uv + (index - m.first), weights, helper, &src,
+                                           second, !affine, step, &shaderDepth, rs8_phase(xy.x, xy.y))) return 4;
             }
 
             if (s.z && ps->program.writes_depth) {
@@ -645,7 +649,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 bool vary2 = !baseOnly && !tintARGB && varyingLod(m.third, m.t2);
                 if (vary0 || vary1 || vary2) {
                     bool legacy = !m.program && rs8_mip_extent(m.direct);
-                    step = legacy ? coarseSteps(f, xy, basis, rs8_mip_extent(m.direct))
+                    step = legacy ? coarseGroup(f, xy, basis, rs8_mip_extent(m.direct), false).step
                                   : projectedSteps(f, w, xy, basis);
                     if (vary0) lod = rs8_quad_lod(step, u0.xy, u1.xy, u2.xy, m.image.width, m.image.height, legacy);
                     if (vary1) lod1 = rs8_quad_lod(step, u0.zw, u1.zw, u2.zw, m.second.width, m.second.height, legacy);

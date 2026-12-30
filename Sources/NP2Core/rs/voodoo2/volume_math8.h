@@ -25,7 +25,8 @@ static inline float rs8_ps_lod(PS_SHARED const RS8PSMap *m, RS8Color step, RS8Co
 {
     PS_MATH
     *g = rs8_quad_gradient(step, a.xy, b.xy, c.xy);
-    if (rs8_mip_extent(m->sampling)) return rs8_legacy_level(*g, m->face[0].width, m->face[0].height, 1);
+    if (rs8_mip_extent(m->sampling))
+        return rs8_legacy_level(*g, m->face[0].width, m->face[0].height, !(m->sampling & RS8_FIXED_LOD));
     if (!m->depth) return rs8_gradient_lod(*g, m->face[0].width, m->face[0].height);
     float z1 = b.z - a.z, z2 = c.z - a.z;
     return rs8_volume_lod(m, g, z1 * step.x + z2 * step.y, z1 * step.z + z2 * step.w);
