@@ -513,7 +513,8 @@ with TemporaryDirectory() as folder:
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
-                        ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894))):
+                        ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
+                        ("glide_buffer", (42, 30, 684))):
         e, d, f = valid
         for ends, draws, faces in (valid, (e, d-1, f), (e-1, d, f), (e, d, f-1), (e, d, f+1)):
             (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
@@ -563,6 +564,24 @@ with TemporaryDirectory() as folder:
             pass
         else:
             raise AssertionError("confusing source colour and pre-fog colour went undetected")
+
+    # Independently expand the 565 values used to draw each texture.
+    tones = (0x256c, 0x3634, 0x6779, 0xb7db, 0xff56, 0xfd0b, 0xe24a, 0x91af)
+    def shade(v):
+        b, g, r = v & 31, (v >> 5) & 63, v >> 11
+        return bytes(((b << 3) | (b >> 2), (g << 2) | (g >> 4), (r << 3) | (r >> 2)))
+    strips = [b"".join(shade(c) * 128 for c in (tones + tones)[i:i+8]) for i in (0, 2, 4)]
+    chart = [line for line in strips for _ in range(256)]
+    app["check_glide_buffer"](chart)
+    for y in (0, 255, 256, 511, 512, 767):
+        damaged = list(chart)
+        damaged[y] = damaged[y][:1536] * 2
+        try:
+            app["check_glide_buffer"](damaged)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("sampling the first texture twice went undetected")
 
     # Check the three expected stencil outcomes independently.
     pixels = ("f0d764 c1f689 8ff6df 77d7ff 6994ff ab7feb ff91bb ff9b71 "
@@ -1524,6 +1543,10 @@ with TemporaryDirectory() as folder:
     pipeline = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                "--glide-api", "3", "--glide-pipe32"])
     assert pipeline.glide_mode == "pipe32" and not pipeline.glide_aux32
+    for mode in ("buffer", "nobuffer"):
+        target = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
+                                  "--glide-api", "3", "--glide-" + mode])
+        assert target.glide_mode == mode and target.glide_buffer != target.glide_nobuffer
     shared = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-uma"])
     assert shared.glide_mode == "uma" and not shared.glide_fxt1
@@ -1652,6 +1675,11 @@ with TemporaryDirectory() as folder:
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
         assert bad.returncode == 2 and b"--glide-api 21 uses" in bad.stderr, bad.stderr
+    for other in ("--glide-nobuffer", "--glide-uma"):
+        bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "16100", "--glide-api", "3",
+                              "--glide-buffer", other], capture_output=True,
+                             env={**os.environ, "LC_ALL": "C"})
+        assert bad.returncode == 2 and b"without other Glide probes" in bad.stderr, bad.stderr
     for version in ([], ["--glide-api", "2"], ["--glide-api", "21"]):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", *version, "--glide-mirror"],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
@@ -1811,6 +1839,8 @@ with TemporaryDirectory() as folder:
         (["--glide-prefog"], b"--glide-prefog requires"),
         (["--glide-aux32"], b"--glide-aux32 requires"),
         (["--glide-pipe32"], b"--glide-pipe32 requires"),
+        (["--glide-buffer"], b"--glide-buffer requires"),
+        (["--glide-nobuffer"], b"--glide-nobuffer requires"),
         (["--glide-uma"], b"--glide-uma requires"),
         (["--glide-big"], b"--glide-big requires"),
         (["--glide-mesafx-rgba"], b"--glide-mesafx-rgba requires"),
