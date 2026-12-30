@@ -164,6 +164,7 @@ public final class FrameStore: Sendable {
         let height: Int
         let renderID: UInt64
         let sequence: UInt64
+        let after: UInt64
         let deadline: ContinuousClock.Instant
     }
 
@@ -192,14 +193,15 @@ public final class FrameStore: Sendable {
         // to a packed RGB565 desktop. Keep the previous texture under
         // the same rule whichever format the next publisher uses.
         mutating func beginPublication() {
-            // Preserve the first unseen page in a burst, including several
-            // plain flips and a desktop publication during mode teardown.
-            // Keep only one reference and discard it on catch-up or expiry.
-            if let deadline, sequence == supplied &+ 1, let shared, .now < deadline {
-                previous = PreviousPage(frame: shared, width: width, height: height, renderID: renderID,
-                                        sequence: sequence, deadline: deadline)
-            } else if let page = previous, page.sequence != supplied &+ 1 || .now >= page.deadline {
+            // A desktop copy can occur on either side of a flip between
+            // refreshes. Remember which refresh missed the page instead of
+            // assuming that the flip was the very next publication.
+            if let page = previous, page.after != supplied || .now >= page.deadline {
                 previous = nil
+            }
+            if previous == nil, let deadline, sequence != supplied, let shared, .now < deadline {
+                previous = PreviousPage(frame: shared, width: width, height: height, renderID: renderID,
+                                        sequence: sequence, after: supplied, deadline: deadline)
             }
             deadline = nil
             shared = nil
@@ -207,7 +209,7 @@ public final class FrameStore: Sendable {
         }
 
         func briefFlip(after last: UInt64, presenting: Bool) -> PreviousPage? {
-            guard presenting, let previous, previous.sequence == last &+ 1,
+            guard presenting, let previous, previous.after == last,
                   .now < previous.deadline else { return nil }
             return previous
         }
@@ -363,7 +365,7 @@ public final class FrameStore: Sendable {
                                             _ body: (FrameView, MetalFrame?) -> Result) -> Result? {
         storage.withLock { s -> Result? in
             guard s.sequence != 0, s.sequence != sequence, s.width > 0 else { return nil }
-            // Only a refresh immediately following this page's predecessor
+            // Only the refresh following the one that missed this flip
             // can take it. A delayed renderer catches up to the latest frame.
             // Snapshots and hashes always use the newest publication.
             if let page = s.briefFlip(after: sequence, presenting: presenting),

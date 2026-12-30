@@ -81,6 +81,56 @@ struct RendererTests {
     }
 
     @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func ordinaryCopiesDoNotHideTheFirstUnseenFlip() throws {
+        let store = FrameStore(flipHold: .seconds(60))
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        func publish(_ value: UInt8, flip: Bool = false, id: UInt64 = 0) {
+            [UInt8](repeating: value, count: 640 * 4).withUnsafeBytes {
+                store.publish(width: 640, height: 1, bytesPerRow: 2560, pixels: $0,
+                              flip: flip, renderID: id)
+            }
+        }
+        func read(_ after: UInt64, presenting: Bool = true) -> [UInt64]? {
+            store.withStoredFrame(newerThan: after, presenting: presenting) { view, _ in
+                [view.sequence, view.renderID, UInt64(view.pixels[0])]
+            }
+        }
+
+        publish(1)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        // An ordinary copy can precede the flip as well as replace it
+        // before the display link fires (GTA2 on the Windows desktop).
+        publish(2)
+        publish(3, flip: true, id: 701)
+        publish(4)
+        let copied: [UInt64] = [4, 0, 4]
+        let flipped: [UInt64] = [3, 701, 3]
+        let snapshot = try #require(read(1, presenting: false))
+        #expect(snapshot == copied)
+        let page = try #require(read(1))
+        #expect(page == flipped)
+        let latest = try #require(read(3))
+        #expect(latest == snapshot)
+        #expect(read(4) == nil)
+
+        // Timing IDs are optional. A second flip and a return to the
+        // packed desktop cannot displace the first unseen page.
+        publish(5)
+        publish(6)
+        publish(7, flip: true)
+        publish(8, flip: true, id: 702)
+        let desktop = publish565(to: store, width: 512, height: 8, pitch: 512, sli: false)
+        #expect(store.packedFrame(newerThan: 4, presenting: true) == nil)
+        let untimed: [UInt64] = [7, 0, 7]
+        let first = try #require(read(4))
+        #expect(first == untimed)
+        #expect(store.packedFrame(newerThan: 7, presenting: true)?.sequence == 9)
+        let current = store.withStoredFrame(newerThan: 0) { view, _ in Data(view.pixels) }
+        #expect(current == desktop)
+        #expect(store.flips == 3)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
     func lastFlipSurvivesReturnToPackedDesktop() throws {
         let store = FrameStore(flipHold: .seconds(60))
         let renderer = try MetalScreenRenderer(frameStore: store)
