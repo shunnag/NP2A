@@ -59,6 +59,25 @@ struct FramePublisher {
     }
 }
 
+/// Optional headless playback diagnostic. Ignore alpha, row padding and
+/// invisible pixels. The caller validates the row spans before publishing.
+/// No pixel values or window content are written to the timing stream.
+enum FrameBlackness {
+    static func isBlack(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer) -> Bool {
+        for y in 0..<height {
+            var i = y * bytesPerRow
+            for _ in 0..<(width / 2) {
+                if pixels.loadUnaligned(fromByteOffset: i, as: UInt64.self) & 0x00ff_ffff_00ff_ffff != 0 { return false }
+                i += 8
+            }
+            if !width.isMultiple(of: 2) && pixels.loadUnaligned(fromByteOffset: i, as: UInt32.self) & 0x00ff_ffff != 0 {
+                return false
+            }
+        }
+        return true
+    }
+}
+
 /// Holds a copy of the most recent completed frame.
 ///
 /// The facade's framebuffer pointer is only valid until the next
@@ -71,6 +90,7 @@ public final class FrameStore: Sendable {
         var height = 0
         var bytesPerRow = 0
         var sequence: UInt64 = 0
+        var black: UInt64 = 0
         var pixels: [UInt8] = []
         var pool: MetalFramePool?
         var shared: MetalFrame?
@@ -78,7 +98,19 @@ public final class FrameStore: Sendable {
 
     private let storage = Mutex(Storage())
 
-    public init() {}
+    private let countBlackFrames: Bool
+
+    public init() {
+        countBlackFrames = ProcessInfo.processInfo.environment["NP2A_TRACE_BLACK_FRAMES"] == "1"
+    }
+
+    init(countBlackFrames: Bool) { self.countBlackFrames = countBlackFrames }
+
+    /// Both counters cover the same publications. Black is nil unless
+    /// scanning was enabled when the store was created.
+    public var publicationCounts: (total: UInt64, black: UInt64?) {
+        storage.withLock { ($0.sequence, countBlackFrames ? $0.black : nil) }
+    }
 
     func enableSharing(_ pool: MetalFramePool) {
         storage.withLock { s in
@@ -112,6 +144,9 @@ public final class FrameStore: Sendable {
                 }
             }
         }
+        // Inspect the valid source while it is borrowed, outside the lock.
+        let black = countBlackFrames && FrameBlackness.isBlack(
+            width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
         trace?.times.start = DispatchTime.now().uptimeNanoseconds
         storage.withLock { s in
             trace?.times.acquired = DispatchTime.now().uptimeNanoseconds
@@ -129,6 +164,7 @@ public final class FrameStore: Sendable {
             s.height = height
             s.bytesPerRow = rowBytes
             s.sequence &+= 1
+            if black { s.black &+= 1 }
         }
         trace?.times.released = DispatchTime.now().uptimeNanoseconds
     }

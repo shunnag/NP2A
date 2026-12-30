@@ -152,7 +152,7 @@ run_machine pc9801
 
 # Explicit screenshot requests must be reported even without --shot-every.
 # Finish with the right button down. Events at the frame limit are skipped.
-playback=$(NP2A_TRACE_PACING=1 NP2A_SELFTEST_REPORT_STDOUT="$report_stdout" "$binary" "${selftest[@]}" --core pc9821 \
+playback=$(NP2A_TRACE_PACING=1 NP2A_TRACE_BLACK_FRAMES=1 NP2A_SELFTEST_REPORT_STDOUT="$report_stdout" "$binary" "${selftest[@]}" --core pc9821 \
     --playback-only --playback-timeout 75 --test-floppy --frames 90 --shot-at 45 --shot-at 90 \
     --mouse '12:@0/65535,15:L+2,33:4/-5,89:R+1,90:1/1')
 /usr/bin/python3 - 3<<<"$playback" <<'PY'
@@ -178,6 +178,11 @@ for summary, detail in zip(pacing, publication):
             (any((wait, acquired, released)) and not done <= ready <= wait <= acquired <= released <= offered)):
         raise SystemExit(f"Inconsistent pacing sample {summary} {detail}")
 print("Pacing and frame transfer trace OK")
+counts = r.get("publications", {})
+if not (counts.get("total") == r.get("renderer", {}).get("framesPublished") and
+        0 <= counts.get("black", -1) <= counts.get("total", -1)):
+    raise SystemExit(f"Unexpected black frame counts {counts}")
+print("Black frame counts OK", counts)
 shots = [Path(path).name for path in r.get("screenshots", [])]
 if (r.get("result") != "pass" or r.get("framesRun") != 90 or
         r.get("playbackLimitSeconds") != 75 or
@@ -199,6 +204,10 @@ for args, status, message in (
     (["4294967296", "--playback-only"], 2, "needs a positive number"),
     (["75"], 2, "requires --playback-only"),
     (["75", "--playback-only", "--core-bench"], 2, "requires --playback-only"),
+    (["75", "--presentation-window"], 2, "--presentation-window requires --playback-only"),
+    (["75", "--playback-only", "--presentation-start", "1"], 2, "requires --presentation-window"),
+    (["75", "--playback-only", "--presentation-window", "--presentation-start", "400"],
+     2, "frame before the end"),
     (["1", "--playback-only", "--frames", "400"], 1, "timed out before frame"),
 ):
     run = subprocess.run([*sys.argv[1:], "--test-floppy", "--playback-timeout", *args],
@@ -213,4 +222,20 @@ for args, status, message in (
                 message in failure for failure in report["failures"]):
             sys.exit("Expected the playback limit to interrupt the run before frame 400")
 print("Playback limits OK")
+
+if os.getenv("NP2A_TEST_PRESENTATION") == "1":
+    panel = subprocess.run([sys.argv[1], "--selftest", "-", "--report-only", "--playback-only",
+                            "--test-floppy", "--frames", "360", "--presentation-window",
+                            "--presentation-start", "300"], capture_output=True, text=True, timeout=45,
+                           env=dict(os.environ, NP2A_TRACE_BLACK_FRAMES="1"))
+    if panel.returncode:
+        sys.exit(f"Visible playback failed ({panel.returncode}) {panel.stderr}")
+    report = json.loads(next(line.split("=", 1)[1] for line in panel.stdout.splitlines()
+                             if line.startswith("NP2A_SELFTEST_REPORT=")))
+    screen, counts = report["renderer"], report["publications"]
+    if (not screen["windowPresented"] or screen["presentationStart"] != 300 or
+            not 0 < screen["windowDraws"] <= screen["windowRefreshes"] or
+            not 0 <= counts["black"] < counts["total"] == screen["framesPublished"]):
+        sys.exit("No confirmed window presentation or no non-black publication")
+    print("Visible playback OK", screen["windowDraws"], counts)
 PY

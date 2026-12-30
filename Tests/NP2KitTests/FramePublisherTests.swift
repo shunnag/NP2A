@@ -4,6 +4,55 @@ import Testing
 @testable import NP2Kit
 
 struct FramePublisherTests {
+    @Test
+    func blackFrameIgnoresAlphaPaddingAndUnalignedStorage() {
+        for width in 1...6 {
+            let stride = 4 * width + 5
+            // The final row intentionally ends immediately after its last pixel.
+            var frame = [UInt8](repeating: 255, count: 1 + stride * 2 + 4 * width)
+            for y in 0..<3 {
+                for x in 0..<width {
+                    for c in 0..<3 { frame[1 + y*stride + x*4 + c] = 0 }
+                }
+            }
+            func black(_ data: [UInt8]) -> Bool {
+                data.withUnsafeBytes {
+                    FrameBlackness.isBlack(width: width, height: 3, bytesPerRow: stride,
+                                           pixels: UnsafeRawBufferPointer(rebasing: $0[1...]))
+                }
+            }
+            #expect(black(frame))
+            for y in 0..<3 {
+                for x in 0..<width {
+                    for c in 0..<3 {
+                        let index = 1 + y*stride + x*4 + c
+                        frame[index] = 1
+                        #expect(!black(frame))
+                        frame[index] = 0
+                    }
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func countsOnlyAcceptedPublications(_ enabled: Bool) {
+        let store = FrameStore(countBlackFrames: enabled)
+        var publisher = FramePublisher(store)
+        Self.offer(0, to: &publisher, at: 0, mode: .normal, dirty: true)
+        Self.offer(0, to: &publisher, at: 1, mode: .normal, dirty: false)
+        Self.offer(0, to: &publisher, at: 2, mode: .noWait, dirty: true)
+        [UInt8(0), 0, 0, 255].withUnsafeBytes {
+            store.publish(width: 1, height: 2, bytesPerRow: 4, pixels: $0)
+            store.publish(width: 1, height: 1, bytesPerRow: 4, pixels: $0)
+        }
+        Self.offer(1, to: &publisher, at: 9_000_000, mode: .noWait, dirty: false)
+        let counts = store.publicationCounts
+        #expect(counts.total == 3)
+        #expect(counts.black == (enabled ? 2 : nil))
+        #expect(Self.pixel(store) == 1)
+    }
+
     private static func offer(_ value: UInt8, to publisher: inout FramePublisher, at now: UInt64,
                               mode: SpeedMode, dirty: Bool, resized: Bool = false, force: Bool = false,
                               trace: FrameWriteTrace? = nil) {

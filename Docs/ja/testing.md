@@ -33,6 +33,8 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--frames N` | 実時間で実行するフレーム数。初期値は400 |
 | `--playback-only` | 画面と再生結果の記録後に終了。操作画面や周辺機器の追加検査を省きます。`--switch`とは併用不可 |
 | `--playback-timeout N` | `--playback-only` の再生期限を正の整数で秒指定。省略時は `10 + 1.5 × フレーム数 ÷ 56.4` 秒。Macのスリープ中は計測を止めます。実際の上限は `playbackLimitSeconds` に記録されます。 |
+| `--presentation-window` | `--playback-only` の映像を入力を受け取らない小窓に表示。既定は画面外での描画です。 |
+| `--presentation-start N` | `--presentation-window` の小窓をNフレーム目から表示。1以上で終了フレーム未満の値を指定します。 |
 | `--report-only` | `--selftest -` で、JSON を標準出力の `NP2A_SELFTEST_REPORT=` に返します。終了時に今回生成した画像、保存状態、レポートを一時フォルダごと片付けます。出力先を指定した場合は開始前にエラーになります。反復試験では `Scripts/test-mac --report-only` でも使えます。 |
 | `--core-bench` | `Scripts/benchmark-app` 用。`--selftest -` で標準入力から1,024バイトの起動セクタを受け取ります。ほかのディスクや設定フォルダとは併用できません。 |
 | `--test-floppy` / `--floppy PATH` | 入力を表示し440 HzのFM音を鳴らすディスクを生成、または指定したフロッピーをFDD1に読み取り専用で挿入。併用不可 |
@@ -151,6 +153,19 @@ M4 Maxの120 Hz画面でPC-9801の `mixed` を各4回、順序を入れ替えて
 | 1 | 検査に失敗、または指定フレーム数の実時間の1.5倍＋10秒以内に実行が完了しなかった |
 | 2 | 引数や準備のエラー |
 | 3 | 全体の時間切れ。上記の実行制限に40秒、`--switch`指定時はさらに60秒を加算 |
+
+### 黒い画面を調べる
+
+`NP2A_TRACE_BLACK_FRAMES=1` で起動すると、再生中に描画側へ渡した画像の総数と、表示範囲のRGBがすべて0だった数が、レポートの `publications.total` と `publications.black` に入ります。行末の余白と各画素の未使用の1バイトは無視します。全画面を調べるため、速度測定時には無効にしてください。
+
+`--presentation-window` は通常ウインドウと同じ画面部品を使います。`renderer.windowPresented` は、Metalが画像を実際に表示した時刻を返したときに真になります。黒い画像でも表示できれば真になります。次の例では、まず画面外で再生し、300フレーム目に小窓を開いて、静止中の画像も表示できることを調べます。
+
+```sh
+NP2A_TRACE_BLACK_FRAMES=1 out/NP2A.app/Contents/MacOS/NP2A --selftest - --report-only \
+    --playback-only --test-floppy --frames 360 --presentation-window --presentation-start 300
+```
+
+画面が点灯しているMacで `NP2A_TEST_PRESENTATION=1 Scripts/test-mac --report-only` を実行すると、小窓での表示試験も行います。
 
 ### 画面転送と音切れを切り分ける
 

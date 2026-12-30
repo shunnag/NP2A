@@ -14,12 +14,12 @@ import QuartzCore
 import SwiftUI
 
 /// Runs the real session, renderer and audio output for a number of frames
-/// without any window or interaction, then writes screen.png (rendered by
+/// without interaction, then writes screen.png (rendered by
 /// the Metal renderer at the default window size and read back) and
 /// report.json into the output directory, and exits: 0 on success, 1 on a
 /// failed check, 2 on bad arguments, 3 on a timeout. While the machine runs,
-/// the renderer presents every display refresh into a CAMetalLayer that is
-/// in no window, the same per-refresh path as the window's view. Audio runs
+/// the renderer uses an offscreen CAMetalLayer by default. With
+/// --presentation-window it shows a nonactivating Metal panel. Audio runs
 /// muted at the mixer; its level is measured in the render callback before
 /// the mute. Afterwards the main window's screen and status bar are laid out
 /// in a window that is never shown, to check the window sizing (the
@@ -51,6 +51,12 @@ enum SelfTest {
           --playback-timeout N
                             allow N seconds of playback instead of the
                             frame-based limit (requires --playback-only)
+          --presentation-window
+                            show guest playback in a nonactivating Metal panel
+                            (requires --playback-only, hidden by default)
+          --presentation-start N
+                            open the panel after frame N during playback
+                            (requires --presentation-window)
           --floppy PATH     insert a floppy image (read-only) into drive 1
           --test-floppy     generate and boot a floppy with keyboard echo and
                             a sustained 440 Hz FM tone, without external files
@@ -110,6 +116,8 @@ enum SelfTest {
         }
         var floppy: URL?
         var testFloppy = false
+        var presentationWindow = false
+        var presentationStart: UInt64?
         var coreBench = false
         var reportOnly = false
         var hardDisks: [URL] = []
@@ -220,6 +228,13 @@ enum SelfTest {
                     throw ParseError.message("--core needs pc9821 or pc9801")
                 }
                 options.core = kind
+            case "--presentation-window":
+                options.presentationWindow = true
+            case "--presentation-start":
+                guard let n = UInt64(try value(arg)), n > 0 else {
+                    throw ParseError.message("--presentation-start needs a positive frame number")
+                }
+                options.presentationStart = n
             case "--playback-only":
                 options.playbackOnly = true
             case "--switch":
@@ -228,6 +243,12 @@ enum SelfTest {
                 // Ignore what the system adds (for example -NSDocumentRevisionsDebugMode).
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
+        }
+        if let start = options.presentationStart, !options.presentationWindow || start >= UInt64(options.frames) {
+            throw ParseError.message("--presentation-start requires --presentation-window and a frame before the end")
+        }
+        if options.presentationWindow && (!options.playbackOnly || options.coreBench) {
+            throw ParseError.message("--presentation-window requires --playback-only")
         }
         if options.playbackTimeout != nil && (!options.playbackOnly || options.coreBench) {
             throw ParseError.message("--playback-timeout requires --playback-only")
@@ -317,6 +338,47 @@ enum SelfTest {
         private var watchdog: Timer?
         private var linkRefreshes = 0
 
+        private var panel: NSPanel?
+        private var view: MTKView?
+        private(set) var windowStart: MetalScreenRenderer.Statistics?
+        var drawableSize: CGSize { view?.drawableSize ?? layer.drawableSize }
+        var usedWindow: Bool { view != nil }
+
+        /// Exercise the app's SwiftUI host and display link as well as Metal.
+        /// Neither keyboard focus nor input is routed to the guest here.
+        func show() -> Bool {
+            guard let screen = NSScreen.main,
+                  NSApp.setActivationPolicy(.accessory) else { return false }
+            let area = screen.visibleFrame.insetBy(dx: 12, dy: 12)
+            let width = floor(min(1024 / max(1, screen.backingScaleFactor),
+                                  area.width, (area.height - 44) * 4 / 3))
+            guard width >= 128 else { return false }
+            let rect = NSRect(x: area.maxX - width, y: area.minY, width: width, height: floor(width * 0.75))
+            let window = NSPanel(contentRect: rect, styleMask: [.titled, .closable, .nonactivatingPanel],
+                                 backing: .buffered, defer: false)
+            window.isRestorable = false
+            window.isReleasedWhenClosed = false
+            window.hidesOnDeactivate = false
+            window.title = "NP2A"
+            window.ignoresMouseEvents = true
+            let input = InputController(keyboard: KeyboardController(mapping: KeyMapping(layout: .jis)) { _, _ in })
+            input.clickToCapture = false
+            let host = NSHostingView(rootView: ScreenArea(renderer: renderer, input: input, startupError: nil)
+                .allowsHitTesting(false))
+            windowStart = renderer.statistics
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            guard let surface = SelfTest.metalView(in: host), surface.delegate === renderer else {
+                window.close()
+                return false
+            }
+            window.orderFrontRegardless()
+            view = surface
+            panel = window
+            source = "EmulatorScreenView display link (\(screen.maximumFramesPerSecond) Hz display)"
+            return true
+        }
+
         init(renderer: MetalScreenRenderer, drawableSize: CGSize) {
             self.renderer = renderer
             super.init()
@@ -353,6 +415,8 @@ enum SelfTest {
         }
 
         func stop() {
+            panel?.orderOut(nil)
+            panel?.contentView = nil
             watchdog?.invalidate()
             watchdog = nil
             link?.invalidate()
@@ -559,6 +623,7 @@ enum SelfTest {
         if let script = options.mouse {
             stops.formUnion(script.steps.lazy.map(\.frame).filter { $0 < frames })
         }
+        if let frame = options.presentationStart { stops.insert(frame) }
         stops.formUnion(options.shotFrames)
         if options.shotEvery > 0 {
             stops.formUnion(stride(from: UInt64(options.shotEvery), to: frames, by: options.shotEvery))
@@ -579,7 +644,8 @@ enum SelfTest {
         // Once a second: frames per second, presentation and the audio level.
         let sampler = Sampler()
         let startFrames = (try? await session.perform { $0.frameCount }) ?? 0
-        let startSequence = session.frameStore.sequence
+        let initialCounts = session.frameStore.publicationCounts
+        let startSequence = initialCounts.total
         let samplerTask = Task { @MainActor in
             var lastFrames = startFrames
             var lastTime = playbackClock.now
@@ -646,7 +712,11 @@ enum SelfTest {
         let statusTask = Task { @MainActor in
             await statusSampler.run(session: session, keyboard: keyboard)
         }
-        driver?.start()
+        if options.presentationWindow && options.presentationStart == nil {
+            if driver?.show() != true { failures.append("Cannot open the Metal presentation window") }
+        } else {
+            driver?.start()
+        }
         // Account for all threads (including audio and presentation) only
         // during active playback. Sample at existing stops, never per frame.
         var processCPU: UInt64 = 0
@@ -668,6 +738,10 @@ enum SelfTest {
                 break
             }
             let pausedAt = playbackClock.now
+            if stop == options.presentationStart {
+                driver?.stop()
+                if driver?.show() != true { failures.append("Cannot open the Metal presentation window") }
+            }
             mouse.send(through: stop < frames ? stop : frames - 1)
             while stepIndex < keySteps.count, keySteps[stepIndex].frame == stop {
                 let step = keySteps[stepIndex]
@@ -715,10 +789,23 @@ enum SelfTest {
         }
         samplerTask.cancel()
         statusTask.cancel()
-        driver?.stop()
-        let framesPublished = session.frameStore.sequence &- startSequence
-        let presentation = renderer?.statistics
         let runTime = playbackClock.now - runStart - pausedTime
+        // A short playback may have just queued its first picture. Let the
+        // display report it before hiding the panel, outside the timed run.
+        if let driver, driver.usedWindow {
+            let end = playbackClock.now + .milliseconds(500)
+            while driver.renderer.statistics.firstWindowPresentationTime == nil,
+                  playbackClock.now < end, !Task.isCancelled {
+                try? await playbackClock.sleep(for: .milliseconds(10))
+            }
+        }
+        driver?.stop()
+        let finalCounts = session.frameStore.publicationCounts
+        let framesPublished = finalCounts.total &- startSequence
+        if let first = initialCounts.black, let last = finalCounts.black {
+            report["publications"] = ["total": framesPublished, "black": last &- first]
+        }
+        let presentation = renderer?.statistics
         let elapsed = seconds(runTime)
         let framesRun = (try? await session.perform { $0.frameCount }) ?? session.frameCount
         keyboard.releaseAll()
@@ -833,9 +920,22 @@ enum SelfTest {
                 "filter": info.filter, "aspect": info.aspect,
             ]
             if let driver, let presentation {
-                rendererReport["presentation"] = "CAMetalLayer in no window, one draw request per display refresh"
+                rendererReport["presentationWindow"] = driver.usedWindow
+                if let start = driver.windowStart {
+                    rendererReport["windowRefreshes"] = presentation.ticks - start.ticks
+                    rendererReport["windowDraws"] = presentation.draws - start.draws
+                    rendererReport["windowPresented"] = presentation.firstWindowPresentationTime != nil
+                    if presentation.ticks == start.ticks || presentation.draws == start.draws
+                        || presentation.firstWindowPresentationTime == nil {
+                        failures.append("No picture was presented in the emulator window")
+                    }
+                }
+                if let start = options.presentationStart { rendererReport["presentationStart"] = start }
+                rendererReport["presentation"] = driver.usedWindow
+                    ? "MTKView in a nonactivating panel"
+                    : "CAMetalLayer in no window, one draw request per display refresh"
                 rendererReport["refreshSource"] = driver.source
-                rendererReport["drawableSize"] = [driver.layer.drawableSize.width, driver.layer.drawableSize.height]
+                rendererReport["drawableSize"] = [driver.drawableSize.width, driver.drawableSize.height]
                 rendererReport["refreshes"] = presentation.ticks
                 rendererReport["idleRefreshes"] = presentation.idleTicks
                 rendererReport["framesPublished"] = framesPublished

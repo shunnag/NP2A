@@ -33,6 +33,8 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--frames N` | Run N frames in real time. The default is 400. |
 | `--playback-only` | Stop after the screenshot and playback report, skipping subsequent UI and device checks. Incompatible with `--switch`. |
 | `--playback-timeout N` | Set a positive whole-second limit for `--playback-only`. The default is `10 + 1.5 × frames ÷ 56.4` seconds. The timer stops during system sleep. The report records the limit in `playbackLimitSeconds`. |
+| `--presentation-window` | Show `--playback-only` in a nonactivating panel without routing input. The default is offscreen. |
+| `--presentation-start N` | Show the panel after frame N. Requires `--presentation-window` and a positive frame number before the end. |
 | `--report-only` | With `--selftest -`, print the JSON report on stdout after `NP2A_SELFTEST_REPORT=`. On exit, remove this run's temporary folder, including its screenshots, saved state and report. An explicit output path is rejected before the test starts. For repeated tests, run `Scripts/test-mac --report-only`. |
 | `--core-bench` | Used by `Scripts/benchmark-app` with `--selftest -`. Reads a 1,024-byte boot sector from stdin. Cannot use other disks or an existing base directory. |
 | `--test-floppy` / `--floppy PATH` | Generate a keyboard echo disk with a 440 Hz FM tone or insert a read-only floppy in FDD1. Choose one. |
@@ -151,6 +153,19 @@ An offscreen `CAMetalLayer` follows display refreshes up to 120 Hz. A 120 Hz tim
 | 1 | A check failed or the run exceeded 1.5 times the requested real-time duration plus 10 seconds. |
 | 2 | Argument or setup error |
 | 3 | Overall timeout. Add 40 seconds to the run limit and a further 60 seconds for `--switch`. |
+
+### Diagnosing a black screen
+
+Set `NP2A_TRACE_BLACK_FRAMES=1` to count the images handed to the renderer during playback. The report contains the total in `publications.total` and the number with all visible RGB components zero in `publications.black`. Row padding and the unused byte of each pixel are ignored. Leave scanning off for speed measurements.
+
+The `--presentation-window` option uses the regular window's screen view. The report sets `renderer.windowPresented` when Metal supplies a nonzero presentation time for an image. An entirely black image can pass this check. This example starts offscreen and opens the panel at frame 300 to check that even a static picture appears.
+
+```sh
+NP2A_TRACE_BLACK_FRAMES=1 out/NP2A.app/Contents/MacOS/NP2A --selftest - --report-only \
+    --playback-only --test-floppy --frames 360 --presentation-window --presentation-start 300
+```
+
+On a Mac with an active display, run `NP2A_TEST_PRESENTATION=1 Scripts/test-mac --report-only` to include the visible panel test.
 
 ### Separating frame transfer delays from audio underruns
 
