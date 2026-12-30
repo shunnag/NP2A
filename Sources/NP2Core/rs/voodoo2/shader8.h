@@ -444,9 +444,17 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return (uint3(e) & 255u) * 256u + lo;
     }
     template<class F>
-    inline RS8Footprint coarseGroup(F &f, uint2 xy, RS8Basis b, uint extent, bool affine) {
+    inline RS8Footprint coarseGroup(F &f, uint2 xy, RS8Basis b, uint extent, bool affine, uint pass) {
         auto &v = f.v;
         float2 a(v[0].x, v[0].y), p(v[1].x, v[1].y), q(v[2].x, v[2].y);
+        // Undo rs8_move_faces for the shared mip footprint only.
+        if (pass) {
+            RS8Offset sample = rs8_offset(pass);
+            float2 shift = float2(sample.x, sample.y) * (1.f / 256.f);
+            a += shift;
+            p += shift;
+            q += shift;
+        }
         uint origin = f.origin ? f.origin & 3u : rs8_legacy_origin(a, p, q, extent);
         return rs8_coarse_group(origin, xy.x, xy.y, a, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
                                 b.x1, b.y1, b.x2, b.y2, b.inverse, affine);
@@ -592,7 +600,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             uint extent = rs8_mip_extent(ps->map[0].sampling);
             float4 helper = weights;
             if (extent && (!affine || ps->projection)) {
-                RS8Footprint group = coarseGroup(f, xy, basis, extent, affine);
+                RS8Footprint group = coarseGroup(f, xy, basis, extent, affine, pass);
                 step = group.step;
                 helper = group.weights;
             } else if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy, basis);
@@ -651,7 +659,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 bool vary2 = !baseOnly && !tintARGB && varyingLod(m.third, m.t2);
                 if (vary0 || vary1 || vary2) {
                     bool legacy = !m.program && rs8_mip_extent(m.direct);
-                    step = legacy ? coarseGroup(f, xy, basis, rs8_mip_extent(m.direct), false).step
+                    step = legacy ? coarseGroup(f, xy, basis, rs8_mip_extent(m.direct), false, pass).step
                                   : projectedSteps(f, w, xy, basis);
                     if (vary0) lod = rs8_quad_lod(step, u0.xy, u1.xy, u2.xy, m.image.width, m.image.height, legacy);
                     if (vary1) lod1 = rs8_quad_lod(step, u0.zw, u1.zw, u2.zw, m.second.width, m.second.height, legacy);

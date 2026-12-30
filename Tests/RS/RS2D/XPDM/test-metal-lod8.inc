@@ -173,14 +173,14 @@ static void repeat_boundary(unsigned sampler, bool replay)
 // Screen-space u in texels is 32*x/(64-7*x/8). With a -1/4 bias the
 // ordinary switch is at 2^(3/4), on screen-aligned pairs. The legacy
 // switch is at 1+47/64, on pairs relative to this odd viewport origin.
-static void discrete_mips(unsigned path, bool legacy, bool affine, float shift)
+static void discrete_mips(unsigned path, bool legacy, bool affine, float shift, unsigned planes)
 {
     enum { X=5, Y=3, W=64, H=16, Faces=192 };
     bool model = path >= 4;
     if (model && legacy && !rs8_metal_alpha_supported()) return;
     uint8_t *input = calloc(1, MESH8_DATA), *ram = calloc(1, XPDM_BYTES);
     ND2 d = {.pixels=(uint32_t *)ram, .page=mesh_page, .context=input,
-             .gpu=calloc(1, ND2_GPU_BYTES), .gpu_capacity=1};
+             .gpu=calloc(planes, ND2_GPU_BYTES), .gpu_capacity=planes};
     d.state.address = 0x100001;
     d.state.active = ND2_XRGB;
     assert(input && ram && d.gpu && !rs8_pending());
@@ -208,6 +208,10 @@ static void discrete_mips(unsigned path, bool legacy, bool affine, float shift)
     if (!model) {
         q.op = RS8_DRAW;
         q.stride = 24; q.bytes = 4*q.stride; q.fvf = 0x104;
+    }
+    if (planes > 1) {
+        d.gpu_samples = planes;
+        q.op |= (planes == 2 ? RS8_AA2 : RS8_AA4) | (((1u << planes)-1) << RS8_AA_SHIFT);
     }
     RS8Model call = {.packet=q, .tl=t};
     memcpy(input+1, &call, sizeof call);
@@ -237,27 +241,33 @@ static void discrete_mips(unsigned path, bool legacy, bool affine, float shift)
     rs8_flush();
     rs8_metal_alpha_disable(false);
     lose_mesh_cache = false;
-    assert(failed == fail && rs8_stats.replays == before.replays + (fail || mesh_error || path == 6));
-    assert(rs8_stats.refused == before.refused && rs8_stats.object_draws == before.object_draws + (path == 4));
+    assert(failed == fail && rs8_stats.replays == before.replays + planes * (fail || mesh_error || path == 6));
+    assert(rs8_stats.refused == before.refused && rs8_stats.object_draws == before.object_draws + planes * (path == 4));
     v2_unavailable = compute_only = fail = mesh_error = false;
     rs8_legacy_mips = rs8_four_bit_grid = false;
     unsigned errors = 0;
-    for (unsigned y=0; y<q.height; ++y) for (unsigned x=0; x<q.width; ++x) {
-        unsigned expected = 0;
-        if (x-X<W && y-Y<H) {
-            // 4.5 and its two neighbours snap to 4.5. The edge and UV
-            // plane stay fixed. Only the upper neighbour starts at 5.
-            bool odd = legacy && shift > -.5f;
-            double k = (odd ? (int)((x-X)&~1u) : (int)(x&~1u)-X) + (shift ? .5 : 0);
-            double span = affine ? 1.7 : 2048. / ((64.-.875*k) * (64.-.875*(k+1)));
-            bool coarse = legacy ? span >= 111./64 : span >= exp2(.75);
-            expected = coarse ? 0x00ff00 : 0xff0000;
+    for (unsigned i=0; i<planes; ++i) {
+        RS8View view = rs8_sample_view(target.view[0], i);
+        // Samples above the centre do not reach the first row.
+        unsigned top = Y + (planes == 2 ? i == 1 : planes == 4 && i < 2);
+        for (unsigned y=0; y<q.height; ++y) for (unsigned x=0; x<q.width; ++x) {
+            unsigned expected = 0;
+            // Indexed draws are also clipped to the viewport.
+            if (x-X < W && y-top < H && (!model || y < Y+H)) {
+                // 4.5 and its two neighbours snap to 4.5. The edge and UV
+                // plane stay fixed. Only the upper neighbour starts at 5.
+                bool odd = legacy && shift > -.5f;
+                double k = (odd ? (int)((x-X)&~1u) : (int)(x&~1u)-X) + (shift ? .5 : 0);
+                double span = affine ? 1.7 : 2048. / ((64.-.875*k) * (64.-.875*(k+1)));
+                bool coarse = legacy ? span >= 111./64 : span >= exp2(.75);
+                expected = coarse ? 0x00ff00 : 0xff0000;
+            }
+            unsigned got = view.xrgb[y*ND2_GPU_PITCH+x] & 0xffffff;
+            if (got == expected) continue;
+            if (!errors++)
+                fprintf(stderr, "mips path %u sample %u/%u legacy %d affine %d shift %f (%u,%u) expected %06x got %06x\n",
+                        path, i, planes, legacy, affine, shift, x, y, expected, got);
         }
-        unsigned got = target.view[0].xrgb[y*ND2_GPU_PITCH+x] & 0xffffff;
-        if (got == expected) continue;
-        if (!errors++)
-            fprintf(stderr, "mips path %u legacy %d affine %d shift %f (%u,%u) expected %06x got %06x\n",
-                    path, legacy, affine, shift, x, y, expected, got);
     }
     assert(!errors);
     free(d.gpu); free(ram); free(input);
@@ -550,11 +560,15 @@ static void check_discrete_mips(void)
     }
     puts("RS-GPU texture weights: wrap, ties, 1-3 layers, filtered alpha and D24S8 exact");
     for (unsigned path=0; path<6; ++path)
-        for (unsigned mode=0; mode<4; ++mode) discrete_mips(path, mode&1, mode&2, 0);
-    discrete_mips(6, true, false, 0);
-    discrete_mips(6, true, true, 0);
+        for (unsigned mode=0; mode<4; ++mode) discrete_mips(path, mode&1, mode&2, 0, 1);
+    discrete_mips(6, true, false, 0, 1);
+    discrete_mips(6, true, true, 0, 1);
     for (unsigned path=0; path<7; ++path)
-        for (int d=-1; d<=1; ++d) discrete_mips(path, true, false, -.5f+d/128.f);
+        for (int d=-1; d<=1; ++d) discrete_mips(path, true, false, -.5f+d/128.f, 1);
+    // At k = 33.5 a shift of -1/4 in the LOD calculation switches
+    // the mip. Only coverage should use the sample offset.
+    for (unsigned path=0; path<7; ++path)
+        for (unsigned n=2; n<=4; n+=2) discrete_mips(path, true, false, -.5f, n);
     for (unsigned mask=0; mask<8; ++mask)
         mesh_hidden_texels(mask&1, mask&2, mask&4);
     puts("RS-GPU discrete mips: affine and perspective, both origins, CPU, projected, indexed and replay OK");
@@ -563,13 +577,14 @@ static void check_discrete_mips(void)
 // The three input layouts, both RHW paths and both signs of the
 // divisor must all yield u = 64t/(1+t). Compute the footprint in
 // double precision across the independently aligned pair of pixels.
-static void projected_mips(unsigned unit, unsigned path, bool legacy)
+static void projected_mips(unsigned unit, unsigned path, bool legacy, unsigned planes)
 {
     enum { W = 128, H = 16, Y = 6 };
     unsigned X = legacy ? 9 : 8;
     bool replay = path == 2;
     rs8_configure_raster(legacy ? "legacy" : NULL, NULL, NULL, NULL);
-    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(planes, ND2_GPU_BYTES),
+             .gpu_capacity = planes};
     assert(d.pixels && d.gpu && !rs8_pending());
     RS8Image image = {.width = 8, .height = 8, .format = RS8_8888};
     unsigned at = XPDM_HEAP;
@@ -590,6 +605,8 @@ static void projected_mips(unsigned unit, unsigned path, bool legacy)
     }
     RS8Target target;
     assert(rs8_target(&target, NULL, 1, &d, &q));
+    unsigned mask = planes == 4 ? 0xbu : (1u << planes) - 1;
+    if (planes > 1) target.aa = (planes == 2 ? RS8_AA2 : RS8_AA4) | (mask << RS8_AA_SHIFT);
     uint32_t seed = state;
     for (unsigned strip = 0; strip < 6; ++strip) {
         unsigned count = 2 + strip/2;
@@ -648,11 +665,18 @@ static void projected_mips(unsigned unit, unsigned path, bool legacy)
                               (unsigned)(log2(extent) + .5);
         seen |= 1u << l;
         unsigned expected = 0xbca014 + l*0x00010320;
-        for (unsigned y = 0; y < 6*H; ++y)
-            errors += (target.view[0].xrgb[(y+Y)*ND2_GPU_PITCH + X+x] & 0xffffff) != expected;
+        for (unsigned i = 0; i < planes; ++i) {
+            RS8View view = rs8_sample_view(target.view[0], i);
+            // The first column crosses the left edge. Even there the
+            // covered samples use the same projected mip as the centre.
+            bool right = planes == 1 || (planes == 2 ? i == 0 : (i & 1));
+            bool covered = (mask & (1u << i)) && (x || !legacy || right);
+            for (unsigned y = 0; y < 6*H; ++y)
+                errors += (view.xrgb[(y+Y)*ND2_GPU_PITCH + X+x] & 0xffffff) != (covered ? expected : 0);
+        }
     }
-    printf("RS-GPU projected stage %u %s %s: %u of %u wrong\n", unit, legacy ? "legacy" : "standard",
-           !path ? "CPU" : replay ? "replay" : "Metal", errors, W*6*H);
+    printf("RS-GPU projected stage %u %s %s %ux: %u of %u wrong\n", unit, legacy ? "legacy" : "standard",
+           !path ? "CPU" : replay ? "replay" : "Metal", planes, errors, W*6*H*planes);
     assert(!errors && seen == 7);
     free(d.gpu);
     free(d.pixels);

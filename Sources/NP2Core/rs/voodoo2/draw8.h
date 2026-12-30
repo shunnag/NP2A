@@ -875,9 +875,18 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     RS8UV anchor = {v[0].x, v[0].y};
     bool coarse_projected = extent && ps && ps->projection;
     unsigned origin = 0;
-    if (extent && (!affine || coarse_projected))
+    if (extent && (!affine || coarse_projected)) {
+        // Queued faces have already moved for coverage. The mip group
+        // still starts on the pixel-centred plane. Direct draws and
+        // indexed replay subtract the offset only from the edge grid.
+        RS8Offset sample = rs8_offset(r->pass);
+        RS8UV shift = {(sample.x - r->offset.x) * (1.f / RS8_GRID),
+                       (sample.y - r->offset.y) * (1.f / RS8_GRID)};
+        anchor += shift;
         origin = r->origins && *r->origins ? *r->origins & 3u :
-                 rs8_legacy_origin(anchor, (RS8UV){v[1].x, v[1].y}, (RS8UV){v[2].x, v[2].y}, extent);
+                 rs8_legacy_origin(anchor, (RS8UV){v[1].x, v[1].y} + shift,
+                                   (RS8UV){v[2].x, v[2].y} + shift, extent);
+    }
     float lod = r->sprite ? rs8_sprite_lod(&q->image, v) : rs8_lod(&q->image, v, basis, 0, extent);
     const RS8Layer *next = &r->next;
     float lod1 = rs8_lod(&next->image, v, basis, 1, extent);

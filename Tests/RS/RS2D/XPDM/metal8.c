@@ -1618,10 +1618,15 @@ int main(void)
     perspective_mips(0, 2, false, false, .25f, 0, RS8_MIP_DITHER, 0);
     rs8_legacy_mips = false;
     for (unsigned sampler = 0; sampler < 6; ++sampler) {
-        projected_mips(sampler, 1, false);
-        projected_mips(sampler, 2, false);
-        if (sampler < 4)
-            for (unsigned path = 0; path < 3; ++path) projected_mips(sampler, path, true);
+        projected_mips(sampler, 1, false, 1);
+        projected_mips(sampler, 2, false, 1);
+        if (sampler < 4) {
+            for (unsigned path = 0; path < 3; ++path) {
+                projected_mips(sampler, path, true, 1);
+                if (sampler == 0 || sampler == 3)
+                    projected_mips(sampler, path, true, sampler ? 4 : 2);
+            }
+        }
     }
     for (unsigned sampler = 0; sampler < 3; ++sampler) {
         repeat_boundary(sampler, false);
