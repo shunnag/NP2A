@@ -22,11 +22,30 @@ static void check_stencil_math(void)
         assert(rs8_z((float)i / 65535.f) == i);
     }
     assert(rs8_z(1.f) == 65535);
+    // Include nonzero X bits. The operation sees a nibble even for
+    // a one-bit write. Test stencil fail, depth fail and pass separately.
+    for (unsigned i = 0; i < 256; ++i) {
+        unsigned n = i & 15;
+        const unsigned want[] = {n, 0, 11, n == 15 ? 15 : n+1, n ? n-1 : 0, 15-n,
+                                 (n+1)%16, (n+15)%16};
+        for (unsigned op = 1; op <= 8; ++op) for (unsigned w = 0; w <= 15; ++w) {
+            for (unsigned path = 0; path < 3; ++path) {
+                RS8Depth9 ds = {1, path ? 8u : 1u, path ? 1u : op, path == 1 ? op : 1u,
+                                path == 2 ? op : 1u, 0xab, 0xff, 0xf0 | w};
+                ds = rs8_stencil4(ds);
+                assert(ds.reference == 11 && ds.read_mask == 15 && ds.write_mask == (RS8_STENCIL4 | w));
+                RS8DepthResult out = rs8_test_ds(ds, 0x12345600 | i, 0x654321, path == 1 ? 1 : 8, 1);
+                unsigned low = (i & ~w) | (want[op-1] & w);
+                assert(out.value == ((path == 2 ? 0x65432100 : 0x12345600) | low));
+                assert(out.passed == (path == 2));
+            }
+        }
+    }
     for (unsigned i = 0; i < 256; ++i) {
         const unsigned want[] = {i, 0, 91, i == 255 ? 255 : i+1, i ? i-1 : 0, 255-i,
                                  (i+1)%256, (i+255)%256};
         for (unsigned op = 1; op <= 8; ++op)
-            assert(rs8_stencil_op(op, i, 91) == want[op-1]);
+            assert(rs8_stencil_op(op, i, 91, 255) == want[op-1]);
         for (unsigned j = 0; j < 256; ++j) {
             unsigned a = j & 0x57, b = i & 0x57;
             const bool pass[] = {false, a < b, a == b, a <= b, a > b, a != b, a >= b, true};
@@ -480,6 +499,27 @@ static void check_d24s8(ND2 *d)
             memcpy(state, &ds, sizeof ds);
             assert(issue8(d, &q, draw) == ND2_INVALID && depth[0] == 0xffffffa3);
         }
+        // The low nibble of an 8-bit write mask cannot stand in for
+        // the arithmetic width. For example INCRSAT(15) is 15 or 16.
+        ds.depth = (RS8Depth9){1, 8, 1, 1, 4, 0, 15, 15};
+        depth[0] = 0xffffff0f;
+        memcpy(state, &ds, sizeof ds);
+        assert(issue8(d, &q, draw) == ND2_OK && depth[0] == 0xffffff00);
+        depth[0] = 0xffffff0f;
+        ds.depth = rs8_stencil4(ds.depth);
+        memcpy(state, &ds, sizeof ds);
+        assert(issue8(d, &q, draw) == ND2_OK && depth[0] == 0xffffff0f);
+        for (unsigned k = 0; k < 5; ++k) {
+            RS8OutputDS9 bad_ds = ds;
+            if (!k) bad_ds.depth.write_mask |= 16;
+            if (k == 1) bad_ds.depth.write_mask = 256;
+            if (k == 2) bad_ds.depth.reference = 16;
+            if (k == 3) bad_ds.depth.read_mask = 16;
+            if (k == 4) bad_ds.depth = (RS8Depth9){.d24s8 = 1, .write_mask = RS8_STENCIL4};
+            memcpy(state, &bad_ds, sizeof bad_ds);
+            assert(issue8(d, &q, draw) == ND2_INVALID && depth[0] == 0xffffff0f);
+        }
+        depth[0] = 0xffffffa3;
         ds.depth = (RS8Depth9){.d24s8 = rs8_two_sided(3, 6, 2, 7)};
         memcpy(state, &ds, sizeof ds);
         assert(issue8(d, &q, draw) == ND2_INVALID && depth[0] == 0xffffffa3);

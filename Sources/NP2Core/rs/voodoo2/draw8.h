@@ -1089,7 +1089,10 @@ static bool rs8_stencil_valid(RS8Depth9 s)
 
 static bool rs8_ds_valid(RS8Depth9 s)
 {
-    if ((s.d24s8 & 15) != 1 || (s.reference | s.read_mask | s.write_mask) > 255) return false;
+    if ((s.d24s8 & 15) != 1) return false;
+    if (s.write_mask > 255) {
+        if (!s.func || ((s.write_mask ^ RS8_STENCIL4) | s.read_mask | s.reference) > 15) return false;
+    } else if ((s.reference | s.read_mask) > 255) return false;
     if (!s.func) return s.d24s8 == 1 && !s.fail && !s.zfail && !s.pass;
     return rs8_stencil_valid(s) && (s.d24s8 == 1 || rs8_stencil_valid(rs8_stencil_side(s, 1)));
 }

@@ -1159,7 +1159,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                                           ND2_COORD_WRAP | ND2_COORD_WRAP_SM3 | ND2_GLIDE_COMBINE |
                                           ND2_FIXED8 | ND2_TEXTURE_422 | ND2_PACKED_RGB | ND2_SRGB_CHANNELS |
                                           ND2_FRONT_8888 | ND2_GLIDE_Z24 | ND2_GLIDE_PREFOG |
-                                          ND2_GLIDE_LFB32 : 0;
+                                          ND2_GLIDE_LFB32 | ND2_D24X4S4 : 0;
     case ND2_GPU_FEATURES4:
         return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
                         ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS |

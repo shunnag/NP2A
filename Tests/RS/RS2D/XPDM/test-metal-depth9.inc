@@ -181,7 +181,7 @@ static void metal_d16_equal(bool compute, bool replay)
     free(d.pixels);
 }
 
-static void metal_depth9(bool wide, bool compute, bool replay, bool glide)
+static void metal_depth9(bool wide, bool compute, bool replay, bool glide, bool nibble)
 {
     unsigned saved = state, before = submissions, draws = rendered;
     state = 37;
@@ -230,6 +230,7 @@ static void metal_depth9(bool wide, bool compute, bool replay, bool glide)
             if ((q.style.z & 1) == 0)
                 for (unsigned k = 0; k < 6; ++k) v[k].z *= 0x1p-24f;
         }
+        if (nibble) cpu.depth = gpu.depth = rs8_stencil4(cpu.depth);
         if (i == 31) cpu.depth = gpu.depth = (RS8Depth9){.d24s8=1};
         rs8_triangle(&cpu, v);
         rs8_triangle(&cpu, v+3);

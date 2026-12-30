@@ -396,6 +396,16 @@ static inline int rs8_blend_factor(unsigned value)
 typedef struct {
     unsigned d24s8, func, fail, zfail, pass, reference, read_mask, write_mask;
 } RS8Depth9;
+// D24X4S4 uses the same physical plane. Tag only the per-draw copy
+// of the write mask. A plain 0x0f mask still selects 8-bit arithmetic.
+enum { RS8_STENCIL4 = 0x53340000u };
+static inline RS8Depth9 rs8_stencil4(RS8Depth9 state)
+{
+    state.reference &= 15;
+    state.read_mask &= 15;
+    state.write_mask = RS8_STENCIL4 | (state.write_mask & 15);
+    return state;
+}
 typedef struct { RS8Output9 output; RS8Depth9 depth; } RS8OutputDS9;
 _Static_assert(sizeof(RS8OutputDS9) == 48, "D24S8 draw layout");
 

@@ -1,16 +1,16 @@
 // Packed stencil and depth tests shared by CPU, Metal and Glide LFB.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 RS8_DEPTH_CODE(
-static inline unsigned rs8_stencil_op(unsigned op, unsigned old, unsigned ref)
+static inline unsigned rs8_stencil_op(unsigned op, unsigned old, unsigned ref, unsigned limit)
 {
     switch (op) {
     case 2: return 0;
     case 3: return ref;
-    case 4: return old < 255 ? old + 1 : 255;
+    case 4: return old < limit ? old + 1 : limit;
     case 5: return old ? old - 1 : 0;
-    case 6: return old ^ 255u;
-    case 7: return (old + 1) & 255u;
-    case 8: return (old - 1) & 255u;
+    case 6: return old ^ limit;
+    case 7: return (old + 1) & limit;
+    case 8: return (old - 1) & limit;
     default: return old;
     }
 }
@@ -41,8 +41,11 @@ static inline RS8DepthResult rs8_test_ds_ref(RS8Depth9 s, unsigned old, unsigned
     unsigned pass = st && (!compare_z || DS_COMPARE(compare_z, ref_z, old >> 8));
     if (s.func) {
         unsigned op = !st ? s.fail : !pass ? s.zfail : s.pass;
-        unsigned next = rs8_stencil_op(op, mask, s.reference);
-        mask ^= (mask ^ next) & s.write_mask;
+        // The validated D24X4S4 mask carries a format tag above the
+        // low byte. Keep X out of arithmetic, including DECRSAT at zero.
+        unsigned limit = s.write_mask > 255u ? 15u : 255u;
+        unsigned next = rs8_stencil_op(op, mask & limit, s.reference, limit);
+        mask ^= (mask ^ next) & (s.write_mask & limit);
     }
     unsigned depth = pass && compare_z && write_z ? z : old >> 8;
     RS8DepthResult result = {(depth << 8) | mask, pass};

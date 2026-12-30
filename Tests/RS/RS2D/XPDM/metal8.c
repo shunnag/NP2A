@@ -1720,8 +1720,9 @@ int main(void)
     for (unsigned mask = 0; mask < 4; ++mask) metal_d16_equal(mask & 1, mask & 2);
     puts("RS-GPU D16 half steps, 65536 EQUAL colour and depth pairs on Metal, compute and replay");
     for (unsigned mask = 0; mask < 8; ++mask) {
-        metal_depth9(mask & 1, mask & 2, mask & 4, false);
-        if (mask & 1) metal_depth9(true, mask & 2, mask & 4, true);
+        metal_depth9(mask & 1, mask & 2, mask & 4, false, false);
+        metal_depth9(mask & 1, mask & 2, mask & 4, false, true);
+        if (mask & 1) metal_depth9(true, mask & 2, mask & 4, true, false);
     }
     for (unsigned mask = 0; mask < 16; ++mask)
         metal_glide_depth(mask & 1, mask & 2, mask & 4, mask & 8);

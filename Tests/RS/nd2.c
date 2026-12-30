@@ -1930,6 +1930,8 @@ static void linear_argb(void)
                 .wide={.alpha_func=7, .stencil=1, .st_func=7, .st_pass=6, .st_write=255,
                        .rgb_src=1, .rgb_dst=5, .alpha_src=4, .constant=0xff112233}};
     assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_GLIDE_LFB32));
+    assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_D24X4S4));
+    assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_LFB32, ND2_D24X4S4));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_Z24, ND2_GLIDE_LFB32));
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
     assert(bind_linear(p) == ND2_INVALID && !nd2_lfb_active_valid(&device.state, 0, &p));
