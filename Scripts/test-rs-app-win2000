@@ -1515,13 +1515,13 @@ def check_zcopy_rows(rows, software):
     require(count == 768, "Expected 768 depth copy rows")
 
 
-def check_d3d9_rows(rows, software, *, timestamp=False, index32=False):
+def check_d3d9_rows(rows, software, *, timestamp=False, index32=False, index32up=False):
     # The vertex shader reverses U and V. The pixel shader adds blue
     # or red so that both a missing and a spurious /sw are detected.
     # Check the entire XRGB front buffer, including the clear outside
     # the quad. A stray pixel there is invisible to LockRect's test.
     colors = (0xffffff, 0xff00ff, 0xffff00, 0xff0000) if software else (0xffffff, 0x0000ff, 0x00ffff, 0xff00ff)
-    clear = bytes.fromhex("306050" if index32 else "705030" if timestamp else "403020")
+    clear = bytes.fromhex("605030" if index32up else "306050" if index32 else "705030" if timestamp else "403020")
     background = clear * 1024
     edge = clear * 448
     swatches = [rgb.to_bytes(3, "little") * 64 for rgb in colors]
@@ -2342,9 +2342,11 @@ def playback(args, binary, path, cpu_profile=None):
         capture = result / f"frame-{args.frames:06d}.png"
         if args.game_modes:
             check_mode_image(capture, 9)
-        elif args.rsdx9_index32:
-            check_d3d9_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw, index32=True)
-            print("Direct3D 9: 32-bit indices, 393,216 guest and 786,432 displayed pixels match")
+        elif args.rsdx9_index32 or args.rsdx9_index32up:
+            check_d3d9_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw,
+                            index32=args.rsdx9_index32, index32up=args.rsdx9_index32up)
+            print("Direct3D 9: 32-bit indices" + (" from user memory" if args.rsdx9_index32up else "") +
+                  ", 393,216 guest and 786,432 displayed pixels match")
         elif args.rsdx9_timestamp:
             check_d3d9_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw, timestamp=True)
             print("Direct3D 9: 24 timestamp intervals, 393,216 guest and 786,432 displayed pixels match")
@@ -2393,7 +2395,7 @@ def playback(args, binary, path, cpu_profile=None):
                                args.rsdx9_vs30, args.rsdx9_ps30, args.rsdx9_hlsl)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw, zcopy=args.rsdx9_zcopy,
                      texcopy=args.rsdx9_texcopy, rtmip=args.rsdx9_rtmip, square=args.rsdx9_square,
-                     timestamp=args.rsdx9_timestamp, index32=args.rsdx9_index32,
+                     timestamp=args.rsdx9_timestamp, index32=args.rsdx9_index32 or args.rsdx9_index32up,
                      lockz=args.rsdx9_lockz, depth24=args.rsdx9_d24x8, palette=args.rsdx9_palette,
                      tween=args.rsdx9_tween, texblend=args.rsdx9_texblend, texargs=args.rsdx9_texargs,
                      premod=args.rsdx9_premod,
@@ -2526,6 +2528,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-yuv", action="store_true", help="test packed YUY2/UYVY StretchRect conversions (0.8.80)")
     p.add_argument("--rsdx9-viewport", action="store_true", help="check D3D9 viewport, depth range and scissor after Present (0.8.83)")
     p.add_argument("--rsdx9-index32", action="store_true", help="check 32-bit vertex indices across 5 resets (0.8.108)")
+    p.add_argument("--rsdx9-index32up", action="store_true", help="check 32-bit user-memory draws and cleared stream/index bindings (0.8.108)")
     p.add_argument("--rsdx9-timestamp", action="store_true", help="check 64-bit GPU times across 5 resets (0.8.107)")
     p.add_argument("--rsdx9-square", action="store_true", help="check 1024x1024 texture and depth targets (0.8.106)")
     p.add_argument("--rsdx9-rtmip", action="store_true", help="check rendering to texture and cube mip levels (0.8.104)")
@@ -2849,7 +2852,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "texcopy", "rtmip", "square", "timestamp", "index32", "fptex", "fprt", "fpmrt"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "texcopy", "rtmip", "square", "timestamp", "index32", "index32up", "fptex", "fprt", "fpmrt"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

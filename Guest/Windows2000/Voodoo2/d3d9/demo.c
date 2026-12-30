@@ -161,7 +161,7 @@ static BOOL draw_flat(void)
     return TRUE;
 }
 
-static BOOL index32_test;
+static BOOL index32_test, index32_up;
 static BOOL draw_index32(const Model model[4], BOOL rebased);
 
 static BOOL draw(unsigned pass, BOOL far_plane)
@@ -614,7 +614,8 @@ static BOOL mode(IDirect3D9 *api)
         // software VP path can discard whole XYZRHW triangles at Z=1.
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         // Detect an older demo that ignores a requested test switch.
-        DWORD clear_color = index32_test ? 0xff506030 : timestamp_test ? 0xff305070 : 0xff203040;
+        DWORD clear_color = index32_up ? 0xff305060 : index32_test ? 0xff506030 :
+                            timestamp_test ? 0xff305070 : 0xff203040;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, clear_color, clear_z, 0x3c));
         if (timestamp_test && !start_stamps()) return FALSE;
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
@@ -868,6 +869,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/index32up") || !lstrcmpiA(p+1, "/index32upsw")) {
+            index32_test = index32_up = TRUE;
+            software = !lstrcmpiA(p+1, "/index32upsw");
+        }
         if (!lstrcmpiA(p+1, "/index32") || !lstrcmpiA(p+1, "/index32sw")) {
             index32_test = TRUE;
             software = !lstrcmpiA(p+1, "/index32sw");
@@ -1184,7 +1189,8 @@ void start(void)
                                         aa_frames, samples, centroid_test ? ", ARGB, centroid PS2/3" : resolve_argb ? ", ARGB" : "");
     else if (sample_test || resolve_test) aa_message(message, 9, ok);
     else if (index32_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
-        "32-bit indices up to 262143, list, strip, fan, %s T&L, 5 resets", frames, samples,
+        "%s up to 262143, list, strip, fan, %s T&L, 5 resets", frames, samples,
+        index32_up ? "32-bit UP indices" : "32-bit indices",
         software ? "software" : "hardware");
     else if (timestamp_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "64-bit timestamps, event, 1 GHz, %s T&L, 5 resets", frames, samples,

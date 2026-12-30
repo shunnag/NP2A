@@ -142,12 +142,14 @@ def d3d9_pixels(software):
         else:
             raise AssertionError("incorrect D3D9 display accepted")
 
-    # With an older guest command a /timestamp switch could be ignored.
+    # Reject screens from a guest that ignored an unrecognized switch.
     stamped = [row.replace(bytes.fromhex("403020"), bytes.fromhex("705030")) for row in rows]
     wide = [row.replace(bytes.fromhex("403020"), bytes.fromhex("306050")) for row in rows]
-    for image, mode in ((rows, {}), (stamped, {"timestamp": True}), (wide, {"index32": True})):
+    up = [row.replace(bytes.fromhex("403020"), bytes.fromhex("605030")) for row in rows]
+    for image, mode in ((rows, {}), (stamped, {"timestamp": True}),
+                        (wide, {"index32": True}), (up, {"index32up": True})):
         check(image, software, **mode)
-        for other in (rows, stamped, wide):
+        for other in (rows, stamped, wide, up):
             if image is other:
                 continue
             try:
@@ -1641,6 +1643,9 @@ with TemporaryDirectory() as folder:
     wide = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                           "--rsdx9-index32", "--rsdx9-sw"])
     assert wide.rsdx9_mode == "index32" and wide.rsdx9_sw and not wide.rsdx9_aa
+    up = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                        "--rsdx9-index32up", "--rsdx9-sw"])
+    assert up.rsdx9_mode == "index32up" and up.rsdx9_sw and not up.rsdx9_index32
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa
@@ -2207,6 +2212,7 @@ with TemporaryDirectory() as folder:
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-timestamp", "--rsdx9-square"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-timestamp", "--rsdx9-index32"], b"without other Direct3D 9 scenes"),
+        (["--rsdx9-index32", "--rsdx9-index32up"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-square", "--rsdx9-rtmip"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),

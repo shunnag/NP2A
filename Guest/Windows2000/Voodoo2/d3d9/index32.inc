@@ -19,6 +19,39 @@ static BOOL draw_index32(const Model model[4], BOOL rebased)
         TRY("Index32 indices", IDirect3DDevice9_CreateIndexBuffer(dev, 7*sizeof(DWORD), flags,
                                                                  D3DFMT_INDEX32, D3DPOOL_DEFAULT, &ib, NULL));
     }
+    DWORD list[6];
+    for (unsigned i = 0; i < (shape ? 4u : 6u); ++i) {
+        unsigned j = order[shape][i];
+        list[i] = rebased ? first + j : sparse[j];
+    }
+    if (index32_up) {
+        // UP takes a pointer to vertex zero. MinVertexIndex bounds the range
+        // that may be read, without shifting the base of the caller's array.
+        // Both existing bindings must be cleared before the call returns.
+        TRY("Prebind VB", IDirect3DDevice9_SetStreamSource(dev, 0, vb, sizeof(Model), sizeof(Model)));
+        TRY("Prebind IB", IDirect3DDevice9_SetIndices(dev, ib));
+        Model *src = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (first + count) * sizeof(Model));
+        if (!src) TRY("Index32 array", E_OUTOFMEMORY);
+        for (unsigned i = 0; i < 4; ++i) src[rebased ? first + i : sparse[i]] = model[i];
+        HRESULT result = IDirect3DDevice9_DrawIndexedPrimitiveUP(dev, kind, first, count, 2,
+                                                                 list, D3DFMT_INDEX32, src, sizeof(Model));
+        HeapFree(GetProcessHeap(), 0, src);  // UP has consumed both arrays.
+        TRY("Index32 UP", result);
+        IDirect3DVertexBuffer9 *stream = NULL;
+        IDirect3DIndexBuffer9 *indices = NULL;
+        UINT offset, stride;
+        TRY("Check VB", IDirect3DDevice9_GetStreamSource(dev, 0, &stream, &offset, &stride));
+        if (stream) {
+            IDirect3DVertexBuffer9_Release(stream);
+            return fail("Stream still bound");
+        }
+        TRY("Check IB", IDirect3DDevice9_GetIndices(dev, &indices));
+        if (indices) {
+            IDirect3DIndexBuffer9_Release(indices);
+            return fail("Indices still bound");
+        }
+        return TRUE;
+    }
     Model *v;
     TRY("Index32 lock VB", IDirect3DVertexBuffer9_Lock(vb, 0, 0, (void **)&v, D3DLOCK_DISCARD));
     for (unsigned i = 0; i <= count; ++i) v[i] = (Model){0,0,.5f,0xffff00ff,0,0};
@@ -27,10 +60,7 @@ static BOOL draw_index32(const Model model[4], BOOL rebased)
     DWORD *index;
     TRY("Index32 lock IB", IDirect3DIndexBuffer9_Lock(ib, 0, 0, (void **)&index, D3DLOCK_DISCARD));
     index[0] = 0xffffffff;
-    for (unsigned i = 0; i < (shape ? 4u : 6u); ++i) {
-        unsigned j = order[shape][i];
-        index[1+i] = rebased ? first+j : sparse[j];
-    }
+    for (unsigned i = 0; i < (shape ? 4u : 6u); ++i) index[1+i] = list[i];
     TRY("Index32 unlock IB", IDirect3DIndexBuffer9_Unlock(ib));
     TRY("Index32 stream", IDirect3DDevice9_SetStreamSource(dev, 0, vb, sizeof(Model), sizeof(Model)));
     TRY("Index32 bind", IDirect3DDevice9_SetIndices(dev, ib));
