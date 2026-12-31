@@ -72,6 +72,8 @@ NP2A starts with its built-in BIOS and **NP2A Dot 16**. To use images from your 
 2. In **Settings → General**, click **Check Again** and choose the images for this machine. When a file in the shared folder is too small, the warning gives its byte count and the minimum. Loading also depends on the hardware and the format of the image.
 3. Save your work in the guest and reset the machine. Switching an image off leaves the file in place. Restoring a saved state brings back the memory from that state.
 
+On case-sensitive volumes the ROM folder also accepts a single case variant such as `BIOS.ROM` or `FONT.rom` when no standard spelling is present. If several variants match, General shows a warning and the core skips that name. Rename your preferred file to the spelling in the table. The font loaders also accept `FONT.BMP` and `FONT.ROM` as standard names. NP2A never renames files for you.
+
 **Loaded at reset** marks a group whose files the core actually used. A font can supply just some character banks. **Not loaded at reset** can mean that the hardware was inactive, or that a file was too short and there was no usable fallback. These indicators do not validate the contents of the dump or track the bank currently visible to the guest.
 
 **Check Again** scans the folder. After changing a file or a switch, reset to see the new result. Saved states have no record of the original files, so restoring one hides these indicators until the next reset.

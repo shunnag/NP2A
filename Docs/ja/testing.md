@@ -24,6 +24,12 @@ Scripts/test-font "$(swift build -c release --show-bin-path)/np2a-headless" --ou
 Scripts/test-core-devices
 ```
 
+大文字と小文字を区別するボリュームの書き込み可能なディレクトリを指定すると、表記の違う ROM が複数ある場合の検出、優先順位、無効化を両機種で検査できます。検査用に作る一時フォルダは終了時に削除します。
+
+```sh
+NP2A_TEST_ROM_ROOT=/Volumes/CaseSensitive swift test -c release --filter romNamesFromOtherSystems
+```
+
 [フォント試験](../../Scripts/test-font)は独自の起動セクタでかな、漢字、英数字、記号を PC-98 のテキスト VRAM に書きます。読み取り専用の空フォルダ、存在しないフォント名、ヒラギノ角ゴシック W3、合成した外部フォントとその無効化を両機種で検査します。画像が不要なら `--output` とその引数を省略できます。[機器試験](../../Tests/CoreBench/Devices/rom.inc)は外部 ROM のテストデータを命令として実行せず、リセット直後に実際のメモリを照合します。
 
 内蔵の NP2A Dot 16 は [固定した版の DotGothic16](https://github.com/fontworks-fonts/DotGothic16/tree/14517183ab2f75e8bccafc5a0bff6685d268c687) から再生成できます。`Scripts/generate-dot16 /path/to/DotGothic16-Regular.ttf | cmp - Sources/NP2Core/port/dot16.h` で比較します。通常ビルドでは TTF の取得やインストールは不要です。生成物には [OFL 1.1](../../Notices/NP2A-Dot-16.txt) が適用されます。

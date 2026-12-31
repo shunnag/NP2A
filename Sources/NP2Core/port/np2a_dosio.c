@@ -10,6 +10,8 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
@@ -37,8 +39,76 @@ FILEH file_open(const OEMCHAR *path)
 	return fh;
 }
 
+/* Only default, read-only ROM names immediately below file_setcd()'s
+   directory participate. Explicit disk paths, state files, the host drive,
+   the samples and every create/write operation keep their POSIX spelling. */
+static int rom_name(const char *name)
+{
+	static const char *const names[] = {
+		"bios.rom", "ide.rom", "d8000.rom", "bank3.bin", "bios9821.rom",
+		"sound14.rom", "sound26.rom", "sound86.rom", "sound118.rom",
+		"soundSPB.rom", "soundMO.rom", "sound.rom", "scsi.rom", "gpib.rom",
+		"pci.rom", "bank0.bin", "FONT.BMP", "font.bmp", "FONT.ROM", "font.rom",
+		"PC88.FNT", "KANJI1.ROM", "KANJI2.ROM"
+	};
+	for (size_t i = 0; i < NELEMENTS(names); ++i) {
+		if (!strcmp(name, names[i])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static FILEH open_rom(const char *path, size_t prefix)
+{
+	/* Preserve the loader's order, including FONT.ROM then font.rom.
+	   Only look for another spelling on a miss. Never use readdir order
+	   as a tie-breaker on a case-sensitive volume. */
+	int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0 && errno == ENOENT) {
+		char directory[MAX_PATH];
+		char match[32] = {0};
+		memcpy(directory, path, prefix);
+		directory[prefix] = '\0';
+		DIR *dir = opendir(directory);
+		if (!dir) {
+			return FILEH_INVALID;
+		}
+		errno = 0;
+		struct dirent *entry;
+		while ((entry = readdir(dir)) != NULL) {
+			if (strcasecmp(entry->d_name, path + prefix) == 0) {
+				if (match[0] || strlcpy(match, entry->d_name, sizeof(match)) >= sizeof(match)) {
+					closedir(dir);
+					return FILEH_INVALID;
+				}
+			}
+		}
+		if (!errno && match[0]) {
+			fd = openat(dirfd(dir), match, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		}
+		closedir(dir);
+	}
+	if (fd < 0) {
+		return FILEH_INVALID;
+	}
+	struct stat sb;
+	FILEH fh = FILEH_INVALID;
+	if (fstat(fd, &sb) == 0 && S_ISREG(sb.st_mode)) {
+		fh = fdopen(fd, "rb");
+	}
+	if (fh == FILEH_INVALID) {
+		close(fd);
+	}
+	return fh;
+}
+
 FILEH file_open_rb(const OEMCHAR *path)
 {
+	size_t prefix = (size_t)(curfilep - curpath);
+	if (prefix && !strncmp(path, curpath, prefix) && rom_name(path + prefix)) {
+		return open_rom(path, prefix);
+	}
 	return fopen(path, "rb");
 }
 

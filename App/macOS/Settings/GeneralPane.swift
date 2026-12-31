@@ -132,6 +132,7 @@ struct GeneralPane: View {
             let candidates = status.filter { $0.setting == key }
             let found = candidates.filter { $0.isPresent && !$0.isTooSmall }.map(\.name)
             let short = candidates.filter(\.isTooSmall)
+            let conflicts = candidates.filter(\.hasNameConflict)
             let names = candidates.map(\.name).joined(separator: ", ")
             Toggle(isOn: editor.bool(key)) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -142,7 +143,7 @@ struct GeneralPane: View {
                                 Label("Loaded at reset", systemImage: "memorychip")
                                     .font(.caption)
                                     .foregroundStyle(.tint)
-                            } else if !found.isEmpty || !short.isEmpty ||
+                            } else if !found.isEmpty || !short.isEmpty || !conflicts.isEmpty ||
                                       (key == "FONT_ROM" && !editor.settings[text: "fontfile"].isEmpty) {
                                 Text("Not loaded at reset")
                                     .font(.caption)
@@ -151,7 +152,7 @@ struct GeneralPane: View {
                         }
                     }
                     Text(detail).font(.callout).foregroundStyle(.secondary)
-                    if !found.isEmpty || short.isEmpty {
+                    if !found.isEmpty || (short.isEmpty && conflicts.isEmpty) {
                         HStack(spacing: 6) {
                             presence(!found.isEmpty)
                             Text(verbatim: found.isEmpty ? names : found.joined(separator: ", "))
@@ -161,6 +162,13 @@ struct GeneralPane: View {
                         }
                         .font(.caption)
                         .settingsHelp(Text(verbatim: names))
+                    }
+                    ForEach(conflicts) { file in
+                        Label("Several names differ only in case. Rename your preferred file to \(file.name).",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(short) { file in
                         if let count = file.byteCount, let minimum = file.minimumByteCount {

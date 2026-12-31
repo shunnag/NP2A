@@ -181,6 +181,16 @@
         }
       }
     },
+    "Several names differ only in case. Rename your preferred file to %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "大文字と小文字の違いだけで複数の候補があります。使用するファイルの名前を %@ にしてください。"
+          }
+        }
+      }
+    },
     "%@ is too small (%lld bytes, minimum %lld)." : {
       "localizations" : {
         "ja" : {

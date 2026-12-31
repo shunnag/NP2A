@@ -11,6 +11,76 @@ import Testing
 extension BootTests {
     @Suite struct ExternalROMTests {
         @Test(arguments: CoreKind.allCases)
+        func romNamesFromOtherSystems(kind: CoreKind) throws {
+            // Use a dedicated directory on a case-sensitive test volume when supplied.
+            let folder = ProcessInfo.processInfo.environment["NP2A_TEST_ROM_ROOT"]
+            let root = folder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? .temporaryDirectory
+            let base = root.appending(path: "np2a-rom-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: base) }
+            let library = EmulatorLibrary(baseDirectory: base)
+            try library.prepare()
+            let directory = library.romsDirectory
+            let bios = directory.appending(path: "bios.rom")
+            let upper = directory.appending(path: "BIOS.ROM")
+            try Data(repeating: 0x27, count: 0x18000).write(to: upper)
+            try Data(repeating: 0x55, count: 0x46800).write(to: directory.appending(path: "FONT.rom"))
+            try Data(repeating: 0x31, count: 0x4000).write(to: directory.appending(path: "Sound86.ROM"))
+            let found = library.romStatus().filter(\.isPresent)
+            #expect(Set(found.map(\.name)) == ["bios.rom", "font.rom", "sound86.rom"])
+            #expect(found.allSatisfy { $0.byteCount == $0.minimumByteCount })
+
+            var configuration = EmulatorConfiguration(baseDirectory: base)
+            configuration.romDirectory = directory
+            configuration.deterministic = true
+            let core = try EmulatorCore(configuration: configuration, kind: kind)
+            core.reset()
+            #expect(core.romLoadStatus.loadedSettings == ["SND_ROM", "FONT_ROM"])
+            try core.setSetting("USE_BIOS", to: "true")
+            try core.setSetting("SND_ROM", to: "false")
+            try core.setSetting("FONT_ROM", to: "false")
+            core.reset()
+            #expect(core.romLoadStatus.loadedSettings == ["USE_BIOS"])
+            #expect(try core.readMemory(address: 0xe8000, count: 1) == [0x27])
+
+            // The fallback for an absent PC-98 font can use just a PC-88 bank.
+            try FileManager.default.removeItem(at: directory.appending(path: "FONT.rom"))
+            let bank = directory.appending(path: "kanji2.rom")
+            let data = base.appending(path: "bank.dat")
+            try FileManager.default.createSymbolicLink(at: bank, withDestinationURL: data)
+            try core.setSetting("FONT_ROM", to: "true")
+            core.reset()
+            #expect(core.romLoadStatus.loadedSettings == ["USE_BIOS"])
+            #expect(library.romStatus().first { $0.name == "KANJI2.ROM" }?.isPresent == false)
+            try Data(repeating: 0x71, count: 0x20000).write(to: data)
+            core.reset()
+            #expect(core.romLoadStatus.loadedSettings == ["USE_BIOS", "FONT_ROM"])
+            #expect(library.romStatus().first { $0.name == "KANJI2.ROM" }?.byteCount == 0x20000)
+            try core.setSetting("FONT_ROM", to: "false")
+
+            // Case-sensitive volumes can contain several nonstandard spellings.
+            let distinct = !FileManager.default.fileExists(atPath: bios.path)
+            if folder != nil { #expect(distinct, "NP2A_TEST_ROM_ROOT needs a case-sensitive file system") }
+            guard distinct else { return }
+            try Data(repeating: 0x42, count: 0x18001).write(to: directory.appending(path: "Bios.rom"))
+            core.reset()
+            #expect(core.romLoadStatus.loadedSettings.isEmpty)
+            #expect(library.romStatus().first { $0.name == "bios.rom" }?.isPresent == false)
+            #expect(library.romStatus().first { $0.name == "bios.rom" }?.hasNameConflict == true)
+            try Data(repeating: 0x61, count: 0x18002).write(to: bios)
+            core.reset()
+            #expect(core.romLoadStatus.loadedSettings == ["USE_BIOS"])
+            #expect(try core.readMemory(address: 0xe8000, count: 1) == [0x61])
+            #expect(library.romStatus().first { $0.name == "bios.rom" }?.byteCount == 0x18002)
+            #expect(library.romStatus().allSatisfy { !$0.hasNameConflict })
+            // A truncated standard file must not select a different ROM.
+            try Data([0]).write(to: bios)
+            core.reset()
+            #expect(core.romLoadStatus.loadedSettings.isEmpty)
+            #expect(library.romStatus().first { $0.name == "bios.rom" }?.isTooSmall == true)
+        }
+
+        @Test(arguments: CoreKind.allCases)
         func truncatedImagesLeaveTheSameBytesAsMissingFiles(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

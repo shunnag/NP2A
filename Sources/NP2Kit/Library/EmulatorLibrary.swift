@@ -164,6 +164,8 @@ public struct EmulatorLibrary: Sendable, Equatable {
         public var id: String { name }
         /// File metadata only. Passing the length check does not validate the image.
         public var byteCount: Int?
+        /// Several files differ only in case and none has the loader's exact name.
+        public var hasNameConflict = false
         public var minimumByteCount: Int? {
             switch setting {
             case "USE_BIOS": 0x18000
@@ -192,6 +194,7 @@ public struct EmulatorLibrary: Sendable, Equatable {
     /// machine's switches, card selection and the validity of the image.
     public func romStatus() -> [ROMFile] {
         let fm = FileManager.default
+        let entries = (try? fm.contentsOfDirectory(atPath: romsDirectory.path(percentEncoded: false))) ?? []
         return Self.knownROMs.flatMap { setting, names in
             names.map { name in
                 var result = ROMFile(name: name, role: setting == "FONT_ROM" ? .recommended : .optional,
@@ -199,13 +202,22 @@ public struct EmulatorLibrary: Sendable, Equatable {
                 // Try both spellings in the same order as the PC-98 loaders.
                 // A short uppercase font can be followed by a complete lowercase one.
                 let twoSpellings = name == "font.bmp" || name == "font.rom"
-                for spelling in twoSpellings ? [name.uppercased(), name] : [name] {
-                    let url = romsDirectory.appending(path: spelling)
-                    var directory: ObjCBool = false
-                    guard fm.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &directory),
-                          !directory.boolValue else { continue }
+                var spellings = twoSpellings ? [name.uppercased(), name] : [name]
+                // Match open_rom() in np2a_dosio.c. Rhythm samples use their original paths.
+                if setting != nil && !spellings.contains(where: entries.contains) {
+                    let matches = entries.filter { Self.sameName($0, name) }
+                    if matches.count > 1 {
+                        result.hasNameConflict = true
+                        return result
+                    }
+                    if let spelling = matches.first { spellings = [spelling] }
+                }
+                for spelling in spellings {
+                    let url = romsDirectory.appending(path: spelling).resolvingSymlinksInPath()
+                    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                          values.isRegularFile == true else { continue }
                     result.isPresent = true
-                    result.byteCount = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileSizeKey]).fileSize
+                    result.byteCount = values.fileSize
                     if !result.isTooSmall { break }
                 }
                 return result

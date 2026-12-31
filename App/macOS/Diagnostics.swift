@@ -125,7 +125,9 @@ enum Diagnostics {
         section("Files")
         add("Library", model.library.baseDirectory.path(percentEncoded: false))
         for rom in model.library.romStatus() {
-            if rom.isTooSmall, let count = rom.byteCount, let minimum = rom.minimumByteCount {
+            if rom.hasNameConflict {
+                add(rom.name, "ambiguous case variants")
+            } else if rom.isTooSmall, let count = rom.byteCount, let minimum = rom.minimumByteCount {
                 add(rom.name, "too small (\(count) bytes, minimum \(minimum))")
             } else {
                 add(rom.name, rom.isPresent ? "found" : "missing")

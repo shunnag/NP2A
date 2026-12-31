@@ -24,6 +24,12 @@ Scripts/test-font "$(swift build -c release --show-bin-path)/np2a-headless" --ou
 Scripts/test-core-devices
 ```
 
+To test ROM selection with several names that differ only in case, pass a writable directory on a case-sensitive volume. The tests create and remove a private subdirectory for each machine.
+
+```sh
+NP2A_TEST_ROM_ROOT=/Volumes/CaseSensitive swift test -c release --filter romNamesFromOtherSystems
+```
+
 [The font test](../../Scripts/test-font) boots an original IPL that writes kana, kanji, alphanumerics and symbols to text VRAM. It checks both machines with an empty read-only ROM folder, a missing font name, Hiragino Sans W3, and a synthetic external font switched on and off. Omit `--output` and its argument to skip keeping the PNGs. [The device test](../../Tests/CoreBench/Devices/rom.inc) checks the underlying memory immediately after reset without executing the dummy option ROMs.
 
 To reproduce NP2A Dot 16, compare the result of `Scripts/generate-dot16 /path/to/DotGothic16-Regular.ttf | cmp - Sources/NP2Core/port/dot16.h` using [the pinned source](https://github.com/fontworks-fonts/DotGothic16/tree/14517183ab2f75e8bccafc5a0bff6685d268c687). Normal builds need no TTF download or installation. The generated font is under [OFL 1.1](../../Notices/NP2A-Dot-16.txt).
