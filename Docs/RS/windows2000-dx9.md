@@ -40,7 +40,10 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.125の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.51が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.126の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.51が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+
+0.8.126 と対応する Mac 版では、[深度テクスチャを使った影の描画](#深度テクスチャを使った影の描画)を試せます。
+16 ビットと 24 ビットの深度を比較し、その結果を補間します。
 
 0.8.125 では、対応する Mac 版と `GLIDE3X.DLL` で [Glide 3 の 16 ビット画面での合成](glide-windows.md#glide-3-の-16-ビット画面での合成)を使えます。
 [OpenGL の減算と色の二乗](opengl-windows.md#減算と色の二乗)を試すには MesaFX も更新します。
@@ -1559,6 +1562,39 @@ DDI 9 版 0.8.105 は、色の描画先を切り替えたときに、テクス�
 対象となる 2 枚の面はローカルのビデオメモリにあり、サイズが同じで領域が重ならず、
 未完の描画がない場合に限ります。両方の行間隔を個別に使い、行末の余白は保ちます。
 対応の問い合わせと転送完了の確認は、いずれも表示ドライバを通して行います。
+
+### 深度テクスチャを使った影の描画
+
+DDI 9 版 0.8.126 と対応する Mac 版で、Direct3D 9 の `D16`、`D16_LOCKABLE`、
+`D24X8`、`D24S8` を 2D の深度テクスチャとして使えます。Mac 版とドライバの
+一方だけを更新した場合は、これらをテクスチャとして通知しません。
+[作成時の用途](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dusage)は
+`D3DUSAGE_DEPTHSTENCIL` で、`D3DPOOL_DEFAULT` に 1 レベル、1 サンプルで確保します。
+`D24X4S4`、キューブ、ボリューム、頂点シェーダーからの読み出しは対象外です。
+
+光源から見た深度を書き込んだ後、深度面を外し、テクスチャに切り替えます。
+固定機能とピクセルシェーダー 1.3 では `D3DTTFF_COUNT4 | D3DTTFF_PROJECTED`、
+ピクセルシェーダー 2.0 と 3.0 では `texldp` を使います。
+投影後の深度が記録値以下なら明るく、奥なら暗くします。
+線形フィルタでは近傍 4 点でそれぞれ奥行きを比較し、得られた 0 と 1 を位置に応じて
+補間します。この方式を PCF（Percentage-Closer Filtering）と呼びます。
+比較の順序は [NVIDIA の GPU Programming Guide](https://download.nvidia.com/developer/GPU_Programming_Guide/GPU_Programming_Guide.pdf#page=53)
+のシャドウマップの説明に合わせています。
+
+[試験用 FD](#ddi-9の実験版) から `A:\RSDX9.EXE /pcf` を実行します。
+ソフトウェア頂点処理では `/pcfsw` を使います。拡張テクスチャ領域は不要です。
+
+- [試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/shadow.inc) は
+  画面の左から順に上記の 4 形式を並べ、上半分で 1 点、下半分で 4 点の比較を確認します。
+  下半分は上から RGB の各成分が 191、128、64、0 の帯になります（32 ビット画面）。
+  どの形式でも 4 通りの読み出しを両方のフィルタで試します。画面座標を直接渡すので、
+  この試験で指定する頂点処理の違いはデバイスの作成条件に限られます。
+  深度は四隅で変え、`D24S8` ではステンシルに 0 以外の値を入れます。
+- 640×480、800×600、1024×768 をそれぞれ 16・32 ビットで試します。
+  5 回のデバイスリセットを挟み、計 3,147,264 画素を読み戻します。
+- Mac の `Scripts/test-rs-app-win2000` では `--rsdx9-fd` に加えて
+  `--rsdx9-pcf` を指定すると、最後の画面も 786,432 画素すべて検査します。
+  `--rsdx9-sw` でソフトウェア頂点処理、`--renderer cpu` で CPU 描画を選べます。
 
 ### 平行光源と点光源のシャドウマップ
 

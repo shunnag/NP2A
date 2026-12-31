@@ -657,7 +657,23 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             if (flags & DDSCAPS_3DDEVICE) handles = mip;
 #endif
 #ifdef RS_XPDM_DDI9
-            if (tex && (cube_flags8(s) & DDSCAPS2_VOLUME)) {
+            if (tex && (flags & DDSCAPS_ZBUFFER)) {
+                // Only register a view of a depth surface actually kept
+                // for this handle. The ordinary colour path rejects Z.
+                Surface8 *z = surface8(owner, handle);
+                RS8Image map = {0};
+                if (z && z->depth && z->depth != SURFACE_D24X4S4 && !z->sample_type && primary->depth_textures &&
+                    z->base == g->fpVidMem && !(cube_flags8(s) & (DDSCAPS2_CUBEMAP | DDSCAPS2_VOLUME))) {
+                    map.width = z->width;
+                    map.height = z->height;
+                    map.format = z->depth == SURFACE_D16 ? RS8_SHADOW16 : RS8_SHADOW24;
+                    if (rs8_append_level(&map, z->base, z->pitch) && rs8_image_valid(&map, FB_SIZE, texture_end9())) {
+                        vertex_copy8(tex, &map, sizeof map);
+                        ++owner->shadow_count;
+                    }
+                }
+                if (!tex->levels) forget8(owner, handle, 0);
+            } else if (tex && (cube_flags8(s) & DDSCAPS2_VOLUME)) {
                 if (!register_volume9(owner, primary, s, tex)) forget8(owner, handle, 0);
             } else
 #endif

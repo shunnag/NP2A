@@ -19,7 +19,9 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
             if (s->color <= 1) return false;
             if (rs8_bump(s->color) && (j + 1 >= ps->program.addressing || !maps[j+1] ||
                                        (j && rs8_bump(rs8_ps_map(ps, j-1)->stage.color)))) return false;
-            if (m->depth) {
+            if (rs8_shadow_format(m->face[0].format)) {
+                if (!rs8_layer_state(s) || rs8_bump(s->color)) return false;
+            } else if (m->depth) {
                 if (!rs8_layer_state(s) || !rs8_matches_image(s->color, m->face[0].format)) return false;
             } else {
                 for (unsigned k = 0; k < faces; ++k) if (!rs8_layer_ok(m->face + k, s, nd2_texture_end(d))) return false;

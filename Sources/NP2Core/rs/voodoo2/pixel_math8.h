@@ -27,6 +27,7 @@
                       (vs_sample) && (m)->face[0].format == RS8_CXV8U8)
 #define PS_RGBA rs8_rgba
 #define PS_FLOOR floorf
+#define PS_PITCH(im) rs8_pitch_at(&(im), 0)
 #endif
 #include "volume_math8.h"
 RS8_PIXEL_CODE(

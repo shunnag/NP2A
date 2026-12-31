@@ -289,6 +289,9 @@ static BOOL pixel_images8(Frame *f)
     p->cubes = 0;
     RS8PS14Code *full = f->active_ps && f->active_ps->ps14 ? &f->active_ps->full : NULL;
     unsigned layers = 0;
+#ifdef RS_XPDM_DEPTH_TEXTURES
+    BOOL compare = FALSE;
+#endif
     unsigned units = full ? RS8_PS14_SAMPLERS : RS8_PS_SAMPLERS;
 #ifdef RS_XPDM_GPU
     if (!f->active_ps && f->ps14) units = RS8_PS14_SAMPLERS;
@@ -315,6 +318,12 @@ static BOOL pixel_images8(Frame *f)
         if (!slot || !f->images[slot - 1].levels) return FALSE;
 #ifdef RS_XPDM_GPU
         if ((f->mip_filter[slot-1] & AUTO_DIRTY9) && !generate9(f, slot-1)) return FALSE;
+#endif
+#ifdef RS_XPDM_DEPTH_TEXTURES
+        if (rs8_shadow_format(f->images[slot-1].format)) {
+            if (f->zHandle == tex[j]) return FALSE;
+            compare = TRUE;
+        }
 #endif
         *map = pixel_map8(f, slot - 1, j);
     }
@@ -356,6 +365,10 @@ static BOOL pixel_images8(Frame *f)
     }
 #endif
     f->extended = !!f->active_ps || p->cubes || layers >= 4;
+#ifdef RS_XPDM_DEPTH_TEXTURES
+    // Preserve the comparison coordinate even for one fixed stage.
+    if (compare) f->extended = TRUE;
+#endif
     f->layers = f->active_ps ? 4 : layers;
     return TRUE;
 }

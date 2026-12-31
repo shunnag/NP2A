@@ -126,6 +126,14 @@ static inline unsigned rs8_program_format(unsigned f)
 // Only in a ps_1_x binding. In ps_2_0 and later bit 29 denotes volume sampler 13.
 enum { RS8_PS_RANGE_255 = 1u << 29 };
 
+// Single-level depth comparisons are a distinct sampler operation.
+// The high 24 bits are identical for D24X8 and D24S8.
+enum { RS8_SHADOW16 = 50, RS8_SHADOW24 };
+static inline int rs8_shadow_format(unsigned f)
+{
+    return f == RS8_SHADOW16 || f == RS8_SHADOW24;
+}
+
 // Match the NT5 StretchRect path: convert studio-range BT.601 to bytes,
 // then filter the RGB samples. The first column of a crop can be odd.
 static inline unsigned rs8_yuv_byte(int v)

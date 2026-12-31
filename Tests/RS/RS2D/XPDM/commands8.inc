@@ -107,6 +107,13 @@ static void invalidate8(Frame *f, DWORD key)
 static void drop_shape8(Frame *f, unsigned slot)
 {
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_DEPTH_TEXTURES
+    if (rs8_shadow_format(f->images[slot].format)) {
+        // Shutdown also walks unlinked slots on the free list.
+        f->images[slot].format = f->images[slot].levels = 0;
+        --f->shadow_count;
+    }
+#endif
     if (f->mip_filter[slot]) {
         f->mip_filter[slot] = 0;
         --f->automatic;
@@ -197,7 +204,11 @@ static void forget8(Frame *f, DWORD key, DWORD base)
     {
         if (base && f->images[i].offset[0] != base) return;
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_DEPTH_TEXTURES
+        drop_shape8(f, i);
+#else
         if (f->volume_depth[i] || f->mip_filter[i]) drop_shape8(f, i);
+#endif
 #endif
     }
 #ifdef RS_XPDM_DDI8
@@ -758,6 +769,9 @@ static BOOL texture_ok(Frame *f)
 #endif
     if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_DEPTH_TEXTURES
+        || f->shadow_count
+#endif
         || f->volume_count || projection8(f)
 #endif
     ) {

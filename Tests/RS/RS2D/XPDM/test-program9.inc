@@ -161,6 +161,32 @@ static BOOL transfer9(const Upload9 *copy, unsigned levels)
     return !fail_upload9;
 }
 
+static void test_depth_textures9(void)
+{
+    static Frame f;
+    memset(&f, 0, sizeof f);
+    f.packet.style.stage = (RS8Stage){.color=2, .color1=2, .alpha=2, .alpha1=2, .u=3, .v=3, .mag=1, .min=1};
+    f.tex = 19;
+    RS8Image *tex = replace8(&f, f.tex);
+    assert(tex);
+    for (unsigned format = RS8_SHADOW16; format <= RS8_SHADOW24; ++format) {
+        *tex = (RS8Image){.width=4, .height=4, .format=format, .levels=1, .offset={FB_SIZE}, .pitch={16}};
+        ++f.shadow_count;
+        f.zHandle = f.tex;
+        assert(!pixel_images8(&f));
+        f.zHandle = 0;
+        assert(pixel_images8(&f) && f.extended && f.layers == 1 && f.pixel.maps[0]);
+        forget8(&f, f.tex, FB_SIZE+64);
+        assert(f.shadow_count == 1 && tex->levels == 1);
+        if (format == RS8_SHADOW16) assert(replace8(&f, f.tex) == tex);
+        else forget8(&f, f.tex, FB_SIZE);
+        assert(!f.shadow_count && !tex->levels);
+    }
+    free_pixels8(&f);
+    free_pixels8(&f);
+    assert(!f.shadow_count);
+}
+
 // The display format can differ from the depth element size. Exercise
 // both copy directions with a dirty target and padded sample planes.
 static void test_depth_blits9(void)
@@ -454,6 +480,7 @@ static void test_blits9(void)
 {
     static Frame f;
     enum { VID = 3*FB_SIZE, SYS = 0x00500000 };
+    test_depth_textures9();
     test_depth_blits9();
     test_texture_blits9();
     test_mip_targets9();

@@ -65,10 +65,73 @@ static inline RS8Color rs8_volume_mip(PS_SHARED const unsigned char *ram, PS_SHA
     return a;
 }
 
+// Direct3D 9 hardware shadow maps. A comparison returns a scalar,
+// not a colour made from the stored depth and stencil bytes. Compare
+// each addressed texel before doing any spatial filtering.
+static inline float rs8_shadow_tap(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
+                                    int x, int y, float reference)
+{
+    PS_MATH
+    x = rs8_wrap(x, (int)m->face[0].width, m->stage.u);
+    y = rs8_wrap(y, (int)m->face[0].height, m->stage.v);
+    if (x < 0 || y < 0) {
+        unsigned red = (rs8_border(m->stage.u, m->stage.v) >> 16) & 255u;
+        return reference <= PS_DIVIDE((float)red, 255.f) ? 1.f : 0.f;
+    }
+    unsigned pitch = PS_PITCH(m->face[0]);
+    unsigned base = m->face[0].offset[0] + (unsigned)y * pitch;
+    int wide = m->face[0].format == RS8_SHADOW24;
+    PS_SHARED const unsigned char *p = ram + base + (unsigned)x * (wide ? 4u : 2u);
+    unsigned depth = wide ? p[1] | (p[2] << 8) | (p[3] << 16) : p[0] | (p[1] << 8);
+    return reference <= PS_DIVIDE((float)depth, wide ? 16777215.f : 65535.f) ? 1.f : 0.f;
+}
+
+static inline float rs8_shadow_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
+                                   RS8UV uv, float z, int linear)
+{
+    PS_MATH
+    if (!(PS_ABS(uv.x) <= 1.e30f && PS_ABS(uv.y) <= 1.e30f && PS_ABS(z) <= 1.e30f)) return 0.f;
+    if (PS_ABS(uv.x) >= 2048.f) uv.x = rs8_reduce(uv.x, m->stage.u);
+    if (PS_ABS(uv.y) >= 2048.f) uv.y = rs8_reduce(uv.y, m->stage.v);
+    float u = uv.x * (float)m->face[0].width - (linear ? .5f : 0.f);
+    float v = uv.y * (float)m->face[0].height - (linear ? .5f : 0.f);
+    if (linear && (m->sampling & RS8_FILTER_5)) {
+        u = rs8_five_bit_position(u);
+        v = rs8_five_bit_position(v);
+    }
+    int x = (int)PS_FLOOR(u), y = (int)PS_FLOOR(v);
+    float a = rs8_shadow_tap(ram, m, x, y, z);
+    if (!linear) return a;
+    float b = rs8_shadow_tap(ram, m, x, y+1, z);
+    a += (rs8_shadow_tap(ram, m, x+1, y, z) - a) * (u - (float)x);
+    b += (rs8_shadow_tap(ram, m, x+1, y+1, z) - b) * (u - (float)x);
+    return a + (b - a) * (v - (float)y);
+}
+
+static inline float rs8_shadow(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
+                               RS8UV uv, float z, float lod, RS8Color gradient)
+{
+    PS_MATH
+    unsigned filter = PS_MIN_FILTER(m->stage);
+    if (filter > 3) {
+        RS8AnisoSpan span = rs8_aniso_span(gradient, m->face[0].width, m->face[0].height, filter - 2);
+        if (span.taps > 1) {
+            float sum = 0.f, middle = .5f * (float)(span.taps - 1);
+            for (unsigned j = 0; j < span.taps; ++j)
+                sum += rs8_shadow_at(ram, m, uv + ((float)j - middle)*span.delta, z, 1);
+            return PS_DIVIDE(sum, (float)span.taps);
+        }
+    }
+    RS8Mip p = rs8_choose_mip(m->stage.u, m->stage.v, m->stage.mip, filter, m->stage.mag, 0, lod);
+    return rs8_shadow_at(ram, m, uv, z, p.linear);
+}
+
 static inline RS8Color rs8_ps_filter(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
                                       unsigned face, RS8UV uv, float z, float lod, RS8Color gradient, float bias)
 {
     PS_MATH
+    if (rs8_shadow_format(m->face[0].format))
+        return PS_SPLAT(rs8_shadow(ram, m, uv, z, lod + bias, gradient));
     if (!m->depth) return PS_FILTER(ram, m, face, uv, lod, gradient, bias);
     unsigned filter = PS_MIN_FILTER(m->stage);
     if (filter > 3 && gradient.w >= 2.f && gradient.w <= (float)RS8_MAX_ANISOTROPY) {
@@ -90,3 +153,4 @@ static inline RS8Color rs8_ps_filter(PS_SHARED const unsigned char *ram, PS_SHAR
 )
 #undef PS_SLICE
 #undef PS_FLOOR
+#undef PS_PITCH

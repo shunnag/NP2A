@@ -310,6 +310,55 @@ static void check_wide_normalized(void)
 
 // One palette belongs to a whole chain. Its alpha is ignored only
 // when the index itself has an accompanying alpha byte.
+static void check_depth_textures(void)
+{
+    // The view is only valid on the device, through the 2D pixel sampler.
+    // Leave a gap at the start and between rows. Treat the low byte
+    // of D24 as padding even when it contains a nonzero stencil.
+    for (unsigned f = RS8_SHADOW16; f <= RS8_SHADOW24; ++f) {
+        unsigned step = f == RS8_SHADOW16 ? 2 : 4;
+        uint8_t ram[28] = {0};
+        const unsigned max = step == 2 ? 65535 : 16777215;
+        const unsigned z[4] = {0, max/2, max/2 + 1, max};
+        for (unsigned i = 0; i < 4; ++i) {
+            unsigned word = step == 2 ? z[i] : (z[i] << 8) | (i & 1 ? 255 : 0);
+            for (unsigned j = 0; j < step; ++j)
+                ram[4 + 12*(i/2) + step*(i&1) + j] = (uint8_t)(word >> (8*j));
+        }
+        RS8Image im = {.width=2, .height=2, .format=f, .levels=1, .offset={4}, .pitch={12}};
+        assert(rs8_pixel_bytes(f) == step && !rs8_matches_image(2, f));
+        assert(!rs8_auto_format(f) && !rs8_srgb_format(f) && !rs8_volume_format(f, 1));
+        assert(rs8_image_valid(&im, 4, sizeof ram));
+        assert(!rs8_image_valid(&im, 4, sizeof ram-1));
+        assert(!rs8_image_layout(&im, 4, sizeof ram, 0));
+        RS8PSMap m = {.face={im}, .stage={.u=3, .v=3, .min=1, .mag=1, .mip=1}};
+        for (unsigned i = 0; i < 4; ++i) {
+            RS8UV uv = {i&1 ? .75f : .25f, i&2 ? .75f : .25f};
+            float reference = (float)z[i] / (float)max;
+            assert(rs8_pack(rs8_ps_filter(ram,&m,0,uv,reference,0,(RS8Color)0,0)) == 0xffffffffu);
+            assert(rs8_pack(rs8_ps_filter(ram,&m,0,uv,.5f,0,(RS8Color)0,0)) == (i >= 2 ? 0xffffffffu : 0));
+        }
+        m.stage.min = m.stage.mag = 2;
+        RS8UV center = {.5f,.5f};
+        assert(rs8_pack(rs8_ps_filter(ram,&m,0,center,1,0,(RS8Color)0,0)) == 0x40404040);
+        assert(rs8_pack(rs8_ps_filter(ram,&m,0,center,.5f,0,(RS8Color)0,0)) == 0x80808080);
+        assert(rs8_pack(rs8_ps_filter(ram,&m,0,center,.25f,0,(RS8Color)0,0)) == 0xbfbfbfbf);
+        // At the left edge the missing taps obey the address mode.
+        m.stage.u = 4;
+        m.stage.v = 0xff0003;
+        assert(rs8_shadow_at(ram, &m, (RS8UV){0,.25f}, .5f, 1) == .5f);
+        m.stage.v = 3;
+        assert(rs8_shadow_at(ram, &m, (RS8UV){0,.25f}, .5f, 1) == 0);
+        m.stage.u = 1;
+        assert(rs8_shadow_at(ram, &m, (RS8UV){-.5f,.75f}, 1, 0) == 1);
+        assert(rs8_append_level(&im, 28, step) && !rs8_image_valid(&im, 4, 28+step));
+        im = (RS8Image){.width=2048, .height=2048, .format=f};
+        assert(rs8_append_level(&im, 4, step*2048) && rs8_image_valid(&im, 4, 4+step*2048*2048));
+        ++im.height;
+        assert(!rs8_image_valid(&im, 4, 4+step*2048*2049));
+    }
+}
+
 static void check_rgb_pairs(void)
 {
     RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
@@ -500,6 +549,7 @@ static void check_channel_textures(void)
     check_cxv8u8();
     check_indexed_textures();
     check_422_textures();
+    check_depth_textures();
     check_rgb_pairs();
     printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes and vertex lookups OK\n", checked);
 }

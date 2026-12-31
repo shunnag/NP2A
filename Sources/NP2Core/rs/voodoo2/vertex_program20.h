@@ -330,7 +330,8 @@ static bool rs8_vs20_read(ND2 *cmd, const RS8VSBinding *binding, const RS8VSCode
             m->stage = full.stages[i];
             cmd->state.address = full.maps[i];
             if (!extended->ram || m->stage.min > 2 || rs8_tmu_active(m->stage.color) ||
-                !rs8_program_map(cmd, m, type == 3 ? 6 : 1, type == 4)) return false;
+                !rs8_program_map(cmd, m, type == 3 ? 6 : 1, type == 4) ||
+                rs8_shadow_format(m->face[0].format)) return false;
         }
     }
     cmd->state.address = binding->constants;

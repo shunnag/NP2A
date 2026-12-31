@@ -5,7 +5,7 @@ static BOOL shadow_test;
 static IDirect3DTexture9 *shadow_map[2];
 static IDirect3DCubeTexture9 *shadow_cube;
 static IDirect3DSurface9 *shadow_cube_z;
-static IDirect3DPixelShader9 *shadow_write, *shadow_read[2];
+static IDirect3DPixelShader9 *shadow_write, *shadow_read[2], *pcf_reader[4];
 
 static void shadow_release(void)
 {
@@ -14,6 +14,10 @@ static void shadow_release(void)
         if (shadow_read[i]) IDirect3DPixelShader9_Release(shadow_read[i]);
         shadow_map[i] = NULL;
         shadow_read[i] = NULL;
+    }
+    for (unsigned i = 1; i < 4; ++i) {
+        if (pcf_reader[i]) IDirect3DPixelShader9_Release(pcf_reader[i]);
+        pcf_reader[i] = NULL;
     }
     if (shadow_cube_z) IDirect3DSurface9_Release(shadow_cube_z);
     shadow_cube_z = NULL;
@@ -187,6 +191,138 @@ static BOOL shadow_mode(void)
     ++frames;
     shadow_release();
     release_surfaces();
+    IDirect3DSurface9_Release(back);
+    back = NULL;
+    return TRUE;
+}
+
+// Compare the reference depth at each tap before filtering. Use real
+// depth writes with colour masked, then unbind the surface before reading.
+static BOOL pcf_test;
+
+static BOOL pcf_write(unsigned col)
+{
+    static const D3DFORMAT formats[] = {D3DFMT_D16,D3DFMT_D16_LOCKABLE,D3DFMT_D24X8,D3DFMT_D24S8};
+    TRY("Create PCF texture", IDirect3DDevice9_CreateTexture(dev,width,height,1,D3DUSAGE_DEPTHSTENCIL,
+        formats[col],D3DPOOL_DEFAULT,&shadow_map[0],NULL));
+    TRY("PCF surface", IDirect3DTexture9_GetSurfaceLevel(shadow_map[0],0,&depth));
+    TRY("Bind PCF depth", IDirect3DDevice9_SetDepthStencilSurface(dev,depth));
+    TRY("PCF test", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZENABLE,TRUE));
+    TRY("PCF writes", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZWRITEENABLE,TRUE));
+    TRY("PCF mask", IDirect3DDevice9_SetRenderState(dev,D3DRS_COLORWRITEENABLE,0));
+    TRY("PCF writer FVF", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1));
+    TRY("Clear PCF map", IDirect3DDevice9_Clear(dev,0,NULL,
+        D3DCLEAR_ZBUFFER | (col == 3 ? D3DCLEAR_STENCIL : 0),0,.875f,0xe9));
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned quadrant = i ^ ((frames + col + software) & 3);
+        if (!square_quad((quadrant&1)*width/2,(quadrant>>1)*height/2,width/2,height/2,
+                         (2*i+1)/8.f,0xffff0000)) return FALSE;
+    }
+    TRY("Detach PCF depth", IDirect3DDevice9_SetDepthStencilSurface(dev,NULL));
+    IDirect3DSurface9_Release(depth);
+    depth = NULL;
+    return TRUE;
+}
+
+static BOOL pcf_read(unsigned col)
+{
+    typedef struct { float x,y,z,rhw,u,v,r,q; } Vertex;
+    TRY("Disable PCF test", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZENABLE,FALSE));
+    TRY("Disable PCF writes", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZWRITEENABLE,FALSE));
+    TRY("Restore PCF mask", IDirect3DDevice9_SetRenderState(dev,D3DRS_COLORWRITEENABLE,15));
+    TRY("PCF reader FVF", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_TEX1|D3DFVF_TEXCOORDSIZE4(0)));
+    TRY("Bind PCF texture", IDirect3DDevice9_SetTexture(dev,0,(IDirect3DBaseTexture9 *)shadow_map[0]));
+    TRY("Begin PCF sampling", IDirect3DDevice9_BeginScene(dev));
+    for (unsigned row = 0; row < 8; ++row) {
+        static const float reference[] = {.25f,.25f,.50f,.75f,.25f,.50f,.75f,.9375f};
+        // Sample every format through each reader at both filter settings.
+        unsigned reader = (row + col + frames) & 3;
+        TRY("PCF stage", IDirect3DDevice9_SetTextureStageState(dev,0,D3DTSS_TEXTURETRANSFORMFLAGS,
+            reader < 2 ? D3DTTFF_COUNT4|D3DTTFF_PROJECTED : D3DTTFF_DISABLE));
+        TRY("PCF reader", IDirect3DDevice9_SetPixelShader(dev,pcf_reader[reader]));
+        DWORD filter = row < 4 ? D3DTEXF_POINT : D3DTEXF_LINEAR;
+        TRY("PCF min", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_MINFILTER,filter));
+        TRY("PCF mag", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_MAGFILTER,filter));
+        float u = row < 4 ? (row&1 ? .75f : .25f) : .5f;
+        float v = row < 4 ? (row&2 ? .75f : .25f) : .5f;
+        float q = row&1 ? .5f : 2.f;
+        Vertex vertices[4];
+        for (unsigned i = 0; i < 4; ++i)
+            vertices[i] = (Vertex){(col+(i&1))*(width/4)-.5f,(row+(i>>1))*(height/8)-.5f,
+                                    .5f,1,u*q,v*q,reference[row]*q,q};
+        TRY("PCF tile", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,vertices,sizeof *vertices));
+    }
+    TRY("End PCF sampling", IDirect3DDevice9_EndScene(dev));
+    TRY("Unbind PCF texture", IDirect3DDevice9_SetTexture(dev,0,NULL));
+    TRY("Unbind PCF reader", IDirect3DDevice9_SetPixelShader(dev,NULL));
+    TRY("Restore PCF stage", IDirect3DDevice9_SetTextureStageState(dev,0,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE));
+    IDirect3DTexture9_Release(shadow_map[0]);
+    shadow_map[0] = NULL;
+    return TRUE;
+}
+
+static BOOL pcf_check(void)
+{
+    D3DLOCKED_RECT r;
+    TRY("Lock PCF", IDirect3DSurface9_LockRect(back,&r,NULL,D3DLOCK_READONLY));
+    BOOL ok = r.pBits && r.Pitch >= (int)(width*bits/8) && (unsigned)r.Pitch <= 0x7fffffffu/height;
+    for (unsigned y = 0; ok && y < height; ++y) {
+        const BYTE *line = (const BYTE *)r.pBits + y*r.Pitch;
+        unsigned row = y/(height/8);
+        for (unsigned x = 0; x < width; ++x) {
+            static const unsigned pass[] = {1,1,2,3}, grey[] = {191,128,64,0};
+            unsigned col = x/(width/4), z = row ^ ((frames + col + software) & 3);
+            unsigned c = row < 4 ? (z >= pass[row] ? 255 : 0) : grey[row-4];
+            expected = pack_pixel(c*0x010101);
+            actual = bits == 16 ? ((const WORD *)line)[x] : ((const DWORD *)line)[x] & 0xffffff;
+            if (actual != expected) {
+                bad_x = x;
+                bad_y = y;
+                ok = FALSE;
+                break;
+            }
+            ++samples;
+        }
+    }
+    TRY("Unlock PCF", IDirect3DSurface9_UnlockRect(back));
+    return ok || fail("PCF sampling");
+}
+
+static BOOL pcf_mode(void)
+{
+    static const DWORD code13[] = {
+        D3DPS_VERSION(1,3),D3DSIO_TEX,0xb00f0000,
+        D3DSIO_MOV,0x800f0000,0xb0e40000,D3DPS_END()
+    };
+    static const DWORD code20[] = {
+        D3DPS_VERSION(2,0),
+        0x0200001f,0x80000000,0xb00f0000, // dcl t0
+        0x0200001f,0x90000000,0xa00f0800, // dcl_2d s0
+        0x03010042,0x800f0000,0xb0e40000,0xa0e40800, // texldp r0, t0, s0
+        0x02000001,0x800f0800,0x80e40000,D3DPS_END() // mov oC0, r0
+    };
+    static const DWORD code30[] = {
+        D3DPS_VERSION(3,0),
+        0x0200001f,0x80000005,0x900f0000, // dcl_texcoord0 v0
+        0x0200001f,0x90000000,0xa00f0800, // dcl_2d s0
+        0x03010042,0x800f0000,0x90e40000,0xa0e40800, // texldp r0, v0, s0
+        0x02000001,0x800f0800,0x80e40000,D3DPS_END() // mov oC0, r0
+    };
+    if (!pump(FALSE)) return fail("Cancelled");
+    TRY("PCF back buffer", IDirect3DDevice9_GetBackBuffer(dev,0,0,D3DBACKBUFFER_TYPE_MONO,&back));
+    const DWORD *programs[] = {NULL,code13,code20,code30};
+    for (unsigned i = 1; i < 4; ++i)
+        TRY("Create PCF reader", IDirect3DDevice9_CreatePixelShader(dev,programs[i],&pcf_reader[i]));
+    TRY("PCF culling", IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE));
+    TRY("PCF lighting", IDirect3DDevice9_SetRenderState(dev,D3DRS_LIGHTING,FALSE));
+    TRY("PCF less", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZFUNC,D3DCMP_LESS));
+    TRY("Clear PCF display", IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff00,1,0));
+    for (unsigned col = 0; col < 4; ++col)
+        if (!pcf_write(col) || !pcf_read(col)) return FALSE;
+    if (!pcf_check()) return FALSE;
+    TRY("Present PCF", IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL));
+    ++frames;
+    shadow_release();
     IDirect3DSurface9_Release(back);
     back = NULL;
     return TRUE;

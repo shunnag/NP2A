@@ -106,9 +106,27 @@ static unsigned surface_rows9(const Display *p)
 #define surface_rows9(p) YRES
 #endif
 
+#ifdef RS_XPDM_DDI9
+// Depth textures share the single-sample depth allocation. They must
+// fit both the raster target and the texture descriptor for that target.
+static BOOL depth_texture9(const Display *p, const DDPIXELFORMAT *fmt, DWORD caps, DWORD w, DWORD h)
+{
+    return p && p->depth_textures && w && h && w <= xpdm_columns(surface_rows9(p)) &&
+           h <= surface_rows9(p) && !(caps & (DDSCAPS_MIPMAP | DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE |
+                                             DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM)) &&
+           depth_format(fmt) && fmt->dwStencilBitDepth != 4;
+}
+#endif
+
 static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
 {
     const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
+#ifdef RS_XPDM_DDI9
+    if (s && (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
+        d->ddRVal = depth_texture9(primary, &s->ddpfPixelFormat, s->ddsCaps.dwCaps, s->dwWidth, s->dwHeight)
+                        ? DD_OK : DDERR_INVALIDPIXELFORMAT;
+    else
+#endif
     if (s && (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE))
         d->ddRVal = is_image(&s->ddpfPixelFormat, s->dwWidth, s->dwHeight) &&
                             !(s->ddsCaps.dwCaps & UNSUPPORTED_IMAGE_CAPS)
@@ -184,6 +202,10 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         BOOL z = !!(p->ddsCaps.dwCaps & DDSCAPS_ZBUFFER);
         BOOL tex = !!(p->ddsCaps.dwCaps & DDSCAPS_TEXTURE);
 #ifdef RS_XPDM_DDI9
+        if (z && tex && (p->dwFlags & DDRAWISURF_HASPIXELFORMAT) && !sample_type8(p) &&
+            !(cube_flags8(p) & (DDSCAPS2_VOLUME | DDSCAPS2_CUBEMAP)) && !automatic9(p) &&
+            depth_texture9(display, &g->ddpfSurface, p->ddsCaps.dwCaps, g->wWidth, g->wHeight))
+            tex = FALSE; // Allocate a depth surface, with no colour mip tail.
         if (p->lpSurfMore && (p->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_VOLUME)) {
             if (!tex || z || !reserve_volume9(display, p)) {
                 d->ddRVal = DDERR_INVALIDPIXELFORMAT;
@@ -798,6 +820,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
                       nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_PREFOG);
     p->fixed8 = p == primary && p->ps20 &&
                 nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_FIXED8);
+    p->depth_textures = p->ddi9 && p->fixed8 && p->d24s8 &&
+                        nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_DEPTH_TEXTURES);
     p->srgb_channels = p == primary && p->ddi9 && p->srgb &&
                        nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_SRGB_CHANNELS);
     p->packed_rgb = p == primary && p->ddi9 && p->ps20 &&

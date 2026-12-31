@@ -48,6 +48,7 @@ enum {
     ND2_GPU_FEATURES5 = 0xac, ND2_GPU_FEATURES6 = 0xb0,
     ND2_STAMP_LO = 0xb4, ND2_STAMP_HI = 0xb8,
     ND2_EPOCH_LO = 0xbc, ND2_EPOCH_HI = 0xc0, ND2_STAMP_HZ = 1000000000,
+    ND2_GPU_FEATURES7 = 0xc4,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_ROWS = 768, ND2_GPU_WORDS = ND2_GPU_PITCH * ND2_GPU_ROWS, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS,
     // Single-sample targets can borrow part of the second sample allocation.
@@ -149,6 +150,13 @@ enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2,
 static inline bool nd2_features6(uint32_t value, uint32_t bits)
 {
     return (value & 0xffff0000u) == ND2_FEATURE_TAG6 && (value & bits) == bits;
+}
+
+enum { ND2_FEATURE_TAG7 = 0x52370000, ND2_DEPTH_TEXTURES = 1 };
+
+static inline bool nd2_features7(uint32_t value, uint32_t bits)
+{
+    return (value & 0xffff0000u) == ND2_FEATURE_TAG7 && (value & bits) == bits;
 }
 
 // The high word counts starts of active scanout modulo 65536. Lines

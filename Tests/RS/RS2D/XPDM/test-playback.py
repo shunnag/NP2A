@@ -289,6 +289,22 @@ def d3d9_pixels(software):
         else:
             raise AssertionError((x, y))
 
+    check = app["check_pcf_rows"]
+    rows = list(app["pcf_rows"](software))
+    check(rows, software)
+    assert [rows[0][768*i] for i in range(4)] == ([255, 255, 0, 255] if software else [255, 255, 255, 0])
+    assert [rows[y][0] for y in (384, 480, 576, 672)] == [191, 128, 64, 0]
+    for x, y in ((0,0), (255,95), (256,96), (511,383), (512,384), (768,576), (1023,767)):
+        bad = rows.copy()
+        bad[y] = bytearray(bad[y])
+        bad[y][3*x+2] ^= 1
+        try:
+            check(bad, software)
+        except SystemExit as error:
+            assert f"line {y} " in str(error)
+        else:
+            raise AssertionError((x, y))
+
     check = app["check_square_rows"]
     rows = list(app["square_rows"](software))
     bottom = bytes.fromhex("00ff00" if software else "ff00ff")
@@ -523,12 +539,12 @@ with TemporaryDirectory() as folder:
                 assert (de or dd or df) and "Incomplete" in str(error)
             else:
                 assert not (de or dd or df)
-    for probe, count in (("square", 30), ("shadow", 192)):
+    for probe, count, ends in (("square", 30, 12), ("shadow", 192, 12), ("pcf", 264, 24)):
         for renderer in ("metal", "cpu"):
             for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
                 gpu = renderer == "metal"
                 faces = 2*count + df
-                (path / "log").write_text(f"RS8 ends={12+de} draws={count+dd} batches={count if gpu else 0} "
+                (path / "log").write_text(f"RS8 ends={ends+de} draws={count+dd} batches={count if gpu else 0} "
                                           f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
                                           "replays=0 replayed=0 refused=0\n")
                 try:
@@ -1764,6 +1780,7 @@ with TemporaryDirectory() as folder:
     assert app["options"]([*window_args, "--texture-heap"]).texture_heap
     for invalid in (["--disk", str(dummy), "--display", "native", "--texture-heap"],
                     [*window_args, "--rsdx9-shadow"],
+                    [*window_args, "--rsdx9-pcf"],
                     [*window_args, "--rsdx9-heap"],
                     [*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
                      "--rsdx9-heap", "--rsdx9-tide"]):
@@ -1940,6 +1957,9 @@ with TemporaryDirectory() as folder:
     shadow = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-shadow", "--rsdx9-sw"])
     assert shadow.texture_heap and shadow.rsdx9_mode == "shadow" and shadow.rsdx9_sw and not shadow.rsdx9_aa
+    pcf = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                          "--rsdx9-pcf", "--rsdx9-sw"])
+    assert not pcf.texture_heap and pcf.rsdx9_mode == "pcf" and pcf.rsdx9_sw and not pcf.rsdx9_aa
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa

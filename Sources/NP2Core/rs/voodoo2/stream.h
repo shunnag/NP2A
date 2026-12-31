@@ -531,6 +531,7 @@ static inline unsigned rs8_pixel_bytes(unsigned format)
 {
 #ifdef RS8_TEXTURE_PAIRS
     if (rs8_pair_format(format)) return 2;
+    if (rs8_shadow_format(format)) return format == RS8_SHADOW16 ? 2 : 4;
 #endif
     if (format >= RS8_P8) return rs8_index_bytes(format);
     if (format >= RS8_A2W10V10U10) return rs8_snorm_bytes(format);
@@ -597,6 +598,9 @@ static inline int rs8_image_layout(const RS8Image *s, unsigned first, unsigned e
     unsigned step = rs8_pixel_bytes(s->format), w = s->width, h = s->height;
     const unsigned block = rs8_block_bytes(s->format);
     if (block) step = block;
+#ifdef RS8_TEXTURE_PAIRS
+    if (rs8_shadow_format(s->format) && (!device || s->levels != 1 || w > 2048 || h > 2048)) return 0;
+#endif
     if (!step || !rs8_extent(w) || !rs8_extent(h) || !s->levels || s->levels > rs8_level_limit(s))
         return 0;
     for (unsigned i = 0; i < s->levels; ++i) {

@@ -34,6 +34,7 @@ typedef struct {
 #define RS_XPDM_SRGB_CHANNELS 1
 #define RS_XPDM_STENCIL4 1
 #define RS_XPDM_DEPTH_COPY 1
+#define RS_XPDM_DEPTH_TEXTURES 1
 #define RS_XPDM_TEXTURE_BLIT 1
 #define RS_XPDM_RT_LEVELS 1
 #define RS_XPDM_TALL_TARGETS 1
@@ -247,6 +248,9 @@ typedef struct {
     BOOL volume_anisotropy;
 #endif
     DWORD address_w[SAMPLERS9], volume_count;
+#ifdef RS_XPDM_DEPTH_TEXTURES
+    DWORD shadow_count;
+#endif
     BYTE volume_depth[RS8_HANDLES];
     RS8Volume volume_map[SAMPLERS9];
     BOOL srgb, has_srgb;
