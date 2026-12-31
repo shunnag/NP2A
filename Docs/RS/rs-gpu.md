@@ -8,7 +8,7 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.51 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.51 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.126 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.127 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 

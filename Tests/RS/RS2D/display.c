@@ -352,6 +352,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != ND2_LFB_ARGB_QUERY &&
                 escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
+                escape != RS8_GLIDE_WINDOW_QUERY && escape != RS8_GLIDE_WINDOW_ACTIVE &&
                 escape != RS8_GLIDE_BUFFER_QUERY && escape != RS8_GLIDE_TALL_QUERY &&
 #endif
                 escape != RS8_GLIDE_COMBINE_QUERY &&
@@ -367,6 +368,15 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
+    if (escape == RS8_GLIDE_WINDOW_QUERY || escape == RS8_GLIDE_WINDOW_ACTIVE) {
+        BOOL ok = enabled && primary->bpp == 32 && primary->glide_prefog && primary->argb &&
+                  queue_supported(primary);
+        if (escape == RS8_GLIDE_WINDOW_ACTIVE)
+            ok = ok && owner && !owner->failed && owner->glide_window_base && owner->glide_rgba &&
+                 !owner->glide_pages && owner->glide_window_base == owner->target.base;
+        EngReleaseSemaphore(lock);
+        return ok ? RS8_GLIDE_WINDOW_REPLY : 0;
+    }
     BOOL ss8 = escape == RS8_GLIDE_SS8_QUERY || escape == RS8_GLIDE_SS8_ACTIVE;
     if (ss8 || escape == RS8_GLIDE_SS4_QUERY || escape == RS8_GLIDE_SS4_ACTIVE) {
         DWORD bit = ss8 ? ND2_GLIDE_SS8 : ND2_GLIDE_SS4;
@@ -408,7 +418,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
                   rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         if (escape == RS8_GLIDE_8888_ACTIVE || escape == RS8_GLIDE_SS2A8_ACTIVE)
-            ok = ok && owner && !owner->failed && owner->glide_rgba && owner->glide_samples == (a8 ? 2u : 0u);
+            ok = ok && owner && !owner->failed && owner->glide_rgba && !owner->glide_window_base &&
+                 owner->glide_samples == (a8 ? 2u : 0u);
         ULONG reply = RS8_GLIDE_8888_REPLY;
         if (a8) {
             ok = ok && primary->glide_z24 &&
@@ -431,7 +442,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
             reply = RS8_GLIDE_S8Z24_REPLY;
             if (escape == ND2_LFB_ARGB_QUERY) {
                 ok = ok && primary->bpp == 32 && owner && !owner->failed &&
-                     owner->glide_rgba && owner->glide_prefog;
+                     owner->glide_rgba && owner->glide_prefog && !owner->glide_window_base;
                 reply = ND2_LFB_ARGB;
             }
         } else if (escape == RS8_GLIDE_AUX_QUERY) {

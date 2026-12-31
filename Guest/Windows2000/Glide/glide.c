@@ -463,13 +463,14 @@ static BOOL triple_supported(void)
 }
 
 #ifdef RS_GLIDE3
-// D3D8 creates either an XRGB or a 565 flip chain. Activate the
-// native layout or sampling on the owning device and flush the marker.
+// Activate native alpha or sampling on the owning D3D8 device and
+// flush the marker. Windowed XRGB copies never opt into page flips.
 // Reset creates a new DDI context and needs its own opt-in.
 static BOOL enable_special_page(void)
 {
     DWORD tag = g.rgba ? RS8_GLIDE_8888_TAG : g.argb1555 ? RS8_GLIDE_1555_TAG : RS8_GLIDE_SS2_TAG;
-    if (g.samples >= 4)
+    if (g.pp.Windowed) tag = RS8_GLIDE_WINDOW_TAG;
+    else if (g.samples >= 4)
         tag = rs8_glide_h5_tag(g.samples, g.rgba, g.argb1555);
     else if (g.samples == 2 && g.rgba) tag = RS8_GLIDE_SS2A8_TAG;
     else if (g.samples == 2 && g.argb1555) tag = RS8_GLIDE_SS2A1_TAG;
@@ -481,6 +482,7 @@ static BOOL enable_special_page(void)
     BOOL ok = success(IDirect3DSurface8_LockRect(back, &view, NULL, D3DLOCK_READONLY));
     if (ok) ok = success(IDirect3DSurface8_UnlockRect(back));
     IDirect3DSurface8_Release(back);
+    if (g.pp.Windowed) return ok && display_query(RS8_GLIDE_WINDOW_ACTIVE) == RS8_GLIDE_WINDOW_REPLY;
     if (g.samples == 8) return ok && display_query(RS8_GLIDE_SS8_ACTIVE) == tag;
     if (g.samples == 4) return ok && display_query(RS8_GLIDE_SS4_ACTIVE) == tag;
     if (g.samples && g.rgba) return ok && display_query(RS8_GLIDE_SS2A8_ACTIVE) == RS8_GLIDE_SS2A8_REPLY;
@@ -501,7 +503,31 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     (void)rate;
     unsigned w, h;
     if (g.state.selected || order > 3 || origin > 1 || colors < 1 || colors > 3 ||
-        aux < 0 || aux > 1 || !resolution(mode, &w, &h)) return FALSE;
+        aux < 0 || aux > 1) return FALSE;
+#ifdef RS_GLIDE3
+    // GR_RESOLUTION_NONE asks for the client area. D3D8 copies its
+    // back buffer in the current display format, without a page flip.
+    BOOL windowed = mode == 0xff;
+    if (windowed) {
+        RECT r;
+        if (!window) window = GetActiveWindow();
+        if (colors != 2 || !window || !GetClientRect(window, &r) || !virtual_screen() ||
+            r.right <= 0 || r.bottom <= 0 || r.right > 1024 || r.bottom > 768) return FALSE;
+        if (format == 5) {
+            if (display_query(RS8_GLIDE_WINDOW_QUERY) != RS8_GLIDE_WINDOW_REPLY) return FALSE;
+        } else {
+            if (format != 3) return FALSE;
+            HDC dc = GetDC(NULL);
+            if (!dc) return FALSE;
+            int bits = GetDeviceCaps(dc, BITSPIXEL);
+            ReleaseDC(NULL, dc);
+            if (bits != 16) return FALSE;
+        }
+        w = r.right;
+        h = r.bottom;
+    } else
+#endif
+    if (!resolution(mode, &w, &h)) return FALSE;
 #ifdef RS_GLIDE3
     // RGB565, ARGB1555 and ARGB8888 are consecutive within each
     // H5 sample count. Check both capabilities before changing modes.
@@ -543,9 +569,15 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         .Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
     };
 #ifdef RS_GLIDE3
-    if ((rgba || five || samples) && (!pages || (colors == 3 && !triple) || (!rgba && aux && !lockable))) {
+    if (!windowed && (rgba || five || samples) &&
+        (!pages || (colors == 3 && !triple) || (!rgba && aux && !lockable))) {
         close_device();
         return FALSE;
+    }
+    if (windowed) {
+        g.pp.Windowed = TRUE;
+        g.pp.SwapEffect = D3DSWAPEFFECT_COPY;
+        pages = FALSE;
     }
     if (rgba) {
         g.pp.BackBufferFormat = D3DFMT_X8R8G8B8;
@@ -566,7 +598,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.rgba = rgba;
     g.argb1555 = five;
     g.samples = samples;
-    g.tb.supported = !five && !samples && rs && has_texture_buffers3();
+    g.tb.supported = !windowed && !five && !samples && rs && has_texture_buffers3();
     g.wide_pixel = wide;
     g.prefog = wide && display_query(RS8_GLIDE_PREFOG_QUERY) == RS8_GLIDE_PREFOG_REPLY;
     if ((rgba || five || samples) && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
@@ -589,6 +621,10 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_alpha = aux && colors != 3 && g.glide_dither &&
                     display_query(RS8_GLIDE_ALPHA_QUERY) == RS8_GLIDE_ALPHA_REPLY;
     g.color_mask = got_caps && (caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE);
+#ifdef RS_GLIDE3
+    // Only scanout controls below this point need an exclusive mode.
+    if (windowed) rs = FALSE;
+#endif
     g.timing = rs && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
     g.pixel_stats = g.timing && display_query(RS8_GLIDE_STATS_ON) == RS8_GLIDE_STATS_REPLY;
     g.pages = pages && g.timing && display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
@@ -610,10 +646,10 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     GLIDE_EVENT("opened %u x %u, per-pixel depth %d", w, h, g.glide_depth);
 #ifdef RS_GLIDE3
     g.state.tbuffer = 15;
-    g.narrow_eq = !rgba && g.glide_dither && g.color_mask &&
+    g.narrow_eq = !windowed && !rgba && g.glide_dither && g.color_mask &&
                   display_query(RS8_GLIDE_EQ_QUERY) == RS8_GLIDE_EQ_REPLY;
     if (rgba || five) {
-        if (!g.pages || (five && (!g.glide_dither || !linear_supported()))) { close_device(); return FALSE; }
+        if ((!windowed && !g.pages) || (five && (!g.glide_dither || !linear_supported()))) { close_device(); return FALSE; }
         g.glide_alpha = FALSE;
     }
     if (rgba) {
@@ -680,6 +716,9 @@ static BOOL available(void)
 #endif
             g.page = g.swap_phase = 0;
             g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
+#ifdef RS_GLIDE3
+            if (g.pp.Windowed) g.timing = FALSE;
+#endif
             g.rotation = g.raw_writes = 0;
             g.stats_incomplete = FALSE;
             g.pixel_stats = g.timing && display_query(RS8_GLIDE_STATS_ON) == RS8_GLIDE_STATS_REPLY;

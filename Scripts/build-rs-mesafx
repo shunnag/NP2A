@@ -616,6 +616,7 @@ def notices(root):
               "Large textures use contiguous TEXUMA with format-aware software sampling.",
               "Use /large on RS-GPU 0.8.101 or later to check transfers and texture pairs.",
               "WGL lists RGBA8 with D24S8 on supporting RS drivers. Test with /rgba.",
+              "Use /window on a 1024x768 32-bit desktop with RS-GPU DDI 9 0.8.127 or later.",
               "Texture environment equations use the NP2A-RS Glide 3 translator.",
               "S3TC image compression and software sampling use the NP2A-RS codec.",
               "FXT1 uses Mesa quantization, partial tiles and the NP2A-RS decoder.",

@@ -29,6 +29,8 @@ void WINAPI grLfbConstantStencilExt(BYTE value)
 static BOOL linear_supported(void)
 {
 #ifdef RS_GLIDE3
+    // A pipelined LFB lock requires the full scanout dimensions.
+    if (g.pp.Windowed) return FALSE;
     if (g.rgba) return g.wide_pixel && g.prefog &&
                        display_query(ND2_LFB_ARGB_QUERY) == ND2_LFB_ARGB;
 #endif

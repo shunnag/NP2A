@@ -15,6 +15,7 @@ Windows 2000 の `OPENGL32.DLL` とレジストリはそのままです。
    `/combine` には 0.7.50 または 0.8.89 以降と対応する Mac 版が必要です。
    `/large` には 0.8.101 以降と対応する Mac 版が必要です。
    `/fog` には `FOGCOORD` に対応した RS の Glide 3 DLL と表示ドライバを使います。
+   `/window` は [32 ビットのデスクトップ](#ウインドウ表示)で試します。
    `/blend` には DDI 9 版 0.8.125 以降と対応する Mac 版、Glide 3 DLL、MesaFX が必要です。
    `/rgba` は [DDI 9 の 0.8.99](windows2000-dx9.md#画面を開く前に-32-ビット表示の対応を調べる)
    以降、対応する Mac 版、今回の FD を組み合わせてください。
@@ -67,6 +68,25 @@ WGL コンテキストを作り直し、最後に DLL を解放して一時フ�
   上下反転する式 `height - y` を使い分けます。
   修正前は 640×480 の左上 320×240 の赤成分だけを書き換えると、最下行の
   320 画素が青のままでした。下端 1 行だけの矩形と、画面の途中にある矩形も検査します。
+
+## ウインドウ表示
+
+Windows 2000 のデスクトップを 1024×768、32 ビットに設定し、
+RS-GPU の DDI 9 版 0.8.127 以降と同じ版の Glide 3 DLL を使います。
+上の手順で作った FD から `A:\RSGL.EXE /window` を実行してください。
+
+[MesaFX の WGL](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxwgl.c#L304-L315)
+が、枠付きウインドウで `MESA_GLX_FX=w` を読むと、Glide 3 に
+[`GR_RESOLUTION_NONE`](glide-windows.md#glide-3-のウインドウ表示) を渡します。
+この環境変数は試験プログラム内だけで設定します。
+
+384×224、512×320、640×400 の順にダブルバッファのウインドウを開きます。
+各 6 回、RGBA の全画素と 4 点の深度・ステンシルを照合して表示します。
+最後のウインドウで Enter を押すと、合格時は `0 / 3035208 differ` と表示されます。
+内訳は 3,035,136 画素と 72 組の深度・ステンシルです。Mac 側の
+`--glide-mesafx-window` は最後のクライアント領域 256,000 画素も照合します。
+デスクトップへの転送に Blt を使うので、全画面用の `--flips` と
+`--gpu-log` は付けずに実行してください。
 
 ## 32 ビット表示と深度・ステンシル
 
@@ -364,7 +384,8 @@ Scripts/test-rs-glide --sanitize --llvm-mingw "$llvm" --mesa "$mesa"
 # --glide-mesafx "$mesa" の後ろに、合成は --glide-mesafx-combine、
 # 圧縮画像は --glide-mesafx-s3tc または --glide-mesafx-fxt1 を加えます。
 # YCbCr の読み書きと描画は --glide-mesafx-ycbcr を加えます。
-# 32 ビット表示は --glide-mesafx-rgba を加えます。
+# 32 ビットの全画面表示は --glide-mesafx-rgba を加えます。
+# ウインドウ表示では --gpu-log "$work/gl-$renderer.log" を --glide-mesafx-window に置き換えます。
 # 2048×2048 までの画像は --glide-mesafx-large を加えます。
 # 霧の座標と奥行きを切り替えるには --glide-mesafx-fog を加えます。
 # 画面の加算、減算、逆減算と色の二乗は --glide-mesafx-blend を加えます。

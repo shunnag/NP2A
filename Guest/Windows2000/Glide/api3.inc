@@ -48,7 +48,7 @@ static void enable_mode3(unsigned mode, BOOL enabled)
         if (g.wide_pixel && g.pp.EnableAutoDepthStencil) set_state(&g.state.pixel.stencil, !!enabled);
         break;
     case 5: // GR_VIDEO_SMOOTHING
-        video_smoothing(enabled);
+        if (!g.pp.Windowed) video_smoothing(enabled);
         break;
     }
 }

@@ -9,6 +9,8 @@ PC-98 用 Windows 2000 に DirectX 8.1b と RS-GPU 0.7.12 以降を導入して
   初期版   GLIDE.DLL    RSGL21.EXE (0.7.24 または 0.8.35 以降)
   Glide 2  GLIDE2X.DLL  RSGLTEST.EXE (GTA2 はこちら)
   Glide 3  GLIDE3X.DLL  RSGL3TST.EXE
+           /window  1024x768 のデスクトップ上でウインドウ表示を確認
+           32 ビットでは RS-GPU DDI 9 0.8.127 以降が必要です。
 各解像度の検査後、元の画面に戻って PASS が出れば試験は完了です。
 初期版は 2 枚と 3 枚で画面メモリの読み書きと色合成を検査します。
 0.7.25 または 0.8.36 以降と対応する本体では、初期版の全 14 解像度を

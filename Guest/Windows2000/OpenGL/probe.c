@@ -9,6 +9,7 @@ static BYTE rgb[1024 * 768 * 4];
 static char info[160], step[64], msg[1024], src[MAX_PATH], tmp[MAX_PATH], path[MAX_PATH];
 static unsigned wrong, samples, glerror, W, H;
 static HMODULE glide;
+static BOOL window_test;
 static BOOL created, wide_test, combine_test, s3tc_test, fxt1_test, ycbcr_test, large_test, fog_test, blend_test;
 
 static void stage(const char *what)
@@ -218,7 +219,11 @@ static BOOL enable_pointcast(void)
     char *(__cdecl *get)(const char *) = (void *)GetProcAddress(crt, "getenv");
     if (!put || !get || put("MESA_FX_POINTCAST=1")) return FALSE;
     const char *value = get("MESA_FX_POINTCAST");
-    return value && value[0] == '1' && !value[1];
+    if (!value || value[0] != '1' || value[1]) return FALSE;
+    if (!window_test) return TRUE;
+    if (put("MESA_GLX_FX=w")) return FALSE;
+    value = get("MESA_GLX_FX");
+    return value && value[0] == 'w' && !value[1];
 }
 
 static BOOL probe(HMODULE m, BOOL front)
@@ -316,7 +321,11 @@ static BOOL probe(HMODULE m, BOOL front)
         pglEnd();                                                                                      \
     } while (0)
     stage("Window");
-    HWND window = CreateWindowExA(0, "RSOpenGL", "RS OpenGL", WS_POPUP | WS_VISIBLE, 0, 0, W, H, NULL,
+    DWORD style = (window_test ? WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX : WS_POPUP) | WS_VISIBLE;
+    RECT bounds = {0, 0, W, H};
+    if (window_test && (!AdjustWindowRect(&bounds, style, FALSE) || !OffsetRect(&bounds, 144, 104))) return FALSE;
+    HWND window = CreateWindowExA(0, "RSOpenGL", "RS OpenGL", style, bounds.left, bounds.top,
+                                  bounds.right - bounds.left, bounds.bottom - bounds.top, NULL,
                                   NULL, GetModuleHandleA(NULL), NULL);
     if (!window) return FALSE;
     stage("Device context");
@@ -870,7 +879,7 @@ static BOOL probe(HMODULE m, BOOL front)
 readback:
     stage("Readback");
     ok = !wrong && !glerror;
-    if (ok && !front && W == 1024) {
+    if (ok && !front && W == (window_test ? 640 : 1024)) {
         MSG ev;
         while (GetMessageA(&ev, NULL, 0, 0) > 0 && ev.message != WM_CLOSE && ev.message != WM_KEYDOWN) {
             TranslateMessage(&ev);
@@ -898,6 +907,7 @@ void start(void)
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/ycbcr")) ycbcr_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/large")) large_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/rgba")) wide_test = TRUE;
+        else if (*arg == ' ' && !lstrcmpiA(arg+1, "/window")) window_test = wide_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/fog")) fog_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/blend")) blend_test = TRUE;
     WNDCLASSA wc = {.style = CS_OWNDC,
@@ -915,11 +925,12 @@ void start(void)
     }
     static const UINT dims[][2] = {{640, 480}, {800, 600}, {1024, 768}};
     for (unsigned i = 0; ok && i < 3; ++i) {
-        W = dims[i][0];
-        H = dims[i][1];
+        static const UINT clients[][2] = {{384, 224}, {512, 320}, {640, 400}};
+        W = window_test ? clients[i][0] : dims[i][0];
+        H = window_test ? clients[i][1] : dims[i][1];
         // A single-buffer visual presents directly. Exercise it before
         // the double-buffered visual, which holds the last swap.
-        ok = (!wide_test || probe(m, TRUE)) && probe(m, FALSE);
+        ok = (!wide_test || window_test || probe(m, TRUE)) && probe(m, FALSE);
     }
     DWORD err = GetLastError();
     if (m && !FreeLibrary(m) && ok) {

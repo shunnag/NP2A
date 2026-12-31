@@ -758,6 +758,39 @@ with TemporaryDirectory() as folder:
                     assert change
                 else:
                     assert not change
+    # A copy to a desktop window has no full-screen flip records.
+    for ends, draws, faces in ((27, 27, 72), (26, 27, 72), (27, 28, 72), (27, 27, 70)):
+        (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=15 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        complete = (ends, draws, faces) == (27, 27, 72)
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, mesafx=True, mesafx_window=True)
+        except SystemExit:
+            assert not complete
+        else:
+            assert complete
+
+    desktop = [bytes(3 * 1024)] * 768
+    colors = bytes((212,129,23)), bytes((217,192,29)), bytes((66,192,247)), bytes((101,64,215)), bytes((124,206,33))
+    for y in range(104, 504):
+        row = bytearray(desktop[y])
+        row[432:2352] = colors[0] * 640
+        if 204 <= y < 404:
+            left = 1 if y < 304 else 3
+            row[672:1392] = colors[left] * 240
+            row[1392:2112] = colors[left+1] * 240
+        desktop[y] = row
+    app["check_mesafx_rows"](desktop, False, True)
+    for x, y in ((144, 104), (223, 204), (464, 303), (463, 304), (783, 503)):
+        desktop[y][3*x] ^= 1
+        try:
+            app["check_mesafx_rows"](desktop, False, True)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("damaged MesaFX window accepted")
+        desktop[y][3*x] ^= 1
+
     for ends, draws, faces, shaders in ((75, 60, 135, 9), (66, 51, 117, 9), (54, 42, 99, 9),
                                         (42, 30, 75, 9), (72, 36, 108, 36), (84, 69, 153, 69), (90, 69, 153, 9),
                                         (144, 117, 249, 117), (150, 117, 249, 69),
@@ -2250,6 +2283,14 @@ with TemporaryDirectory() as folder:
     rgba = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
                            "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-rgba"])
     assert rgba.glide_mesafx_rgba and not rgba.glide_mode
+    mesa_window = [*window_args, "--glide-fd", "16100", "--llvm-mingw", folder,
+                   "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-window"]
+    window = app["options"](mesa_window)
+    assert window.glide_mesafx_window and not window.glide_mesafx_rgba and not window.glide_mode
+    for invalid in (["--flips"], ["--gpu-log", str(log.with_suffix(".mesa.log"))]):
+        bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *mesa_window, *invalid],
+                             capture_output=True, env={**os.environ, "LC_ALL": "C"})
+        assert bad.returncode == 2 and b"Windowed MesaFX uses blits" in bad.stderr, bad.stderr
     fog = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
                           "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-fog"])
     assert fog.glide_mesafx_fog and not fog.glide_mesafx_rgba and not fog.glide_mode
@@ -2550,6 +2591,8 @@ with TemporaryDirectory() as folder:
         (["--glide-notall"], b"--glide-notall requires"),
         (["--glide-uma"], b"--glide-uma requires"),
         (["--glide-big"], b"--glide-big requires"),
+        (["--glide-mesafx-window"], b"--glide-mesafx-window requires"),
+        (["--glide-mesafx-window", "--glide-mesafx-rgba"], b"not allowed"),
         (["--glide-mesafx-rgba"], b"--glide-mesafx-rgba requires"),
         (["--glide-mesafx-rgba", "--glide-mesafx-combine"], b"not allowed"),
         (["--glide-mesafx-large"], b"--glide-mesafx-large requires"),

@@ -383,6 +383,12 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->glide_chain32 = !rgb565 && (caps & DDSCAPS_FLIP) && !type && primary->front8888 &&
                                primary->bpp == 32 && primary->glide_depth && queue_supported(primary) &&
                                rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
+        // Windowed D3D8 uses a lockable XRGB copy surface. Keep the
+        // private alpha opt-in tied to that allocation, never scanout.
+        if (!(caps & (DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER)) &&
+            !rgb565 && !type && primary->bpp == 32 && primary->glide_prefog && primary->argb &&
+            queue_supported(primary) && s->fpVidMem >= XPDM_HEAP)
+            owner->glide_window_base = s->fpVidMem;
         owner->glide_z24 = owner->glide_chain32 && primary->glide_z24;
         owner->glide_prefog = owner->glide_z24 && primary->glide_prefog;
         owner->glide_chain4 = nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS4);

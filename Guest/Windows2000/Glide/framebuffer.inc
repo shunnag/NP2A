@@ -163,7 +163,15 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
     if (mode > 1 || !lfb_write_format(buffer, format) || (buffer == FRONT && !g.pages) ||
         ((pair || buffer == AUX_BUFFER) && (!g.pp.EnableAutoDepthStencil ||
          g.pp.AutoDepthStencilFormat != depth_format)) ||
-        !w || !h || w > 1024 || (w & 1) || h > LFB_ROWS || g.locked ||
+        !w || !h || w > 1024 ||
+#ifdef RS_GLIDE3
+        // Narrow lane swaps require a partner for the last pixel.
+        ((w & 1) && (!g.pp.Windowed || (mode == WRITE_BUFFER && (format < 4 || format == LFB_ZA16) &&
+                                       lfb_pair_swap(g.state.lfb)))) ||
+#else
+        (w & 1) ||
+#endif
+        h > LFB_ROWS || g.locked ||
         !end_scene() || !available() || (buffer != AUX_BUFFER && !select_page(buffer == FRONT)))
         return FALSE;
     D3DLOCKED_RECT color = {0}, depth = {0};

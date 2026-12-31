@@ -1037,6 +1037,32 @@ static void test_ps9(void)
         f.alpha_target = f.target.rgb565 = FALSE;
         assert(PS9(0x10008, 47, RS8_GLIDE_8888_TAG));
         assert(!f.glide_rgba && !alpha_target8(&f) && f.packet.style.bias == RS8_GLIDE_8888_TAG);
+        // Window activation is local to a single copy surface. Never
+        // capture it as a state block or grant flip/beam privileges.
+        DWORD base = f.target.base, depth = f.target.depth;
+        BOOL pages = f.glide_pages, timing = f.glide_timing;
+        f.glide_timing = f.glide_pages = FALSE;
+        f.target.depth = 0;
+        f.target.base = FB_SIZE;
+        assert(PS9(0x10008, 47, RS8_GLIDE_WINDOW_TAG) && !f.glide_rgba);
+        f.glide_window_base = FB_SIZE + 256;
+        assert(PS9(0x10008, 47, RS8_GLIDE_WINDOW_TAG) && !f.glide_rgba);
+        f.glide_window_base = FB_SIZE;
+        f.sampling.type = 2;
+        assert(PS9(0x10008, 47, RS8_GLIDE_WINDOW_TAG) && !f.glide_rgba);
+        f.sampling.type = 0;
+        assert(PS9(0x10027, 0, 4, 0, 0x10008, 47, RS8_GLIDE_WINDOW_TAG, 0x10027, 1, 4, 0));
+        assert(PS9(0x10027, 3, 4, 0, 0x10027, 2, 4, 0) && !f.glide_rgba);
+        assert(PS9(0x10008, 47, token, 0x10008, 47, RS8_GLIDE_WINDOW_TAG));
+        assert(f.glide_rgba && alpha_target8(&f) && f.glide_z24 && f.glide_prefog && f.packet.style.bias == token);
+        assert(PS9(0x10008, 47, RS8_GLIDE_PAGE_TAG, 0x10008, 47, RS8_GLIDE_8888_TAG));
+        assert(!f.glide_pages && !f.glide_timing && !f.glide_swap && target_version8(&f) == XPDM_VERSION);
+        f.glide_rgba = f.glide_z24 = f.glide_prefog = FALSE;
+        f.glide_window_base = 0;
+        f.glide_timing = timing;
+        f.glide_pages = pages;
+        f.target.base = base;
+        f.target.depth = depth;
         f.glide_chain32 = TRUE;
         assert(PS9(0x10008, 47, RS8_GLIDE_SS2A8_TAG) && !f.glide_rgba && !f.glide_samples);
         f.glide_chain2a8 = TRUE;

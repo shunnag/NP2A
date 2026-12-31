@@ -283,6 +283,25 @@ static void test_aux9(void)
     assert(PUT_AUX() && !f.glide_aux && f.glide_aux_count == 1 && f.reload_target && !f.dirty);
     for (unsigned i = 0; i < 10; ++i)
         assert(z[i] == (i%5 < 3 ? c[i-i/5] : before[i]));
+    // A window cannot treat its own back buffer as a staging image.
+    // A separate XRGB surface may read D24S8 or upload just Z, never
+    // the packed texture restore operation, even with matching tags.
+    f.glide_chain32 = FALSE;
+    f.glide_window_base = stage;
+    assert(!GET_AUX() && f.glide_aux_count == 1);
+    f.glide_window_base = stage + 128;
+    memcpy(before, z, sizeof before);
+    assert(!PUT_AUX() && !memcmp(z, before, sizeof before));
+    f.glide_pages = TRUE;
+    assert(!GET_AUX() && !f.glide_aux);
+    f.glide_pages = FALSE;
+    assert(GET_AUX() && f.glide_aux_count == 2 && !f.glide_aux);
+    c[0] = 0x34567812;
+    put[2] = put[5] = RS8_GLIDE_AUX_WRITE;
+    memcpy(unaligned + 1, put, sizeof put);
+    assert(PUT_AUX() && f.glide_aux_count == 3 && z[0] == (0x34567800 | (before[0] & 255)));
+    f.glide_window_base = 0;
+    f.glide_chain32 = TRUE;
     f.glide_front = TRUE;
     f.glide_front_base = 0;
     assert(keep_surface8(&f, 73, 0, 12, 3, 2, FALSE));

@@ -86,6 +86,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma_test;
 #ifdef RS_GLIDE3
+static BOOL window_test;
 static BOOL blend16_test, argb1555_test, ss8_test, ss4_test, ss_test, ss_a1_test, ss_a8_test;
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, mirror_test;
@@ -972,6 +973,121 @@ static BOOL check_gamma(void)
 #endif
 #include "check-front.inc"
 
+#ifdef RS_GLIDE3
+// Read the composited desktop, independently of the D3D8 back buffer.
+static BOOL window_pixel(unsigned x, unsigned y, COLORREF value)
+{
+    HDC dc = GetDC(NULL);
+    COLORREF got = dc ? GetPixel(dc, x, y) : CLR_INVALID;
+    if (dc) ReleaseDC(NULL, dc);
+    if (got != value || got == CLR_INVALID) {
+        failed_x = x; failed_y = y;
+        actual = got; wanted = value;
+        return FALSE;
+    }
+    ++samples;
+    return TRUE;
+}
+
+static BOOL window_rgb565(HWND window)
+{
+    step = "RGB565 window";
+    unsigned context = grSstWinOpen(window, 0xff, 0xff, 0, 0, 2, 1);
+    if (!context) return FALSE;
+    int v[4];
+    width = 384;
+    WORD pixel;
+    if (grGet(0x26, sizeof v, v) != sizeof v || v[2] != 384 || v[3] != 224 ||
+        grGet(0x05, 4, v) || grGet(0x09, 4, v) != 4 || v[0] ||
+        grLfbReadRegion(FRONT, 0, 0, 1, 1, sizeof pixel, &pixel)) return FALSE;
+    for (unsigned i = 0; i < 2; ++i) {
+        grBufferClear(i ? 0xff00ff : 0x00ff00, 255, 65535);
+        grBufferSwap(i);
+        WORD value = i ? 0xf81f : 0x07e0;
+        if (!grLfbReadRegion(BACK, 383, 223, 1, 1, sizeof pixel, &pixel) ||
+            pixel != value || !window_pixel(532, 353, i ? RGB(255,0,255) : RGB(0,255,0))) return FALSE;
+        ++samples;
+        ++frames;
+    }
+    return grSstWinClose(context);
+}
+
+static BOOL window_scene(HWND window)
+{
+    step = "window extension";
+    HDC screen = GetDC(NULL);
+    if (!screen) return FALSE;
+    int bpp = GetDeviceCaps(screen, BITSPIXEL);
+    ReleaseDC(NULL, screen);
+    if (bpp == 16) return window_rgb565(window);
+    OpenExt3 open = (OpenExt3)grGetProcAddress("grSstWinOpenExt");
+    if (!open) return FALSE;
+    step = "window open";
+    unsigned context = open(window, 0xff, 0xff, 0, 0, 5, 2, 1);
+    if (!context) return FALSE;
+    width = 384;
+    int v[4];
+    DWORD pixel;
+    step = "window area";
+    if (!grSelectContext(context) || grGet(0x26, sizeof v, v) != sizeof v ||
+        v[0] || v[1] || v[2] != 384 || v[3] != 224 ||
+        grGet(0x05, 4, v) || grGet(0x09, 4, v) != 4 || v[0] ||
+        open(window, 0xff, 0, 0, 0, 5, 3, 1) || open(window, 0xff, 0, 0, 0, 8, 2, 0) ||
+        grSstWinOpen(window, 0xff, 0, 0, 0, 2, 1) || !grSelectContext(context) ||
+        grLfbReadRegion(FRONT, 0, 0, 1, 1, sizeof pixel, &pixel)) return FALSE;
+    step = "window first present";
+    grBufferClear(0x2468ad, 0x48, 0xffffff);
+    if (!rgba_pixel(BACK, 7, 211, 0x482468ad)) return FALSE;
+    grBufferSwap(0);
+    if (!rgba_pixel(BACK, 383, 223, 0x482468ad) ||
+        !window_pixel(149, 130, RGB(36,104,173)) || !window_pixel(532, 353, RGB(36,104,173)))
+        return FALSE;
+    ++frames;
+
+    step = "move and cover";
+    if (!MoveWindow(window, 337, 184, 384, 224, TRUE)) return FALSE;
+    HWND cover = CreateWindowExA(WS_EX_NOACTIVATE, "STATIC", NULL, WS_POPUP | WS_VISIBLE | SS_WHITERECT,
+                                 405, 223, 76, 40, window, NULL, GetModuleHandleA(NULL), NULL);
+    if (!cover) return FALSE;
+    UpdateWindow(cover);
+    HDC dc = GetDC(NULL);
+    COLORREF guard = dc ? GetPixel(dc, 414, 229) : CLR_INVALID;
+    if (dc) ReleaseDC(NULL, dc);
+    grBufferClear(0xb43725, 0x73, 0);
+    grBufferSwap(1);
+    BOOL ok = guard != RGB(180,55,37) && rgba_pixel(BACK, 77, 45, 0x73b43725) &&
+              window_pixel(414, 229, guard) && window_pixel(404, 229, RGB(180,55,37)) &&
+              window_pixel(720, 407, RGB(180,55,37));
+    if (!DestroyWindow(cover) || !ok) return FALSE;
+    ++frames;
+    step = "uncover";
+    grBufferSwap(0);
+    if (!window_pixel(414, 229, RGB(180,55,37))) return FALSE;
+    ++frames;
+    if (!grSstWinClose(context) || grSelectContext(context)) return FALSE;
+
+    step = "window no depth";
+    if (!MoveWindow(window, 144, 104, 391, 225, TRUE)) return FALSE;
+    width = 391;
+    SetActiveWindow(window);
+    context = open(NULL, 0xff, 0, 0, 0, 5, 2, 0);
+    if (!context || grGet(0x26, sizeof v, v) != sizeof v || v[2] != 391 || v[3] != 225) return FALSE;
+    step = "odd width";
+    grBufferClear(0x217a52, 0xaf, 0);
+    WORD white = 0xffff;
+    grLfbWriteColorSwizzle(FALSE, TRUE);
+    if (grLfbWriteRegion(BACK, 390, 224, 0, 1, 1, FALSE, 2, &white)) return FALSE;
+    grLfbWriteColorSwizzle(FALSE, FALSE);
+    if (!grLfbWriteRegion(BACK, 390, 0, 0, 1, 1, FALSE, 2, &white) ||
+        !rgba_pixel(BACK, 390, 0, 0xffffffff) || !rgba_pixel(BACK, 0, 1, 0xaf217a52)) return FALSE;
+    grBufferSwap(0);
+    if (!rgba_pixel(BACK, 390, 224, 0xaf217a52) || !window_pixel(534, 328, RGB(33,122,82))) return FALSE;
+    ++frames;
+    hold_screen();
+    return grSstWinClose(context);
+}
+#endif
+
 static BOOL test(HWND window)
 {
     step = "Hardware";
@@ -987,6 +1103,7 @@ static BOOL test(HWND window)
     }
     grSstSelect(0);
 #ifdef RS_GLIDE3
+    if (window_test) return window_scene(window);
     if (big_test && !big_size()) {
         step = "2048 texture limit";
         return FALSE;
@@ -1097,6 +1214,7 @@ void start(void)
 #endif
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/window")) window_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pointcast")) pointcast_test = TRUE;
@@ -1145,6 +1263,9 @@ void start(void)
     HWND window = CreateWindowExA(0, wc.lpszClassName, "NP2A-RS Glide", WS_POPUP | WS_VISIBLE,
                                   0, 0, 1024, 768, NULL, NULL, wc.hInstance, NULL);
     if (!window) ExitProcess(2);
+#ifdef RS_GLIDE3
+    if (window_test) MoveWindow(window, 149, 130, 384, 224, TRUE);
+#endif
     UpdateWindow(window);
     grGlideInit();
     BOOL ok = test(window);
@@ -1152,7 +1273,9 @@ void start(void)
     DestroyWindow(window);
     char message[256];
 #ifdef RS_GLIDE3
-    if (ok && tall_test)
+    if (ok && window_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\nWindowed Glide 3", frames, samples);
+    else if (ok && tall_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n1024 x 1024 texture and depth", frames, samples);
     else if (ok && no_tall_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\nTall targets rejected, small targets intact", frames, samples);

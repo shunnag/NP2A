@@ -54,7 +54,8 @@ static BOOL send8(Frame *f, unsigned op)
     BOOL alpha = f->alpha_target;
 #ifdef RS_XPDM_GLIDE_8888
     if (f->glide_rgba) {
-        assert(f->glide_chain32 && !f->target.rgb565 && !f->sampling.type && !f->fp_target);
+        assert((f->glide_chain32 || f->glide_window_base) && !f->target.rgb565 && !f->sampling.type && !f->fp_target);
+        if (f->glide_window_base) assert(!f->glide_pages && !f->glide_timing && !f->glide_samples);
         alpha = TRUE;
     }
 #endif
