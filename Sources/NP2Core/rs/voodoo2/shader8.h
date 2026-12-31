@@ -4,7 +4,7 @@
 #pragma once
 #include "glide8.h"
 _Static_assert(RS8_GLIDE_ALPHA == 0x5805, "Metal auxiliary alpha mode");
-_Static_assert(RS8_GLIDE_1555 == 0x47350000, "Metal Glide 1555 control");
+_Static_assert(RS8_GLIDE_1555 == 0x47350000 && RS8_GLIDE_EQ565 == 0x47450000, "Metal Glide blending");
 _Static_assert(RS8_GLIDE_2X2 == 0x47443232 && RS8_GLIDE_4X4 == 0x47443434, "Metal Glide dither modes");
 _Static_assert(RS8_FOG_FBI == 0x400 && RS8_FOG_PREFOG == 0x800, "Metal Glide fog flags");
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
@@ -32,7 +32,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #include "unorm8.h"
 #define RS8_SNORM_CODE(...) MSL8(__VA_ARGS__)
 #include "snorm8.h"
-    MSL8(enum { RS8_GLIDE_1555 = 0x47350000, RS8_GLIDE_ALPHA = 0x5805, RS8_SHADE_PERSPECTIVE = 6, RS8_FOG_COLOR = 16, RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434 };)
+    MSL8(enum { RS8_GLIDE_1555 = 0x47350000, RS8_GLIDE_EQ565 = 0x47450000, RS8_GLIDE_ALPHA = 0x5805, RS8_SHADE_PERSPECTIVE = 6, RS8_FOG_COLOR = 16, RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434 };)
 #define V2_DITHER_CODE(...) MSL8(__VA_ARGS__)
 #define V2_TABLE constant unsigned char
 #include "../dither565.h"
@@ -790,11 +790,16 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
         uint oldAlpha = 0u, prefog = 0u;
         bool five = !wide && rs8_is_1555(s.dither);
-        if (five && ((s.dither >> 6) & 15) == 15) prefog = glidePack(src);
+        bool eq = !wide && rs8_is_eq565(s.dither);
+        if ((five || eq) && ((s.dither >> 6) & 15) == 15) prefog = glidePack(src);
         if (auxAlpha) {
             oldAlpha = depth;
             if ((s.bias >> 6) == 15) prefog = glidePack(src);
-            if (s.writeZ) depth = v2_aux_alpha(s.bias, uint(saturate(src.w) * 255.f + .5f), oldAlpha);
+            if (s.writeZ) {
+                uint a = uint(saturate(src.w) * 255.f + .5f);
+                depth = eq ? v2_h5_alpha(s.dither, a, oldAlpha, (s.dither >> 14) & 3) :
+                             v2_aux_alpha(s.bias, a, oldAlpha);
+            }
         } else if (!finishDepth(m, z, depth, (f.remainder & (1u << 27)) != 0)) return 2;
         if (s.specular || s.fog) {
             if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
@@ -819,12 +824,15 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             }
         }
         if (written & 1u) {
-            if (auxAlpha) {
+            if (five || eq) {
+                uint c = rs8_glide_h5_color(glidePack(src), rgb, prefog, s.dither,
+                                            auxAlpha ? oldAlpha & 255u : 255u, xy.x, xy.y);
+                if (!five || !(s.blend & 0x38)) rgb = rs8_color_write(s.blend, rgb, c, false);
+            } else if (auxAlpha) {
                 uint pattern = s.dither == RS8_GLIDE_2X2 ? 1u : s.dither ? 2u : 0u;
                 uint c = rs8_glide_aux_color(glidePack(src), rgb, oldAlpha, prefog, s.bias, pattern, xy.x, xy.y);
                 rgb = rs8_color_write(s.blend, rgb, c, false);
             } else if (extra && region.formats.x) extra[3] = src;
-            else if (five) rgb = rs8_glide_1555(glidePack(src), rgb, prefog, s.dither, s.blend, xy.x, xy.y);
             else rgb = finishOutput(m, src, rgb, wide, xy, s.blend, s.fog & 0x800u ? prefog : m.output.factor);
         }
         return 1;

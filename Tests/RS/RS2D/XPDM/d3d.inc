@@ -374,6 +374,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->glide_chain15 = owner->glide_pages && (caps & DDSCAPS_FLIP) && !type &&
                                primary->bpp == 16 && primary->glide_dither && primary->output_ops &&
                                nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_1555);
+        owner->glide_eq = owner->glide_chain15 &&
+                          nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_EQ);
         owner->glide_chain2 = owner->glide_chain15 &&
                               nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS2);
         owner->glide_chain2a1 = owner->glide_chain2 &&

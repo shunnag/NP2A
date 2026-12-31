@@ -115,28 +115,40 @@ static inline unsigned rs8_glide_aux_color(unsigned src, unsigned old, unsigned 
     return ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
 }
 
-// Glide 3 single-sample A1R5G5B5. Bits 0..9 use the same selectors
-// as the auxiliary alpha path, bits 10..11 carry the dither mode.
-// Read A from the original color before writing any of its four lanes.
+// With A1, alpha shares the RGB mask. With 565 it comes from the
+// auxiliary surface or defaults to one when the plane is used for Z.
 static inline int rs8_is_1555(unsigned control)
 {
-    return (control & 0xfffff000u) == RS8_GLIDE_1555;
+    return (control & 0xffff0000u) == RS8_GLIDE_1555;
 }
 
-static inline unsigned rs8_glide_1555(unsigned src, unsigned old, unsigned prefog, unsigned bits,
-                                      unsigned blend, unsigned x, unsigned y)
+static inline int rs8_is_eq565(unsigned control)
 {
-    if (blend & 0x38) return old;
+    return (control & 0xffff0000u) == RS8_GLIDE_EQ565;
+}
+
+static inline unsigned rs8_glide_h5_color(unsigned src, unsigned old, unsigned prefog, unsigned bits,
+                                          unsigned da, unsigned x, unsigned y)
+{
+    int five = rs8_is_1555(bits);
     unsigned a = (bits >> 2) & 15, b = (bits >> 6) & 15;
-    unsigned dither = (bits >> 10) & 3, da = (old >> 15) * 255u;
+    unsigned dither = (bits >> 10) & 3;
     unsigned adjust = dither == 2 ? v2_dither_sub(x, y) : 0;
+    if (five) da = (old >> 15) * 255u;
     unsigned rgb = 0;
     for (unsigned i = 0; i < 3; ++i) {
-        unsigned shift = 8 * i, c = (old >> (5 * i)) & 31;
-        unsigned s = (src >> shift) & 255, d = ((c << 3) | (c >> 2)) + adjust;
-        rgb |= v2_blend_channel(a, b, src >> 24, da, s, d, (prefog >> shift) & 255) << shift;
+        unsigned shift = 8 * i, s = (src >> shift) & 255;
+        int green = i == 1 && !five;
+        unsigned c = (old >> (i == 2 && !five ? 11 : 5 * i)) & (green ? 63 : 31);
+        unsigned d = green ? ((c << 2) | (c >> 4)) + (adjust >> 1) : ((c << 3) | (c >> 2)) + adjust;
+        rgb |= v2_h5_channel(a, b, src >> 24, da, s, d, (prefog >> shift) & 255, (bits >> 12) & 3) << shift;
     }
-    return v2_pack_1555(rgb, v2_aux_alpha(bits, src >> 24, da), x, y, dither);
+    if (five) {
+        unsigned alpha = v2_h5_alpha(bits, src >> 24, da, (bits >> 14) & 3);
+        return v2_pack_1555(rgb, alpha, x, y, dither);
+    }
+    if (dither) return v2_dither(rgb, x, y, dither == 1);
+    return ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
 }
 
 // RGB565 and XRGB do not store alpha. For those targets an alpha-only

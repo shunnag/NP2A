@@ -44,7 +44,8 @@ static void metal_glide_depth(bool compute, bool replay, bool fog, unsigned alph
         if (alpha) {
             static const unsigned src[] = {3,7,15,1,5,2,6,4}, dst[] = {7,3,4,15,1,2,6,0};
             unsigned factors = (src[i%8] << 2) | (dst[i%8] << 6) | (i/8);
-            if (alpha == 2) {
+            bool five = alpha == 2 || alpha == 4;
+            if (five) {
                 q.style.dither = RS8_GLIDE_1555 | factors | ((i % 3) << 10);
             } else {
                 q.style.z = RS8_GLIDE_ALPHA;
@@ -52,12 +53,18 @@ static void metal_glide_depth(bool compute, bool replay, bool fog, unsigned alph
                 q.style.bias = factors;
                 q.style.dither = i%3 == 1 ? RS8_GLIDE_2X2 : i%3 == 2 ? RS8_GLIDE_4X4 : 0;
             }
+            if (alpha >= 3) {
+                if (i % 8 == 2) factors = (8 << 2) | (9 << 6) | (i / 8);
+                if (i % 8 == 6) factors = (9 << 2) | (8 << 6) | (i / 8);
+                q.style.dither = (five ? RS8_GLIDE_1555 : RS8_GLIDE_EQ565) | factors |
+                                  ((i % 3) << 10) | (((i / 3) % 3) << 12) | (((i / 9) % 3) << 14);
+            }
             q.style.write_z = (i % 5) != 0;
             q.style.blend = i == 2 ? 0x39 : 1;
             q.style.test = i == 7;
             q.style.compare = 5;
             q.style.reference = 128;
-            for (unsigned j = 0; j < 6; ++j) v[j].diffuse = alpha == 2 && (i & 1) ? 0x80be3463 : 0x71be3463;
+            for (unsigned j = 0; j < 6; ++j) v[j].diffuse = five && (i & 1) ? 0x80be3463 : 0x71be3463;
             for (unsigned y = i*8; y < i*8+8; ++y) for (unsigned x = 0; x < W; ++x) {
                 unsigned at = y*ND2_GPU_PITCH+x;
                 cpu.view[0].color[at] = gpu.view[0].color[at] = (uint16_t)random_word();

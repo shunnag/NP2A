@@ -199,6 +199,8 @@ static BOOL bind_linear(unsigned format, unsigned origin, Mapping2 *out, BOOL ra
         p.write_z = !!(s->aux_alpha & 4);
     }
 #ifdef RS_GLIDE3
+    if (!raw && narrow_equation(s))
+        p.dither |= ND2_LFB_H5 | (s->pixel.rgb_op << 4) | (s->pixel.alpha_op << 6);
     if (g.argb1555) {
         p.version = raw ? ND2_LFB_RAW1555 : ND2_LFB_1555;
         if (!raw) p.dither |= (s->aux_alpha & 3) << 2;

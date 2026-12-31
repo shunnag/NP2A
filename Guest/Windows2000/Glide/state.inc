@@ -190,8 +190,14 @@ static BOOL alpha_factor3(unsigned f)
 static void blend3(unsigned src, unsigned dst, unsigned rgb_op, unsigned asrc, unsigned adst, unsigned alpha_op)
 {
     if (rgb_op > 2 || alpha_op > 2) return;
-    set_state(&g.state.pixel.src, alpha_factor3(asrc) ? asrc : 4);
-    set_state(&g.state.pixel.dst, alpha_factor3(adst) ? adst : 0);
+    if (!g.wide_pixel && (!nd2_lfb_rgb_factor(src) || !nd2_lfb_rgb_factor(dst))) return;
+    if (g.wide_pixel) {
+        set_state(&g.state.pixel.src, alpha_factor3(asrc) ? asrc : 4);
+        set_state(&g.state.pixel.dst, alpha_factor3(adst) ? adst : 0);
+    } else if (g.argb1555 || g.glide_alpha) {
+        // H5 only defines ONE and ZERO on the narrow alpha channel.
+        set_state(&g.state.aux_alpha, (g.state.aux_alpha & 4) | (asrc == 0) | ((adst == 4) << 1));
+    }
     set_state(&g.state.pixel.rgb_op, rgb_op);
     set_state(&g.state.pixel.alpha_op, alpha_op);
     set_state(&g.state.src, src);
@@ -203,7 +209,7 @@ void WINAPI grAlphaBlendFunction(unsigned src, unsigned dest, unsigned asrc, uns
 {
     GLIDE_EVENT("blend %u %u %u %u", src, dest, asrc, adest);
 #ifdef RS_GLIDE3
-    if (g.wide_pixel) {
+    if (g.wide_pixel || g.narrow_eq) {
         blend3(src, dest, 0, asrc, adest, 0);
         return;
     }
@@ -224,7 +230,7 @@ void WINAPI grAlphaBlendFunction(unsigned src, unsigned dest, unsigned asrc, uns
 void WINAPI grAlphaBlendFunctionExt(unsigned src, unsigned dst, unsigned rgb_op,
                                     unsigned asrc, unsigned adst, unsigned alpha_op)
 {
-    if (g.wide_pixel) blend3(src, dst, rgb_op, asrc, adst, alpha_op);
+    if (g.wide_pixel || g.narrow_eq) blend3(src, dst, rgb_op, asrc, adst, alpha_op);
     else if (!rgb_op && !alpha_op) grAlphaBlendFunction(src, dst, asrc, adst);
 }
 #endif

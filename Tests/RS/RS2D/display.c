@@ -347,6 +347,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_SS2A1_QUERY && escape != RS8_GLIDE_SS2A1_ACTIVE &&
                 escape != RS8_GLIDE_SS2A8_QUERY && escape != RS8_GLIDE_SS2A8_ACTIVE &&
                 escape != ND2_1555_QUERY && escape != RS8_GLIDE_1555_ACTIVE &&
+                escape != RS8_GLIDE_EQ_QUERY &&
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != ND2_LFB_ARGB_QUERY &&
@@ -381,8 +382,10 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     }
     BOOL a1 = escape == RS8_GLIDE_SS2A1_QUERY || escape == RS8_GLIDE_SS2A1_ACTIVE;
     BOOL ss2 = a1 || escape == RS8_GLIDE_SS2_QUERY || escape == RS8_GLIDE_SS2_ACTIVE;
-    if (ss2 || escape == ND2_1555_QUERY || escape == RS8_GLIDE_1555_ACTIVE) {
-        DWORD features = ND2_GLIDE_1555 | (ss2 ? ND2_GLIDE_SS2 : 0) | (a1 ? ND2_GLIDE_SS2A1 : 0);
+    BOOL equations = escape == RS8_GLIDE_EQ_QUERY;
+    if (ss2 || equations || escape == ND2_1555_QUERY || escape == RS8_GLIDE_1555_ACTIVE) {
+        DWORD features = ND2_GLIDE_1555 | (ss2 ? ND2_GLIDE_SS2 : 0) |
+                         (a1 ? ND2_GLIDE_SS2A1 : 0) | (equations ? ND2_GLIDE_EQ : 0);
         BOOL ok = enabled && primary->front565 && primary->glide_dither && primary->output_ops &&
                   queue_supported(primary) && rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]) &&
                   nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], features);
@@ -392,7 +395,9 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         if (escape == RS8_GLIDE_1555_ACTIVE)
             ok = ok && owner && !owner->failed && owner->glide_1555 && !owner->glide_samples;
         EngReleaseSemaphore(lock);
-        return ok ? (a1 ? RS8_GLIDE_SS2A1_REPLY : ss2 ? RS8_GLIDE_SS2_REPLY : ND2_LFB_1555) : 0;
+        if (!ok) return 0;
+        if (equations) return RS8_GLIDE_EQ_REPLY;
+        return a1 ? RS8_GLIDE_SS2A1_REPLY : ss2 ? RS8_GLIDE_SS2_REPLY : ND2_LFB_1555;
     }
     BOOL a8 = escape == RS8_GLIDE_SS2A8_QUERY || escape == RS8_GLIDE_SS2A8_ACTIVE;
     if (a8 || escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
@@ -530,15 +535,16 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
             {
 #ifdef RS_XPDM_DDI9
                 const BOOL argb1555 = owner && owner->glide_1555;
+                const BOOL equations = owner && owner->glide_eq;
 #else
-                const BOOL argb1555 = FALSE;
+                const BOOL argb1555 = FALSE, equations = FALSE;
 #endif
                 ok = owner && !owner->failed && !primary->lfb_window && primary->bpp == 16 &&
                      (argb1555 || (request.version == ND2_LFB_RAW ? owner->glide_stats :
                       request.version == ND2_LFB_REPLY || readback)) &&
                      (request.mode <= 4 || primary->glide_alpha) && (request.chroma <= 1 || range) &&
-                     nd2_lfb_valid(&request, primary->width, primary->height,
-                                   primary->registers[ND2_SCAN / 4], argb1555, texture_end9()) &&
+                     nd2_lfb_valid_h5(&request, primary->width, primary->height,
+                                      primary->registers[ND2_SCAN / 4], argb1555, texture_end9(), equations) &&
                      packet8(primary->registers, escape, &request);
             }
             if (ok) primary->lfb_window = request.window;

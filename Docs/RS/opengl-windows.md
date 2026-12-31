@@ -88,7 +88,8 @@ WGL コンテキストを作り直し、最後に DLL を解放して一時フ�
 [ビルドスクリプト](../../Scripts/build-rs-mesafx) は元のアーカイブを保持し、
 一時展開した MesaFX の WGL と画面作成処理を変更します。Glide 3 と表示ドライバが
 ともに対応を返した場合だけ、従来の RGB565 の 2 形式に RGBA8 の 2 形式を加えます。
-ボード名は変えず、Glide 拡張の `PIXEXT` 全体の対応も通知しません。
+ボード名は変えず、[拡張一式を示す `PIXEXT`](glide-windows.md#glide-3-の-16-ビット画面での合成) の通知がない構成でも、
+従来の個別照会で 32 ビット表示を利用できます。
 [形式一覧の件数だけの照会と短い記述子のコピー](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-describepixelformat)
 も確認します。形式番号が範囲外なら設定を変えず、未対応の環境で
 `/rgba` を指定すると `32/24/8 unavailable` と表示します。

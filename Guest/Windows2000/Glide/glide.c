@@ -120,7 +120,7 @@ static struct {
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
     unsigned samples;
-    BOOL h5_active, argb1555, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
+    BOOL h5_active, argb1555, rgba, rgba_mapped, wide_pixel, narrow_eq, prefog, aux_detached, aux_staged, big_textures;
     struct {
         BOOL supported, color_on, depth_on;
         TextureBuffer3 image, aux;
@@ -610,6 +610,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     GLIDE_EVENT("opened %u x %u, per-pixel depth %d", w, h, g.glide_depth);
 #ifdef RS_GLIDE3
     g.state.tbuffer = 15;
+    g.narrow_eq = !rgba && g.glide_dither && g.color_mask &&
+                  display_query(RS8_GLIDE_EQ_QUERY) == RS8_GLIDE_EQ_REPLY;
     if (rgba || five) {
         if (!g.pages || (five && (!g.glide_dither || !linear_supported()))) { close_device(); return FALSE; }
         g.glide_alpha = FALSE;

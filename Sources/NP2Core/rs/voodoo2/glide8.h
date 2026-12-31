@@ -67,6 +67,8 @@ enum {
     RS8_GLIDE_SS2_TAG = 0x47325332, RS8_GLIDE_SS2_REPLY = 0x52533252,
     RS8_GLIDE_1555_ACTIVE = 0x52533541, RS8_GLIDE_1555_TAG = 0x47354131,
     RS8_GLIDE_1555 = 0x47350000,
+    RS8_GLIDE_EQ565 = 0x47450000,
+    RS8_GLIDE_EQ_QUERY = 0x52534551, RS8_GLIDE_EQ_REPLY = 0x52534552,
     RS8_GLIDE_8888_ACTIVE = 0x52534739, RS8_GLIDE_8888_TAG = 0x47384131,
     RS8_GLIDE_Z24_QUERY = 0x5253475a, RS8_GLIDE_Z24_REPLY = 0x475a0002,
     RS8_GLIDE_PREFOG_QUERY = 0x52534766, RS8_GLIDE_PREFOG_REPLY = 0x47660001,
@@ -170,6 +172,16 @@ static inline unsigned rs8_glide_alpha_valid(unsigned bits)
 {
     unsigned a = (bits >> 2) & 15, b = bits >> 6;
     return (a <= 7 || a == 15) && (b <= 7 || b == 15);
+}
+
+// Extended 565/1555 control. Bits 0..9 hold the two alpha and RGB
+// factors. Bits 10..11 carry the dither matrix after DP2 translation.
+// Bits 12..13 and 14..15 select independent RGB and alpha equations.
+static inline unsigned rs8_glide_eq_valid(unsigned bits)
+{
+    unsigned a = (bits >> 2) & 15, b = (bits >> 6) & 15;
+    return (a <= 9 || a == 15) && (b <= 9 || b == 15) &&
+           ((bits >> 10) & 3) < 3 && ((bits >> 12) & 3) < 3 && ((bits >> 14) & 3) < 3;
 }
 
 // Wrap a Z-mode 1 tag, retaining any fog, TMU and dither fields.

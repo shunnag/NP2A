@@ -58,11 +58,28 @@ static DWORD blend_factor(unsigned value, BOOL source)
     }
 }
 
+#ifdef RS_GLIDE3
+// Reserve the extended packet for equations and factors not available
+// in the original narrow path. RGB565 may also use it without aux.
+static BOOL narrow_equation(const State *s)
+{
+    return g.narrow_eq && (s->pixel.rgb_op || s->pixel.alpha_op || s->src >= 8 || s->dst >= 8);
+}
+#endif
+
+static BOOL narrow_factors(const State *s)
+{
+#ifdef RS_GLIDE3
+    if (g.narrow_eq) return nd2_lfb_rgb_factor(s->src) && nd2_lfb_rgb_factor(s->dst);
+#endif
+    return nd2_lfb_blend(s->src) && nd2_lfb_blend(s->dst);
+}
+
 // The double-buffered auxiliary surface is either Z/W or alpha.
 // A destination factor still reads it with alpha writes masked off.
 static BOOL use_aux_alpha(const State *s)
 {
-    return g.glide_alpha && !s->depth && nd2_lfb_blend(s->src) && nd2_lfb_blend(s->dst) &&
+    return g.glide_alpha && !s->depth && narrow_factors(s) &&
            ((s->aux_alpha & 4) || s->src == 3 || s->src == 7 || s->src == 15 ||
             s->dst == 3 || s->dst == 7);
 }
@@ -72,6 +89,7 @@ static BOOL needs_alpha(const State *s)
 #ifdef RS_GLIDE3
     if (g.argb1555 && s->mask) return TRUE;
     if (g.rgba && ((s->mask & 8) || s->src == 15)) return TRUE;
+    if (g.narrow_eq && s->src == 15) return TRUE;
 #endif
     if (use_aux_alpha(s) && ((s->aux_alpha & 4) || s->src == 15)) return TRUE;
     return s->test != 7 || s->src == 1 || s->src == 5 || s->dst == 1 || s->dst == 5;
@@ -296,6 +314,11 @@ static BOOL apply_state(void)
         if (g.glide_dither && s->mask) tag = rs8_glide_dither_tag(tag, s->dither);
         if (aux) {
             unsigned rgb = s->mask ? (s->src << 2) | (s->dst << 6) : 4u << 6;
+#ifdef RS_GLIDE3
+            // The full selectors travel with the equations. Keep the
+            // legacy auxiliary tag valid even for SAME_COLOR.
+            if (narrow_equation(s)) rgb = 4u << 2;
+#endif
             tag = rs8_glide_alpha_tag(tag, rgb | (s->aux_alpha & 3));
         }
         R(ZBIAS, tag);
@@ -307,11 +330,13 @@ static BOOL apply_state(void)
     R(ALPHAREF, s->reference);
     BOOL blend = !s->mask || s->src != 4 || s->dst != 0;
 #ifdef RS_GLIDE3
-    if (g.argb1555) {
-        if (!nd2_lfb_blend(s->src) || !nd2_lfb_blend(s->dst)) return FALSE;
-        blend |= (s->aux_alpha & 3) != 0;
-        R(STENCILREF, RS8_GLIDE_1555 | (s->src << 2) | (s->dst << 6) | (s->aux_alpha & 3));
-    }
+    if (g.argb1555 || narrow_equation(s)) {
+        if (!narrow_factors(s)) return FALSE;
+        DWORD tag = g.argb1555 ? RS8_GLIDE_1555 : RS8_GLIDE_EQ565;
+        blend |= (s->aux_alpha & 3) != 0 || s->pixel.rgb_op || s->pixel.alpha_op;
+        R(STENCILREF, tag | (s->src << 2) | (s->dst << 6) | (s->aux_alpha & 3) |
+                      (s->pixel.rgb_op << 12) | (s->pixel.alpha_op << 14));
+    } else if (g.narrow_eq) R(STENCILREF, 0);
     if (g.wide_pixel) {
         const Pixel3 *p = &s->pixel;
         blend |= p->rgb_op || ((s->mask & 8) && (p->src != 4 || p->dst != 0 || p->alpha_op));

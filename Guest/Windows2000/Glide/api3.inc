@@ -93,6 +93,11 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         if (bytes != sizeof(int)) return 0;
         data[0] = grSstIsBusy();
         break;
+    case RS8_GLIDE_EQ_QUERY:
+        if (bytes != sizeof(int) ||
+            display_query(RS8_GLIDE_EQ_QUERY) != RS8_GLIDE_EQ_REPLY) return 0;
+        data[0] = RS8_GLIDE_EQ_REPLY;
+        break;
     case RS8_GLIDE_SS8_QUERY:
         if (bytes != sizeof(int) ||
             display_query(RS8_GLIDE_SS8_QUERY) != RS8_GLIDE_SS8_REPLY) return 0;
@@ -120,7 +125,7 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         break;
     case RS8_GLIDE_S8Z24_QUERY:
         // MesaFX selects a WGL format before it can create a device.
-        // This is a private format query, not the complete H5 PIXEXT.
+        // Earlier drivers also implement this individual format query.
         if (bytes != sizeof(int) ||
             display_query(RS8_GLIDE_S8Z24_QUERY) != RS8_GLIDE_S8Z24_REPLY) return 0;
         data[0] = RS8_GLIDE_S8Z24_REPLY;
@@ -247,6 +252,23 @@ void WINAPI grTexAlphaCombineExt(unsigned unit, unsigned a, unsigned ma, unsigne
     if (v) set_state(&g.state.h5.channel[1-unit][1], v);
 }
 
+// The H5 PIXEXT token lets clients load the whole pixel interface,
+// including MesaFX's use of the extended equations on a 565 page.
+// Test the device, not the currently selected framebuffer format.
+static BOOL pixel_extensions3(void)
+{
+    return display_query(RS8_GLIDE_EQ_QUERY) == RS8_GLIDE_EQ_REPLY &&
+           display_query(RS8_GLIDE_8888_QUERY) == RS8_GLIDE_8888_REPLY &&
+           display_query(RS8_GLIDE_Z24_QUERY) == RS8_GLIDE_Z24_REPLY &&
+           display_query(RS8_GLIDE_S8Z24_QUERY) == RS8_GLIDE_S8Z24_REPLY &&
+           display_query(ND2_1555_QUERY) == ND2_LFB_1555 &&
+           display_query(RS8_GLIDE_SS2_QUERY) == RS8_GLIDE_SS2_REPLY &&
+           display_query(RS8_GLIDE_SS2A1_QUERY) == RS8_GLIDE_SS2A1_REPLY &&
+           display_query(RS8_GLIDE_SS2A8_QUERY) == RS8_GLIDE_SS2A8_REPLY &&
+           display_query(RS8_GLIDE_SS4_QUERY) == RS8_GLIDE_SS4_REPLY &&
+           display_query(RS8_GLIDE_SS8_QUERY) == RS8_GLIDE_SS8_REPLY;
+}
+
 const char *WINAPI grGetString(unsigned id)
 {
     switch (id) {
@@ -270,8 +292,11 @@ const char *WINAPI grGetString(unsigned id)
         // Keep each returned pointer valid even across resizes and re-queries.
         // MesaFX searches for " NAME " including both spaces, even
         // for the first and last token. Use the Glide 3 H5 convention.
-#define GLIDE_EXTENSIONS(extra) " PALETTE6666" extra " ", " TEXMIRROR PALETTE6666" extra " ", \
-                                " PALETTE6666 CHROMARANGE" extra " ", " TEXMIRROR PALETTE6666 CHROMARANGE" extra " "
+#define GLIDE_PIXEXT " PIXEXT"
+#define GLIDE_EXTENSIONS(extra) GLIDE_PIXEXT " PALETTE6666" extra " ", \
+                                GLIDE_PIXEXT " TEXMIRROR PALETTE6666" extra " ", \
+                                GLIDE_PIXEXT " PALETTE6666 CHROMARANGE" extra " ", \
+                                GLIDE_PIXEXT " TEXMIRROR PALETTE6666 CHROMARANGE" extra " "
 #define GLIDE_DISPLAY(extra) GLIDE_EXTENSIONS(extra), GLIDE_EXTENSIONS(" FOGCOORD" extra), \
                              GLIDE_EXTENSIONS(" TEXCHROMA TEXFMT" extra), \
                              GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA TEXFMT" extra)
@@ -285,9 +310,13 @@ const char *WINAPI grGetString(unsigned id)
 #undef GLIDE_STORAGE
 #undef GLIDE_DISPLAY
 #undef GLIDE_EXTENSIONS
-        return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0) |
-                     (tex ? 8 : 0) | (gamma ? 16 : 0) | (dual ? 32 : 0) | (combine ? 64 : 0) |
-                     ((g.dev ? g.tb.supported : has_texture_buffers3()) ? 128 : 0)];
+        unsigned index = (mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0) | (tex ? 8 : 0) |
+                         (gamma ? 16 : 0) | (dual ? 32 : 0) | (combine ? 64 : 0) |
+                         ((g.dev ? g.tb.supported : has_texture_buffers3()) ? 128 : 0);
+        // Both variants share the same immutable string including the
+        // space before the first token on older drivers.
+        return names[index] + (pixel_extensions3() ? 0 : sizeof(GLIDE_PIXEXT) - 1);
+#undef GLIDE_PIXEXT
     }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";

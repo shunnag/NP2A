@@ -173,7 +173,8 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
             }
             if (p->write_z) {
                 unsigned at = z + x*2;
-                uint16_t depth = nd2_lfb_alpha(p) ? v2_aux_alpha(p->mode, s.alpha, stored) : (uint16_t)s.z;
+                uint16_t depth = nd2_lfb_alpha(p) ?
+                                 v2_h5_alpha(p->mode, s.alpha, stored, (p->dither >> 6) & 3) : (uint16_t)s.z;
                 memcpy(vram + at, &depth, 2);
                 touched(d, at, at + 2);
                 if (p->version == ND2_LFB_READ_Z) nd2_lfb_publish(d, row, x, depth);

@@ -316,6 +316,38 @@ static void check_glide_depth(ND2 *d)
             assert(d->gpu[ND2_GPU_WORDS+p] == (pass == 2 ? 0x7654 : 0));
         }
     }
+    // Red source over green. Check all nine equation pairs without
+    // relying on the common CPU/Metal helper to generate expectations.
+    q.style.test = q.output = 0;
+    for (unsigned i = 0; i < 4; ++i) v[i].color = 0x40ff0000;
+    memcpy(m->pages[1] + 0x201, v, sizeof v);
+    for (unsigned form = 0; form < 3; ++form)
+    for (unsigned c = 0; c < 3; ++c) for (unsigned a = 0; a < 3; ++a) {
+        bool five = form == 1, plane = form == 2;
+        q.style.z = plane ? RS8_GLIDE_ALPHA : RS8_GLIDE_Z + 1;
+        q.style.bias = plane ? (4u << 2) | 2 : 0;
+        q.style.dither = (five ? RS8_GLIDE_1555 : RS8_GLIDE_EQ565) |
+                         (4u << 2) | (4u << 6) | 2 | (c << 12) | (a << 14);
+        for (unsigned i = 0; i < 64; ++i) {
+            unsigned at = i / 8 * ND2_GPU_PITCH + i % 8;
+            d->gpu[at] = five ? 0x83e0 : 0x07e0;
+            d->gpu[ND2_GPU_WORDS+at] = 0xabff;
+        }
+        assert(issue8(d, &q, RS8_DRAW) == ND2_OK);
+        for (unsigned i = 0; i < 64; ++i) {
+            unsigned at = i / 8 * ND2_GPU_PITCH + i % 8;
+            unsigned color = (c == 2 ? 0 : five ? 0x7c00 : 0xf800) |
+                             (c == 1 ? 0 : five ? 0x03e0 : 0x07e0);
+            assert(d->gpu[at] == (color | (five && a != 1 ? 0x8000 : 0)));
+            assert(d->gpu[ND2_GPU_WORDS + at] == (plane ? (a == 0 ? 255 : a == 1 ? 0 : 191) : 0));
+        }
+    }
+    const unsigned illegal[] = {10u << 2, 14u << 6, 3u << 10, 3u << 12, 3u << 14};
+    for (unsigned i = 0; i < sizeof illegal / sizeof *illegal; ++i) {
+        q.style.dither = RS8_GLIDE_EQ565 | illegal[i];
+        assert(issue8(d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
+    }
+    puts("RS-GPU: H5 add, subtract and reverse subtract on RGB565, A1 and auxiliary alpha OK");
     puts("RS-GPU: joint A1R5G5B5 mask, alpha threshold, destination alpha and D16 OK");
     puts("RS-GPU: auxiliary destination alpha, independent write masks and discard OK");
     puts("RS-GPU: 65536 W intervals, Z/W signed bias, constant comparison and D16 writeback OK");

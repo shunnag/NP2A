@@ -1,5 +1,6 @@
 /* Glide 3 conformance cases using application-defined records.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
 typedef struct { int mode, rate, colors, aux; } Query;
 API(BOOL, grSstWinClose, unsigned);
 API(void, grEnable, unsigned);
@@ -81,6 +82,19 @@ static const char *missing_extension;
 
 static BOOL extensions3(void)
 {
+    if (has_extension("PIXEXT")) {
+        static const char *const functions[] = {
+            "grSstWinOpenExt", "grColorMaskExt", "grStencilFuncExt", "grStencilMaskExt",
+            "grStencilOpExt", "grBufferClearExt", "grLfbConstantStencilExt",
+            "grTBufferWriteMaskExt", "grAlphaBlendFunctionExt"
+        };
+        step = "PIXEXT negotiation";
+        int reply;
+        if (grGet(RS8_GLIDE_EQ_QUERY, sizeof reply, &reply) != sizeof reply ||
+            reply != RS8_GLIDE_EQ_REPLY) return FALSE;
+        for (unsigned j = 0; j < sizeof functions / sizeof *functions; ++j)
+            if (!grGetProcAddress(functions[j])) return FALSE;
+    }
     if (buffer_test || no_buffer_test) {
         static const char *const functions[] = {"grTextureBufferExt", "grTextureAuxBufferExt", "grAuxBufferExt"};
         step = "TEXTUREBUFFER negotiation";

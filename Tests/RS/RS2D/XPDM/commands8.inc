@@ -473,8 +473,16 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     }
     case 57: case 58: case 59: {
 #ifdef RS_XPDM_GLIDE_8888
-        if (id == 57 && f->glide_1555 && (value & ~1023u) == RS8_GLIDE_1555 &&
-            rs8_glide_alpha_valid(value & 1023u))
+        // Only a 16-bit display chain can opt into H5 blend equations.
+        // Dither is always supplied separately by the ZBIAS decoder.
+        if (id == 57 && f->glide_eq) {
+            DWORD tag = f->glide_1555 ? RS8_GLIDE_1555 : RS8_GLIDE_EQ565;
+            BOOL valid = (value & 0xffff0c00u) == tag && rs8_glide_eq_valid(value);
+            if (f->glide_1555) {
+                if (valid) return scalar_state8(f, &f->glide_control, value);
+            } else if (!scalar_state8(f, &f->glide_control, valid ? value : 0)) return FALSE;
+        } else if (id == 57 && f->glide_1555 && (value & ~1023u) == RS8_GLIDE_1555 &&
+                   rs8_glide_alpha_valid(value & 1023u))
             return scalar_state8(f, &f->glide_control, value);
         if (id == 57 && f->glide_rgba && f->glide_z24) {
             DWORD base = f->glide_prefog ? value & ~RS8_GLIDE_PREFOG_BIT : value;
@@ -1030,7 +1038,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // Keep arbitrary nonzero application BOOLs out of the private range.
     q->style.dither = matrix ? matrix : !!dither;
 #ifdef RS_XPDM_GLIDE_8888
-    if (glide && f->glide_1555 && f->target.rgb565 && !f->packed_depth) {
+    BOOL eq565 = f->glide_eq && (f->glide_control & 0xffff0000u) == RS8_GLIDE_EQ565;
+    if (glide && (f->glide_1555 || eq565) && f->target.rgb565 && !f->packed_depth) {
         unsigned pattern = matrix == RS8_GLIDE_2X2 ? 1 : matrix ? 2 : 0;
         q->style.dither = f->glide_control | (pattern << 10);
     }

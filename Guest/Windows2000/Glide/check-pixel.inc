@@ -1,7 +1,6 @@
 /* Verify the H5 output stages through Z EQUAL draws. The runtime
  * does not expose a lockable 24-bit depth/stencil surface.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-#include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
 
 typedef void (WINAPI *FillExt3)(DWORD, BYTE, unsigned, BYTE);
 typedef void (WINAPI *FuncExt3)(unsigned, BYTE, BYTE);
@@ -1028,6 +1027,99 @@ static BOOL ss_screens(HWND window)
         if (!ss_chart(i != 0)) return FALSE;
         if (i == 2) hold_screen();
         if (!grSstWinClose(context)) return FALSE;
+    }
+    return TRUE;
+}
+
+// Draw on opaque green. The first two triples select ADD, SUB and
+// REVSUB for red and blue sources. The row selects the alpha op.
+static BOOL blend_screens16(HWND window)
+{
+    OpenExt3 open = (OpenExt3)grGetProcAddress("grSstWinOpenExt");
+    BlendExt3 blend = (BlendExt3)grGetProcAddress("grAlphaBlendFunctionExt");
+    int reply;
+    if (!open || !blend || grGet(RS8_GLIDE_EQ_QUERY, 4, &reply) != 4 || reply != RS8_GLIDE_EQ_REPLY) {
+        missing_extension = "H5 16-bit blend";
+        return FALSE;
+    }
+    // Retain a pre-open extension string across eight context changes.
+    const char *initial = grGetString(0xa0);
+    char before[256];
+    step = "PIXEXT before open";
+    if (!initial || lstrlenA(initial) >= (int)sizeof before || !has_extension("PIXEXT")) return FALSE;
+    lstrcpyA(before, initial);
+    width = 640;
+    for (unsigned i = 0; i < 8; ++i) {
+        BOOL five = i & 1;
+        unsigned format = 3 + 3*(i/2) + five;
+        step = "H5 blend open";
+        unsigned context = open(window, 7, 0, 0, 0, format, 2, 1);
+        if (!context || !setup3(context)) return FALSE;
+        step = "PIXEXT after open";
+        if (!has_extension("PIXEXT") || lstrcmpA(initial, before)) return FALSE;
+        grDepthBufferMode(0);
+        grDepthMask(FALSE);
+        grDitherMode(0);
+        grColorMask(TRUE, TRUE);
+        grColorCombine(1, 0, 0, 0, FALSE);
+        grAlphaCombine(1, 0, 0, 0, FALSE);
+        WORD expected[3][8];
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            step = pass ? "H5 triangle blend" : "H5 LFB blend";
+            grBufferClear(0x00ff00, 255, 0);
+            for (unsigned a = 0; a < 3; ++a) for (unsigned x = 0; x < 8; ++x) {
+                unsigned c = x % 3;
+                DWORD color = x < 3 ? 0x40ff0000 : x < 6 ? 0xc00000ff : 0x40a00000;
+                unsigned alpha = a == 0 ? 255 : a == 1 ? 0 : 255 - (color >> 24);
+                WORD fg = x < 3 ? (five ? 0x7c00 : 0xf800) : 31;
+                WORD bg = five ? 0x03e0 : 0x07e0;
+                WORD rgb = c == 0 ? fg | bg : c == 1 ? fg : bg;
+                if (x < 6) {
+                    blend(4, 4, c, 4, 4, a);
+                    if (x == 2) {
+                        BYTE saved[512];
+                        grGlideGetState(saved);
+                        grAlphaBlendFunction(4, 0, 4, 0);
+                        grGlideSetState(saved);
+                    }
+                } else if (x == 6) {
+                    blend(8, 9, 0, 4, 4, a);
+                    rgb = five ? 0x3000 : 0x6000;
+                } else {
+                    // The original function must also restore both ADD ops.
+                    blend(4, 4, 2, 4, 4, 2);
+                    grAlphaBlendFunction(4, 0, 4, 0);
+                    color = 0xff4078b8;
+                    rgb = five ? 0x21f7 : 0x43d7;
+                    alpha = 255;
+                }
+                expected[a][x] = rgb | (five && alpha >= 128 ? 0x8000 : 0);
+                if (!pass) {
+                    if (!grLfbWriteRegion(BACK, x, a, 5, 1, 1, TRUE, 4, &color) ||
+                        !page_word3(BACK, x, a, expected[a][x]) ||
+                        (!five && !page_word3(AUX_BUFFER, x, a, (WORD)alpha))) return FALSE;
+                } else rectangle3(x, a, color);
+            }
+        }
+        if (i == 7) SetCursor(NULL);
+        grBufferSwap(2);
+        ++frames;
+        step = "H5 blend readback";
+        static WORD rows[16][640];
+        for (unsigned top = 0; top < 480; top += 16) {
+            if (!grLfbReadRegion(FRONT, 0, top, 640, 16, sizeof rows[0], rows)) return FALSE;
+            for (unsigned j = 0; j < 16; ++j) for (unsigned x = 0; x < 640; ++x) {
+                WORD word = expected[(top+j)/160][x/80];
+                if (rows[j][x] != word) {
+                    failed_x = x; failed_y = top+j;
+                    wanted = word; actual = rows[j][x];
+                    return FALSE;
+                }
+                ++samples;
+            }
+        }
+        if (i == 7) hold_screen();
+        if (!grSstWinClose(context) || !has_extension("PIXEXT") || lstrcmpA(initial, before)) return FALSE;
     }
     return TRUE;
 }

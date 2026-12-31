@@ -174,7 +174,7 @@ bool nd2_lfb_active_valid(const ND2 *d, const ND2State *s, uint32_t visible, boo
     Size m = modes[s->mode];
     unsigned limit = nd2_texture_end(d);
     if (s->active == ND2_XRGB) return !argb1555 && nd2_lfb_valid32(p, m.width, m.height, visible, limit);
-    return nd2_lfb_valid(p, m.width, m.height, visible, argb1555, limit);
+    return nd2_lfb_valid_h5(p, m.width, m.height, visible, argb1555, limit, d->gpu && d->output);
 }
 
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
@@ -1353,7 +1353,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         (nd2_large_targets(d) ? ND2_LARGE_TARGETS : 0) |
                         (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0) |
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
-                        (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |
+                        (d->gpu && d->output ? ND2_GLIDE_1555 | ND2_GLIDE_EQ : 0) |
                         (d->gpu && d->banks9 && d->gpu_capacity >= 9 ?
                             ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | ND2_GLIDE_SS2A8 | ND2_GLIDE_SS4 | ND2_GLIDE_SS8 |
                             (d->output ? ND2_GLIDE_SS2A1 : 0) : 0) |

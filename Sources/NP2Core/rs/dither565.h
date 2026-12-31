@@ -79,6 +79,32 @@ static inline int v2_blend_scale(unsigned op, int alpha, int da, int other, int 
     }
 }
 
+// Napalm selects the subtraction order independently for RGB and A.
+// Keep both weighted terms signed until after subtraction. Clamping an
+// intermediate product loses precision near a quantization boundary.
+static inline unsigned v2_h5_equation(int a, int b, unsigned op)
+{
+    int value = op == 1 ? a - b : op == 2 ? b - a : a + b;
+    return value < 0 ? 0u : value > 65280 ? 255u : (unsigned)value >> 8;
+}
+
+static inline unsigned v2_h5_alpha(unsigned factors, unsigned src, unsigned stored, unsigned op)
+{
+    int a = factors & 1 ? 0 : (int)src;
+    int b = factors & 2 ? (int)(stored & 255) : 0;
+    return v2_h5_equation(a * 256, b * 256, op);
+}
+
+static inline unsigned v2_h5_channel(unsigned source, unsigned destination, int alpha,
+                                     int da, int src, int dst, int prefog, unsigned op)
+{
+    int a = source == 8 ? src + 1 : source == 9 ? 256 - src :
+            v2_blend_scale(source, alpha, da, dst, prefog, true);
+    int b = destination == 8 ? dst + 1 : destination == 9 ? 256 - dst :
+            v2_blend_scale(destination, alpha, da, src, prefog, false);
+    return v2_h5_equation(a * src, b * dst, op);
+}
+
 static inline unsigned v2_blend_channel(unsigned source, unsigned destination, int alpha,
                                          int da, int src, int dst, int prefog)
 {

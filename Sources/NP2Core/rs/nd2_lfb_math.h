@@ -68,7 +68,8 @@ static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t
     uint32_t rgb = s.rgb;
     unsigned five = nd2_lfb_1555(p), dither = p->dither & 3;
     unsigned da = five ? (to >> 15) * 255u : nd2_lfb_alpha(p) ? stored & 255 : 255;
-    if (p->fog || p->src != 4 || p->dst) {
+    unsigned op = (p->dither >> 4) & 3;
+    if (p->fog || p->src != 4 || p->dst || op) {
         unsigned fog = p->fog ? nd2_lfb_fog(p, s) + 1 : 0;
         unsigned target = nd2_lfb_rgb(to, five);
         unsigned adjust = dither == 2 ? v2_dither_sub(x, y) : 0;
@@ -79,10 +80,13 @@ static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t
             unsigned tint = p->fog & ND2_LFB_ADD2 ? 0 : (p->fog_color >> shift) & 255;
             unsigned src = (input * (256 - fog) + tint * fog) >> 8;
             dst += !five && shift == 8 ? adjust >> 1 : adjust;
-            rgb |= v2_blend_channel(p->src, p->dst, s.alpha, da, src, dst, before) << shift;
+            rgb |= v2_h5_channel(p->src, p->dst, s.alpha, da, src, dst, before, op) << shift;
         }
     }
-    if (five) return v2_pack_1555(rgb, v2_aux_alpha(p->dither >> 2, s.alpha, da), x, y, dither);
+    if (five) {
+        unsigned alpha = v2_h5_alpha(p->dither >> 2, s.alpha, da, (p->dither >> 6) & 3);
+        return v2_pack_1555(rgb, alpha, x, y, dither);
+    }
     if (dither) return v2_dither(rgb, x, y, dither == 1);
     return (uint16_t)(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31));
 }

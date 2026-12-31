@@ -103,6 +103,9 @@ void WINAPI grGlideGetState(void *out)
     // Earlier states zero this spare byte. Store the disabled taps
     // so a record from a single-sample context enables all four.
     if (g.samples >= 4) saved.image[1].lfb[2] = (BYTE)(s->tbuffer ^ 15u);
+    // Only a wide page uses the stencil constant. Older narrow
+    // records have zero here, which means ADD for both equations.
+    if (g.narrow_eq) saved.image[1].lfb[1] = (BYTE)(s->pixel.rgb_op | (s->pixel.alpha_op << 2));
 #endif
 #ifdef RS_GLIDE21
     saved.image[1].lfb[0] = (BYTE)g.lfb21.format;
@@ -169,6 +172,12 @@ void WINAPI grGlideSetState(const void *in)
             (p->ref | p->read | p->write) > 255) return;
         flags ^= SAVED_PIXEL;
     } else if (g.rgba) s.pixel = (Pixel3){.src=4, .func=7, .read=255};
+    else if (g.narrow_eq) {
+        unsigned ops = saved.image[1].lfb[1];
+        if ((ops & 3) > 2 || (ops >> 2) > 2) return;
+        s.pixel.rgb_op = ops & 3;
+        s.pixel.alpha_op = ops >> 2;
+    }
     if (flags & SAVED_UMA) {
         if (!g.ps14) return;
         s.unified = TRUE;
@@ -241,6 +250,7 @@ void WINAPI grGlideSetState(const void *in)
         s.bias < -range || s.bias >= range || (s.front && !g.pages)) return;
 #ifdef RS_GLIDE3
     if (s.mask > (g.rgba ? 15u : 1u) || s.transform.clip > 1 || !layout_fits3(&s.transform.layout, 65536)) return;
+    if (g.narrow_eq && (!nd2_lfb_rgb_factor(s.src) || !nd2_lfb_rgb_factor(s.dst))) return;
     if ((s.chroma & 0xfc) || ((s.chroma & RANGE_ON) && !g.glide_range)) return;
 #else
     if (s.chroma > KEY_ON) return;

@@ -745,7 +745,7 @@ with TemporaryDirectory() as folder:
             raise AssertionError("inconsistent MesaFX trace accepted")
 
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
-                        ("glide_argb1555", (18, 48, 99)), ("glide_ss2", (17, 14, 50)),
+                        ("glide_blend16", (23, 192, 1440)), ("glide_argb1555", (18, 48, 99)), ("glide_ss2", (17, 14, 50)),
                         ("glide_ss2a1", (17, 14, 50)), ("glide_ss2a8", (17, 14, 50)),
                         ("glide_ss4", (25, 17, 106)), ("glide_ss4a1", (25, 17, 106)),
                         ("glide_ss4a8", (25, 17, 106)),
@@ -767,7 +767,7 @@ with TemporaryDirectory() as folder:
                 assert (ends, draws, faces) == valid
 
     for mode, ends, draws, expected in (("glide_ss2", 17, 14, 25), ("glide_ss4", 25, 17, 31),
-                                       ("glide_ss8", 25, 17, 31)):
+                                       ("glide_ss8", 25, 17, 31), ("glide_blend16", 23, 192, 384)):
         for faces in (expected - 1, expected, expected + 1, 50, 106):
             (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=0 metal=0 "
                                       f"direct={faces} replays=0 replayed=0 refused=0\n")
@@ -883,6 +883,20 @@ with TemporaryDirectory() as folder:
                     pass
                 else:
                     raise AssertionError("single-channel diagonal error went undetected")
+
+    narrow = [b"".join(bytes.fromhex(c) * 80 for c in
+                        ("00ffff", "0000ff", "00ff00", "ffff00", "ff0000", "00ff00", "000063", "bd7b42"))] * 480
+    app["check_glide_blend16"](narrow)
+    for y, offset in ((0, 0), (160, 240), (319, 1679), (479, 1919)):
+        damaged = list(narrow)
+        damaged[y] = bytearray(damaged[y])
+        damaged[y][offset] ^= 1
+        try:
+            app["check_glide_blend16"](damaged)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("single-channel blend error went undetected")
 
     fifteen = [b"".join(bytes.fromhex(c) * 256 for c in ("214aff", "94d639", "ff8439", "42bdff"))] * 768
     app["check_glide_argb1555"](fifteen)
@@ -2141,10 +2155,11 @@ with TemporaryDirectory() as folder:
     fifteen = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-argb1555"])
     assert fifteen.glide_mode == "argb1555" and not fifteen.glide_rgba
-    for probe in ("ss2", "ss2a1", "ss2a8", "ss4", "ss4a1", "ss4a8", "ss8", "ss8a1", "ss8a8"):
+    for probe in ("blend16", "ss2", "ss2a1", "ss2a8", "ss4", "ss4a1", "ss4a8", "ss8", "ss8a1", "ss8a8"):
         ssaa = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                "--glide-api", "3", "--glide-" + probe])
         assert ssaa.glide_mode == probe and not ssaa.glide_argb1555
+        assert ssaa.expect_size == ((640, 480) if probe == "blend16" else (1024, 768))
     pixel = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "3", "--glide-pixel"])
     assert pixel.glide_mode == "pixel" and not pixel.glide_rgba
@@ -2467,6 +2482,7 @@ with TemporaryDirectory() as folder:
         (["--glide-dxt"], b"--glide-dxt requires"),
         (["--glide-video"], b"--glide-video requires"),
         (["--glide-argb1555"], b"--glide-argb1555 requires"),
+        (["--glide-blend16"], b"--glide-blend16 requires"),
         (["--glide-ss2"], b"--glide-ss2 requires"),
         (["--glide-ss2a1"], b"--glide-ss2a1 requires"),
         (["--glide-ss2a8"], b"--glide-ss2a8 requires"),

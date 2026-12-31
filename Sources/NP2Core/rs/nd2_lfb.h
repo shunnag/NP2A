@@ -12,6 +12,7 @@ enum {
     ND2_LFB_RAW = 0x4c460301,
     ND2_LFB_ARGB_QUERY = 0x52534c41, ND2_LFB_ARGB = 0x4c460401,
     ND2_LFB_1555 = 0x4c460501, ND2_LFB_RAW1555 = 0x4c460601,
+    ND2_LFB_H5 = 0x48450000,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
     ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45,
@@ -234,6 +235,26 @@ static inline unsigned nd2_lfb_size32(unsigned format)
 static inline int nd2_lfb_rgb_factor(unsigned f)
 {
     return f <= 9 || f == 15;
+}
+
+// Narrow H5 locks use the existing low four bits for the dither
+// pattern and A1 factors. Bits 4..5 and 6..7 select the RGB and alpha
+// equations. Keep the ordinary lock validator unchanged for older DDIs.
+static inline int nd2_lfb_valid_h5(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan,
+                                   int argb1555, unsigned texture_end, int equations)
+{
+    if (!equations || (p->dither & ~255u) != ND2_LFB_H5)
+        return nd2_lfb_valid(p, width, height, scan, argb1555, texture_end);
+    if (p->version != (argb1555 ? ND2_LFB_1555 : ND2_LFB_REPLY) ||
+        !nd2_lfb_rgb_factor(p->src) || !nd2_lfb_rgb_factor(p->dst) ||
+        ((p->dither >> 4) & 3) == 3 || ((p->dither >> 6) & 3) == 3) return 0;
+    // Check the common layout and pipeline fields without modifying the
+    // actual selectors used by the store or retained across a snapshot.
+    ND2Lfb base = *p;
+    base.dither &= 15u;
+    base.src = 4;
+    base.dst = 0;
+    return nd2_lfb_valid(&base, width, height, scan, argb1555, texture_end);
 }
 
 static inline int nd2_lfb_alpha_factor(unsigned f)

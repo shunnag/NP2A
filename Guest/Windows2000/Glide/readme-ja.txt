@@ -152,6 +152,10 @@ Glide 3 の全画面の平滑化は、画素ごとに複数の点で色や深度
 この試験には RS-GPU の DDI 9 版 0.8.124 以降と対応する Mac 版を使ってください。
 例  A:\RSGL3TST.EXE /ss8a8
 
+Glide 3 の /blend16 は RGB565 と ARGB1555 で色とアルファの加算、減算、逆減算と
+状態の保存と復元を検査します。DDI 9 版 0.8.125 以降と対応する Mac 版を使います。
+例  A:\RSGL3TST.EXE /blend16
+
 Glide 3 の /rgba は 32 ビット表示、色とアルファの個別マスク、直接転送を検査します。
 対応する Mac 版と RS-GPU 0.8.94 以降（DDI 9）が必要です。
 例  A:\RSGL3TST.EXE /rgba

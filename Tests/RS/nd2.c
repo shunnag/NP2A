@@ -1689,7 +1689,7 @@ static void video_1555(void)
     assert(!device.gpu && !device.argb1555 && command(ND2_1555_ON) == ND2_UNSUPPORTED);
     assert(!nd2_features6(get(ND2_GPU_FEATURES6), ND2_GLIDE_1555));
     device.gpu = calloc(1, ND2_GPU_BYTES);
-    assert(device.gpu && nd2_features6(get(ND2_GPU_FEATURES6), ND2_GLIDE_1555));
+    assert(device.gpu && nd2_features6(get(ND2_GPU_FEATURES6), ND2_GLIDE_1555 | ND2_GLIDE_EQ));
     memset(pixels, 0, count*2);
     for (unsigned i = 0; i <= 0xffff; ++i) nd2_write(&device, ND2_BASE+2*i, 2, i);
     const uint32_t *out = nd2_scanout(&device);
@@ -2379,6 +2379,18 @@ static void linear_1555(void)
         assert(z[0] == 0x1234 && z[1] == 0x1234);
         assert(command(ND2_LFB_END) == ND2_OK);
     }
+    // Independent 15bpp equations. The old opaque green contributes
+    // its alpha before the separate one-bit result is quantized.
+    for (unsigned c = 0; c < 3; ++c) for (unsigned a = 0; a < 3; ++a) {
+        p.src = p.dst = 4;
+        p.dither = ND2_LFB_H5 | (c << 4) | (a << 6) | 8;
+        assert(bind_linear(p) == ND2_OK);
+        rgb[0] = 0x83e0;
+        nd2_write(&device, address, 4, 0x40ff0000);
+        unsigned color = c == 0 ? 0x7fe0 : c == 1 ? 0x7c00 : 0x03e0;
+        assert(rgb[0] == (color | (a == 1 ? 0 : 0x8000)) && z[0] == 0x1234);
+        assert(command(ND2_LFB_END) == ND2_OK);
+    }
     p.version = ND2_LFB_RAW1555;
     p.dither = p.dst = 0; p.src = 4;
     p.format = 2;
@@ -2825,6 +2837,33 @@ static void linear_writes(void)
     nd2_write(&device, address, 4, 0x01ff0000);
     assert(rgb[0] == 0xf800 && z[0] == 255);
     assert(command(ND2_LFB_END) == ND2_OK);
+    ND2Lfb eq = opacity;
+    eq.chroma = 0;
+    eq.write_z = 1;
+    eq.src = eq.dst = 4;
+    for (unsigned c = 0; c < 3; ++c) for (unsigned a = 0; a < 3; ++a) {
+        eq.dither = ND2_LFB_H5 | (c << 4) | (a << 6);
+        assert(bind_linear(eq) == ND2_OK);
+        rgb[0] = 0x07e0;
+        z[0] = 0x50;
+        nd2_write(&device, address, 4, 0xc0ff0000);
+        assert(rgb[0] == (c == 0 ? 0xffe0 : c == 1 ? 0xf800 : 0x07e0));
+        assert(z[0] == (a == 0 ? 255 : a == 1 ? 112 : 0));
+        assert(command(ND2_LFB_END) == ND2_OK);
+    }
+    // SAME_COLOR and its inverse refer to the same operand.
+    eq.src = 8; eq.dst = 9;
+    const unsigned invalid[] = {0, 16, ND2_LFB_H5 | 3, ND2_LFB_H5 | 4,
+                                ND2_LFB_H5 | 48, ND2_LFB_H5 | 192, ND2_LFB_H5 | 256};
+    for (unsigned i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
+        eq.dither = invalid[i];
+        assert(bind_linear(eq) == ND2_INVALID);
+    }
+    eq.dither = ND2_LFB_H5;
+    assert(bind_linear(eq) == ND2_OK);
+    rgb[0] = 0x0400;
+    nd2_write(&device, address, 4, 0x00a00000);
+    assert(rgb[0] == 0x61e0 && command(ND2_LFB_END) == ND2_OK);
     rgb[0] = z[0] = 0;
     // A retained read pointer needs a disjoint, fixed-pitch shadow.
     enum { READ = 24 << 20, PITCH = 1024 };

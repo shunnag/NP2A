@@ -180,6 +180,9 @@ static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t, unsigned limi
 static bool rs8_style_ok(const RS8Packet *q, unsigned limit)
 {
     const RS8Style *s = &q->style;
+    if ((rs8_is_1555(s->dither) || rs8_is_eq565(s->dither)) &&
+        (q->version != RS8_VERSION || !rs8_glide_eq_valid(s->dither) ||
+         (rs8_is_1555(s->dither) && s->z == RS8_GLIDE_ALPHA))) return false;
     if (s->cull < 1 || s->cull > 3 || (s->shade != RS8_SHADE_PERSPECTIVE && (s->shade < 1 || s->shade > 2)) ||
         (s->z == RS8_GLIDE_ALPHA ? q->version != RS8_VERSION || s->compare_z != 8 ||
              !rs8_glide_alpha_valid(s->bias) || s->write_z > 1 :
@@ -1110,11 +1113,16 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             }
             unsigned old_alpha = 0, prefog = 0;
             bool five = !view->xrgb && rs8_is_1555(s->dither);
-            if (five && ((s->dither >> 6) & 15) == 15) prefog = rs8_pack(src);
+            bool eq = !view->xrgb && rs8_is_eq565(s->dither);
+            if ((five || eq) && ((s->dither >> 6) & 15) == 15) prefog = rs8_pack(src);
             if (aux_alpha) {
                 old_alpha = aux[x];
                 if ((s->bias >> 6) == 15) prefog = rs8_pack(src);
-                if (s->write_z) aux[x] = (uint16_t)v2_aux_alpha(s->bias, rs8_pack(src) >> 24, old_alpha);
+                if (s->write_z) {
+                    unsigned a = rs8_pack(src) >> 24;
+                    aux[x] = (uint16_t)(eq ? v2_h5_alpha(s->dither, a, old_alpha, (s->dither >> 14) & 3) :
+                                             v2_aux_alpha(s->bias, a, old_alpha));
+                }
             } else if (packed) {
                 uint32_t *dst = view->d24s8 + row + x;
                 unsigned ref_z = rs8_depth_ref(z, s->z, s->bias);
@@ -1148,14 +1156,16 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 src.w = a;
             }
             bool wide = view->xrgb != NULL;
-            if ((written & 1u) && aux_alpha) {
+            if ((written & 1u) && (five || eq)) {
+                unsigned color = rs8_glide_h5_color(rs8_pack(src), out[x], prefog, s->dither,
+                                                     aux_alpha ? old_alpha & 255 : 255, x, y);
+                if (!five || !(s->blend & 0x38)) out[x] = (uint16_t)rs8_color_write(s->blend, out[x], color, false);
+            } else if ((written & 1u) && aux_alpha) {
                 unsigned matrix = s->dither == RS8_GLIDE_2X2 ? 1 : s->dither ? 2 : 0;
                 unsigned rgb = rs8_glide_aux_color(rs8_pack(src), out[x], old_alpha, prefog, s->bias, matrix, x, y);
                 out[x] = (uint16_t)rs8_color_write(s->blend, out[x], rgb, false);
             } else if ((written & 1u) && r->multiple && r->multiple->first.format) {
                 rs8_extended_fragment(&r->multiple->first, s, r->output.factor, src, x, y);
-            } else if ((written & 1u) && five) {
-                out[x] = (uint16_t)rs8_glide_1555(rs8_pack(src), out[x], prefog, s->dither, s->blend, x, y);
             } else if (written & 1u) {
                 unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;
                 unsigned factor = s->fog & RS8_FOG_PREFOG ? prefog : r->output.factor;

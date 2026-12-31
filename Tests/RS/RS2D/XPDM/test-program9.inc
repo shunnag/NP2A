@@ -1154,6 +1154,16 @@ static void test_ps9(void)
     assert(!rs8_glide_dither_mode(rs8_glide_dither_tag(0, 3)));
     assert(PS9(0x10008, 26, 1, 0x10008, 7, 0, 0x10008, 47, rs8_glide_dither_tag(0, 2), 0x10034, 4, 0, 1));
     assert(sent_style.dither == RS8_GLIDE_4X4 && !sent_style.z && !sent_style.bias);
+    // Never accept a pattern from STENCILREF. A feature probe, the
+    // owning narrow surface and a complete control are all required.
+    unsigned eq565 = RS8_GLIDE_EQ565 | (8 << 2) | (9 << 6) | (2 << 12) | (1 << 14);
+    assert(PS9(0x10008, 57, eq565, 0x10034, 4, 0, 1) && sent_style.dither == RS8_GLIDE_4X4);
+    f.glide_eq = TRUE;
+    assert(PS9(0x10008, 57, eq565, 0x10034, 4, 0, 1) && sent_style.dither == (eq565 | 2048));
+    assert(PS9(0x10008, 57, eq565 | 1024, 0x10034, 4, 0, 1) && sent_style.dither == RS8_GLIDE_4X4);
+    assert(PS9(0x10008, 57, eq565 | (3<<12), 0x10034, 4, 0, 1) && sent_style.dither == RS8_GLIDE_4X4);
+    assert(PS9(0x10008, 57, 0, 0x10034, 4, 0, 1) && sent_style.dither == RS8_GLIDE_4X4);
+    f.glide_eq = FALSE;
     // A random BOOL, a 32-bit surface or an old host cannot opt in.
     unsigned tag15 = RS8_GLIDE_1555 | factors;
     assert(PS9(0x10008, 26, tag15, 0x10008, 47, RS8_GLIDE_1555_TAG, 0x10034, 4, 0, 1));
@@ -1169,6 +1179,12 @@ static void test_ps9(void)
     assert(sent_style.dither == (tag15 | 1024) && f.packet.style.dither == 1);
     assert(PS9(0x10008, 57, RS8_GLIDE_1555 | (9 << 2), 0x10008, 26, 0, 0x10034, 4, 0, 1));
     assert(sent_style.dither == tag15);
+    f.glide_eq = TRUE;
+    unsigned eq15 = RS8_GLIDE_1555 | (eq565 & 65535);
+    assert(PS9(0x10008, 57, eq15, 0x10034, 4, 0, 1) && sent_style.dither == eq15);
+    assert(PS9(0x10008, 57, eq565, 0x10034, 4, 0, 1) && sent_style.dither == eq15);
+    assert(PS9(0x10008, 57, tag15, 0x10034, 4, 0, 1) && sent_style.dither == tag15);
+    f.glide_eq = FALSE;
     f.glide_chain2 = TRUE;
     assert(PS9(0x10008, 47, RS8_GLIDE_SS2_TAG) && !f.glide_samples);
     f.glide_1555 = FALSE;
