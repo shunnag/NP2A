@@ -173,12 +173,22 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     bad = []
     invalid("mix-short", data[:checksum-1])
     invalid("mix-crc", data[:mix+8] + bytes([data[mix+8] ^ 1]) + data[mix+9:])
+
+    # Build the reflected Castagnoli table once. Some tests cover
+    # tens of MiB before the first changed field.
+    table = []
+    for value in range(256):
+        for _ in range(8):
+            value = (value >> 1) ^ ((value & 1) * 0x82f63b78)
+        table.append(value)
+
     def crc32c(block, crc=0xffffffff):
         for byte in block:
-            crc ^= byte
-            for _ in range(8):
-                crc = (crc >> 1) ^ ((crc & 1) * 0x82f63b78)
+            crc = (crc >> 8) ^ table[(crc ^ byte) & 255]
         return crc
+
+    if crc32c(b"456789", crc32c(b"123")) ^ 0xffffffff != 0xe3069283:
+        raise SystemExit("Incorrect incremental CRC-32C")
 
     # Recompute CRC-32C to exercise semantic validation in preflight.
     for off, value in ((0, 0), (4, 4), (8, 65537), (16, 4), (20, 0x200001), (24, 65537),
@@ -414,6 +424,17 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         invalid(mode + "-large", data[:start+6] + bytes([data[start+6] ^ 1]) + data[start+7:])
         invalid(mode + "-bank-tag", data[:start+6] + bytes([data[start+6] ^ 8]) + data[start+7:])
         invalid(mode + "-quad-tag", data[:start+6] + bytes([data[start+6] ^ 2]) + data[start+7:])
+        # Sample bank edits share the entire pixel payload. The tag
+        # edit starts in the header and needs a full recomputation.
+        if banks:
+            checksum = start + size - 4
+            prefix = crc32c(memoryview(data)[start:tail])
+
+            def bank_crc(image, header_changed=False):
+                part = memoryview(image)
+                crc = crc32c(part[start:tail]) if header_changed else prefix
+                struct.pack_into("<I", image, checksum, crc32c(part[tail:checksum], crc) ^ 0xffffffff)
+
         if quad:
             offset = tail + bank_size
             extra = int.from_bytes(data[offset:offset+2048], "little")
@@ -425,8 +446,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                 b = bytearray(data)
                 b[offset + bit//8] ^= 1 << (bit%8)
                 b[offset + replacement//8] |= 1 << (replacement%8)
-                checksum = start + size - 4
-                struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+                bank_crc(b)
                 invalid(mode + "-quad-" + label, b)
         if banks:
             bitmap = data[tail:tail+2048]
@@ -443,15 +463,13 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                         bit = 1 if label == "hole" else pages - 1
                         b[tail + bit//8] ^= 1 << (bit%8)
                         b[tail+96] = 1
-                    checksum = start + size - 4
-                    struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+                    bank_crc(b, header_changed=label == "tag")
                     invalid(mode + "-primary-" + label, b)
             if count == 1 and not quad:
                 # A valid CRC must not make guest scanout memory a sample bank.
                 b = bytearray(data)
                 b[tail], b[tail+96] = 1, 0
-                checksum = start + size - 4
-                struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+                bank_crc(b)
                 invalid(mode + "-outside", b)
         # Combining the old count bits is valid only with the 9x mode
         # marker. Changing either field alone must not pass as a new layout.
