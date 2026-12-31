@@ -283,6 +283,16 @@ Scripts/test-core-vectors --data out/cpu-vectors --download --report out/core-ve
 Scripts/test-core-vectors --data out/cpu-vectors --cpu v30 --strict
 ```
 
+[80286 の FLAGS を検査する試験](../upstream-reports/17-i286-visible-flags.md)では、上の集計とは別に5命令を確認します。
+通常のメモリ配置では9,711件を実行できます。`--ram-bus` を加えると、試験用のコピーに限り
+10FFFFhまでをRAMに割り当て、25,000件すべてを実行します。ゲストから見えるFLAGSの全16ビット、
+汎用レジスタ、セグメントレジスタ、IPとメモリを比較します。
+
+```sh
+Scripts/test-core-vectors --data out/cpu-vectors --download --i286-flags --strict
+Scripts/test-core-vectors --data out/cpu-vectors --i286-flags --ram-bus --strict
+```
+
 ## OSを起動して比較する
 
 追加試験には、[FreeDOS(98)の2HD版](https://bauxite.sakura.ne.jp/software/dos/freedos.htm)の `fd98_2hd144_20220123.zip` から取り出した `fd98_2hd.img` と、[ELKS 0.9.2のPC-98版](https://github.com/ghaerr/elks/releases/tag/v0.9.2)の `fd1232-pc98.img` を使います。[ELKSの対応機種とイメージの説明](https://tyama501.github.io/elks98doc/)も参照できます。どちらもリポジトリには含めていません。

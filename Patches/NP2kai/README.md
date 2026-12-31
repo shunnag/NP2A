@@ -167,6 +167,8 @@
 | [0150](0150-pci-rom-window.patch) | 機能追加 | PCI の 063Ch で D8000h〜DBFFFh の参照先を切り替え、IDE と隣接領域を保持 | Select a read-only PCI ROM at D8000h–DBFFFh via port 063Ch and preserve IDE and adjacent memory |
 | [0151](0151-i286-lock-prefix.patch) | バグ修正 | 80286でLOCKの前のセグメント指定とREPを同じ命令に適用 | Keep segment overrides and REP across LOCK in the 80286 C interpreter |
 | [0152](0152-optional-rom-load-events.patch) | 機能追加 | リセットで実際に読み込んだ外部 ROM とフォントを種類ごとに記録 | Report the external ROM groups read at reset and the origin of font banks |
+| [0153](0153-i286-trap-boundaries.patch) | バグ修正 | 80286 で SS 読み込み後の停止を遅らせ、HLT 前後の戻り番地と TF 解除時の最終ステップを修正 | Correct 80286 single-step delivery around SS, HLT and TF changes |
+| [0154](0154-i286-visible-flags.patch) | バグ修正 | 80286 の FLAGS を読み出すときと割り込みで保存するときの予約ビットを修正 | Correct reserved bits in 80286 FLAGS reads and interrupt frames |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
@@ -261,6 +263,7 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 ## 上流更新と廃止
 
 [Scripts/bump-upstream](../../Scripts/bump-upstream)で更新する際も同じ順序で適用します。
+[NP21/W の先行修正](np21w.md) は、適用できた場合も関連ファイルの変更を確認します。`Scripts/review-np21w` で、候補から重複するパッチを仮に外した結果を照合できます。
 
 | 結果 | 対応 |
 | --- | --- |
@@ -272,6 +275,8 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 廃止時はパッチを削除し、ほかのパッチが触れないファイルだけをソース一覧から外します。再生成で不要なコピーも削除されます。
 
 ## English
+
+[NP21/W overlap review](np21w.md) lists backports and related fixes. `Scripts/review-np21w <kai-commit>` flags changed files even if every patch still applies. Add `--without 0117 0142` to compare the entire patched series at the pin with the candidate after omitting just those two patches. This comparison does not change either checkout.
 
 The [review table](review.md) gives a tested application order for each patch and lists the behaviour to exercise. Run `Scripts/test-patch-order 0148` to apply and reverse the font change in a temporary directory. Run `Scripts/test-font-transfer` to compare the character data with NP2kai.
 

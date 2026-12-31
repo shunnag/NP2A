@@ -6,6 +6,13 @@
 
 両ブランチの依存先はNP2kai `5939e0c`、NeiroKit 0.52.0、ymfm-fix `aa66bd7` です。ビルド21には実機ROMの選択と読み込み結果の表示、ファイル名の大文字・小文字への対応、16ドットフォント、PCI ROMの切り替え、80286のLOCK修正、GM2とXGの音色選択が含まれます。これらを差分から取り込む必要はありません。ビルド20用の差分は[移行前の手順](https://github.com/shunnag/NP2A/blob/ea464645360a572a02ecaeb065ecd6109d560243/Docs/RS/port.md)と同じ版のスクリプトで再現できます。
 
+ビルド21の後に [main の `7a094ce8`](https://github.com/shunnag/NP2A/commit/7a094ce8336cececd44c24bdb09a2b24f65cb092) までを取り込みました。
+`core`、`settings`、`full` には、80286 の[シングルステップ割り込み](../../Docs/upstream-reports/16-i286-trap-boundaries.md)と
+[FLAGS の予約ビット](../../Docs/upstream-reports/17-i286-visible-flags.md)の修正、および
+[NP21/W の先行移植を照合する手順](../../Patches/NP2kai/np21w.md)も含みます。
+差分を適用する基点は引き続きビルド21です。すでにこの更新がある本流への移植では、0153・0154 を重ねて適用せず、
+`Scripts/test-core-devices` と [FLAGS の実機記録を使う試験](../../Docs/upstream-reports/17-i286-visible-flags.md) で共通の動作を確認します。
+
 ## どれを選ぶか
 
 [RS-Mix](windows2000-mix.md) は RS の表示用レジスタに追加したオプション音源です。
@@ -248,4 +255,6 @@ Scripts/test-rs-release --all-cores
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、本流のパッチや共通化した演算ヘッダーが変わっていないことも確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
 - [公開版との比較](tests.md#公開版と直接比較する)にはリリース時のテストプログラム、ディスク、依存関係を使います。`Scripts/export-core-patch` はNP2kai単体向けなので、RSのフックを除外します。
 
-次のリリースを基点にするときは、旧RSの先端を保ったまま新しいタグから統合し、`Scripts/export-rs` の `BASE` と `VERSION` を更新します。本流で採用済みの処理を重ねず、NP2kaiのパッチからソースを再生成し、上の検証をやり直します。
+`Scripts/test-rs-export` の `SHARED_TIP` は最後に取り込んだ `main` のコミットです。共通のパッチは [一覧](../../Patches/NP2kai/README.md) と [適用順](../../Patches/NP2kai/review.md) の各行を番号ごとに照合します。RS の追加行を挟んでも、共通の種別や説明が変われば検出できます。
+
+次のリリースを基点にするときは、旧RSの先端を保ったまま新しいタグから統合し、`Scripts/export-rs` の `BASE` と `VERSION` を更新します。`SHARED_TIP` も同じコミットにそろえ、基点との差がなくなったファイルを `Scripts/export-rs` の選択から外します。本流で採用済みの処理を重ねず、NP2kaiのパッチからソースを再生成し、上の検証をやり直します。

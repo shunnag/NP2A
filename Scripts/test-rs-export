@@ -19,6 +19,7 @@ CR4_SOURCE = "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c"
 CR4_PATCH = "Patches/NP2kai/0134-rs-cr4-pages.patch"
 HOSTDRV_SOURCE = "Sources/NP2Core/patched/generic/hostdrv.c"
 HOSTDRV_PATCH = "Patches/NP2kai/0116-rs-hostdrive.patch"
+SHARED_TIP = "7a094ce8336cececd44c24bdb09a2b24f65cb092"  # last common 80286 and NP21/W update
 # These files already ship with the base. Changes here deserve a separate
 # review instead of quietly becoming part of a CPU import.
 SHARED = {
@@ -112,6 +113,7 @@ def test_build(tree, label):
         return
     verify("Scripts/patch-upstream", "--check")
     verify("Scripts/test-patch-order")
+    verify("Scripts/test-np21w-review")
     verify("Scripts/test-font-transfer")
     verify("Scripts/port-contract", "--check", "ia32")
     verify("Scripts/test-core-x87")
@@ -164,6 +166,37 @@ def files_in(patch):
         require(key not in changes, "Duplicate file: " + key)
         changes[key] = chunk.rstrip(b"\n")
     require(changes, "Empty patch")
+    return changes
+
+
+def main_updates():
+    """Main work after build 21, including the shared 80286 and NP21/W tests."""
+    run(ROOT, "git", "merge-base", "--is-ancestor", BASE, SHARED_TIP)
+    run(ROOT, "git", "merge-base", "--is-ancestor", SHARED_TIP, "HEAD")
+    for filename in ("README.md", "review.md"):
+        name = "Patches/NP2kai/" + filename
+        # RS can add rows between any two main entries. Match whole rows,
+        # including patch type, link and both descriptions, by number.
+        def entries(revision):
+            text = run(ROOT, "git", "show", f"{revision}:{name}")
+            return {m[1]: m[0] for m in re.finditer(rb"^\| \[(\d{4})\].*$", text, re.M)}
+
+        common = entries(SHARED_TIP)
+        current = entries("HEAD")
+        require(common, f"Missing main entries in {name}")
+        for number, row in common.items():
+            require(current.get(number) == row, f"{name} differs from main at {number.decode()}")
+    if BASE == SHARED_TIP:
+        return {}
+    diff = run(ROOT, "git", "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff",
+               "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", BASE, SHARED_TIP)
+    changes = files_in(b"\n" + diff)
+    # The RS branch extends the tables and the CPU vector runner. Their
+    # inputs, including the test-only RAM bus, are still common files.
+    for name in ("Patches/NP2kai/README.md", "Patches/NP2kai/review.md", "Scripts/test-core-vectors",
+                 "Tests/CoreBench/Vectors/main.c", "Tests/CoreBench/Vectors/inspect.c"):
+        require(name in changes, f"Review the files shared with main on {name}")
+        del changes[name]
     return changes
 
 
@@ -261,6 +294,7 @@ def main():
     # A successful export must keep every released patch, including when
     # a file was renamed or a patch was accidentally marked RS-specific.
     fixed = SHARED | {p for p in released if p.startswith("Patches/NP2kai/") and p.endswith(".patch")}
+    updates = main_updates()
     for label, parts in X["TARGETS"].items():
         with tempfile.TemporaryDirectory(prefix="np2a-rs-transfer-") as tmp:
             work = Path(tmp).resolve()
@@ -269,6 +303,9 @@ def main():
             paths = set(files)
             shared = fixed & paths
             if label in ("core", "settings", "full"):
+                for path, expected in updates.items():
+                    require(files.get(path) == expected, f"{label} diverged from main on {path}")
+                shared.difference_update(updates)
                 check_patched_sources(files)
                 check_shared_overlays(work, patch, files)
                 if label == "settings":
@@ -595,8 +632,9 @@ def main():
                         label + " should move the NPDISP picker together with machine settings")
                 require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
                         b'path: "NP2A-RS"' not in patch, label + " changed defaults")
-                require(all("-rs-" in p for p in paths if p.endswith(".patch")),
-                        label + " rewrote a released NP2kai patch")
+                require(all(p not in released and ("-rs-" in p or p in updates)
+                            for p in paths if p.endswith(".patch")),
+                        label + " changed a released patch or added a patch missing from main and RS")
             print(f"{label:12} {len(paths):3} paths, {len(patch):7} bytes, replay OK", flush=True)
             if label == "full":
                 continue  # The exporter checks the complete Git tree including binaries.

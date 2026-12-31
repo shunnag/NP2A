@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Flag NP21/W overlaps even when the local NP2kai patches still apply.
+
+By default compare the pinned NP2kai tree with the vendor checkout's
+HEAD. Use --without for an actual candidate and --simulate to move a
+subset ahead of the local series at the pin. Neither mode edits a
+checkout, updates a submodule or retires a patch.
+Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+import zipfile
+
+order = runpy.run_path(str(Path(__file__).with_name("test-patch-order")))
+root, vendor, series = (order[k] for k in ("ROOT", "VENDOR", "SERIES"))
+git, require = order["git"], order["require"]
+
+
+def catalog(files, paths):
+    rows = {}
+    for line in (series / "np21w.md").read_text(encoding="utf-8").splitlines():
+        if not line.startswith("| ["):
+            continue
+        fields = [s.strip() for s in line.split("|")[1:-1]]
+        require(len(fields) == 5, f"Check np21w.md row: {line}")
+        link, version, reason, extra, test = fields
+        key = link[1:5]
+        require(key not in rows and key in files and link == f"[{key}]({files[key].name})",
+                f"Missing, stale or duplicate NP21/W entry: {link}")
+        require(re.fullmatch(r"rev[0-9]+(?:β[0-9]+)?", version) and reason, link)
+        names = set(paths[key])
+        if extra != "—":
+            for token in extra.split():
+                require(re.fullmatch(r"`[A-Za-z0-9_./-]+`", token), f"{key}: {token}")
+                name = Path(token[1:-1])
+                require(not name.is_absolute() and ".." not in name.parts, token)
+                names.add(name)
+        require(re.fullmatch(r"`test-[a-z0-9-]+`", test) and
+                (root / "Scripts" / test[1:-1]).is_file(), f"{key}: {test}")
+        rows[key] = version, names, test[1:-1]
+    for key, path in files.items():
+        header = path.read_bytes().split(b"\n--- a/", 1)[0]
+        if re.search(rb"^Upstream-Status: (?:backport .*|.*Neko Project )21/W", header, re.M):
+            require(key in rows, f"Record {key} in Patches/NP2kai/np21w.md")
+    require(rows, "Missing NP21/W review entries")
+    return rows
+
+
+def digest(file):
+    value = hashlib.sha256()
+    for chunk in iter(lambda: file.read(262144), b""):
+        value.update(chunk)
+    return value.hexdigest()
+
+
+def contents(path):
+    # The distribution and its inner source archive are different files.
+    # Strip only the common version directory. Never extract or run anything.
+    items = {}
+    folder = None
+    with path.open("rb") as stream:
+        print(f"{digest(stream)}  {path}")
+        with zipfile.ZipFile(stream) as source:
+            for item in source.infolist():
+                if item.is_dir():
+                    continue
+                first, _, name = item.filename.partition("/")
+                if folder is None:
+                    folder = first
+                require(first == folder and "\\" not in item.filename and
+                        all(p not in ("", ".", "..") for p in item.filename.split("/")) and
+                        name and Path(name) not in items, f"Check source path: {item.filename!r}")
+                with source.open(item) as data:
+                    items[Path(name)] = digest(data)
+    require(Path("pccore.c") in items and Path("cbus/atapicmd.c") in items,
+            f"{path}: supply the inner NP21/W source ZIP")
+    return items
+
+
+def source_changes(old, new):
+    a, b = contents(old), contents(new)
+    delta = {p for p in a.keys() | b.keys() if a.get(p) != b.get(p)}
+    print(f"NP21/W sources: {len(a)} -> {len(b)} files, {len(delta)} changed")
+    for p in sorted(delta):
+        print("A" if p not in a else "D" if p not in b else "M", p)
+    return delta
+
+
+def changes(base, target):
+    # A rename out of a covered path must still flag the old name.
+    data = git(vendor, "diff", "--name-only", "--no-renames", "-z", base, target, "--").stdout
+    return {Path(os.fsdecode(p)) for p in data.split(b"\0") if p}
+
+
+def report(rows, changed):
+    hits = []
+    for key, (version, paths, test) in rows.items():
+        touched = paths & changed
+        if touched:
+            names = ", ".join(map(str, sorted(touched)))
+            hits.append(f"{key} {version}: {names} -> Scripts/{test}")
+    print(f"NP21/W: review {len(hits)} of {len(rows)} tracked patches")
+    for line in hits:
+        print(line)
+    return hits
+
+
+def patched(revision, names, patches, first=()):
+    # Read Git blobs, including original line endings. Never follow
+    # symlinks from the vendor tree or use generated patched copies.
+    with tempfile.TemporaryDirectory(prefix="np2a-review-") as tmp:
+        work = Path(tmp)
+        git(work, "init", "-q")
+        for name in sorted(names):
+            p = work / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(git(vendor, "cat-file", "blob", f"{revision}:{name}").stdout)
+        # The simulated import must apply on its own to a clean Kai pin.
+        # The remaining series must then apply to that result.
+        for stage in (first, patches):
+            if stage:
+                git(work, "-c", "core.whitespace=cr-at-eol", "apply", "--whitespace=error-all", *stage)
+        return {name: (work / name).read_bytes() for name in names}
+
+
+def compare(base, target, files, names, omit, *, simulate=False):
+    before = patched(base, names, list(files.values()))
+    first = [files[k] for k in sorted(omit)] if simulate else []
+    after = patched(target, names, [p for k, p in files.items() if k not in omit], first)
+    mode = "simulated import of" if simulate else "without"
+    print(f"NP21/W: {mode} {' '.join(sorted(omit))}, compared {len(names)} patched and related files")
+    delta = [p for p in sorted(names) if before[p] != after[p]]
+    for p in delta:
+        print(f"  differs: {p}")
+    require(not delta, "Patched output differs. Review the changes and retest.")
+    print("Byte-identical for the compared files only. Run the behaviour tests before retirement.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", nargs="?", help="local NP2kai revision")
+    parser.add_argument("--sources", nargs=2, type=Path, metavar=("OLD", "NEW"),
+                        help="compare two local NP21/W source ZIPs instead of Kai revisions")
+    parser.add_argument("--without", nargs="+", metavar="NNNN", default=[],
+                        help="test the full series without these tracked patches on the target only")
+    parser.add_argument("--simulate", nargs="+", metavar="NNNN", default=[],
+                        help="apply the listed patches first to the pin, then the remaining series")
+    args = parser.parse_args()
+    if args.sources and (args.target is not None or args.without or args.simulate):
+        parser.error("cannot combine --sources with a Kai revision, --without or --simulate")
+    if args.simulate and (args.target is not None or args.without):
+        parser.error("--simulate uses only the pin and cannot take a Kai revision or --without")
+    for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        os.environ.pop(name, None)
+    ordered = sorted(series.glob("*.patch"))
+    files = {p.name[:4]: p for p in ordered}
+    require(len(files) == len(ordered), "Duplicate patch number")
+    paths = {k: order["targets"](p) for k, p in files.items()}
+    rows = catalog(files, paths)
+    if args.sources:
+        try:
+            report(rows, source_changes(*args.sources))
+        except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+            raise SystemExit(f"NP21/W source ZIP: {exc}")
+        return
+    requested = args.simulate or args.without
+    omit = set(requested)
+    require(len(omit) == len(requested) and omit <= rows.keys(),
+            "Use distinct patch numbers from Patches/NP2kai/np21w.md")
+    base = git(root, "rev-parse", "HEAD:Vendor/NP2kai").stdout.decode().strip()
+    related = set.union(*(entry[1] for entry in rows.values()))
+    tracked = git(vendor, "ls-tree", "-r", "-z", "--name-only", base, "--", *sorted(related)).stdout
+    missing = related - {Path(os.fsdecode(p)) for p in tracked.split(b"\0") if p}
+    require(not missing, f"Check NP21/W paths at the pin: {sorted(missing)}")
+    if args.simulate:
+        print(f"NP2kai {base[:12]}: simulate an exact upstream import of {' '.join(sorted(omit))}", flush=True)
+        compare(base, base, files, related.union(*paths.values()), omit, simulate=True)
+        return
+    target = git(vendor, "rev-parse", "--verify", "--end-of-options",
+                 (args.target or "HEAD") + "^{commit}").stdout.decode().strip()
+    print(f"NP2kai {base[:12]}..{target[:12]}")
+    report(rows, changes(base, target))
+    if omit:
+        compare(base, target, files, related.union(*paths.values()), omit)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        command = exc.cmd[5] if exc.cmd[3] == "-c" else exc.cmd[3]
+        raise SystemExit(f"NP21/W: failed to read or replay the selected tree (git {command})")

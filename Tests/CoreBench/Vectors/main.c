@@ -7,7 +7,7 @@
 #include <string.h>
 
 int vectors_ia32(int extended);
-int vectors_i286(int v30);
+int vectors_i286(int v30, int full_flags);
 
 int main(int argc, char **argv)
 {
@@ -18,7 +18,8 @@ int main(int argc, char **argv)
 	int extended = faults ? 2 : !strcmp(argv[1], "80386-full");
 	int ia32 = extended || !strcmp(argv[1], "80386");
 	int v30 = !strcmp(argv[1], "v20") || !strcmp(argv[1], "v30");
-	if (!ia32 && !v30 && strcmp(argv[1], "80286")) return 2;
+	int full_flags = !strcmp(argv[1], "80286-flags");
+	if (!ia32 && !v30 && !full_flags && strcmp(argv[1], "80286")) return 2;
 	const np2a_core_api *api = ia32 ? np2a_core_ia32() : np2a_core_i286();
 	np2a_config config;
 	api->config_init(&config);
@@ -33,7 +34,7 @@ int main(int argc, char **argv)
 		api->reset();
 		if (api->cpu_preset_current() != (int)i) return 1;
 	}
-	int error = ia32 ? vectors_ia32(extended) : vectors_i286(v30);
+	int error = ia32 ? vectors_ia32(extended) : vectors_i286(v30, full_flags);
 	api->terminate();
 	return error || fflush(stdout) || ferror(stdout);
 }

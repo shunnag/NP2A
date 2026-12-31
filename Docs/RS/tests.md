@@ -215,13 +215,25 @@ Scripts/test-rs-app-cli --app out/NP2A-RS.app
 
 [NP2A 0.86.104.260905.21](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.21) の `46106cd4` をローカルのGit履歴から展開します。[比較スクリプト](../../Scripts/test-rs-release)は公開時のプログラム、検査用コード、起動ディスクを使い、公開版と `NP2A_RS=0`、公開版と `NP2A_RS=1` をそれぞれ比較します。依存先3件も公開時のコミットに固定します。配布アプリのインストールや手元の設定の読み込みは行いません。
 
+公開版との比較は、既定で PC-9821 を調べます。リリース後の修正も含めて全機種を比べる場合は、
+`--shared-main` で [RS に取り込んだ main の版](https://github.com/shunnag/NP2A/commit/7a094ce8336cececd44c24bdb09a2b24f65cb092) を指定します。
+この場合も公開版の検査器、起動ディスクの生成コード、依存先が変わっていないことを確認します。
+80286 の実装は比較する2ファイルが RS とバイト単位で一致することも確認します。
+
 ```sh
-Scripts/test-rs-release --all-cores --stress 12800
-Scripts/test-rs-release --all-cores --stress 12800 --freedos "$media/fd98_2hd.img" \
+Scripts/test-rs-release --stress 12800
+Scripts/test-rs-release --shared-main --all-cores --stress 12800 --freedos "$media/fd98_2hd.img" \
   --freedos-hdi "$media/fd98_hd_250m.hdi" --elks "$media/fd1232-pc98.img"
 ```
 
-2.4576 MHz×8、44,100 HzでPC-9821の81項目に画面診断と音楽を加えます。`--all-cores` では80286とV30でも各38項目を実行します。2行目は[4通りのOS起動](#機種別のosとディスク)も各CPUで比較します。実行時間を比較するときは `--repeat 5 --show-samples` を付けます。計時の対象は公開版とRS有効時のPC-9821です。
+公開版との直接比較に `--all-cores` を付けると、80286 の `alu` の 271 フレーム目でメモリの差を検出して止まります。
+[0154](../upstream-reports/17-i286-visible-flags.md) で、スタックに保存される FLAGS のビット 1 が 1 になったためです。
+元の起動ディスクを使い、検証用コアだけで 266～277 フレームの RAM を取り出すと、
+変化は 271 フレームの物理アドレス `003FCh` の 1 バイト（`44h` から `46h`）でした。
+公開版に [0153](../upstream-reports/16-i286-trap-boundaries.md) だけを加えた時点では全 561 記録が一致し、
+0154 まで適用するとこの 1 記録だけが異なります。比較対象から RAM や特定のビットを除く処理はありません。
+
+2.4576 MHz×8、44,100 HzでPC-9821の81項目に画面診断と音楽を加えます。`--all-cores` では80286とV30でも各38項目を実行します。2行目は[4通りのOS起動](#機種別のosとディスク)も各CPUで比較します。実行時間を比較するときは `--repeat 5 --show-samples` を付けます。計時の対象は指定した基準とRS有効時のPC-9821です。
 
 [IDE初期化の修正0117](windows2000-performance.md#ide初期化と本流との比較)がビルド16に入ったため、両方のBIOSをそのまま使えます。検証前に `sxsibios.c` の一致を確認します。メモリ上のFLAGSを含め、公開版の検査器が出す全フィールドを照合します。以前の2種類のBIOSを切り替えた比較は[ビルド15時点の手順](https://github.com/shunnag/NP2A/blob/dd450a655244584750fa03c1caafbac46006df48/Docs/RS/tests.md#公開版と直接比較する)に残しました。
 
@@ -230,6 +242,21 @@ Scripts/test-rs-release --all-cores --stress 12800 --freedos "$media/fd98_2hd.im
 [前の基点での検証](build18.md)ではOS起動を含めて342件を照合します。RSの有効・無効でそれぞれPC-9821は19群、80286は11群、V30は9群の入力を1群あたり12,800件ずつ検査します。
 
 [ビルド12との比較](https://github.com/shunnag/NP2A/blob/bead74580d422f4d469c1bd963d5b2a4aeac1fe5/Docs/RS/tests.md#公開版と直接比較する)で差が出たWAIT、タイマー、TSSのI/Oマップはすでに本流で修正されています。ビルド18との比較でも、過去に差が出た項目を含めて全件の一致を求めています。
+
+### ビルド21以降の照合結果
+
+[共通の修正を取り込んだ版](port.md)で、RS の有効・無効をそれぞれ検査しました。表の件数は2構成の合計です。
+
+| 比較する版 | 機種 | 結果 |
+| --- | --- | --- |
+| 公開版21 と RS | PC-9821 | OS 起動を含む 174 件すべて一致 |
+| 公開版21 と RS | V30 | 公開版の `compare_suite` で V30 だけを別に実行。OS 起動を含む 84 件すべて一致 |
+| 公開版21 と RS | 80286 | `mixed` の保存までの 561 記録で相違は上記と同じ 271 フレーム目の 1 件。互いの保存状態で再開後は一致 |
+| `main` の `7a094ce8` と RS | 全機種 | `--shared-main --all-cores` で OS 起動を含む 342 件すべて一致 |
+
+80286 の旧版との読み込みは、[検査器](../../Scripts/benchmark-core)の `run` で、両版にそれぞれ
+`mixed` を 560 フレーム実行させて `save` し、各ファイルを両方の版で `resume` して確認しました。
+各回とも 48 フレームと終了時の記録が一致しました。公開版と現行版の 80286 全項目が一致したとは扱いません。
 
 ## モード切り替えとページングの診断
 

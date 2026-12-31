@@ -241,6 +241,14 @@ skip() {
 	echo "SKIP|$1" >> "$RESULTS"
 }
 
+# A second implementation can live in another file and leave every
+# patch applicable. Report related paths before trying the series.
+# shellcheck disable=SC2329 # Passed to step below.
+np21w_review() {
+	"$TREE/Scripts/review-np21w" "$TARGET" | tee "$TMP/np21w-review"
+}
+step "review-np21w" np21w_review
+
 # The patched copies follow the new upstream files before anything compiles
 # them. A patch that conflicts, or that upstream now has, fails here with its
 # name; the copies of the other patches are still not written then, so the
@@ -322,6 +330,14 @@ if [ -n "$SUMMARY" ]; then
 		echo "|---|---|"
 		while IFS='|' read -r result name; do echo "| $name | $result |"; done < "$RESULTS"
 		echo
+		if [ -s "$TMP/np21w-review" ]; then
+			echo 'NP21/W overlap review'
+			echo
+			echo "$fence"
+			cat "$TMP/np21w-review"
+			echo "$fence"
+			echo
+		fi
 		echo "New commits touching wx/, sdl/, CMakeLists.txt or LICENSES/:"
 		echo
 		echo "$fence"

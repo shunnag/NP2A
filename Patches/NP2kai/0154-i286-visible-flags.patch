@@ -1,0 +1,100 @@
+Subject: i286c: present the 80286 real-mode FLAGS image to guest software
+Upstream-Status: local (compared with Neko Project 21/W rev108 beta 8)
+
+What: Keep the arithmetic representation private to the core. Format
+the guest-visible value consistently for SAHF, LAHF, POPF, IRET,
+PUSHF and both ways of entering an interrupt. Preserve the separate
+V30 behaviour and the overflow latch. Leave the common i286c.mcr
+header in the vendor tree unchanged.
+
+Why: SAHF with AH=28h followed by LAHF returned 28h. Arithmetic
+could also make bit 1 disappear from an interrupt frame. On a real
+80286, bit 1 reads as one, bits 3 and 5 as zero, and the high four
+bits are clear in real mode. This change is independent of when a
+trap is delivered. Review it separately from 0025 and 0153.
+
+Test: Scripts/test-core-devices and Scripts/test-core-vectors
+--i286-flags --strict with the pinned Harris N80C286-12 records.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -22,6 +22,12 @@
+ 
+ 
+ 	I286CORE	i286core;
++
++/* Only format guest-visible values. The V30 keeps its own rules. */
++UINT16 i286c_visible_flags(UINT16 value) {
++
++	return (CPU_TYPE & CPUTYPE_V30) ? value : (UINT16)((value & 0x0fd5) | 2);
++}
+ 
+ const UINT8 iflags[512] = {					// Z_FLAG, S_FLAG, P_FLAG
+ 			0x44, 0x00, 0x00, 0x04, 0x00, 0x04, 0x04, 0x00,
+@@ -275,7 +281,7 @@
+ const UINT8	*ptr;
+ 
+ 	if (vect < 0x10) TRACEOUT(("i286c_intnum - %.2x", vect));
+-	REGPUSH0(REAL_FLAGREG)
++	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))
+ 	REGPUSH0(I286_CS)
+ 	REGPUSH0(IP)
+ 
+@@ -299,7 +305,7 @@
+ 	if (op == 0xf4) {							// hlt
+ 		I286_IP++;
+ 	}
+-	REGPUSH0(REAL_FLAGREG)						// ここV30で辻褄が合わない
++	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))						// ここV30で辻褄が合わない
+ 	REGPUSH0(I286_CS)
+ 	REGPUSH0(I286_IP)
+ 
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -1939,9 +1939,11 @@
+ 	I286_WORKCLOCK(2);
+ }
+ 
++UINT16 i286c_visible_flags(UINT16 value);
++
+ I286FN _pushf(void) {						// 9C:	pushf
+ 
+-	REGPUSH(REAL_FLAGREG, 3)
++	REGPUSH(i286c_visible_flags(REAL_FLAGREG), 3)
+ }
+ 
+ I286FN _popf(void) {						// 9D:	popf
+@@ -1950,7 +1952,7 @@
+ 
+ 	REGPOP0(flag)
+ 	I286_OV = flag & O_FLAG;
+-	I286_FLAG = flag & (0xfff ^ O_FLAG);
++	I286_FLAG = i286c_visible_flags((UINT16)(flag & (0xfff ^ O_FLAG)));
+ #if defined(VAEG_FIX)
+ 	I286_TRAP = ((flag & 0x100) == 0x100);
+ #else
+@@ -1969,13 +1971,13 @@
+ I286FN _sahf(void) {						// 9E:	sahf
+ 
+ 	I286_WORKCLOCK(2);
+-	I286_FLAGL = (I286_AH & 0xfff);	// 286
++	I286_FLAGL = (UINT8)i286c_visible_flags(I286_AH);	// 286
+ }
+ 
+ I286FN _lahf(void) {						// 9F:	lahf
+ 
+ 	I286_WORKCLOCK(2);
+-	I286_AH = (I286_FLAGL & 0xfff);	// 286
++	I286_AH = (UINT8)i286c_visible_flags(I286_FLAGL);	// 286
+ }
+ 
+ I286FN _mov_al_m8(void) {					// A0:	mov		al, m8
+@@ -2416,7 +2418,7 @@
+ 	REGPOP0(I286_CS)
+ 	REGPOP0(flag)
+ 	I286_OV = flag & O_FLAG;
+-	I286_FLAG = flag & (0xfff ^ O_FLAG);
++	I286_FLAG = i286c_visible_flags((UINT16)(flag & (0xfff ^ O_FLAG)));
+ #if defined(VAEG_FIX)
+ 	I286_TRAP = ((flag & 0x100) == 0x100);
+ #else

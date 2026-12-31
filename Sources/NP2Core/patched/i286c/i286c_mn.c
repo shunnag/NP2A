@@ -466,6 +466,10 @@ I286FN _push_ss(void) {							// 16: push ss
 	REGPUSH(I286_SS, 3);
 }
 
+/* Loading SS suppresses this step. NEXT_OPCODE already keeps the
+ * next instruction in the same slice after prefixes have unwound. */
+void i286c_inhibit_step(void);
+
 I286FN _pop_ss(void) {							// 17: pop ss
 
 	UINT	tmp;
@@ -474,6 +478,9 @@ I286FN _pop_ss(void) {							// 17: pop ss
 	I286_SS = tmp;
 	SS_BASE = SEGSELECT(tmp);
 	SS_FIX = SS_BASE;
+	if (I286_TRAP && !(CPU_TYPE & CPUTYPE_V30)) {
+		i286c_inhibit_step();
+	}
 	NEXT_OPCODE
 }
 
@@ -1794,6 +1801,9 @@ I286FN _mov_seg_ea(void) {					// 8E:	mov		segrem, EA
 			I286_SS = (UINT16)tmp;
 			SS_BASE = base;
 			SS_FIX = base;
+			if (I286_TRAP && !(CPU_TYPE & CPUTYPE_V30)) {
+				i286c_inhibit_step();
+			}
 			NEXT_OPCODE
 			break;
 
@@ -1929,9 +1939,11 @@ I286FN _wait(void) {						// 9B:	wait
 	I286_WORKCLOCK(2);
 }
 
+UINT16 i286c_visible_flags(UINT16 value);
+
 I286FN _pushf(void) {						// 9C:	pushf
 
-	REGPUSH(REAL_FLAGREG, 3)
+	REGPUSH(i286c_visible_flags(REAL_FLAGREG), 3)
 }
 
 I286FN _popf(void) {						// 9D:	popf
@@ -1940,7 +1952,7 @@ I286FN _popf(void) {						// 9D:	popf
 
 	REGPOP0(flag)
 	I286_OV = flag & O_FLAG;
-	I286_FLAG = flag & (0xfff ^ O_FLAG);
+	I286_FLAG = i286c_visible_flags((UINT16)(flag & (0xfff ^ O_FLAG)));
 #if defined(VAEG_FIX)
 	I286_TRAP = ((flag & 0x100) == 0x100);
 #else
@@ -1959,13 +1971,13 @@ I286FN _popf(void) {						// 9D:	popf
 I286FN _sahf(void) {						// 9E:	sahf
 
 	I286_WORKCLOCK(2);
-	I286_FLAGL = (I286_AH & 0xfff);	// 286
+	I286_FLAGL = (UINT8)i286c_visible_flags(I286_AH);	// 286
 }
 
 I286FN _lahf(void) {						// 9F:	lahf
 
 	I286_WORKCLOCK(2);
-	I286_AH = (I286_FLAGL & 0xfff);	// 286
+	I286_AH = (UINT8)i286c_visible_flags(I286_FLAGL);	// 286
 }
 
 I286FN _mov_al_m8(void) {					// A0:	mov		al, m8
@@ -2406,7 +2418,7 @@ I286FN _iret(void) {						// CF:	iret
 	REGPOP0(I286_CS)
 	REGPOP0(flag)
 	I286_OV = flag & O_FLAG;
-	I286_FLAG = flag & (0xfff ^ O_FLAG);
+	I286_FLAG = i286c_visible_flags((UINT16)(flag & (0xfff ^ O_FLAG)));
 #if defined(VAEG_FIX)
 	I286_TRAP = ((flag & 0x100) == 0x100);
 #else
@@ -2770,7 +2782,11 @@ I286FN _repe(void) {						// F3:	repe
 I286FN _hlt(void) {							// F4:	hlt
 
 	I286_REMCLOCK = -1;
-	I286_IP--;
+	/* A stepped HLT returns directly through INT 1. Only the halted
+	 * wait path needs to leave IP on the opcode for the next IRQ. */
+	if (!I286_TRAP || (CPU_TYPE & CPUTYPE_V30)) {
+		I286_IP--;
+	}
 }
 
 I286FN _cmc(void) {							// F5:	cmc

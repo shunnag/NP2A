@@ -1,0 +1,155 @@
+Subject: i286c: defer the 80286 debug trap across SS loads and keep the return IP
+Upstream-Status: local (compared with Neko Project 21/W rev108 beta 8)
+
+What: Build on 0025. Sample TF before dispatch and cancel this sample
+on a synchronous interrupt or an SS load. Let NEXT_OPCODE continue
+after any segment prefixes have unwound. Use the internal INT 1
+path, including when the instruction just executed was HLT. Retain
+the ordinary IRQ wake-up path, the V30 dispatcher and the saved
+CPU layout. The explicit step entry still dispatches one opcode.
+
+Why: A traced NOP before HLT saved IP+2 instead of IP+1. A traced
+MOV SS or POP SS stacked the trap before the following MOV SP.
+Testing TF again after a successful POPF or IRET also lost the last
+step when that instruction cleared TF. See the 80286 Programmer's
+Reference Manual, sections 9.7.1 and the MOV and POP descriptions.
+
+Test: Scripts/test-core-devices exercises both dispatch paths.
+Review together with 0025 when Kai next updates i286c. The 21/W
+implementation uses a different dispatcher for the SS boundary.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -259,6 +259,17 @@
+ }
+ 
+ 
++/* This decision belongs to the instruction being dispatched, not
++ * to the TF value that POPF or IRET installs for its successor. It
++ * never spans a dispatch or enters a saved state. */
++static UINT8 step_due;
++static void i286c_traced_op(void);
++
++void i286c_inhibit_step(void) {
++
++	step_due = 0;
++}
++
+ void CPUCALL i286c_intnum(UINT vect, REG16 IP) {
+ 
+ const UINT8	*ptr;
+@@ -270,6 +281,7 @@
+ 
+ 	I286_FLAG &= ~(T_FLAG | I_FLAG);
+ 	I286_TRAP = 0;
++	step_due = 0;
+ 
+ 	ptr = mem + (vect * 4);
+ 	I286_IP = LOADINTELWORD(ptr+0);				// real mode!
+@@ -293,6 +305,7 @@
+ 
+ 	I286_FLAG &= ~(T_FLAG | I_FLAG);
+ 	I286_TRAP = 0;
++	step_due = 0;
+ 
+ 	ptr = mem + (vect * 4);
+ 	I286_IP = LOADINTELWORD(ptr + 0);			// real mode!
+@@ -459,17 +472,10 @@
+ 
+ 	if (I286_TRAP) {
+ 		do {
+-			/* The handler can clear TF and rearm it in the same
+-			 * time slice. Only step a previously armed instruction. */
+-			const UINT armed = I286_TRAP;
+ #if defined(ENABLE_TRAP)
+ 			steptrap(CPU_CS, CPU_IP);
+ #endif
+-			GET_PCBYTE(opcode);
+-			i286op[opcode]();
+-			if (armed && I286_TRAP) {
+-				i286c_interrupt(1);
+-			}
++			i286c_traced_op();
+ 			dmax86();
+ 		} while(I286_REMCLOCK > 0);
+ 	}
+@@ -656,14 +662,31 @@
+ 	I286_OV = I286_FLAG & O_FLAG;
+ 	I286_FLAG &= ~(O_FLAG);
+ 
+-	GET_PCBYTE(opcode);
+-	i286op[opcode]();
++	if (I286_TRAP && !(CPU_TYPE & CPUTYPE_V30)) {
++		i286c_traced_op();
++	}
++	else {
++		GET_PCBYTE(opcode);
++		i286op[opcode]();
++	}
+ 
+ 	I286_FLAG &= ~(O_FLAG);
+ 	if (I286_OV) {
+ 		I286_FLAG |= (O_FLAG);
+ 	}
+ 	dmax86();
++}
++
++static void i286c_traced_op(void) {
++
++	UINT opcode;
++	step_due = I286_TRAP;
++	GET_PCBYTE(opcode);
++	i286op[opcode]();
++	/* The external interrupt path would advance past an unexecuted HLT. */
++	if (step_due) {
++		i286c_intnum(1, I286_IP);
++	}
+ }
+ 
+ 
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -466,6 +466,10 @@
+ 	REGPUSH(I286_SS, 3);
+ }
+ 
++/* Loading SS suppresses this step. NEXT_OPCODE already keeps the
++ * next instruction in the same slice after prefixes have unwound. */
++void i286c_inhibit_step(void);
++
+ I286FN _pop_ss(void) {							// 17: pop ss
+ 
+ 	UINT	tmp;
+@@ -474,6 +478,9 @@
+ 	I286_SS = tmp;
+ 	SS_BASE = SEGSELECT(tmp);
+ 	SS_FIX = SS_BASE;
++	if (I286_TRAP && !(CPU_TYPE & CPUTYPE_V30)) {
++		i286c_inhibit_step();
++	}
+ 	NEXT_OPCODE
+ }
+ 
+@@ -1794,6 +1801,9 @@
+ 			I286_SS = (UINT16)tmp;
+ 			SS_BASE = base;
+ 			SS_FIX = base;
++			if (I286_TRAP && !(CPU_TYPE & CPUTYPE_V30)) {
++				i286c_inhibit_step();
++			}
+ 			NEXT_OPCODE
+ 			break;
+ 
+@@ -2770,7 +2780,11 @@
+ I286FN _hlt(void) {							// F4:	hlt
+ 
+ 	I286_REMCLOCK = -1;
+-	I286_IP--;
++	/* A stepped HLT returns directly through INT 1. Only the halted
++	 * wait path needs to leave IP on the opcode for the next IRQ. */
++	if (!I286_TRAP || (CPU_TYPE & CPUTYPE_V30)) {
++		I286_IP--;
++	}
+ }
+ 
+ I286FN _cmc(void) {							// F5:	cmc

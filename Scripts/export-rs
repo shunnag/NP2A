@@ -140,6 +140,9 @@ def export(parts, work):
         # screenshots, which are not part of either opt-in code patch.
         paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
                       "Scripts/export-core-patch",
+                      "Scripts/test-core-devices", "Scripts/test-np21w-review", "Scripts/review-np21w",
+                      "Scripts/bump-upstream", "Docs/ja/maintenance.md", "Docs/en/maintenance.md",
+                      "Docs/ja/performance.md", "Docs/en/performance.md",
                       "Scripts/report-rs", "Scripts/report-rs-gpu", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",

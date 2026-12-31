@@ -23,6 +23,12 @@
 
 	I286CORE	i286core;
 
+/* Only format guest-visible values. The V30 keeps its own rules. */
+UINT16 i286c_visible_flags(UINT16 value) {
+
+	return (CPU_TYPE & CPUTYPE_V30) ? value : (UINT16)((value & 0x0fd5) | 2);
+}
+
 const UINT8 iflags[512] = {					// Z_FLAG, S_FLAG, P_FLAG
 			0x44, 0x00, 0x00, 0x04, 0x00, 0x04, 0x04, 0x00,
 			0x00, 0x04, 0x04, 0x00, 0x04, 0x00, 0x00, 0x04,
@@ -259,17 +265,29 @@ void i286c_setemm(UINT frame, UINT32 addr) {
 }
 
 
+/* This decision belongs to the instruction being dispatched, not
+ * to the TF value that POPF or IRET installs for its successor. It
+ * never spans a dispatch or enters a saved state. */
+static UINT8 step_due;
+static void i286c_traced_op(void);
+
+void i286c_inhibit_step(void) {
+
+	step_due = 0;
+}
+
 void CPUCALL i286c_intnum(UINT vect, REG16 IP) {
 
 const UINT8	*ptr;
 
 	if (vect < 0x10) TRACEOUT(("i286c_intnum - %.2x", vect));
-	REGPUSH0(REAL_FLAGREG)
+	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))
 	REGPUSH0(I286_CS)
 	REGPUSH0(IP)
 
 	I286_FLAG &= ~(T_FLAG | I_FLAG);
 	I286_TRAP = 0;
+	step_due = 0;
 
 	ptr = mem + (vect * 4);
 	I286_IP = LOADINTELWORD(ptr+0);				// real mode!
@@ -287,12 +305,13 @@ const UINT8	*ptr;
 	if (op == 0xf4) {							// hlt
 		I286_IP++;
 	}
-	REGPUSH0(REAL_FLAGREG)						// ここV30で辻褄が合わない
+	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))						// ここV30で辻褄が合わない
 	REGPUSH0(I286_CS)
 	REGPUSH0(I286_IP)
 
 	I286_FLAG &= ~(T_FLAG | I_FLAG);
 	I286_TRAP = 0;
+	step_due = 0;
 
 	ptr = mem + (vect * 4);
 	I286_IP = LOADINTELWORD(ptr + 0);			// real mode!
@@ -459,17 +478,10 @@ void i286c(void) {
 
 	if (I286_TRAP) {
 		do {
-			/* The handler can clear TF and rearm it in the same
-			 * time slice. Only step a previously armed instruction. */
-			const UINT armed = I286_TRAP;
 #if defined(ENABLE_TRAP)
 			steptrap(CPU_CS, CPU_IP);
 #endif
-			GET_PCBYTE(opcode);
-			i286op[opcode]();
-			if (armed && I286_TRAP) {
-				i286c_interrupt(1);
-			}
+			i286c_traced_op();
 			dmax86();
 		} while(I286_REMCLOCK > 0);
 	}
@@ -656,14 +668,31 @@ void i286c_step(void) {
 	I286_OV = I286_FLAG & O_FLAG;
 	I286_FLAG &= ~(O_FLAG);
 
-	GET_PCBYTE(opcode);
-	i286op[opcode]();
+	if (I286_TRAP && !(CPU_TYPE & CPUTYPE_V30)) {
+		i286c_traced_op();
+	}
+	else {
+		GET_PCBYTE(opcode);
+		i286op[opcode]();
+	}
 
 	I286_FLAG &= ~(O_FLAG);
 	if (I286_OV) {
 		I286_FLAG |= (O_FLAG);
 	}
 	dmax86();
+}
+
+static void i286c_traced_op(void) {
+
+	UINT opcode;
+	step_due = I286_TRAP;
+	GET_PCBYTE(opcode);
+	i286op[opcode]();
+	/* The external interrupt path would advance past an unexecuted HLT. */
+	if (step_due) {
+		i286c_intnum(1, I286_IP);
+	}
 }
 
 
