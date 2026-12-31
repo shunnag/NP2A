@@ -289,7 +289,7 @@ def main():
                         label + " missing GPU timing dependencies")
             if label in ("settings", "full"):
                 replay = files["App/macOS/SelfTest.swift"]
-                for flag in (b"--cpu-multiplier", b"--memory-mb", b"RSWindows2000Launch.Resources"):
+                for flag in (b"--cpus", b"--cpu-multiplier", b"--memory-mb", b"RSWindows2000Launch.Resources"):
                     require((flag in replay) == (label == "full"),
                             f"{label} has unexpected replay option coverage for {flag!r}")
                 removed = {line[1:].strip() for line in replay.splitlines() if line.startswith(b"-")}

@@ -40,7 +40,8 @@ WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
                   "76d34a8b40584e9b17371ac3522de91118248605",  # add NHD
                   "d08dd57b0ae49d5e03e5e5ec6f217d53005645cc", # per-launch audio buffer
                   "d4a3691e843cf65c676fa6cf190d8762137f94fd", # per-launch RSMOUSE
-                  "619c1375563d8ded663f095ae2f8e7a7d215b1b6") # isolated RAM/clock replay options
+                  "619c1375563d8ded663f095ae2f8e7a7d215b1b6", # isolated RAM/clock replay options
+                  "933b670d1071af4d180abd80a87278291115b130") # per-launch CPU count with APIC
 
 
 def require(ok, reason):
