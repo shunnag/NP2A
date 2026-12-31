@@ -496,6 +496,46 @@ extension BootTests {
             #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("mpu98mod", to: "11") }
         }
 
+        /// Exercise XG SFX resolution through the guest UART. Retarget the
+        /// generated octave sine, keeping its sample and every zone intact.
+        #if NP2A_MIDI
+        @Test(arguments: CoreKind.allCases)
+        func xgEffectSelection(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let file = base.appending(path: "effects.sf2")
+            let state = base.appending(path: "effects.s0")
+            var bank = TestSoundFont.data()
+            let header = try #require(bank.range(of: Data("phdr".utf8)))
+            let start = header.upperBound + 4 + 38 // second SF2 preset header
+            let field = start..<(start + 24)
+            var original = Data("Octave".utf8)
+            original.append(Data(count: 14))
+            original.append(contentsOf: [1, 0, 0, 0])
+            try #require(field.upperBound <= bank.count && bank[field] == original)
+            var patch = Data("Wind Gust".utf8)
+            patch.append(Data(count: 20 - patch.count))
+            patch.append(contentsOf: [34, 0, 125, 0])
+            bank.replaceSubrange(field, with: patch)
+            try bank.write(to: file)
+            let core = try Self.core(base: base, soundFont: file, kind: kind)
+            try Self.send(core, [0xf0, 0x43, 0x10, 0x4c, 0, 0, 0x7e, 0, 0xf7]) // XG System On
+            try Self.send(core, [0xb0, 0, 64, 0xb0, 32, 0, 0xc0, 34])
+            let sound = try core.debugMIDI().units[0].parts[0]
+            #expect(sound.map == 6 && sound.msb == 64 && sound.lsb == 0 && sound.program == 34)
+            #expect(sound.hasPreset && sound.bank == 125 && sound.preset == 34)
+            try Self.send(core, Self.noteOn)
+            _ = AudioRateTests.capture(core, frames: 3)
+            try core.saveState(to: state)
+            try Self.send(core, [0xb0, 32, 1, 0xc0, 34])
+            #expect(try !core.debugMIDI().units[0].parts[0].hasPreset)
+            try core.loadState(from: state)
+            #expect(try core.debugMIDI().units[0].parts[0] == sound)
+            let hz = AudioRateTests.capture(core, frames: 20).frequency(from: 2, to: 19)
+            #expect(hz.map { Self.near($0, 2 * Self.a4Frequency, within: 0.02) } == true)
+        }
+        #endif
+
         /// Exercise both ways to select GM2 at the MPU-PC98II UART.
         /// The test bank lacks the requested variation. The same GM
         /// program should still sound, independently of the drum channel.

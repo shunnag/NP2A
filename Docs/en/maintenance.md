@@ -88,6 +88,8 @@ With [0.48.0](https://github.com/shunnag/NeiroKit/releases/tag/0.48.0), GS and X
 
 [0.51.0](https://github.com/shunnag/NeiroKit/releases/tag/0.51.0) adds GM2 tone selection. Value 10 is available on the MPU-PC98II and each S-MPU port. Values 0–9 keep their meanings. Run `gm2ToneSelection` on both machines to check automatic and explicit selection, fallback to the GM program, independent drum selection and the pitch after loading a state. For build 20, also load states saved with 0.48.0 and 0.50.0.
 
+[0.52.0](https://github.com/shunnag/NeiroKit/releases/tag/0.52.0) changes XG effects selection. For SoundFont bank 125, the program number and preset name must both match. On both machines, `xgEffectSelection` sends XG System On to the MPU-PC98II and checks that bank MSB 64, LSB 0, program 34 selects `Wind Gust`. LSB 1 must leave that patch unselected. The fixture uses a synthetic sine so the test can check its frequency after restoring a state. Build 21 also loads states from 0.48.0, 0.50.0 and 0.51.0.
+
 Use these commands with the same directory to save a held note with a generated test SoundFont before an update and load it afterwards.
 
 ```sh

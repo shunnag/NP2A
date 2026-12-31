@@ -33,6 +33,7 @@ Each machine mode keeps its own boards, per-port modules and mixer levels. MIDI 
 - **MPU-PC98II** has one port and is enabled by default. **S-MPU** has ports A and B. Select the I/O port and interrupt in MIDI boards. In MPU-401 mode each S-MPU port has its own synthesizer. Mute port B is checked and disabled while a SoundFont is selected.
 - **Automatic** follows GM, GM2, GS and XG messages in the music. Other choices include GM, SC-55, SC-55 map (GS), SC-88, SC-88Pro, XG, MT-32 / CM-64, XGlite and XGlite Extended. They determine how program and bank numbers are interpreted until the music selects a mode. Changes reset that port and take effect immediately.
 - Choose **GM2 (tone selection)** for software that selects GM2 instruments without sending GM2 System On. Bank MSB 121 selects instruments and 120 selects drum kits. If the SoundFont lacks a requested instrument variation, the synthesizer looks for the same GM program.
+- **XG** sound effects can use compatible SoundFont presets in bank 125 or GS effects when both the program and name match. Leave the port on Automatic if your software sends XG System On.
 - For **MT-32 / CM-64** music, select that module. NP2A uses bank 127 if available, otherwise similar GM instruments. Parts use channels 2–9 and rhythm uses channel 10. Custom instrument data sent by the software is ignored.
 
 ## Restoring playback and memory use

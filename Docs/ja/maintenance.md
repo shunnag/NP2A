@@ -88,6 +88,8 @@ NeiroKit [0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)への更新�
 
 [0.51.0](https://github.com/shunnag/NeiroKit/releases/tag/0.51.0) では GM2 の音色選択に対応しました。既存の設定値 0〜9 はそのままに、MPU-PC98II と S-MPU の各ポートに 10 を追加しました。両機種で `gm2ToneSelection` を実行し、自動認識と手動指定、音色がないときの GM への切り替え、ドラムの独立性と復元後の音程を確認します。ビルド20への更新時は 0.48.0 と 0.50.0 のステートも読み込みます。
 
+[0.52.0](https://github.com/shunnag/NeiroKit/releases/tag/0.52.0) では XG 効果音の選択が変わりました。SoundFont のバンク 125 にある音色は、プログラム番号と名前の両方が一致するときに使います。`xgEffectSelection` では、両機種の MPU-PC98II に XG System On を送り、バンク選択の MSB 64・LSB 0・プログラム 34 が `Wind Gust` に対応することを検査します。LSB を 1 にすると選ばれません。検査用の音色は正弦波で、ステート復元後の周波数も確認します。ビルド21では 0.48.0、0.50.0、0.51.0 のステートを読み込みます。
+
 次のコマンドでテスト用のSoundFontと演奏中のステートを作れます。更新前に保存し、同じフォルダを指定して更新後に読み込みます。
 
 ```sh
