@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Exercise both sides of the optional in-memory NP2kai font interface.
+No installation, firmware, macOS frameworks or external typefaces required.
+NP2A | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VENDOR = ROOT / "Vendor/NP2kai"
+FIXTURE = ROOT / "Tests/CoreBench/Font"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sanitize", action="store_true", help="enable ASan and UBSan")
+    args = parser.parse_args()
+    for key in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        os.environ.pop(key, None)
+    with tempfile.TemporaryDirectory(prefix="np2a-font-compare-") as directory:
+        work = Path(directory)
+        original = work / "original"
+        edited = work / "edited"
+        cc = [os.getenv("CC", "cc"), "-std=c11", "-O2", "-g", "-fno-common", "-I", work, "-I", original]
+        if args.sanitize:
+            cc.extend(("-fsanitize=address,undefined", "-fno-sanitize-recover=all"))
+        for path in ("common/bmpdata.c", "common/bmpdata.h", "common/parts.c", "common/parts.h",
+                     "font/fontpc98.c", "font/fontmake.c", "font/font.h", "font/fontdata.h",
+                     "font/fontdata.res", "font/fontmake.h"):
+            target = original / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(subprocess.check_output(["git", "-C", VENDOR, "cat-file", "blob", "HEAD:" + path]))
+        # Apply just the generator and reader from the review patch. The caller
+        # in font.c also uses the optional ROM policy tested by the actual app.
+        shutil.copytree(original / "font", edited / "font")
+        patch = ROOT / "Patches/NP2kai/0148-memory-font.patch"
+        subprocess.run(["git", "init", "-q"], cwd=edited, check=True)
+        subprocess.run(["git", "-c", "core.whitespace=cr-at-eol", "apply", "--whitespace=error-all",
+                        "--include=font/fontpc98.c", "--include=font/fontmake.c", patch], cwd=edited, check=True)
+        shutil.copyfile(FIXTURE / "adapter.h", work / "compiler.h")
+        shutil.copyfile(ROOT / "Sources/NP2Core/port/include/fontmng.h", work / "fontmng.h")
+        for name in ("cpucore.h", "dosio.h"):
+            (work / name).touch()
+        objects = []
+        for label, tree in (("upstream", original), ("legacy", edited), ("memory", edited)):
+            defines = (["-DSUPPORT_MEMORY_FONT"] if label == "memory" else
+                       [f"-Dfontpc98_read={label}_read", f"-Dmakepc98bmp={label}_make"])
+            for name in ("fontmake", "fontpc98"):
+                obj = work / f"{label}-{name}.o"
+                subprocess.run([*cc, *defines, "-c", tree / "font" / f"{name}.c", "-o", obj], cwd=work, check=True)
+                objects.append(obj)
+        subprocess.run([*cc, "-DSUPPORT_MEMORY_FONT", FIXTURE / "transfer.c",
+                        original / "common/bmpdata.c", original / "common/parts.c",
+                        *objects, "-o", work / "compare"], cwd=work, check=True)
+        subprocess.run([work / "compare"], cwd=work, check=True)
+
+
+if __name__ == "__main__":
+    main()
