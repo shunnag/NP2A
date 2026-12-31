@@ -2,8 +2,9 @@
 """Flag NP21/W overlaps even when the local NP2kai patches still apply.
 
 By default compare the pinned NP2kai tree with the vendor checkout's
-HEAD. With --without, also try omitting the named patches in a temporary
-tree. This never edits a checkout, updates a submodule or retires a patch.
+HEAD. Use --without for an actual candidate and --simulate to move a
+subset ahead of the local series at the pin. Neither mode edits a
+checkout, updates a submodule or retires a patch.
 Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -110,7 +111,7 @@ def report(rows, changed):
     return hits
 
 
-def patched(revision, names, patches):
+def patched(revision, names, patches, first=()):
     # Read Git blobs, including original line endings. Never follow
     # symlinks from the vendor tree or use generated patched copies.
     with tempfile.TemporaryDirectory(prefix="np2a-review-") as tmp:
@@ -120,15 +121,20 @@ def patched(revision, names, patches):
             p = work / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(git(vendor, "cat-file", "blob", f"{revision}:{name}").stdout)
-        if patches:
-            git(work, "-c", "core.whitespace=cr-at-eol", "apply", "--whitespace=error-all", *patches)
+        # The simulated import must apply on its own to a clean Kai pin.
+        # The remaining series must then apply to that result.
+        for stage in (first, patches):
+            if stage:
+                git(work, "-c", "core.whitespace=cr-at-eol", "apply", "--whitespace=error-all", *stage)
         return {name: (work / name).read_bytes() for name in names}
 
 
-def compare(base, target, files, names, omit):
+def compare(base, target, files, names, omit, *, simulate=False):
     before = patched(base, names, list(files.values()))
-    after = patched(target, names, [p for k, p in files.items() if k not in omit])
-    print(f"NP21/W: without {' '.join(sorted(omit))}, compared {len(names)} patched and related files")
+    first = [files[k] for k in sorted(omit)] if simulate else []
+    after = patched(target, names, [p for k, p in files.items() if k not in omit], first)
+    mode = "simulated import of" if simulate else "without"
+    print(f"NP21/W: {mode} {' '.join(sorted(omit))}, compared {len(names)} patched and related files")
     delta = [p for p in sorted(names) if before[p] != after[p]]
     for p in delta:
         print(f"  differs: {p}")
@@ -143,9 +149,13 @@ def main():
                         help="compare two local NP21/W source ZIPs instead of Kai revisions")
     parser.add_argument("--without", nargs="+", metavar="NNNN", default=[],
                         help="test the full series without these tracked patches on the target only")
+    parser.add_argument("--simulate", nargs="+", metavar="NNNN", default=[],
+                        help="apply the listed patches first to the pin, then the remaining series")
     args = parser.parse_args()
-    if args.sources and (args.target is not None or args.without):
-        parser.error("cannot combine --sources with a Kai revision or --without")
+    if args.sources and (args.target is not None or args.without or args.simulate):
+        parser.error("cannot combine --sources with a Kai revision, --without or --simulate")
+    if args.simulate and (args.target is not None or args.without):
+        parser.error("--simulate uses only the pin and cannot take a Kai revision or --without")
     for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         os.environ.pop(name, None)
     ordered = sorted(series.glob("*.patch"))
@@ -159,16 +169,21 @@ def main():
         except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
             raise SystemExit(f"NP21/W source ZIP: {exc}")
         return
-    omit = set(args.without)
-    require(len(omit) == len(args.without) and omit <= rows.keys(),
+    requested = args.simulate or args.without
+    omit = set(requested)
+    require(len(omit) == len(requested) and omit <= rows.keys(),
             "Use distinct patch numbers from Patches/NP2kai/np21w.md")
     base = git(root, "rev-parse", "HEAD:Vendor/NP2kai").stdout.decode().strip()
-    target = git(vendor, "rev-parse", "--verify", "--end-of-options",
-                 (args.target or "HEAD") + "^{commit}").stdout.decode().strip()
     related = set.union(*(entry[1] for entry in rows.values()))
     tracked = git(vendor, "ls-tree", "-r", "-z", "--name-only", base, "--", *sorted(related)).stdout
     missing = related - {Path(os.fsdecode(p)) for p in tracked.split(b"\0") if p}
     require(not missing, f"Check NP21/W paths at the pin: {sorted(missing)}")
+    if args.simulate:
+        print(f"NP2kai {base[:12]}: simulate an exact upstream import of {' '.join(sorted(omit))}", flush=True)
+        compare(base, base, files, related.union(*paths.values()), omit, simulate=True)
+        return
+    target = git(vendor, "rev-parse", "--verify", "--end-of-options",
+                 (args.target or "HEAD") + "^{commit}").stdout.decode().strip()
     print(f"NP2kai {base[:12]}..{target[:12]}")
     report(rows, changes(base, target))
     if omit:

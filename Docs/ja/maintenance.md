@@ -49,6 +49,7 @@ Scripts/check-dependencies
 既定ではコミット済みのHEADから一時的な作業ツリーを作ります。未コミットの変更は検査に含まれません。`--no-fetch`または`--ref pinned`を指定した場合を除き、上流の参照を取得します。`np2a_upstream.h`とパッチ適用済みファイルを更新し、両コアで検査・ビルド・テストを行い、影響するソースと移植層の差分を報告します。
 
 [NP21/W の先行修正](../../Patches/NP2kai/np21w.md)は、Kai の更新候補で関連ファイルに変更があると `review-np21w` にパッチ番号と試験名が表示されます。パッチの適用成否と別に確認し、同じ動作が入った場合だけ重複分を外します。
+新しい修正の段階でも、たとえば `Scripts/review-np21w --simulate 0117 0142` で指定分が先に入った場合の適用順と最終結果を確認できます。
 
 このとき `Scripts/app-version --update` が[バージョン設定](../../App/Version.xcconfig)の上流3項目を更新します。NP2の版は `np2ver.h`、NP21/WのリビジョンはNP2kaiが取り込んだ履歴（[rev.103/104の例](https://github.com/AZO234/NP2kai/commit/a14bb65f3f4d8a77850fe50344099811b01f0226)）、日付は固定コミットの現地日付を使います。履歴が不足している場合や表記が変わった場合は更新を止めます。NP2Aの新しいビルドを配布する際は `CURRENT_PROJECT_VERSION` だけを進めます。両版で共通です。
 

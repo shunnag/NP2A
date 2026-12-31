@@ -59,6 +59,21 @@ def main(root):
     same = git(vendor, "rev-parse", "HEAD").decode().strip()
     check(0, "drive.c -> Scripts/test-example")
     check(0, "Byte-identical", same, "--without", "0001")
+    # The working checkout is already ahead. Rehearse exact imports on
+    # the original pin. Patch 2 needs the context introduced by patch 1.
+    source.write_bytes(b"last\r\n")
+    second = series / "0002-next.patch"
+    second.write_bytes(git(vendor, "diff", "--", "drive.c"))
+    source.write_bytes(b"new\r\n")
+    guide.write_text(row + row.replace("0001", "0002").replace("-fix", "-next"))
+    check(0, "simulated import of 0001,", "--simulate", "0001")
+    check(0, "simulated import of 0001 0002,", "--simulate", "0002", "0001")
+    check(1, "failed to read or replay", "--simulate", "0002")
+    check(1, "Use distinct", "--simulate", "0001", "0001")
+    check(2, "--simulate uses only the pin", same, "--simulate", "0001")
+    check(2, "--simulate uses only the pin", "--without", "0001", "--simulate", "0002")
+    guide.write_text(row)
+    second.unlink()
     extra.write_bytes(b"second\n")
     git(vendor, "commit", "-qam", "another change")
     check(1, "differs: reader.c", "HEAD", "--without", "0001")
@@ -97,7 +112,7 @@ def main(root):
     check(1, "Record 0001")
     if source.read_bytes() != b"pending\r\n" or git(vendor, "status", "--porcelain") != b" M drive.c\n":
         raise SystemExit("Changed the vendor checkout")
-    print("NP21/W: exact and partial adoption, related files, renames, source ZIPs, catalog and local edits OK")
+    print("NP21/W: import order, exact and partial adoption, related files, renames, source ZIPs, catalog and local edits OK")
 
 
 if __name__ == "__main__":
