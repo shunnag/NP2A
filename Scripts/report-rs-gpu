@@ -504,23 +504,53 @@ def observe_pages(lines, history, *, timed=True):
         history.update(interior_black_pages=interior.pages, interior_intervals=interior.intervals)
 
 
-def black_pages(history, start, stop, key="intervals"):
+def black_windows(history, start, stop, key):
     """Intersect time ranges, not frame IDs. Black can start or end between flips."""
     if start < history["first_ns"]:
         raise ValueError("no frame store observation at start of range")
-    count = total = longest = 0
-    begin = end = None
     for entry in history[key]:
         left = max(start, entry["start_ns"])
         right = min(stop, entry["end_ns"] or stop)
         if left < right:
-            count += 1
-            total += right - left
-            if right - left > longest:
-                longest = right - left
-                begin, end = left, right
+            yield left, right, entry
+
+
+def black_pages(history, start, stop, key="intervals"):
+    count = total = longest = 0
+    begin = end = None
+    for left, right, _ in black_windows(history, start, stop, key):
+        count += 1
+        total += right - left
+        if right - left > longest:
+            longest = right - left
+            begin, end = left, right
     return dict(intervals=count, total_ms=total / 1e6, longest_ms=longest / 1e6,
                 longest_start_ns=begin, longest_end_ns=end)
+
+
+def black_phases(history, times, tests, key):
+    """Partition elapsed black time, including runs crossing a scene boundary."""
+    totals = dict(switch=0, loading=0, opening=0, middle=0, closing=0, entire=0)
+    previous = times[tests[0]["loading_first"]]
+    for test in tests:
+        load = times[test["loading_first"]]
+        first, last = times[test["first"]], times[test["last"]]
+        for phase, a, b in (("switch", previous, load), ("loading", load, first)):
+            totals[phase] += sum(r - l for l, r, _ in black_windows(history, a, b, key))
+        for left, right, run in black_windows(history, first, last, key):
+            # Publication can follow the first flip by several microseconds.
+            # Classify its own black page as opening even if the preceding
+            # loading page was visible. Never charge that delay as black.
+            opening = left == first or run["first_render"] == test["first"]
+            if left == first and right == last:
+                phase = "entire"
+            elif opening:
+                phase = "opening"
+            else:
+                phase = "closing" if right == last else "middle"
+            totals[phase] += right - left
+        previous = last
+    return {phase: ns / 1e6 for phase, ns in totals.items()}
 
 
 def observe_delivery(lines, journal):
@@ -692,6 +722,7 @@ def main():
                     continue
                 result[field] = black_pages(history, data[0]["ns"], data[-1]["ns"], key)
                 if scenes:
+                    result[field + "_by_phase_ms"] = black_phases(history, times, sections, key)
                     for section in sections:
                         section[field] = black_pages(history, times[section["first"]], times[section["last"]], key)
         if args.late_breakdown:

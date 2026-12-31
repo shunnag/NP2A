@@ -460,6 +460,19 @@ for bad in ([a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
         raise AssertionError(bad)
 
 
+# A whole dark scene flows through a switch and the next loading screen.
+# A first black flip can also arrive just after the scene starts.
+spans = {"first_ns": 1, "intervals": [
+    dict(start_ns=15_000_000, end_ns=65_000_000, first_render=0),
+    dict(start_ns=90_500_000, end_ns=92_000_000, first_render=8),
+    dict(start_ns=93_000_000, end_ns=94_000_000, first_render=0),
+    dict(start_ns=97_000_000, end_ns=None, first_render=0)]}
+test_ranges = [dict(loading_first=i, first=i+1, last=i+2) for i in (1, 4, 7)]
+stamps = dict(enumerate((10_000_000 * i for i in (1, 2, 3, 4, 6, 7, 8, 9, 10)), 1))
+phases = report["black_phases"](spans, stamps, test_ranges, "intervals")
+assert phases == dict(switch=10, loading=25, opening=6.5, middle=1, closing=3, entire=10)
+assert sum(phases.values()) == report["black_pages"](spans, stamps[1], stamps[9])["total_ms"]
+
 # Even a complete sequence of events needs a valid archive trailer.
 with TemporaryDirectory() as tmp:
     plain = Path(tmp) / "events.log"
@@ -478,12 +491,15 @@ with TemporaryDirectory() as tmp:
     assert combined["black_pages"] == dict(intervals=3, total_ms=1015.0005, longest_ms=1012,
                                            longest_start_ns=10_000_000, longest_end_ns=1_022_000_000)
     dark = [test["black_pages"] for test in combined["tests"]]
+    assert combined["black_pages_by_phase_ms"] == dict(switch=0, loading=1010, opening=2,
+                                                        middle=3, closing=0.0005, entire=0)
     assert dark[0] == dict(intervals=2, total_ms=5, longest_ms=3,
                            longest_start_ns=1_023_000_000, longest_end_ns=1_026_000_000)
     assert dark[1] == dict(intervals=0, total_ms=0, longest_ms=0, longest_start_ns=None, longest_end_ns=None)
     assert dark[-1]["longest_ms"] == 0.0005
     part = json.loads(subprocess.check_output([*cmd, "--first", "3", "--last", "4"]))
     assert part["black_pages"] == dark[0]
+    assert "black_pages_by_phase_ms" not in part
     assert "interior_black_pages" not in part and "interior_black_pages" not in combined
     # The second page changes only the outer row. The whole-frame
     # history must remain identical while the interior run continues.
@@ -492,6 +508,9 @@ with TemporaryDirectory() as tmp:
     plain.write_text("\n".join(extra)+"\n", encoding="utf-8")
     both = json.loads(subprocess.check_output([*cmd, "--suite-2001"]))
     assert both["black_pages"] == combined["black_pages"]
+    assert both["black_pages_by_phase_ms"] == combined["black_pages_by_phase_ms"]
+    assert both["interior_black_pages_by_phase_ms"] == dict(switch=0, loading=1010, opening=6,
+                                                              middle=0, closing=0.0005, entire=0)
     assert [test["black_pages"] for test in both["tests"]] == dark
     assert both["interior_black_pages"] == dict(intervals=2, total_ms=1016.0005, longest_ms=1016,
                                                  longest_start_ns=10_000_000, longest_end_ns=1_026_000_000)
