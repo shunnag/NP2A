@@ -23,6 +23,12 @@
 
 	I286CORE	i286core;
 
+/* Only format guest-visible values. The V30 keeps its own rules. */
+UINT16 i286c_visible_flags(UINT16 value) {
+
+	return (CPU_TYPE & CPUTYPE_V30) ? value : (UINT16)((value & 0x0fd5) | 2);
+}
+
 const UINT8 iflags[512] = {					// Z_FLAG, S_FLAG, P_FLAG
 			0x44, 0x00, 0x00, 0x04, 0x00, 0x04, 0x04, 0x00,
 			0x00, 0x04, 0x04, 0x00, 0x04, 0x00, 0x00, 0x04,
@@ -275,7 +281,7 @@ void CPUCALL i286c_intnum(UINT vect, REG16 IP) {
 const UINT8	*ptr;
 
 	if (vect < 0x10) TRACEOUT(("i286c_intnum - %.2x", vect));
-	REGPUSH0(REAL_FLAGREG)
+	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))
 	REGPUSH0(I286_CS)
 	REGPUSH0(IP)
 
@@ -299,7 +305,7 @@ const UINT8	*ptr;
 	if (op == 0xf4) {							// hlt
 		I286_IP++;
 	}
-	REGPUSH0(REAL_FLAGREG)						// ここV30で辻褄が合わない
+	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))						// ここV30で辻褄が合わない
 	REGPUSH0(I286_CS)
 	REGPUSH0(I286_IP)
 

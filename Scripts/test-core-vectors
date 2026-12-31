@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -29,6 +30,8 @@ DIGESTS = {
     "v30": "ab8dcf06e1cbd1cfc762014ed7817cd9f41d3fdc7a152c4e52db2aa07f2dfeb9",
     "v20": "a8d8cf769a3f32d8350967cf85fdc50528f7f4ce9d9d7109f30010b4f01efea9",
 }
+I286_FLAGS = ("9C", "9D", "9E", "9F", "CF")
+I286_FLAGS_DIGEST = "b4e0aec219c5d48e4b13c3005872f1be8d29e774088792e79779489590e26357"
 ORDER = "ax bx cx dx si di bp sp ip fl cs ds es ss fs gs".split()
 R16 = "ax bx cx dx cs ss ds es sp bp si di ip fl".split()
 R32 = "cr0 cr3 ax bx cx dx si di bp sp cs ds es fs gs ss ip fl dr6 dr7".split()
@@ -77,13 +80,14 @@ def files(cpu):
     return names
 
 
-def corpus(directory, cpu, download):
+def corpus(directory, cpu, download, *, i286_flags=False):
     folder, _, revision = DATA[cpu]
     paths = {}
     digest = hashlib.sha256()
     repository = "wickerwaka/nuV30" if cpu == "v30" else f"SingleStepTests/{cpu}"
     suffix = ".json.gz" if cpu == "v30" else ".MOO.gz"
-    for name in files(cpu):
+    names = I286_FLAGS if i286_flags else files(cpu)
+    for name in names:
         path = directory / cpu / folder / (name + suffix)
         if not path.exists() and download:
             url = f"https://raw.githubusercontent.com/{repository}/{revision}/{folder}/{path.name}"
@@ -95,7 +99,7 @@ def corpus(directory, cpu, download):
             raise SystemExit(f"Missing {path}. Supply the pinned files or use --download")
         digest.update(name.encode() + hashlib.sha256(path.read_bytes()).digest())
         paths[name] = path
-    if digest.hexdigest() != DIGESTS[cpu]:
+    if digest.hexdigest() != (I286_FLAGS_DIGEST if i286_flags else DIGESTS[cpu]):
         raise SystemExit(f"{cpu}: unexpected data. See the revisions in Docs/en/performance.md")
     return paths
 
@@ -180,15 +184,17 @@ def v30_records(path, cpu, counts):
         yield a, b, dict(start["ram"]), dict(end["ram"]), bytes(row["bytes"]), 0xcd5, row.get("iord", 0xffff)
 
 
-def encode(path, cpu, op):
-    """Keep non-faulting tests in conventional RAM. Preserve original segments and offsets."""
+def encode(path, cpu, op, *, ram_bus=False, i286_flags=False):
+    """Keep non-faulting tests inside the selected RAM window. Preserve original segments and offsets."""
     wide = cpu == "80386"
     records = v30_records if cpu == "v30" else moo_records
+    checked = ORDER[:14 if i286_flags else 10]
     expected = []
     payload = bytearray()
     counts = Counter()
+    limit = 0x110000 if ram_bus else 0xa0000
     for a, b, before, after, code, file_mask, iord in records(path, cpu, counts):
-        if max(max(before, default=0), max(after, default=0)) >= 0xa0000:
+        if max(max(before, default=0), max(after, default=0)) >= limit:
             counts["mapping"] += 1
             continue
         ip = (a["cs"] & 0xffff) * 16 + a["ip"]
@@ -241,6 +247,9 @@ def encode(path, cpu, op):
         payload += struct.pack("<21I", *words, budget, repeat, len(before), len(after), request)
         payload += struct.pack(f"<{len(before)}I", *((k << 8) | v for k, v in before.items()))
         payload += struct.pack(f"<{len(after)}I", *((k << 8) | v for k, v in after.items()))
+        if i286_flags:
+            # These five real-mode files define the entire FLAGS image.
+            mask = 0xffff
         b["fl"] &= mask
         undefined_sib = False
         if op in ALU or op in GROUPS or op in GROUP3_TEST:
@@ -252,6 +261,8 @@ def encode(path, cpu, op):
                     and code[i + 1] & 7 == 4):
                 sib = code[i + 2]
                 undefined_sib = sib >= 0x40 and sib & 0x38 == 0x20
+        elif op in (0x9e, 0x9f):
+            kind = "register"
         elif op in ACCUMULATOR or op in (0xa8, 0xa9) or 0x40 <= op < 0x50 or 0xb0 <= op < 0xc0:
             kind = "register"
         elif op == 0xe4:
@@ -259,8 +270,8 @@ def encode(path, cpu, op):
         elif op in STRINGS:
             kind = "string"
         else:
-            kind = "stack" if op in STACK else "branch"
-        expected.append((counts["total"], kind, [b[k] for k in ORDER[:10]], mask,
+            kind = "stack" if op in STACK or op in (0x9c, 0x9d, 0xcf) else "branch"
+        expected.append((counts["total"], kind, [b[k] for k in checked], mask,
                          code.hex(), undefined_sib))
     counts["tested"] = len(expected)
     return payload, expected, counts
@@ -271,17 +282,18 @@ def check(label, outputs, expected, counts):
     results, optimised = outputs
     offset = 0
     for idx, kind, target, mask, code, undefined_sib in expected:
-        # Ten register/flag values, emulated clocks and all bytes that
+        # Register/flag values, emulated clocks and all bytes that
         # differ from the expected RAM image, terminated by UINT32_MAX.
-        stop = offset + 44
+        fixed = 4 * (len(target) + 1)
+        stop = offset + fixed
         while struct.unpack_from("<I", results, stop)[0] != 0xffffffff:
             stop += 4
         stop += 4
         if results[offset:stop] != optimised[offset:stop]:
             raise SystemExit(f"{label} test {idx} ({code}): the performance patch changed execution")
-        got = list(struct.unpack_from("<10I", results, offset))
+        got = list(struct.unpack_from(f"<{len(target)}I", results, offset))
         got[9] &= mask
-        ram_diff = results[offset + 44:stop - 4]
+        ram_diff = results[offset + fixed:stop - 4]
         offset = stop
         counts[kind] += 1
         counts["undefined_sib"] += undefined_sib
@@ -302,7 +314,7 @@ COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
            "undefined_sib", "different_sib")
 
 
-def compare(cpu, paths, binaries, base):
+def compare(cpu, paths, binaries, base, *, ram_bus=False, i286_flags=False):
     base.mkdir()
     settings = "[NP2A]" if cpu == "80386" else "[NP2A.PC9801]"
     if cpu in ("v20", "v30"):
@@ -314,42 +326,92 @@ def compare(cpu, paths, binaries, base):
         # A single digit after a dot selects a group suboperation
         # (83.2). A full byte can be the opcode after a prefix (26.8B).
         opcode = name[:-2] if name[-2] == "." else name
-        blob, expected, counts = encode(path, cpu, int(opcode[-2:], 16))
-        outputs = [subprocess.check_output([exe, cpu, base], input=blob, timeout=90) for exe in binaries]
+        blob, expected, counts = encode(path, cpu, int(opcode[-2:], 16),
+                                        ram_bus=ram_bus, i286_flags=i286_flags)
+        model = "80286-flags" if i286_flags else cpu
+        outputs = [subprocess.check_output([exe, model, base], input=blob, timeout=90) for exe in binaries]
         check(f"{cpu}/{name}", outputs, expected, counts)
         report.append("\t".join([cpu, name] + [str(counts[k]) for k in COLUMNS]))
         total.update(counts)
     n = total["tested"]
     if not n or n + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
         raise ValueError("Incomplete test accounting")
+    if i286_flags and (total["total"] != 25000 or n != (25000 if ram_bus else 9711)):
+        raise ValueError("Check 80286 FLAGS coverage against the five pinned files")
     print(f"{cpu}: {n} identical executions, {n - total['different']} match recorded results, "
           f"{total['different']} differences shared by both builds", flush=True)
     return report, total["different"]
+
+
+def build_i286_ram(project, reference, **settings):
+    """Use the test rig's RAM map without changing the application's core."""
+    vectors = BENCH["TEST"] / "Vectors"
+    manifest = BENCH["prepare_project"](project, reference, **settings)
+    core = project / "Sources/NP2Core"
+    name = "i286c/cpumem.c"
+    bus = core / "patched" / name
+    if project.resolve() not in bus.resolve().parents:
+        raise ValueError("Expected a private copy of the 80286 bus")
+    # In a build without the performance patches this file can come
+    # straight from Kai. The upstream directory is a shared symlink.
+    anchor = "let patchedSources: Set<String> = [\n"
+    if manifest.count(anchor) != 1:
+        raise ValueError("Check the temporary package's patched sources")
+    entry = f'    "{name}",\n'
+    if entry not in manifest.split(anchor, 1)[1].split("]", 1)[0]:
+        manifest = manifest.replace(anchor, anchor + entry)
+        bus.parent.mkdir(parents=True, exist_ok=True)
+        with bus.open("xb") as out:
+            out.write((ROOT / "Vendor/NP2kai" / name).read_bytes())
+    if not bus.is_file() or bus.is_symlink() or bus.stat().st_nlink != 1:
+        raise ValueError("Missing or shared 80286 bus")
+    with bus.open("ab") as out:
+        out.write(b"\n" + (vectors / "i286-ram.inc").read_bytes())
+    (project / "Bench").mkdir()
+    shutil.copy2(vectors / "main.c", project / "Bench")
+    driver = b"#define NP2A_VECTOR_I286_RAM 1\n" + (vectors / "inspect.c").read_bytes()
+    (core / "port/inspect.c").write_bytes(driver)
+    return BENCH["compile_bench"](project, manifest)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True, help="directory containing the pinned CPU datasets")
     parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
+    parser.add_argument("--i286-flags", action="store_true",
+                        help="check guest-visible FLAGS with the 80286 PUSHF, POPF, SAHF, LAHF and IRET files")
     parser.add_argument("--download", action="store_true", help="fetch missing test files from the pinned revisions")
     parser.add_argument("--report", type=Path, help="create a per-opcode TSV")
+    parser.add_argument("--ram-bus", action="store_true",
+                        help="map RAM through 10FFFFh with --i286-flags")
     parser.add_argument("--strict", action="store_true", help="also fail on inherited hardware discrepancies")
     options = parser.parse_args()
+    if options.i286_flags:
+        if options.cpu and options.cpu != ["80286"]:
+            parser.error("--i286-flags selects only the 80286 dataset")
+        options.cpu = ["80286"]
+    if options.ram_bus and not options.i286_flags:
+        parser.error("--ram-bus requires --i286-flags")
     if sys.byteorder != "little":
         parser.error("the vector test harness requires a little-endian Mac")
     if options.report and options.report.exists():
         parser.error(f"report already exists: {options.report}")
-    paths = {cpu: corpus(options.data, cpu, options.download) for cpu in dict.fromkeys(options.cpu or DATA)}
+    paths = {cpu: corpus(options.data, cpu, options.download, i286_flags=options.i286_flags)
+             for cpu in dict.fromkeys(options.cpu or DATA)}
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
     rows = ["\t".join(("dataset", "opcode", *COLUMNS))]
     differences = 0
     with tempfile.TemporaryDirectory(prefix="np2a-vectors-") as tmp:
         directory = Path(tmp)
-        sources = BENCH["TEST"] / "Vectors"
-        binaries = [BENCH["build"](directory / name, name == "before", False, sources)
-                    for name in ("before", "after")]
+        def build(name):
+            if options.ram_bus:
+                return build_i286_ram(directory / name, name == "before")
+            return BENCH["build"](directory / name, name == "before", False, BENCH["TEST"] / "Vectors")
+
+        binaries = [build("before"), build("after")]
         for cpu, data in paths.items():
-            result, count = compare(cpu, data, binaries, directory / cpu)
+            result, count = compare(cpu, data, binaries, directory / cpu,
+                                    ram_bus=options.ram_bus, i286_flags=options.i286_flags)
             rows.extend(result)
             differences += count
     if options.report:

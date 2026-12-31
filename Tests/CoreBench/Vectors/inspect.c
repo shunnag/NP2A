@@ -27,6 +27,25 @@ static UINT IOINPCALL input_byte(UINT port)
 	return port_value;
 }
 
+#if !defined(CPUCORE_IA32)
+/* Read what guest software sees, including the reserved bits. Run
+ * PUSHF on a private stack, then restore both the CPU and the word
+ * before inspecting any changes made by the original instruction. */
+static UINT16 guest_flags(void)
+{
+	I286STAT saved = i286core.s;
+	UINT16 word = LOADINTELWORD(mem + 0x10000);
+	I286_SS = 0x1000;
+	SS_FIX = SS_BASE = 0x10000;
+	I286_SP = 2;
+	i286op[0x9c]();
+	UINT16 flags = LOADINTELWORD(mem + 0x10000);
+	STOREINTELWORD(mem + 0x10000, word);
+	i286core.s = saved;
+	return flags;
+}
+#endif
+
 static void load_registers(const uint32_t *r)
 {
 	CPU_EAX = r[0];
@@ -70,7 +89,7 @@ static void load_registers(const uint32_t *r)
 __attribute__((visibility("default"))) int vectors_ia32(void)
 {
 #else
-__attribute__((visibility("default"))) int vectors_i286(int v30)
+__attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 {
 	if ((CPU_TYPE == CPUTYPE_V30) != v30) return 1;
 #endif
@@ -78,7 +97,13 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 		if (iocore_attachinp(port, input_byte) != SUCCESS) return 1;
 	/* Sixteen registers followed by the initial cycle budget, repeat
 	 * flag, RAM list sizes and optional input request (1:port:byte). */
+#if !defined(CPUCORE_IA32) && defined(NP2A_VECTOR_I286_RAM)
+	extern int vectors_i286_ram(void);
+	if (!full_flags || vectors_i286_ram()) return 1;
+	static UINT8 expected[0x110000];
+#else
 	static UINT8 expected[0xa0000];
+#endif
 	uint32_t r[21];
 	while (fread(r, sizeof(r), 1, stdin) == 1) {
 		memset(mem, 0, sizeof(expected));
@@ -125,11 +150,26 @@ __attribute__((visibility("default"))) int vectors_i286(int v30)
 #else
 		UINT overflow = I286_OV;
 #endif
+		UINT flags = (CPU_FLAG & 0x4d5) | (overflow ? 0x800 : 0);
+#if !defined(CPUCORE_IA32)
+		if (full_flags) flags = guest_flags();
+#endif
 		uint32_t result[] = {
 			CPU_EAX, CPU_EBX, CPU_ECX, CPU_EDX, CPU_ESI, CPU_EDI, CPU_EBP, CPU_ESP,
-			CPU_EIP, (CPU_FLAG & 0x4d5) | (overflow ? 0x800 : 0), clocks
+			CPU_EIP, flags,
+#if !defined(CPUCORE_IA32)
+			CPU_CS, CPU_DS, CPU_ES, CPU_SS,
+#endif
+			clocks
 		};
-		if (!fwrite(result, sizeof(result), 1, stdout)) return 1;
+		size_t values = sizeof(result);
+#if !defined(CPUCORE_IA32)
+		if (!full_flags) {
+			result[10] = clocks;
+			values = 11 * sizeof(uint32_t);
+		}
+#endif
+		if (!fwrite(result, values, 1, stdout)) return 1;
 		/* Compare the entire conventional RAM window, including addresses
 		 * where the recording did not expect any write. Return every
 		 * discrepancy so a shared mismatch cannot mask a new one. */

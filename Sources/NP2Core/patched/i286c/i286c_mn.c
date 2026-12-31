@@ -1939,9 +1939,11 @@ I286FN _wait(void) {						// 9B:	wait
 	I286_WORKCLOCK(2);
 }
 
+UINT16 i286c_visible_flags(UINT16 value);
+
 I286FN _pushf(void) {						// 9C:	pushf
 
-	REGPUSH(REAL_FLAGREG, 3)
+	REGPUSH(i286c_visible_flags(REAL_FLAGREG), 3)
 }
 
 I286FN _popf(void) {						// 9D:	popf
@@ -1950,7 +1952,7 @@ I286FN _popf(void) {						// 9D:	popf
 
 	REGPOP0(flag)
 	I286_OV = flag & O_FLAG;
-	I286_FLAG = flag & (0xfff ^ O_FLAG);
+	I286_FLAG = i286c_visible_flags((UINT16)(flag & (0xfff ^ O_FLAG)));
 #if defined(VAEG_FIX)
 	I286_TRAP = ((flag & 0x100) == 0x100);
 #else
@@ -1969,13 +1971,13 @@ I286FN _popf(void) {						// 9D:	popf
 I286FN _sahf(void) {						// 9E:	sahf
 
 	I286_WORKCLOCK(2);
-	I286_FLAGL = (I286_AH & 0xfff);	// 286
+	I286_FLAGL = (UINT8)i286c_visible_flags(I286_AH);	// 286
 }
 
 I286FN _lahf(void) {						// 9F:	lahf
 
 	I286_WORKCLOCK(2);
-	I286_AH = (I286_FLAGL & 0xfff);	// 286
+	I286_AH = (UINT8)i286c_visible_flags(I286_FLAGL);	// 286
 }
 
 I286FN _mov_al_m8(void) {					// A0:	mov		al, m8
@@ -2416,7 +2418,7 @@ I286FN _iret(void) {						// CF:	iret
 	REGPOP0(I286_CS)
 	REGPOP0(flag)
 	I286_OV = flag & O_FLAG;
-	I286_FLAG = flag & (0xfff ^ O_FLAG);
+	I286_FLAG = i286c_visible_flags((UINT16)(flag & (0xfff ^ O_FLAG)));
 #if defined(VAEG_FIX)
 	I286_TRAP = ((flag & 0x100) == 0x100);
 #else

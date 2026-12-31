@@ -144,6 +144,7 @@ Scripts/patch-upstream --check
 | [0099](0099-perf-ia32-rep-pages.patch) | 0013 0014 0020 | MOVSとSTOSで連続ページ、非連続ページ、物理的に重なるページを組み合わせ、最初の未処理要素を比べる。 |
 | [0151](0151-i286-lock-prefix.patch) | — | [80286のLOCK](../../Docs/upstream-reports/15-i286-lock-prefix.md)。`26 F0` と `F2 F0` の順序を入れ替え、書き込み先と反復再開位置、V30の3つの命令表を [機器試験](../../Scripts/test-core-devices) で調べる。 |
 | [0153](0153-i286-trap-boundaries.patch) | 0025 | [80286 の INT 1](../../Docs/upstream-reports/16-i286-trap-boundaries.md)。SS と SP を続けて変更し、新しいスタックに積む IP と CS を確認。NOP の次が HLT の場合、TF を解除する POPF と IRET、次の命令の例外も両方の実行経路で調べる。 |
+| [0154](0154-i286-visible-flags.patch) | — | [80286 の FLAGS](../../Docs/upstream-reports/17-i286-visible-flags.md)。SAHF と LAHF、POPF と IRET の後の PUSHF、割り込み時の保存値を検査。OF の保持と V30 の動作も確認する。 |
 
 ## IA-32のタスク・割り込み・例外
 

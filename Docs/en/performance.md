@@ -283,6 +283,15 @@ Scripts/test-core-vectors --data out/cpu-vectors --download --report out/core-ve
 Scripts/test-core-vectors --data out/cpu-vectors --cpu v30 --strict
 ```
 
+The separate [80286 FLAGS check](../upstream-reports/17-i286-visible-flags.md) exercises five instructions outside the totals above.
+The PC-98 memory map admits 9,711 records. With `--ram-bus` the temporary cores map RAM through 10FFFFh
+to replay all 25,000. Compare the 16 visible FLAGS bits, general and segment registers, IP and memory.
+
+```sh
+Scripts/test-core-vectors --data out/cpu-vectors --download --i286-flags --strict
+Scripts/test-core-vectors --data out/cpu-vectors --i286-flags --ram-bus --strict
+```
+
 ## Testing with operating systems
 
 These optional tests use `fd98_2hd.img` from the [FreeDOS(98) 2HD archive](https://bauxite.sakura.ne.jp/software/dos/freedos.htm) `fd98_2hd144_20220123.zip` and `fd1232-pc98.img` from [ELKS 0.9.2](https://github.com/ghaerr/elks/releases/tag/v0.9.2). The [ELKS PC-98 guide](https://tyama501.github.io/elks98doc/) describes the supported machines and disk formats. Neither image is included in the repository.

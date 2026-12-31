@@ -24,3 +24,4 @@ These are working notes for upstream. Draft numbers are independent of patch num
 | [14](14-pci-rom-window.md) | A read-only PCI ROM window on PC-9821, with checks for the neighbouring memory | [0150](../../Patches/NP2kai/0150-pci-rom-window.patch) |
 | [15](15-i286-lock-prefix.md) | 80286 segment overrides and REP are lost before LOCK | [0151](../../Patches/NP2kai/0151-i286-lock-prefix.patch) |
 | [16](16-i286-trap-boundaries.md) | 80286 trap delivery around SS loads, HLT and clearing TF | [0153](../../Patches/NP2kai/0153-i286-trap-boundaries.patch) |
+| [17](17-i286-visible-flags.md) | 80286 real-mode FLAGS on register reads, stack operations and interrupt entry | [0154](../../Patches/NP2kai/0154-i286-visible-flags.patch) |

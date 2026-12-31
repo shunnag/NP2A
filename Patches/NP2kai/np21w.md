@@ -37,6 +37,7 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0143](0143-ia32-exec-break.patch) | rev108β8 | 実行前の停止、SS 変更直後の抑制、反復命令の再開 | `i386c/ia32/cpu.c` `i386c/ia32/cpu.h` | `test-core-clocks` |
 | [0144](0144-hostdrv-dos3-create.patch) | rev108β6 | 移植。DOS 3 の作成直後の書き込みと読み取り専用で開いた場合 | `generic/hostdrv.h` | `test-core-devices` |
 | [0153](0153-i286-trap-boundaries.patch) | rev108β8 | 0025 に追加。80286 の SS 読み込み、次が HLT のときの IP、POPF と IRET の TF 解除 | `i286c/i286c.h` `i286c/i286c_0f.c` | `test-core-devices` |
+| [0154](0154-i286-visible-flags.patch) | rev108β8 | 80286 の予約ビットを AH とスタックで照合。V30 の専用処理を保つ | `i286c/i286c.mcr` `i286c/v30patch.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -48,6 +49,10 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 [再現手順と移植上の注意](../../Docs/upstream-reports/16-i286-trap-boundaries.md)を用意しています。
 0025 は V30 の再設定も含みます。Kai が 80286 側だけを変更したら 0025 を丸ごと削除せず、
 V30 の動作を確認して必要な差分を残します。
+
+0154 は [FLAGS の保存値](../../Docs/upstream-reports/17-i286-visible-flags.md)を直す独立したパッチです。
+β8 は共通マクロで、Kai 向けの差分では C の呼び出し側で値を整えています。
+Kai がマクロだけを変更した場合も、割り込みで積む値まで確認します。
 
 ### 新しい NP21/W が出たら
 
@@ -62,7 +67,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 12 件中 9 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 13 件中 10 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -74,10 +79,12 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 Scripts/review-np21w --simulate 0117 0142 0144
 Scripts/review-np21w --simulate 0025
 Scripts/review-np21w --simulate 0025 0153
+Scripts/review-np21w --simulate 0154
+Scripts/review-np21w --simulate 0025 0153 0154
 ```
 
 0153 では、関数の追加位置が 0012 の適用箇所と重なると、通常の順で成功しても
-最後の試験で失敗しました。追加位置を変えた後はどちらの順でも同じ結果になります。
+0025 と 0153 を先に当てる試験で失敗しました。追加位置を変えた後はどちらの順でも同じ結果になります。
 0153 単独の指定は前提の 0025 がなく失敗します。先に[適用順](review.md)を確認してください。
 
 この試験は同じ変更がそのまま入ると仮定しています。実際に Kai が別の実装を採用したときは
