@@ -16,6 +16,25 @@ root = Path(__file__).resolve().parents[4]
 app = runpy.run_path(str(root / "Scripts/test-rs-app-win2000"))
 save = app["save_timing"]
 
+def check_processors():
+    for count in (1, 2):
+        row = dict(requestedProcessors=count, processors=count, apic=True, onlineMask=(1 << count)-1,
+                   starts=count-1, requested="automatic", jit=True, runs=2, vm=False, virtualRuns=0,
+                   virtualErrors=0, tso=False, boost=0, boostSaved=0, boostLimited=0)
+        app["check_execution"](row, "auto", count)
+        other = 2 if count == 1 else 1
+        for changed in (dict(apic=False), dict(onlineMask=0), dict(onlineMask=(1 << other)-1),
+                        dict(processors=other), dict(requestedProcessors=other), dict(starts=other-1)):
+            try:
+                app["check_execution"](dict(row, **changed), "auto", count)
+            except SystemExit as exc:
+                assert "online with APIC" in str(exc)
+            else:
+                raise AssertionError(changed)
+
+
+check_processors()
+
 # Leave FPS/probe windows intact. A final short read can occur after the
 # last complete second, including on a frame already seen by the sampler.
 def check_audio_events():
@@ -1685,6 +1704,15 @@ with TemporaryDirectory() as folder:
     dummy.touch()
     window_args = ["--disk", str(dummy), "--display", "rs-gpu"]
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
+    assert app["options"](window_args).cpus is None
+    for count in (1, 2):
+        assert app["options"]([*window_args, "--cpus", str(count)]).cpus == count
+    for extras in (["--cpus", "0"], ["--cpus", "4"], ["--cpus", "1", "--defaults"],
+                   ["--cpus", "1", "--compare-app", folder]):
+        bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000",
+                              "--disk", dummy, *extras], capture_output=True)
+        assert bad.returncode == 2 and (b"--cpus:" in bad.stderr or
+                                        b"CPU and memory options" in bad.stderr), bad.stderr
     for sw in (False, True):
         for mode in ("tide", "relief"):
             demo = app["options"]([*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,

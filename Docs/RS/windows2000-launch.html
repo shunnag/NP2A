@@ -85,7 +85,7 @@ footer { padding:16px 2px; font-size:.87rem; color:var(--sub) }
 </head>
 <body>
 <header>
-  <b>NP2A-RS　/　PC-9821　·　2 CPU</b>
+  <b>NP2A-RS　/　PC-9821　·　<span id="cpu-label">2</span> CPU</b>
   <h1>Windows 2000 の起動コマンドを作る</h1>
   <p>普段の設定を引き継がず、指定した仮想HDDから起動します。Windowsのドライバに合わせて機器を選んでください。</p>
 </header>
@@ -100,6 +100,7 @@ footer { padding:16px 2px; font-size:.87rem; color:var(--sub) }
         <select id="display">
           <option value="xe10">Cirrus · Xe10</option>
           <option value="npdisp">NPDISP</option>
+          <option value="rs-gpu">RS-GPU</option>
           <option value="off">増設ボードなし</option>
         </select>
       </label>
@@ -130,12 +131,21 @@ footer { padding:16px 2px; font-size:.87rem; color:var(--sub) }
       <p id="voodoo2-help">PCIを使う場合に選べます。2D用の画面はそのまま使います。ドライバ対応は実験中です。</p>
     </div>
     <details>
-      <summary>CPU倍率と拡張メモリ</summary>
+      <summary>CPU数・倍率と拡張メモリ</summary>
+      <label for="cpus">CPU数</label>
+      <select id="cpus" aria-describedby="apic-help">
+        <option value="2">2 CPU（標準）</option>
+        <option value="1">1 CPU</option>
+      </select>
+      <p id="apic-help" class="hint">1 CPUでもAPICは有効です。CPU数の変更はWindowsのシャットダウン後に行います。</p>
       <div class="grid">
         <label>基準クロック 2.4576 MHz
           <select id="multiplier" aria-describedby="speed-help">
             <option value="32">32倍（標準）</option>
             <option value="48">48倍</option>
+            <option value="52">52倍</option>
+            <option value="56">56倍</option>
+            <option value="60">60倍</option>
             <option value="64">64倍</option>
             <option value="128">128倍</option>
             <option value="256">256倍</option>
@@ -193,6 +203,7 @@ const field = id => document.getElementById(id);
 const output = field("output");
 const copy = field("copy");
 const statusText = field("status");
+const cardHelp = field("voodoo2-help").textContent;
 
 // Quote every user-supplied character for zsh and bash. Expand only a
 // leading ~/ and keep HOME quoted, even when the account path has spaces.
@@ -210,13 +221,20 @@ function valid(path, suffix) {
 function update() {
   field("wheel").disabled = !field("seamless").checked;
   if (field("wheel").disabled) field("wheel").checked = false;
+  const cpus = field("cpus").value;
+  field("cpu-label").textContent = cpus;
   const multiplier = field("multiplier").value;
   const memory = field("memory").value;
   field("speed-help").textContent = (2.4576 * multiplier).toFixed(2) + " MHz。" +
     (Number(multiplier) > 32 ? "高い倍率では映像や音声が実時間に追いつかない場合があります。" :
                               "この起動だけに適用します。");
   const disk = field("disk").value;
-  field("voodoo2").disabled = !field("pci").checked;
+  const gpu = field("display").value === "rs-gpu";
+  if (gpu) field("voodoo2").value = "0";
+  field("voodoo2").disabled = gpu || !field("pci").checked;
+  field("voodoo2-help").textContent = gpu
+    ? "RS-GPUは専用ドライバを使います。Voodoo2は「なし」で起動します。"
+    : cardHelp;
   const app = field("app").value;
   const check = field("check").checked;
   const appOK = valid(app, /\/[^/]+\.app$/i);
@@ -237,6 +255,7 @@ function update() {
   }
 
   const args = ['--windows-2000 "$disk"', "--display", field("display").value, "--audio", field("audio").value];
+  if (cpus !== "2") args.push("--cpus", cpus);
   if (multiplier !== "32") args.push("--cpu-multiplier", multiplier);
   if (memory !== "64") args.push("--memory-mb", memory);
   if (field("buffer").value !== "50") args.push("--audio-buffer-ms", field("buffer").value);
@@ -245,12 +264,16 @@ function update() {
   if (field("wheel").checked) args.push("--rsmouse");
   if (field("pci").checked) {
     args.push("--pci");
-    if (field("voodoo2").value !== "0") args.push("--voodoo2", field("voodoo2").value);
+    if (!gpu && field("voodoo2").value !== "0") args.push("--voodoo2", field("voodoo2").value);
   }
   if (check) args.push("--check");
   const start = check ? '"$app/Contents/MacOS/NP2A-RS"' : 'open -n -a "$app" "$disk" --args';
   const lines = ["  " + start, "    " + args[0], "    " + args.slice(1, 5).join(" ")];
-  if (args.length > 5) lines.push("    " + args.slice(5).join(" "));
+  // Keep each override with its value when the preview is narrow.
+  for (const arg of args.slice(5)) {
+    if (arg.startsWith("--")) lines.push("    " + arg);
+    else lines[lines.length - 1] += " " + arg;
+  }
   // A subshell keeps the two shell variables local to the pasted command.
   output.value = ["(", "  app=" + quotePath(app) + " &&", "  disk=" + quotePath(disk) + " &&",
     lines.join(" \\\n"), ")"].join("\n");

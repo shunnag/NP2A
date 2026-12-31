@@ -20,9 +20,10 @@ enum RSCommandLine {
 
     private static let help = """
     Boot a writable PC-9800 Windows 2000 MPS installation on IDE 0 (HDI or NHD).
-    RS-CPU (IA-32), two CPUs, APIC, automatic backend. Defaults to 64 MB and 2.4576 MHz x 32.
+    RS-CPU (IA-32), APIC, automatic backend. Defaults to two CPUs, 64 MB and 2.4576 MHz x 32.
     Ordinary settings, mounted disks, shared folders and Resume are not loaded.
 
+      --cpus 1|2                  Set the CPU count for this boot. Both choices keep APIC enabled.
       --cpu-multiplier N          Multiply 2.4576 MHz by N. Higher values can slow down playback.
       --memory-mb N               Extended RAM in MB
       --display xe10|rs-gpu|npdisp|off
@@ -47,9 +48,10 @@ enum RSCommandLine {
     """
     private static let japaneseHelp = """
     PC-9800 MPS用のWindows 2000をIDEの1台目（HDIまたはNHD）から起動します。
-    RS-CPU (IA-32)、2 CPU、APIC、実行方式は自動。標準は64 MB、2.4576 MHz × 32です。
+    RS-CPU (IA-32)、APIC、実行方式は自動。標準は2 CPU、64 MB、2.4576 MHz × 32です。
     普段の設定、接続中のディスク、共有フォルダ、再開状態は読み込みません。
 
+      --cpus 1|2                  この起動で使うCPU数。1 CPUでもAPICは有効です
       --cpu-multiplier N          2.4576 MHzの倍率。高い値では実時間より遅くなる場合があります
       --memory-mb N               拡張メモリの容量（MB）
       --display xe10|rs-gpu|npdisp|off

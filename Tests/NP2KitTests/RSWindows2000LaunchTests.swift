@@ -78,6 +78,9 @@ extension BootTests {
                         ["--windows-2000", "--check"], ["--windows-2000", "/image.iso"],
                         ["--windows-2000", "guest.hdi"], ["--windows-2000", "~/guest.hdi"],
                         ["--windows-2000", "disk\0.hdi"], ok + ok, ok + ["--check", "--check"],
+                        ok + ["--cpus"], ok + ["--cpus", "0"], ok + ["--cpus", "3"],
+                        ok + ["--cpus", "4"], ok + ["--cpus", "01"], ok + ["--cpus", "-1"],
+                        ok + ["--cpus", "1", "--cpus", "2"],
                         ok + ["--cpu-multiplier", "0"], ok + ["--cpu-multiplier", "1748"],
                         ok + ["--cpu-multiplier", "1.5"], ok + ["--cpu-multiplier", "-8"],
                         ok + ["--memory-mb", "0"], ok + ["--memory-mb", "+32"],
@@ -97,6 +100,27 @@ extension BootTests {
                         ok + ["--fast-start", "guest.hdi"]] {
                 #expect(throws: Launch.Failure.self) { try Launch.parse(bad) }
             }
+        }
+
+        @Test func singleProcessorKeepsTheWindowsAPIC() throws {
+            guard CoreCatalog(.pc9821).hasFeature(.rs) else { return }
+            let args = ["--windows-2000", "/Single CPU.hdi", "--display", "rs-gpu", "--pci"]
+            let preset = try launch(args)
+            let single = try launch(args + ["--cpus", "1"])
+            #expect(single.summary.contains("CPUs=1 APIC=on"))
+            #expect(single.settings[bool: "rs_apic"])
+            #expect(single.settings[number: "rs_cpus"] == 1)
+            #expect(single.settings.changes(from: preset.settings).map(\.key) == ["rs_cpus"])
+            #expect(try launch(args + ["--cpus", "2"]).settings == preset.settings)
+            var resources = Launch.Resources()
+            try resources.set("--cpus", to: "1")
+            #expect(!resources.isEmpty)
+            #expect(try resources.applying(to: preset.settings) == single.settings)
+            #expect(throws: Launch.Failure.syntax("--cpus")) { try resources.set("--cpus", to: "2") }
+            var noAPIC = preset.settings
+            noAPIC[bool: "rs_apic"] = false
+            #expect(throws: Launch.Failure.configuration) { try resources.applying(to: noAPIC) }
+            #expect(try launch(args).settings == preset.settings)
         }
 
         @Test func playbackResourcesMatchOneShotLaunch() throws {
@@ -286,6 +310,7 @@ extension BootTests {
             let previous = Data("[NP2A]\nrs_cpus=8\nHDD1FILE=untouched.hdi\n".utf8)
             try previous.write(to: ini)
             var choices = [[], ["--display", "npdisp", "--audio", "wss", "--pci"], ["--display", "off", "--audio", "off"]]
+            choices.append(["--cpus", "1", "--display", "rs-gpu", "--pci", "--audio", "wss", "--memory-mb", "256"])
             if catalog.hasFeature(.soundBlaster16) { choices.append(["--audio", "sb16"]) }
             if catalog.has("rs_v2") {
                 choices.append(["--display", "npdisp", "--pci", "--voodoo2", "2",
@@ -308,6 +333,9 @@ extension BootTests {
                 try await session.start(configuration: configuration, kind: .pc9821, audio: nil, paused: true)
                 do {
                     try await plan.attach(to: session, holding: disk)
+                    let status = try await session.perform { $0.rsStatus }
+                    #expect(status?.processors == (choice.contains("--cpus") ? 1 : 2))
+                    #expect(status?.hasAPIC == true)
                     #expect(try await session.perform { $0.frameCount } == 0)
                     #expect(try await session.hardDiskPath(.ide(0)) == plan.image.path)
                 } catch {

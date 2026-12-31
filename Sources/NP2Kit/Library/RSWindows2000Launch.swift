@@ -46,15 +46,17 @@ public struct RSWindows2000Launch: Sendable {
     /// Apply the same explicit overrides to command-line machines and
     /// self-test copies. A request must match what the core can use.
     public struct Resources: Sendable {
+        public private(set) var processors: Int?
         private var multiplier: UInt32?
         private var memoryMB: Int?
 
         public init() {}
-        public var isEmpty: Bool { multiplier == nil && memoryMB == nil }
+        public var isEmpty: Bool { processors == nil && multiplier == nil && memoryMB == nil }
 
         public mutating func set(_ option: String, to value: String) throws {
             guard let n = UInt32(value), n > 0, String(n) == value else { throw Failure.syntax(option) }
             switch option {
+            case "--cpus" where processors == nil && n <= 2: processors = Int(n)
             case "--cpu-multiplier" where multiplier == nil: multiplier = n
             case "--memory-mb" where memoryMB == nil: memoryMB = Int(n)
             default: throw Failure.syntax(option)
@@ -63,6 +65,11 @@ public struct RSWindows2000Launch: Sendable {
 
         public func applying(to machine: MachineSettings) throws -> MachineSettings {
             var settings = machine
+            if let processors {
+                // Keep the APIC HAL used by a two-processor installation.
+                guard machine.kind == .pc9821, machine[bool: "rs_apic"] else { throw Failure.configuration }
+                settings[number: "rs_cpus"] = processors
+            }
             if let multiplier {
                 settings.multiplier = multiplier
                 guard settings.effectiveMultiplier == multiplier else { throw Failure.syntax("--cpu-multiplier") }
@@ -190,12 +197,12 @@ public struct RSWindows2000Launch: Sendable {
             guard flags.insert(key).inserted else { throw Failure.syntax(key) }
             switch key {
             case "--windows-2000", "--display", "--audio", "--audio-buffer-ms", "--voodoo2",
-                 "--cpu-multiplier", "--memory-mb":
+                 "--cpus", "--cpu-multiplier", "--memory-mb":
                 guard let value = args.next(), !value.isEmpty, !value.hasPrefix("-"),
                       !value.utf8.contains(0) else { throw Failure.syntax(key) }
                 switch key {
                 case "--windows-2000": file = value
-                case "--cpu-multiplier", "--memory-mb":
+                case "--cpus", "--cpu-multiplier", "--memory-mb":
                     try resources.set(key, to: value)
                 case "--voodoo2":
                     guard let count = Int(value), (0...2).contains(count), String(count) == value else {
@@ -283,7 +290,9 @@ public struct RSWindows2000Launch: Sendable {
         try await session.setHardDisk(.ide(0), url: image)
         try await session.reset()
         let valid = try await session.perform { core in
-            guard let status = core.rsStatus, status.processors == 2, status.hasAPIC,
+            let expected = settings[number: "rs_cpus"]
+            guard let status = core.rsStatus, status.hasAPIC,
+                  status.requestedProcessors == expected, status.processors == expected,
                   core.hardDiskPath(.ide(0)) == image.path else { return false }
             let values = Dictionary(uniqueKeysWithValues: CoreCatalog(.pc9821).machineSettingsKeys.compactMap { key in
                 core.setting(key).map { (key, $0) }
@@ -296,7 +305,7 @@ public struct RSWindows2000Launch: Sendable {
     }
 
     public var summary: String {
-        "PC-9821 RS-CPU CPUs=2 APIC=on RAM=\(settings.memoryMB)MB multiplier=\(settings.multiplier) IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
+        "PC-9821 RS-CPU CPUs=\(settings[number: "rs_cpus"]) APIC=on RAM=\(settings.memoryMB)MB multiplier=\(settings.multiplier) IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
         "display=\(display.rawValue) audio=\(audio.rawValue) seamless=\(seamless ? "on" : "off") " +
         "rsmouse=\(mouseWheel ? "on" : "off") " +
         "fast-start=\(fastStart ? "on" : "off") audio-buffer-ms=\(audioBuffer.rawValue) voodoo2=\(settings[number: "rs_v2"])"

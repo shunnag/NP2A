@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Run the normal signed Mac app with a private copy of a two-CPU Windows 2000 HDI or NHD.
+"""Run the normal signed Mac app with a private copy of a Windows 2000 HDI or NHD.
 
 Pass a powered-off PC-9800 MPS installation matching the selected boards.
+The APIC stays enabled for both the two-CPU default and --cpus 1.
 No guest input by default. For the audio probe the guest must log in to
 Explorer. Use --rsinfo-fd for a fresh read-only test disk at A: or
 --rsinfo for the trusted probe already installed at C:\\RSINFO.EXE.
@@ -2115,10 +2116,15 @@ def sample_cpu(proc, start, samples):
     samples.append((elapsed, cpu))
 
 
-def check_execution(rs, mode):
-    """Fail a performance comparison if the application fell back to a different engine."""
-    require(rs["requestedProcessors"] == rs["processors"] == 2 and rs["apic"] and
-            rs["onlineMask"] == 3 and rs["starts"] > 0, "Both guest CPUs must be online")
+def cpu_label(count):
+    return "1 CPU" if count == 1 else f"{count} CPUs"
+
+
+def check_execution(rs, mode, cpus):
+    """Check both the requested machine and its actual execution engine."""
+    require(rs["requestedProcessors"] == rs["processors"] == cpus and rs["apic"] and
+            rs["onlineMask"] == (1 << cpus) - 1 and (rs["starts"] == 0 if cpus == 1 else rs["starts"] > 0),
+            f"Expected {cpu_label(cpus)} online with APIC")
     print(f"Engine {rs['requested']}, JIT runs {rs['runs']}, VM runs {rs['virtualRuns']}, "
           f"TSO {rs['tso']}, VM errors {rs['virtualErrors']}, "
           f"boost target {rs['boost']}, saved {rs['boostSaved']}")
@@ -2347,6 +2353,8 @@ def playback(args, binary, path, cpu_profile=None):
         cmd += ["--rs-cpus", "2"] if legacy else ["--rs-windows2000"]
     if args.audio_buffer_ms is not None:
         cmd += ["--audio-buffer-ms", str(args.audio_buffer_ms)]
+    if args.cpus is not None:
+        cmd += ["--cpus", str(args.cpus)]
     if args.cpu_multiplier is not None:
         cmd += ["--cpu-multiplier", str(args.cpu_multiplier)]
     if args.memory_mb is not None:
@@ -2491,7 +2499,8 @@ def playback(args, binary, path, cpu_profile=None):
     # and disk, even if a later engine or timing check fails.
     resolution = check_captures(args, result, r.get("screenshots", []), period)
     rs = r["rs"]
-    check_execution(rs, args.mode)
+    cpus = args.cpus or 2
+    check_execution(rs, args.mode, cpus)
     if args.mouse:
         pointer = r.get("mouse", {})
         require(pointer.get("sent", 0) > 0 and pointer.get("skippedAfterLastFrame") == 0,
@@ -2550,7 +2559,7 @@ def playback(args, binary, path, cpu_profile=None):
     require(rate > 0 and r["audio"]["targetQueuedFrames"] == target, "Wrong Mac audio queue target")
     print(f"Audio target: {target} frames at {rate} Hz ({args.audio_buffer_ms or 50} ms)")
     rows = r["intervals"]
-    print(f"2 CPUs online, {r['framesRun']} frames, {r['framesPerSecond']:.3f} fps, "
+    print(f"{cpu_label(cpus)} online, {r['framesRun']} frames, {r['framesPerSecond']:.3f} fps, "
           f"process CPU {r['processCPUSeconds']:.3f} s")
     print(f"Mac overlap peak {rs['peak']}, parallel user batches "
           f"{rs['userParallel']}/{rs['userBatches']} eligible")
@@ -2840,6 +2849,7 @@ def options(argv=None, *, training=False):
                    help="end silent fast forward at this frame, then measure normal playback separately")
     p.add_argument("--timeout", type=int, help="overall runner timeout per app in seconds (default 720, or longer for explicit playback)")
     p.add_argument("--playback-timeout", type=int, help="override the app's frame-based playback limit in seconds")
+    p.add_argument("--cpus", type=int, choices=(1, 2), help="Windows 2000 processor count with APIC (default 2)")
     p.add_argument("--cpu-multiplier", type=int, help="match a Windows 2000 launch (1..1747, default 32)")
     p.add_argument("--memory-mb", type=int, help="match a Windows 2000 launch (1..4000, default 64)")
     p.add_argument("--defaults", action="store_true",
@@ -3091,9 +3101,9 @@ def options(argv=None, *, training=False):
         args.timeout = max(720, (args.playback_timeout or 0) + 60)
     if training and (args.app or args.compare_app or args.gpu_log or args.black_log or args.trace_pacing):
         p.error("training chooses its own app and cannot be used for performance comparisons")
-    if args.cpu_multiplier is not None or args.memory_mb is not None:
+    if args.cpus is not None or args.cpu_multiplier is not None or args.memory_mb is not None:
         if args.defaults or args.compare_app:
-            p.error("custom clock and memory require the Windows 2000 preset on a single build")
+            p.error("CPU and memory options require the Windows 2000 preset on a single build")
         if args.cpu_multiplier is not None and not 1 <= args.cpu_multiplier <= 1747:
             p.error("--cpu-multiplier must be 1..1747")
         if args.memory_mb is not None and not 1 <= args.memory_mb <= 4000:
@@ -3415,7 +3425,7 @@ def run(args, *, profile=None):
     runs = []
     try:
         for i, (exe, build) in enumerate(apps, 1):
-            print(f"Boot {i}/{len(apps)} NP2A-RS", build, "2 CPUs", args.mode, args.display, args.audio,
+            print(f"Boot {i}/{len(apps)} NP2A-RS", build, cpu_label(args.cpus or 2), args.mode, args.display, args.audio,
                   "temporary", args.disk.suffix[1:].upper(), flush=True)
             with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-", suffix=".noindex") as tmp:
                 runs.append(playback(args, exe, Path(tmp), profile))

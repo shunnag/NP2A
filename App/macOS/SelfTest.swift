@@ -98,7 +98,8 @@ enum SelfTest {
           --core TYPE       the machine type to run: pc9821 (default) or pc9801
           --rs-cpus N       start the RS-CPU (IA-32) guest profile with 1, 2, 4 or 8 CPUs
           --rs-apic         keep the APIC board with --rs-cpus 1
-          --rs-windows2000  apply the two-CPU setup from Machine settings with primary IDE
+          --rs-windows2000  apply the Windows 2000 setup with primary IDE and APIC
+          --cpus 1|2        choose one or two CPUs for --rs-windows2000 (default 2)
           --cpu-multiplier N, --memory-mb N
                             use the same clock and RAM as a --windows-2000 launch
           --audio-buffer-ms 50|80|100  set the Mac audio target with --rs-windows2000
@@ -258,7 +259,7 @@ enum SelfTest {
                 options.rsAPIC = true
             case "--rs-windows2000":
                 options.rsWindows2000 = true
-            case "--cpu-multiplier", "--memory-mb":
+            case "--cpus", "--cpu-multiplier", "--memory-mb":
                 let argument = try value(arg)
                 do { try options.resources.set(arg, to: argument) }
                 catch { throw ParseError.message("invalid or repeated \(arg)") }
@@ -295,7 +296,7 @@ enum SelfTest {
             }
         }
         if !options.resources.isEmpty && !options.rsWindows2000 {
-            throw ParseError.message("--cpu-multiplier and --memory-mb require --rs-windows2000")
+            throw ParseError.message("--cpus, --cpu-multiplier and --memory-mb require --rs-windows2000")
         }
         if options.audioBuffer != nil && !options.rsWindows2000 {
             throw ParseError.message("--audio-buffer-ms requires --rs-windows2000")
@@ -304,7 +305,8 @@ enum SelfTest {
             guard options.rsProcessors == nil, !options.rsAPIC, options.core == .pc9821 else {
                 throw ParseError.message("--rs-windows2000 requires pc9821 and selects the CPUs and APIC itself")
             }
-            options.rsProcessors = 2
+            options.rsProcessors = options.resources.processors ?? 2
+            options.rsAPIC = options.rsProcessors == 1
         }
         if options.rsAPIC && options.rsProcessors != 1 {
             throw ParseError.message("--rs-apic requires --rs-cpus 1")
@@ -709,7 +711,8 @@ enum SelfTest {
                 try await session.reset()
                 // The command completes before the new status notification reaches the UI.
                 let actual = try await session.perform { $0.rsStatus }
-                guard actual?.processors == count, actual?.hasAPIC == (count > 1 || options.rsAPIC) else {
+                guard actual?.requestedProcessors == count, actual?.processors == count,
+                      actual?.hasAPIC == (count > 1 || options.rsAPIC) else {
                     throw EmulatorError.failed
                 }
             } catch {
