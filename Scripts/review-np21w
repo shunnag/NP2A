@@ -7,12 +7,14 @@ tree. This never edits a checkout, updates a submodule or retires a patch.
 Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
 import runpy
 import subprocess
 import tempfile
+import zipfile
 
 order = runpy.run_path(str(Path(__file__).with_name("test-patch-order")))
 root, vendor, series = (order[k] for k in ("ROOT", "VENDOR", "SERIES"))
@@ -47,6 +49,46 @@ def catalog(files, paths):
             require(key in rows, f"Record {key} in Patches/NP2kai/np21w.md")
     require(rows, "Missing NP21/W review entries")
     return rows
+
+
+def digest(file):
+    value = hashlib.sha256()
+    for chunk in iter(lambda: file.read(262144), b""):
+        value.update(chunk)
+    return value.hexdigest()
+
+
+def contents(path):
+    # The distribution and its inner source archive are different files.
+    # Strip only the common version directory. Never extract or run anything.
+    items = {}
+    folder = None
+    with path.open("rb") as stream:
+        print(f"{digest(stream)}  {path}")
+        with zipfile.ZipFile(stream) as source:
+            for item in source.infolist():
+                if item.is_dir():
+                    continue
+                first, _, name = item.filename.partition("/")
+                if folder is None:
+                    folder = first
+                require(first == folder and "\\" not in item.filename and
+                        all(p not in ("", ".", "..") for p in item.filename.split("/")) and
+                        name and Path(name) not in items, f"Check source path: {item.filename!r}")
+                with source.open(item) as data:
+                    items[Path(name)] = digest(data)
+    require(Path("pccore.c") in items and Path("cbus/atapicmd.c") in items,
+            f"{path}: supply the inner NP21/W source ZIP")
+    return items
+
+
+def source_changes(old, new):
+    a, b = contents(old), contents(new)
+    delta = {p for p in a.keys() | b.keys() if a.get(p) != b.get(p)}
+    print(f"NP21/W sources: {len(a)} -> {len(b)} files, {len(delta)} changed")
+    for p in sorted(delta):
+        print("A" if p not in a else "D" if p not in b else "M", p)
+    return delta
 
 
 def changes(base, target):
@@ -96,10 +138,14 @@ def compare(base, target, files, names, omit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", nargs="?", default="HEAD", help="local NP2kai revision")
+    parser.add_argument("target", nargs="?", help="local NP2kai revision")
+    parser.add_argument("--sources", nargs=2, type=Path, metavar=("OLD", "NEW"),
+                        help="compare two local NP21/W source ZIPs instead of Kai revisions")
     parser.add_argument("--without", nargs="+", metavar="NNNN", default=[],
                         help="test the full series without these tracked patches on the target only")
     args = parser.parse_args()
+    if args.sources and (args.target is not None or args.without):
+        parser.error("cannot combine --sources with a Kai revision or --without")
     for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         os.environ.pop(name, None)
     ordered = sorted(series.glob("*.patch"))
@@ -107,12 +153,18 @@ def main():
     require(len(files) == len(ordered), "Duplicate patch number")
     paths = {k: order["targets"](p) for k, p in files.items()}
     rows = catalog(files, paths)
+    if args.sources:
+        try:
+            report(rows, source_changes(*args.sources))
+        except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+            raise SystemExit(f"NP21/W source ZIP: {exc}")
+        return
     omit = set(args.without)
     require(len(omit) == len(args.without) and omit <= rows.keys(),
             "Use distinct patch numbers from Patches/NP2kai/np21w.md")
     base = git(root, "rev-parse", "HEAD:Vendor/NP2kai").stdout.decode().strip()
     target = git(vendor, "rev-parse", "--verify", "--end-of-options",
-                 args.target + "^{commit}").stdout.decode().strip()
+                 (args.target or "HEAD") + "^{commit}").stdout.decode().strip()
     related = set.union(*(entry[1] for entry in rows.values()))
     tracked = git(vendor, "ls-tree", "-r", "-z", "--name-only", base, "--", *sorted(related)).stdout
     missing = related - {Path(os.fsdecode(p)) for p in tracked.split(b"\0") if p}

@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import zipfile
 
 scripts = Path(__file__).resolve().parent
 
@@ -71,13 +72,32 @@ def main(root):
     check(0, "Byte-identical", same, "--without", "0001")
     check(1, "Use distinct", same, "--without", "0001", "0001")
     check(1, "Use distinct", same, "--without", "9999")
+    # Same source paths under different version directories. One extra
+    # source changes only its line endings. An untracked file also appears.
+    old, new = root / "old.zip", root / "new.zip"
+    for path, prefix, data in ((old, "rev1/", b"abc\r\n"), (new, "rev2/", b"abc\n")):
+        with zipfile.ZipFile(path, "w") as files:
+            files.writestr(prefix + "pccore.c", b"")
+            files.writestr(prefix + "cbus/atapicmd.c", b"")
+            files.writestr(prefix + "reader.c", data)
+            files.writestr(prefix + ("added" if path == new else "removed"), b"")
+    check(0, "M reader.c", "--sources", old, new)
+    check(0, "A added", "--sources", old, new)
+    check(0, "D removed", "--sources", old, new)
+    check(0, "review 1 of 1", "--sources", old, new)
+    check(0, "review 0 of 1", "--sources", old, old)
+    check(2, "cannot combine", "--sources", old, new, "--without", "0001")
+    with zipfile.ZipFile(new, "a") as files:
+        files.writestr("rev2/../outside", b"")
+    check(1, "Check source path", "--sources", old, new)
+    check(1, "source ZIP", "--sources", old, source)
     guide.write_text(row * 2)
     check(1, "duplicate NP21/W entry")
     guide.write_text("")
     check(1, "Record 0001")
     if source.read_bytes() != b"pending\r\n" or git(vendor, "status", "--porcelain") != b" M drive.c\n":
         raise SystemExit("Changed the vendor checkout")
-    print("NP21/W: exact and partial adoption, related files, renames, catalog and local edits OK")
+    print("NP21/W: exact and partial adoption, related files, renames, source ZIPs, catalog and local edits OK")
 
 
 if __name__ == "__main__":

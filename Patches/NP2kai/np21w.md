@@ -25,6 +25,8 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 
 | パッチ | NP21/W | 比較する動作 | 追加で確認する Kai のソース | Scripts 内の試験 |
 | --- | --- | --- | --- | --- |
+| [0025](0025-i286-single-step.patch) | rev108β8 | 80286 と V30 の TF 再設定。SS 読み込み直後と割り込み時の IP は別に確認 | `i286c/i286c.h` `i286c/i286c.mcr` `i286c/i286c_mn.c` `i286c/i286c_0f.c` | `test-core-patch` |
+| [0095](0095-ia32-single-step.patch) | rev108β8 | IA-32 の TF、IF と反復命令の途中の停止を区別 | `i386c/ia32/cpu.h` `i386c/ia32/interface.c` | `test-core-clocks` |
 | [0117](0117-ide-init.patch) | rev108β7 | 移植。IDE 初期化 8300h とドライブ別の検出を区別 | `bios/sxsibios.h` | `test-core-devices` |
 | [0137](0137-atapi-read-cd.patch) | rev108β8 | READ CD の複数セクタ転送、READ CD MSF の先頭より前、ゼロ長とメディアなし | `diskimage/cddfile.c` `fdd/sxsicd.c` | `test-core-devices` |
 | [0138](0138-ia32-resume-flag.patch) | rev108β8 | 例外と反復の中断時に保存する RF と再開後のフラグ | `i386c/ia32/cpu.h` `i386c/ia32/exception.h` | `test-core-clocks` |
@@ -40,6 +42,21 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 β8 が `59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1` です。
 たとえば β8 の CD 検査は `diskimage/cddfile.c` にもあります。0141 の変更先は
 `cbus/atapicmd.c` だけなので、パッチが適用できても両方で検査していないか確認します。
+
+### 新しい NP21/W が出たら
+
+配布物の中にあるソース ZIP を版ごとに別の名前で保存し、次のように比較します。
+ファイルをディスクに展開したり実行したりせず、版ごとの先頭ディレクトリ名を除いて内容を照合します。
+
+```sh
+Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
+```
+
+最初の 2 行で入力の SHA-256 を確認します。追加（A）、削除（D）、変更（M）を一覧にした後、
+上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
+合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
+同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
+この例では表の 11 件中 8 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai の更新候補を試すとき
 
@@ -73,6 +90,7 @@ Scripts/review-np21w "$candidate" --without 0117 0142
 [廃止手順](README.md#上流更新と廃止) に従い、番号を再利用せず、取り込み先のコミットと試験結果を記録します。
 表・適用順・関連するテストを見直し、両 CPU コアと RS 有効・無効で確認します。修正を再発させないために試験は残します。
 [照合スクリプトの試験](../../Scripts/test-np21w-review) は合成した Kai の履歴で、全体と一部の取り込み、関連ファイルだけの変更、改名、未コミットの編集を確認します。
+0025 の `test-core-patch` は [SDL3 の再現手順](../../Docs/upstream-reports/9-i286-single-step.md#verification)の引数を付けます。0095 は RS 側でも [反復命令の試験](https://github.com/shunnag/NP2A/blob/7f7b47bb4c23436328c467aa2328ccd95ebaee4b/Tests/RS/trace-step.S) を確認します。
 
 ```sh
 Scripts/patch-upstream --check
