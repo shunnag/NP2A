@@ -48,6 +48,8 @@ Choose a check with [Scripts/bump-upstream](../../Scripts/bump-upstream).
 
 The default is a dry run in a temporary worktree of committed HEAD. Uncommitted edits are excluded. The script fetches upstream references unless using `--no-fetch` or `--ref pinned`. It updates `np2a_upstream.h` and patched copies, checks, builds and tests both cores, then reports changes relevant to the port and compiled sources.
 
+When NP2kai touches a file associated with a [local NP21/W change](../../Patches/NP2kai/np21w.md), the update report lists the patch number, affected files and regression test. Check these even when the patch still applies. `Scripts/review-np21w <kai-commit> --without 0117 0142` compares patched files and related paths with a trial that omits those patches only on the candidate revision.
+
 `Scripts/app-version --update` refreshes the three upstream fields in [Version.xcconfig](../../App/Version.xcconfig) from `np2ver.h`, the latest NP21/W revision merged into NP2kai ([rev.103/104 example](https://github.com/AZO234/NP2kai/commit/a14bb65f3f4d8a77850fe50344099811b01f0226)), and the pinned commit date in its recorded time zone. The update stops on missing history or an unfamiliar merge title. Advance `CURRENT_PROJECT_VERSION` once per distributed NP2A build. Both editions share this number.
 
 To apply an update in a clean checkout, run `Scripts/bump-upstream --apply`. This leaves the submodule and generated file changes on a new branch. Add `--commit` to commit only after all checks pass. The script never pushes. Run `Scripts/bump-upstream --help` for details.

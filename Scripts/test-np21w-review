@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Test the NP21/W report on synthetic Kai revisions, offline.
+Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+scripts = Path(__file__).resolve().parent
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", "-C", repo, "-c", "user.name=Test",
+                                    "-c", "user.email=test@example.invalid", *args])
+
+
+def main(root):
+    vendor = root / "Vendor/NP2kai"
+    series = root / "Patches/NP2kai"
+    tools = root / "Scripts"
+    for path in (vendor, series, tools):
+        path.mkdir(parents=True)
+    for script in ("review-np21w", "test-patch-order"):
+        shutil.copy2(scripts / script, tools / script)
+    (tools / "test-example").touch()
+    report = tools / "review-np21w"
+
+    def check(code, expected, *args):
+        r = subprocess.run([report, *args], cwd=root, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True)
+        if r.returncode != code or expected not in r.stdout:
+            raise SystemExit(f"Unexpected result for {args}: {r.returncode}\n{r.stdout}")
+
+    git(root, "init", "-q")
+    git(vendor, "init", "-q")
+    source = vendor / "drive.c"
+    extra = vendor / "reader.c"
+    source.write_bytes(b"old\r\n")
+    extra.write_bytes(b"first\n")
+    git(vendor, "add", "drive.c", "reader.c")
+    git(vendor, "commit", "-qm", "pin")
+    base = git(vendor, "rev-parse", "HEAD").decode().strip()
+    git(root, "update-index", "--add", "--cacheinfo", f"160000,{base},Vendor/NP2kai")
+    git(root, "commit", "-qm", "record pin")
+
+    source.write_bytes(b"new\r\n")
+    patch = series / "0001-fix.patch"
+    patch.write_bytes(b"Upstream-Status: backport (Neko Project 21/W rev123)\n\n" +
+                      git(vendor, "diff", "--", "drive.c"))
+    guide = series / "np21w.md"
+    row = "| [0001](0001-fix.patch) | rev123 | example | `reader.c` | `test-example` |\n"
+    guide.write_text(row)
+    check(0, "review 0 of 1")
+    check(1, "differs: drive.c", base, "--without", "0001")
+    git(vendor, "commit", "-qam", "same fix")
+    same = git(vendor, "rev-parse", "HEAD").decode().strip()
+    check(0, "drive.c -> Scripts/test-example")
+    check(0, "Byte-identical", same, "--without", "0001")
+    extra.write_bytes(b"second\n")
+    git(vendor, "commit", "-qam", "another change")
+    check(1, "differs: reader.c", "HEAD", "--without", "0001")
+    source.write_bytes(b"old\r\n")
+    git(vendor, "commit", "-qam", "only the other path changed")
+    check(0, "rev123: reader.c -> Scripts/test-example")
+    git(vendor, "mv", "reader.c", "renamed.c")
+    git(vendor, "commit", "-qm", "move the other path")
+    source.write_bytes(b"pending\r\n")
+    check(0, "rev123: reader.c -> Scripts/test-example")
+    check(0, "Byte-identical", same, "--without", "0001")
+    check(1, "Use distinct", same, "--without", "0001", "0001")
+    check(1, "Use distinct", same, "--without", "9999")
+    guide.write_text(row * 2)
+    check(1, "duplicate NP21/W entry")
+    guide.write_text("")
+    check(1, "Record 0001")
+    if source.read_bytes() != b"pending\r\n" or git(vendor, "status", "--porcelain") != b" M drive.c\n":
+        raise SystemExit("Changed the vendor checkout")
+    print("NP21/W: exact and partial adoption, related files, renames, catalog and local edits OK")
+
+
+if __name__ == "__main__":
+    for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        os.environ.pop(name, None)
+    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    with tempfile.TemporaryDirectory(prefix="np2a-test-review-") as tmp:
+        main(Path(tmp))

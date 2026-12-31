@@ -208,6 +208,7 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 ## 上流更新と廃止
 
 [Scripts/bump-upstream](../../Scripts/bump-upstream)で更新する際も同じ順序で適用します。
+[NP21/W の先行修正](np21w.md) は、適用できた場合も関連ファイルの変更を確認します。`Scripts/review-np21w` で、候補から重複するパッチを仮に外した結果を照合できます。
 
 | 結果 | 対応 |
 | --- | --- |
@@ -219,6 +220,8 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 廃止時はパッチを削除し、ほかのパッチが触れないファイルだけをソース一覧から外します。再生成で不要なコピーも削除されます。
 
 ## English
+
+[NP21/W overlap review](np21w.md) lists backports and related fixes. `Scripts/review-np21w <kai-commit>` flags changed files even if every patch still applies. Add `--without 0117 0142` to compare the entire patched series at the pin with the candidate after omitting just those two patches. This comparison does not change either checkout.
 
 The [review table](review.md) gives a tested application order for each patch and lists the behaviour to exercise. Run `Scripts/test-patch-order 0148` to apply and reverse the font change in a temporary directory. Run `Scripts/test-font-transfer` to compare the character data with NP2kai.
 
