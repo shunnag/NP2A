@@ -9,7 +9,7 @@ static BYTE rgb[1024 * 768 * 4];
 static char info[160], step[64], msg[1024], src[MAX_PATH], tmp[MAX_PATH], path[MAX_PATH];
 static unsigned wrong, samples, glerror, W, H;
 static HMODULE glide;
-static BOOL created, wide_test, combine_test, s3tc_test, fxt1_test, ycbcr_test, large_test, fog_test;
+static BOOL created, wide_test, combine_test, s3tc_test, fxt1_test, ycbcr_test, large_test, fog_test, blend_test;
 
 static void stage(const char *what)
 {
@@ -48,7 +48,7 @@ static HMODULE load_mesa(void)
 }
 
 enum {
-    COUNT = 27, ENV_CASES = 20, FOG_CASES = 5,
+    COUNT = 27, ENV_CASES = 20, FOG_CASES = 5, BLEND_CASES = 8,
     FOG_SOURCE_EXT = 0x8450, FOG_COORD_EXT = 0x8451, FRAGMENT_DEPTH_EXT = 0x8452,
     ENV_COMBINE = 0x8570, ENV_RGB = 0x8571, ENV_ALPHA = 0x8572,
     ENV_RGB_SCALE = 0x8573, ENV_ADD_SIGNED = 0x8574, ENV_INTERPOLATE = 0x8575,
@@ -71,6 +71,14 @@ enum {
 static char report[448];
 static unsigned refcolor(unsigned i, unsigned x, unsigned y)
 {
+    if (blend_test && i >= COUNT) {
+        // Source red over destination blue. Squaring a source red of
+        // 128 gives 64, or 8 after packing to the 5-bit red field.
+        static const WORD expected[BLEND_CASES] = {
+            MAGENTA, RED, BLUE, 0x401f, BLUE, MAGENTA, RED, MAGENTA
+        };
+        return expected[i-COUNT];
+    }
     if (fog_test && i >= COUNT) {
         // Red in blue fog. The linear weights are 1, .8, .4, 0.
         // For EXP and EXP2 use exp(-z/2) and exp(-(z/2)^2).
@@ -225,6 +233,7 @@ static BOOL probe(HMODULE m, BOOL front)
     BIND(BOOL, wglMakeCurrent, HDC, HGLRC);
     BIND(BOOL, wglDeleteContext, HGLRC);
     BIND(BOOL, wglSwapBuffers, HDC);
+    BIND(PROC, wglGetProcAddress, LPCSTR);
 #define GL(fn)                                                                                         \
     stage(#fn);                                                                                        \
     __typeof__(&fn) p##fn = (void *)GetProcAddress(m, #fn);                                            \
@@ -290,6 +299,7 @@ static BOOL probe(HMODULE m, BOOL front)
     GL(glGenTextures);
     GL(glDeleteTextures);
     GL(glBindTexture);
+    BIND(void, glBlendEquationEXT, GLenum);
     BIND(void, glActiveTextureARB, GLenum);
     BIND(void, glColorTableEXT, GLenum, GLenum, GLsizei, GLenum, GLenum, const GLvoid *);
 #define QUAD(x0, y0, x1, y1, z, t)                                                                     \
@@ -365,6 +375,12 @@ static BOOL probe(HMODULE m, BOOL front)
     stage("GL_ARB_texture_mirrored_repeat");
     const GLubyte *ext = pglGetString(GL_EXTENSIONS);
     if (!has_extension(ext, "GL_ARB_texture_mirrored_repeat")) goto quit;
+    if (blend_test) {
+        stage("GL_EXT_blend_subtract");
+        if (!has_extension(ext, "GL_EXT_blend_subtract")) goto quit;
+        stage("GL_NV_blend_square");
+        if (!has_extension(ext, "GL_NV_blend_square")) goto quit;
+    }
     if (fog_test) {
         stage("GL_EXT_fog_coord");
         if (!has_extension(ext, "GL_EXT_fog_coord")) goto quit;
@@ -418,7 +434,7 @@ static BOOL probe(HMODULE m, BOOL front)
         goto readback;
     }
     int len = 0;
-    unsigned count = COUNT + (fog_test ? FOG_CASES : large_test ? 15 : ycbcr_test ? 8 :
+    unsigned count = COUNT + (blend_test ? BLEND_CASES : fog_test ? FOG_CASES : large_test ? 15 : ycbcr_test ? 8 :
                               fxt1_test ? 10 : s3tc_test ? 12 : combine_test ? ENV_CASES : 0);
     for (unsigned pass = 0; pass < count; ++pass) {
         // Return to the original modulate and default texture for the
@@ -428,7 +444,17 @@ static BOOL probe(HMODULE m, BOOL front)
         pglColor3f(1, 1, 1);
         pglClearColor(0, 0, i == 19 ? 0 : 1, 1);
         pglClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        if (fog_test && i >= COUNT) {
+        if (blend_test && i >= COUNT) {
+            unsigned idx = i-COUNT;
+            enum { EQ_ADD = 0x8006, EQ_SUB = 0x800a, EQ_REV = 0x800b };
+            pglEnable(GL_BLEND);
+            pglBlendEquationEXT(idx == 1 ? EQ_SUB : idx == 2 ? EQ_REV : EQ_ADD);
+            pglBlendFunc(idx == 3 ? GL_SRC_COLOR : idx == 4 ? GL_ONE_MINUS_SRC_COLOR : GL_ONE,
+                         idx == 5 ? GL_DST_COLOR : idx == 6 ? GL_ONE_MINUS_DST_COLOR : GL_ONE);
+            pglColor4ub(idx == 3 ? 128 : 255, 0, 0, 255);
+            QUAD(0, 0, W, H, 0, 1);
+            pglDisable(GL_BLEND);
+        } else if (fog_test && i >= COUNT) {
             // At a common eye depth of four the four strips have
             // independent fog distances. Switch sources without
             // changing the linear ramp or the projection.
@@ -873,6 +899,7 @@ void start(void)
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/large")) large_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/rgba")) wide_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/fog")) fog_test = TRUE;
+        else if (*arg == ' ' && !lstrcmpiA(arg+1, "/blend")) blend_test = TRUE;
     WNDCLASSA wc = {.style = CS_OWNDC,
                     .lpfnWndProc = DefWindowProcA,
                     .hInstance = GetModuleHandleA(NULL),

@@ -14,6 +14,14 @@ for (unsigned i = 0; i < sizeof caps / sizeof *caps; ++i) {
         goto quit;
     }
 }
+// This extension is reached through WGL after binding a context.
+stage("GL_EXT_blend_equation_separate");
+void (WINAPI *equation)(GLenum, GLenum) = (void *)pwglGetProcAddress("glBlendEquationSeparateEXT");
+if (!equation || !has_extension(ext, "GL_EXT_blend_equation_separate")) goto quit;
+stage("GL_EXT_blend_func_separate");
+void (WINAPI *factors)(GLenum, GLenum, GLenum, GLenum) = (void *)pwglGetProcAddress("glBlendFuncSeparateEXT");
+if (!factors || !has_extension(ext, "GL_EXT_blend_func_separate")) goto quit;
+enum { ADD = 0x8006, SUB = 0x800a, REV = 0x800b };
 // Byte order is RGBA, including the high byte of the destination.
 // A conversion through RGB565 changes every swatch in this chart.
 static const BYTE ink[][4] = {
@@ -68,7 +76,20 @@ for (unsigned i = 0; i < STEPS; ++i) {
         pglEnable(GL_BLEND);
         pglBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         pglColor4ub(210, 12, 84, 85);
-        QUAD(0, 0, W, H, 0, 1);
+        QUAD(0, 0, W/2, H/2, 0, 1);
+        // Change the alpha equation alone, then make the RGB and A
+        // terms disagree. Restore the common factors and equation.
+        pglBlendFunc(GL_ONE, GL_ONE);
+        equation(ADD, REV);
+        QUAD(W/2, 0, W, H/2, 0, 1);
+        equation(SUB, ADD);
+        factors(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+        QUAD(0, H/2, W/2, H, 0, 1);
+        pglBlendFunc(GL_ONE, GL_ONE);
+        pglColor4ub(210, 12, 84, 211);
+        equation(REV, SUB);
+        QUAD(W/2, H/2, W, H, 0, 1);
+        pglBlendEquationEXT(ADD);
         pglDisable(GL_BLEND);
         break;
     case 4:
@@ -92,14 +113,17 @@ for (unsigned i = 0; i < STEPS; ++i) {
     pglFinish();
     stage("RGBA read");
     pglReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, rgb);
-    static const BYTE mask[] = {211, 129, 212, 153}, blend[] = {80, 84, 172, 89};
+    static const BYTE mask[] = {211, 129, 212, 153};
+    static const BYTE blend[][4] = {
+        {80, 84, 172, 89}, {225, 132, 255, 6}, {195, 0, 0, 91}, {0, 108, 132, 120}
+    };
     unsigned n = 0;
     for (unsigned y = 0; y < H; ++y)
         for (unsigned x = 0; x < W; ++x) {
             const BYTE *p = rgb + 4 * (y * W + x), *ref = ink[0];
             if (i < 2 && x < W/2 && y < H/2) ref = ink[1];
             if (i == 2 && x >= 3 && y >= 9 && x < W-6 && y < H-4) ref = mask;
-            if (i == 3) ref = blend;
+            if (i == 3) ref = blend[(x >= W/2) + 2 * (y >= H/2)];
             if (i == 4 || (i == 5 && x >= W/8 && x < W*7/8 && y >= H/4 && y < H*3/4))
                 ref = ink[2 + (x >= W/2) + 2 * (y >= H/2)];
             if (p[0] == ref[0] && p[1] == ref[1] && p[2] == ref[2] && p[3] == ref[3]) continue;

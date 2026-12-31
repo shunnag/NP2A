@@ -114,6 +114,7 @@ def extract(archive, dest):
     enable_compression(fx)
     enable_large_textures(fx)
     enable_fog_coordinates(fx)
+    enable_blend_square(fx)
 
 
 def patch(file, old, new, count=1):
@@ -121,6 +122,25 @@ def patch(file, old, new, count=1):
     if code.count(old) != count:
         raise SystemExit(f"Unexpected {file.name} near {old[:40]}")
     file.write_text(code.replace(old, new))
+
+
+def enable_blend_square(fx):
+    """Expose the four same-colour factors when the driver supports them."""
+    # A 32-bit visual can also have HavePixExt on an older pair through
+    # rs_packed_format(). Ask for blend support independently of colour
+    # depth, then use the same decision for validation and translation.
+    driver = fx / "fxdd.c"
+    hook = '#include "fxdrv.h"'
+    patch(driver, hook, hook + '\n#include "rs_glide8.h"')
+    sub = '      _mesa_enable_extension(ctx, "GL_EXT_blend_subtract");'
+    patch(driver, sub, """      FxI32 reply = 0;
+      if (grGet(RS8_GLIDE_EQ_QUERY, sizeof reply, &reply) == sizeof reply &&
+          reply == RS8_GLIDE_EQ_REPLY)
+         _mesa_enable_extension(ctx, "GL_NV_blend_square");
+""" + sub)
+    setup = fx / "fxsetup.c"
+    patch(setup, "   GLboolean isNapalm = (fxMesa->type >= GR_SSTTYPE_Voodoo4);\n", "")
+    patch(setup, "if (isNapalm) {", "if (ctx->Extensions.NV_blend_square) {", 4)
 
 
 def enable_fog_coordinates(fx):

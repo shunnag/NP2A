@@ -703,9 +703,10 @@ with TemporaryDirectory() as folder:
                               (True, (150, 117, 249, 117)), (False, (120, 99, 213, 9)),
                               (False, (126, 99, 213, 99)), (False, (114, 96, 207, 9)),
                               (False, (120, 96, 207, 96)), (False, (108, 87, 189, 9)),
-                              (False, (114, 87, 189, 87)), (False, (72, 36, 108, 36)),
+                              (False, (114, 87, 189, 87)), (False, (72, 54, 144, 54)),
                               (False, (135, 108, 231, 108)), (False, (99, 84, 273, 9)),
-                              (False, (105, 84, 273, 84))):
+                              (False, (105, 84, 273, 84)), (False, (108, 93, 201, 9)),
+                              (False, (114, 93, 201, 93))):
         for i in range(4):
             for change in (0, -1, 1):
                 values = list(expected)
@@ -718,27 +719,29 @@ with TemporaryDirectory() as folder:
                     app["check_raster"](path, 0, "metal", glide=True, mesafx=True,
                                         mesafx_combine=combine, mesafx_s3tc=expected[1] == 99,
                                         mesafx_fxt1=expected[1] == 96, mesafx_ycbcr=expected[1] == 87,
-                                        mesafx_rgba=expected[1] == 36, mesafx_large=expected[1] == 108,
-                                        mesafx_fog=expected[1] == 84)
+                                        mesafx_rgba=expected[1] == 54, mesafx_large=expected[1] == 108,
+                                        mesafx_fog=expected[1] == 84, mesafx_blend=expected[1] == 93)
                 except SystemExit:
                     assert change
                 else:
                     assert not change
     for ends, draws, faces, shaders in ((75, 60, 135, 9), (66, 51, 117, 9), (54, 42, 99, 9),
-                                        (42, 30, 75, 9), (84, 69, 153, 69), (90, 69, 153, 9),
+                                        (42, 30, 75, 9), (72, 36, 108, 36), (84, 69, 153, 69), (90, 69, 153, 9),
                                         (144, 117, 249, 117), (150, 117, 249, 69),
                                         (120, 99, 213, 99), (126, 99, 213, 9),
                                         (114, 96, 207, 96), (120, 96, 207, 9),
                                         (108, 87, 189, 87), (114, 87, 189, 9),
-                                        (99, 84, 273, 84), (105, 84, 273, 9)):
+                                        (99, 84, 273, 84), (105, 84, 273, 9),
+                                        (108, 93, 201, 93), (114, 93, 201, 9)):
         (path / "log").write_text(f"RS-GPU frame={draws} ns=1 pixel_shaders={shaders}\n"
                                   f"RS8 ends={ends} draws={draws} batches=3 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", glide=True, mesafx=True,
+                                mesafx_rgba=ends == 72,
                                 mesafx_combine=draws == 117, mesafx_s3tc=draws == 99,
                                 mesafx_fxt1=draws == 96, mesafx_ycbcr=draws == 87,
-                                mesafx_fog=draws == 84)
+                                mesafx_fog=draws == 84, mesafx_blend=draws == 93)
         except SystemExit:
             pass
         else:
@@ -2209,6 +2212,9 @@ with TemporaryDirectory() as folder:
     fog = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
                           "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-fog"])
     assert fog.glide_mesafx_fog and not fog.glide_mesafx_rgba and not fog.glide_mode
+    blend = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
+                            "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-blend"])
+    assert blend.glide_mesafx_blend and not blend.glide_mesafx_fog and not blend.glide_mode
     for ext in ("combine", "nocombine"):
         h5 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-" + ext])
@@ -2514,6 +2520,8 @@ with TemporaryDirectory() as folder:
         (["--glide-mesafx-s3tc"], b"--glide-mesafx-s3tc requires"),
         (["--glide-mesafx-s3tc", "--glide-mesafx-combine"], b"not allowed"),
         (["--glide-mesafx-combine"], b"--glide-mesafx-combine requires"),
+        (["--glide-mesafx-blend"], b"--glide-mesafx-blend requires"),
+        (["--glide-mesafx-blend", "--glide-mesafx-fog"], b"not allowed"),
         (["--glide-mesafx-fog"], b"--glide-mesafx-fog requires"),
         (["--glide-mesafx-fog", "--glide-mesafx-rgba"], b"not allowed"),
         (["--glide-combine"], b"--glide-combine and --glide-nocombine require"),
