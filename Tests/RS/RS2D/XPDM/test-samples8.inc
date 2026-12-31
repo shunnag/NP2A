@@ -19,8 +19,9 @@ static unsigned sample_draw8(ND2 *d, RS8Packet q, unsigned op, unsigned mask)
 
 // Exercise every channel sum at 9x. Give neighbouring channels
 // different remainders so a packed division cannot pass by accident.
-static void check_resolve9(uint16_t *data)
+static void check_resolve9(uint16_t *data, bool legacy)
 {
+    rs8_configure_raster(legacy ? "legacy" : NULL, NULL, NULL, NULL);
     for (unsigned bytes = 2; bytes <= 4; bytes += 2) {
         unsigned count = 9 * (bytes == 2 ? 63 : 255) + 1;
         unsigned expected[1024];
@@ -35,7 +36,8 @@ static void check_resolve9(uint16_t *data)
                         unsigned range = 9 * ((1u << bits)-1) + 1;
                         unsigned s = (sum + 97*c) % range;
                         value |= ((s + i) / 9) << shift;
-                        combined |= (unsigned)(s / 9.0 + .5) << shift;
+                        bool truncate = legacy && bytes == 4 && c < 3;
+                        combined |= (unsigned)(s / 9.0 + (truncate ? 0 : .5)) << shift;
                         shift += bits;
                     }
                     uint16_t *p = data + i * (ND2_GPU_BYTES/2);
@@ -562,7 +564,8 @@ static void check_samples8(ND2 *d)
     free(d->banks4);
     d->banks4 = NULL;
     puts("Glide 4x: rotated grid, all three colour formats, D16, D24S8 and partial edits OK");
-    check_resolve9(d->gpu);
+    check_resolve9(d->gpu, true);
+    check_resolve9(d->gpu, false); // Reset also restores nearest rounding.
     free(d->banks9);
     d->banks9 = NULL;
     free(d->gpu);

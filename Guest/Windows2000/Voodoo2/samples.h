@@ -5,9 +5,9 @@
 #pragma once
 static BOOL sample_test, aa_windowed, aa_argb, aa_textures, aa_d24x8;
 #if DIRECT3D_VERSION >= 0x0900 || defined(RS8_DDI9)
-static BOOL aa_s4, aa_nine;
+static BOOL aa_s4, aa_nine, aa_legacy9;
 #else
-enum { aa_s4 = 0, aa_nine = 0 };
+enum { aa_s4 = 0, aa_nine = 0, aa_legacy9 = 0 };
 #endif
 static unsigned aa_frames, aa_count, aa_x, aa_y;
 static ZSurface *aa_front;
@@ -55,6 +55,14 @@ static BOOL aa_draw(float x, float y, float z, DWORD color, BOOL triangle)
     return TRUE;
 }
 
+// Select the expected rounding explicitly, independently of the driver.
+static unsigned aa_component(unsigned value, unsigned covered)
+{
+    unsigned sum = covered * value;
+    if (aa_legacy9 && bits == 32) return sum / aa_count;
+    return (sum + aa_count / 2) / aa_count;
+}
+
 static unsigned aa_rgb(unsigned x, unsigned y, BOOL fixed, unsigned pass)
 {
     unsigned max = bits == 16 ? 31 : 255, green = bits == 16 ? 63 : 255;
@@ -70,8 +78,8 @@ static unsigned aa_rgb(unsigned x, unsigned y, BOOL fixed, unsigned pass)
         }
     } else if (y < 64) {
         unsigned k = fixed ? aa_count : pass ? aa_count-1 : 1;
-        red = (k*max + aa_count/2) / aa_count;
-        g = ((aa_count-k)*green + aa_count/2) / aa_count;
+        red = aa_component(max, k);
+        g = aa_component(green, aa_count-k);
         b = 0;
     } else if (aa_textures && (y < 80 || y >= 112)) {
         unsigned i=(x>=96) + 2u*(y>=112), col=x&31;

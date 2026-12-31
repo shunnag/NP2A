@@ -438,6 +438,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/autogen.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/volume-formats.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/blocks.inc",
+                         "Sources/NP2Core/rs/voodoo2/profile8.h",
                          "Sources/NP2Core/rs/voodoo2/resolve8.h", "Tests/RS/RS2D/XPDM/test-samples8.inc",
                          "Tests/RS/RS2D/XPDM/test-tall8.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-samples8.inc",

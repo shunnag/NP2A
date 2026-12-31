@@ -134,6 +134,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /d24x8sw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX8.EXE /aa9    9 サンプルの輪郭、深度、書き込みマスクを検査（/swaa9 でソフトウェア頂点処理）\n"
                          "A:\\RSDX9.EXE /aa9    同じ試験を Direct3D 9 で実行（/aa9sw でソフトウェア頂点処理）\n"
+                         "  Mac 側の legacy 設定では /aa9legacy（ソフトウェア頂点処理は /swaa9legacy、Direct3D 9 は /aa9legacysw）\n"
                          "A:\\RSDX8.EXE /aas4   D24X4S4 の 2 倍と 4 倍のステンシルを検査（/swaas4 でソフトウェア頂点処理）\n"
                          "A:\\RSDX9.EXE /aas4   同じ試験と NONMASKABLE の 2 段階の検査（/aas4sw でソフトウェア頂点処理）\n"
                          "A:\\RSDX9.EXE /aax8   D24X8 の 2 倍と 4 倍の深度を検査（/aax8sw でソフトウェア頂点処理）\n"

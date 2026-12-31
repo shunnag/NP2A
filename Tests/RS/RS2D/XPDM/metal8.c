@@ -1793,8 +1793,13 @@ int main(void)
         for (unsigned format = 0; format < 4; ++format)
             for (unsigned p = 0; p < 3; ++p)
                 sample_frame(patterns[p], format & 1, format & 2, mode);
-    printf("RS-GPU 2x/4x/9x: %d deferred pass tests, sample masks, polling, early reads and failed passes OK\n",
-           AA_TESTS * 12);
+    rs8_configure_raster("legacy", NULL, NULL, NULL);
+    sample_frame(9, true, true, AA_MASK);
+    sample_frame(9, true, false, AA_CARRY_MASK);
+    sample_frame(9, true, true, AA_REPLAY);
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
+    printf("RS-GPU 2x/4x/9x: %d deferred pass tests, legacy resolves, masks, polling, early reads and failed passes OK\n",
+           AA_TESTS * 12 + 3);
     for (unsigned i = 0; i < 2; ++i) {
         mesh_perspective(4, i, 0, false, 0);
         mesh_perspective(4, i, 2, false, 0);

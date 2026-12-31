@@ -454,6 +454,17 @@ static void sample_frame(unsigned n, bool wide, bool packed, enum SampleTest mod
     assert(rs8_stats.replays == replays + (mode == AA_REPLAY ? n : (mode == AA_REJECT_SECOND || mode == AA_REJECT_LAST)));
     uint8_t *ram = (uint8_t *)d.pixels;
     uint8_t *rgb = (uint8_t *)cpu + (wide ? ND2_GPU_WORDS * 4 : 0);
+    if (wide && n == 9 && mask == 256) {
+        // At this interior point only tap 8 carries colour. One
+        // channel is 96 on either face, so the two resolves must
+        // produce 10 and 11 respectively, even after a delayed flip.
+        unsigned at = 20*ND2_GPU_PITCH + 20;
+        unsigned tap = ((uint32_t *)(rgb + 8*ND2_GPU_BYTES))[at];
+        unsigned shift = (tap & 0xff0000) ? 16 : 8;
+        assert(((tap >> shift) & 255) == 96);
+        unsigned pixel = ((uint32_t *)(ram + XPDM_HEAP))[20*W + 20];
+        assert(((pixel >> shift) & 255) == (rs8_legacy_profile ? 10u : 11u));
+    }
     uint8_t *depth = (uint8_t *)cpu + (packed ? (wide ? 0 : ND2_GPU_WORDS * 4) : ND2_GPU_WORDS * 2);
     for (unsigned y = 0; y < H; ++y) {
         uint32_t resolved[W];

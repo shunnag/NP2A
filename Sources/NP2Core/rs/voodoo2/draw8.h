@@ -3,6 +3,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 #include "stream.h"
+#include "profile8.h"
 #include "transform8.h"
 #include "shade8.h"
 #include "smooth_line8.h"
@@ -367,11 +368,6 @@ static inline void rs8_reverse(RS8Vertex *v, RS8PSUV *attr)
     }
 }
 
-// Chosen by the owner at reset, before any workers can receive draws.
-// The optional grid is only used for filled RS-GPU triangles.
-static bool rs8_four_bit_grid;
-static bool rs8_legacy_mips, rs8_legacy_filter, rs8_legacy_profile;
-
 // Only ordinary fixed-function textures with no mip blending are
 // eligible. Select the mip footprint and bilinear weights independently.
 static inline unsigned rs8_fixed_sampling(const RS8Target *r)
@@ -405,28 +401,6 @@ static inline uint16_t rs8_projected_origin(const RS8Packet *q, const RS8Vertex 
     if (v[0].rw == v[1].rw && v[0].rw == v[2].rw) return 0;
     RS8UV a = {v[0].x, v[0].y}, b = {v[1].x, v[1].y}, c = {v[2].x, v[2].y};
     return (uint16_t)(4u | rs8_legacy_origin(a, b, c, q->width | (q->height << 16)));
-}
-
-static inline bool rs8_legacy_option(const char *option)
-{
-    return option && !strcmp(option, "legacy");
-}
-
-static inline bool rs8_use_four_bits(const char *option)
-{
-    return option && option[0] == '4' && !option[1];
-}
-
-// Explicit choices override the profile, including a request for the
-// standard behaviour. Re-evaluate on every reset, even without RS-GPU.
-static inline void rs8_configure_raster(const char *profile, const char *bits,
-                                         const char *lod, const char *filter)
-{
-    bool legacy = rs8_legacy_option(profile);
-    rs8_legacy_profile = legacy;
-    rs8_four_bit_grid = bits && *bits ? rs8_use_four_bits(bits) : legacy;
-    rs8_legacy_mips = lod && *lod ? rs8_legacy_option(lod) : legacy;
-    rs8_legacy_filter = filter && *filter ? rs8_legacy_option(filter) : legacy;
 }
 
 // Step converts back to the units used for edge equations and tile bins.

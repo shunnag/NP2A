@@ -1431,7 +1431,7 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
     print(f"Glide {api}: {frames} frames, {samples:,} guest samples, {pixels:,} displayed pixels match")
 
 
-def check_aa_rows(rows, d3d9, software, windowed=False, cutouts=False, nine=False):
+def check_aa_rows(rows, d3d9, software, windowed=False, cutouts=False, nine=False, legacy=False):
     """Verify the resolved display, including the four tiles and their surround."""
     blue = bytes.fromhex("ff0000")
     white, half = bytes.fromhex("ffffff"), bytes.fromhex("ff8080")
@@ -1440,7 +1440,8 @@ def check_aa_rows(rows, d3d9, software, windowed=False, cutouts=False, nine=Fals
     mixed = bytes.fromhex("0000ff" if d3d9 else "0040bf")
     if nine:
         half = bytes.fromhex("ff5555")
-        mixed = bytes.fromhex("001ce3")
+        # Eight red taps, one green. Only legacy 9x drops 2040/9 to 226.
+        mixed = bytes.fromhex("001ce2" if legacy else "001ce3")
     fill = bytes.fromhex("ffff00" if software else "00ffff")
     # The second move is nine pixels right and five below centre.
     left, top, w, h = (265, 197, 512, 384) if windowed else (0, 0, 1024, 768)
@@ -1476,12 +1477,12 @@ def check_aa_rows(rows, d3d9, software, windowed=False, cutouts=False, nine=Fals
     require(count == 768, "Incomplete multisample display")
 
 
-def check_aa(image, d3d9, software, windowed=False, cutouts=False, nine=False):
-    check_aa_rows(screen_rows(image, 1024, 768), d3d9, software, windowed, cutouts, nine)
+def check_aa(image, d3d9, software, windowed=False, cutouts=False, nine=False, legacy=False):
+    check_aa_rows(screen_rows(image, 1024, 768), d3d9, software, windowed, cutouts, nine, legacy)
     frames = 12 if nine else (4 if windowed else 24) + 4 * d3d9
     pixels = 512 * 384 if windowed else 1024 * 768
     where = "windowed " if windowed else ""
-    pattern = "9x" if nine else "2x/4x"
+    pattern = ("9x legacy" if legacy else "9x") if nine else "2x/4x"
     print(f"Direct3D {9 if d3d9 else 8} HAL {where}{pattern} AA, {frames} frames, "
           f"{frames * 128**2:,} guest and {pixels:,} displayed pixels match")
 
@@ -2206,13 +2207,16 @@ def playback(args, binary, path, cpu_profile=None):
         cmd += ["--keys", keys]
     elif args.rsdx8_fd:
         mode = args.rsdx8_mode
+        if mode == "aa9" and args.raster_profile == "legacy":
+            mode = "aa9legacy"
         if args.rsdx8_sw:
             mode = "sw" + mode
         mode += "800" if args.voodoo2 == 1 else ""
         suffix = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx8.exe" + suffix)]
     elif args.rsdx9_fd:
-        mode = args.rsdx9_mode + ("sw" if args.rsdx9_sw else "")
+        mode = "aa9legacy" if args.rsdx9_aa9 and args.raster_profile == "legacy" else args.rsdx9_mode
+        mode += "sw" if args.rsdx9_sw else ""
         option = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx9.exe" + option)]
     elif args.glide_mesafx:
@@ -2424,7 +2428,7 @@ def playback(args, binary, path, cpu_profile=None):
             check_mode_image(capture, 8)
         elif aa:
             check_aa(capture, False, args.rsdx8_sw, args.rsdx8_mode == "aawin", args.rsdx8_mode == "aatex",
-                     args.rsdx8_mode == "aa9")
+                     args.rsdx8_mode == "aa9", legacy=args.raster_profile == "legacy")
         else:
             check_d3d8(capture, args.voodoo2, args.rsdx8_mode, args.rsdx8_sw)
         check_raster(path, args.voodoo2, args.rsdx8_renderer, lockz=args.rsdx8_mode == "lockz",
@@ -2480,7 +2484,8 @@ def playback(args, binary, path, cpu_profile=None):
             check_zcopy_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw)
             print("Direct3D 9: 60 depth copies, 48 multisample copies, 37,963,776 guest and 786,432 displayed pixels match")
         elif args.rsdx9_aa:
-            check_aa(capture, True, args.rsdx9_sw, args.rsdx9_aawin, args.rsdx9_aatex, args.rsdx9_aa9)
+            check_aa(capture, True, args.rsdx9_sw, args.rsdx9_aawin, args.rsdx9_aatex, args.rsdx9_aa9,
+                     legacy=args.raster_profile == "legacy")
             if args.rsdx9_aargb:
                 print("Direct3D 9: 1,093,632 additional back buffer alpha values match")
             if args.rsdx9_aa9:

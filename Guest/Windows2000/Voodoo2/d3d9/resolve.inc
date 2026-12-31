@@ -62,8 +62,8 @@ static unsigned resolve_rgb(unsigned x, unsigned y)
     if (x < 64 && y < 64) return aa_rgb(x, y, FALSE, 0);
     if (x < 64 || y >= 64) return pack_pixel(0x0000ff);
     unsigned max = bits == 16 ? 31 : 255;
-    unsigned r = (max + aa_count/2) / aa_count;
-    unsigned b = (max * (aa_count-1) + aa_count/2) / aa_count;
+    unsigned r = aa_component(max, 1);
+    unsigned b = aa_component(max, aa_count-1);
     return (r << (bits == 16 ? 11 : 16)) | b;
 }
 

@@ -888,9 +888,10 @@ void start(void)
                                 !lstrcmpiA(name, "swaax8") ||
                                 !lstrcmpiA(name, "swaa") || !lstrcmpiA(name, "swaawin") || !lstrcmpiA(name, "swaatex");
 #ifdef RS8_DDI9
-    if (!lstrcmpiA(name, "aa9") || !lstrcmpiA(name, "swaa9")) {
+    aa_legacy9 = !lstrcmpiA(name, "aa9legacy") || !lstrcmpiA(name, "swaa9legacy");
+    if (aa_legacy9 || !lstrcmpiA(name, "aa9") || !lstrcmpiA(name, "swaa9")) {
         aa_nine = sample_test = TRUE;
-        software = !lstrcmpiA(name, "swaa9");
+        software = !lstrcmpiA(name, "swaa9") || !lstrcmpiA(name, "swaa9legacy");
     }
     if (!lstrcmpiA(name, "aas4") || !lstrcmpiA(name, "swaas4")) {
         aa_s4 = sample_test = TRUE;

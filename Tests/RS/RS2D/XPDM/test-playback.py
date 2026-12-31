@@ -288,6 +288,18 @@ for sw in (False, True):
                 top = top[:3*(96-i)] + bytes.fromhex("ff5555") + bg*(i-1)
             nine[i+32] = top + bytes.fromhex("001ce3")*64 + bg*864
         check(nine, dx9, sw, nine=True)
+        legacy = nine.copy()
+        for i in range(32, 96):
+            legacy[i] = nine[i][:3*96] + bytes.fromhex("001ce2")*64 + bg*864
+        check(legacy, dx9, sw, nine=True, legacy=True)
+        check(rows, dx9, sw, legacy=True)
+        for picture, truncate in ((nine, True), (legacy, False)):
+            try:
+                check(picture, dx9, sw, nine=True, legacy=truncate)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError("Wrong 9x resolve rounding accepted")
         for invalid, expected_nine in ((rows, True), (nine, False)):
             try:
                 check(invalid, dx9, sw, nine=expected_nine)

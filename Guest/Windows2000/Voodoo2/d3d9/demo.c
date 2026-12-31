@@ -1038,9 +1038,11 @@ void start(void)
             chain_test = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/chainsw");
         }
-        if (!lstrcmpiA(p+1, "/aa9") || !lstrcmpiA(p+1, "/aa9sw")) {
+        if (!lstrcmpiA(p+1, "/aa9") || !lstrcmpiA(p+1, "/aa9sw") ||
+            !lstrcmpiA(p+1, "/aa9legacy") || !lstrcmpiA(p+1, "/aa9legacysw")) {
             aa_nine = sample_test = TRUE;
-            software = !lstrcmpiA(p+1, "/aa9sw");
+            aa_legacy9 = !lstrcmpiA(p+1, "/aa9legacy") || !lstrcmpiA(p+1, "/aa9legacysw");
+            software = !lstrcmpiA(p+1, "/aa9sw") || !lstrcmpiA(p+1, "/aa9legacysw");
         }
         if (!lstrcmpiA(p+1, "/aas4") || !lstrcmpiA(p+1, "/aas4sw")) {
             aa_s4 = sample_test = TRUE;

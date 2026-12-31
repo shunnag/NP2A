@@ -3,14 +3,18 @@
 // colour separately so a flip or blit never exposes a sample plane.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
+#include "profile8.h"
 
 static void rs8_resolve_row(void *dst, const void *src, unsigned width, unsigned bytes, unsigned n)
 {
     // Dividing a packed sum by nine would leak the high channel's
-    // remainder into the low channel. Round each component separately.
+    // remainder into the low channel. Divide each component separately.
     if (n == 9) {
+        // Legacy resolves truncate 8-bit RGB after summing all nine taps.
+        // Keep nearest rounding for alpha, RGB565 and the standard profile.
+        const unsigned bias = rs8_legacy_profile && bytes == 4 ? 0 : 4;
         for (unsigned x = 0; x < width; ++x) {
-            unsigned r = 4, g = 4, b = 4, a = 4;
+            unsigned r = bias, g = bias, b = bias, a = 4;
             if (bytes == 4) {
                 const uint32_t *p = src;
                 for (unsigned i = 0; i < 9; ++i) {
