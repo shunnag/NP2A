@@ -26,6 +26,17 @@ def git(cwd, *args, check=True):
     return subprocess.run(["git", "-C", cwd, *args], check=check, stdout=subprocess.PIPE)
 
 
+def check_index(files):
+    index = (SERIES / "README.md").read_text(encoding="utf-8")
+    kinds = set(re.findall(r"^- \*\*([^*\n]+)\*\* ", index, re.M))
+    rows = re.findall(r"^\| \[(\d{4})\]\(([^)]+)\) \| ([^|\n]+) \| .+ \| .+ \|$", index, re.M)
+    require([number for number, _, _ in rows] == sorted(files),
+            "Check active patch numbers, order and columns in Patches/NP2kai/README.md")
+    for number, name, kind in rows:
+        require(files[number].name == name, f"Check index link for {number}")
+        require(kind in kinds, f"Unknown patch type for {number}: {kind}")
+
+
 def read_order(files):
     guide = (SERIES / "review.md").read_text(encoding="utf-8")
     base = git(VENDOR, "rev-parse", "HEAD").stdout.decode().strip()
@@ -83,6 +94,7 @@ def main():
     ordered = sorted(SERIES.glob("*.patch"))
     files = {p.name[:4]: p for p in ordered}
     require(files and len(files) == len(ordered), "Missing or duplicate NP2kai patch numbers")
+    check_index(files)
     rows = read_order(files)
     wanted = args.numbers or list(files)
     require(set(wanted) <= files.keys(), "Expected active four-digit patch numbers")

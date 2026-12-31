@@ -2,130 +2,138 @@
 
 [English](#english) · [開発と保守](../../Docs/ja/maintenance.md) · [報告の草稿 / Draft reports](../../Docs/upstream-reports/README.md)
 
-`Vendor/NP2kai`は固定した上流のソースのままにします。移植層で対処できない不具合の修正とコアの高速化をパッチに分けて管理します。通常のビルドは[パッチ適用済みのコピー](../../Sources/NP2Core/patched/)をそのまま使います。
+`Vendor/NP2kai`は固定した上流のソースのままにします。移植層だけでは対応できない修正や機能追加、コアの高速化をパッチに分けて管理します。通常のビルドは[パッチ適用済みのコピー](../../Sources/NP2Core/patched/)をそのまま使います。
 
 [個別の適用順と確認する動作](review.md)には、未変更のNP2kaiから各差分を試す手順を載せています。たとえば `Scripts/test-patch-order 0148` でフォント変更の適用と取り消しを、`Scripts/test-font-transfer` で文字データの一致を確認できます。
 
 ## パッチ一覧
 
-| Patch | 変更内容 | Change |
-| --- | --- | --- |
-| [0001](0001-opna-reset-fmgen-leak.patch) | リセット時に古いfmgenチップを解放 | Release the previous fmgen chip on OPNA reset |
-| [0002](0002-opl3-bind-one-generator-with-mame.patch) | OPL3の二重発音を防止 | Use a single OPL3 generator when MAME is enabled |
-| [0003](0003-sound-room-for-32-streams.patch) | ミキサーの上限を16から32に拡張 | Allow 32 sound streams so additional sources remain audible |
-| [0004](0004-diskdrv-scsi-paths.patch) | 設定したSCSIドライブ4台のパスだけを使用 | Use the four configured SCSI paths |
-| [0005](0005-oplgen-decay-end.patch) | OPLの減衰を無音の位置で停止 | Stop the OPL envelope at the silent endpoint |
-| [0006](0006-opl-restore-held-notes.patch) | Sound Orchestra系のステート復元時に持続音とリズムを再現 | Restore sustained notes and rhythm on Sound Orchestra boards |
-| [0007](0007-diskdrv-failed-floppy.patch) | フロッピーの交換失敗時に待機を解除して通知 | Clear and report a failed floppy insertion |
-| [0008](0008-newdisk-initial-sectors.patch) | THD・Virtual98 HDDの先頭セクタと容量を初期化 | Initialise THD and Virtual98 HDD images to the declared size |
-| [0009](0009-newdisk-one-megabyte.patch) | 1 MBのNHD・HDIを作成可能にする | Preserve the 1 MB geometry of NHD and HDI images |
-| [0011](0011-i286-preserve-v30-on-reset.patch) | リセット時に選択したCPUを保持し、起動後のV30への切り替えと復元に対応 | Retain the i286 or V30 selection across reset and initialise both dispatch tables |
-| [0012](0012-perf-i286-ram.patch) | 80286とV30の通常RAMアクセスをインライン化 | Inline conventional RAM access for both 16-bit CPUs |
-| [0013](0013-perf-ia32-fetch.patch) | IA-32の命令取得、条件分岐、通常RAMアクセスを短縮 | Shorten IA-32 instruction fetch, short conditional branches and RAM access |
-| [0014](0014-perf-rep-transfers.patch) | クロック、ページ、転送方向と機器の制約を守り、連続転送をまとめて処理 | Batch eligible REP MOVS and STOS within timing and mapping limits |
-| [0015](0015-perf-rep-compare.patch) | RAM上の文字列検索・比較で結果が確定している区間をまとめて処理 | Skip proven matching spans in REPE CMPS and REPNE SCASB |
-| [0016](0016-perf-planar.patch) | arm64のNEONで4プレーンを画素に展開 | Expand four bitplanes with NEON on arm64 |
-| [0017](0017-perf-palette.patch) | arm64で16色・文字のパレットを16・32ビット画素に一括変換 | Convert groups of palette indices to 16- or 32-bit pixels on arm64 |
-| [0018](0018-perf-darwin-exceptions.patch) | Darwinでゲストの同期例外に備える処理を軽量化 | Reduce the cost of synchronous guest exception recovery on Darwin |
-| [0019](0019-perf-extended-video.patch) | PC-9821の256色表示で更新領域のコピーと色変換をまとめて処理 | Batch dirty cells and colour lookup for PC-9821 packed pixels |
-| [0020](0020-perf-overlapping-movs.patch) | MOVSで直前に書いたデータを読み返す場合に、転送方向に沿って繰り返しを展開 | Expand overlapping MOVS patterns in instruction order |
-| [0021](0021-perf-i286-dispatch.patch) | 80286とV30でLOOP・JZ・JNZを直接実行し、arm64ではHLTとレジスタ間の算術・論理演算・MOV・TESTも直接処理 | Share 16-bit branch dispatch, handle HLT and decode register ALU, MOV and TEST pairs on arm64 |
-| [0022](0022-perf-upper-memory.patch) | A20・ROMバンク・拡張ボードの割り当てを守り、高位メモリとITFのアクセスを短縮 | Shorten HMA accesses and ITF reads while respecting A20, ROM banks and display windows |
-| [0023](0023-perf-vram-dword.patch) | 通常のVRAMの32ビット読み出しを1回にまとめ、2ワード分の待ち時間を維持 | Load a planar VRAM dword in one operation while retaining both word waits |
-| [0024](0024-perf-ia32-registers.patch) | arm64でIA-32のレジスタ演算・MOV・TEST・短いJZ・JNZ・LOOPと即値指定のIN・TESTを直接処理 | Fast paths for IA-32 register ALU, MOV, TEST, short JZ, JNZ, LOOP and immediate IN and TEST on arm64 |
-| [0025](0025-i286-single-step.patch) | 80286とV30でシングルステップの再設定後に1命令実行してから割り込む | Wait for the next instruction when rearming single-step mode on the 80286 and V30 |
-| [0026](0026-perf-pcm-queue.patch) | PCMの未再生分を次の書き込みに必要なときだけ詰め直す | Compact queued PCM only when needed for the next write |
-| [0027](0027-ymfm-fix.patch) | OPN系・OPL3にymfm-fixを接続し、ボードごとのミキサーと保存状態を維持 | Attach ymfm-fix to OPN and OPL3 and preserve mixing and chip state |
-| [0028](0028-fmgen-quiet.patch) | 任意のfmgenで減衰による無音を先に判定 | Detect fully attenuated operators in optional fmgen |
-| [0029](0029-little-orchestra.patch) | Little Orchestra LのYM2203を初期化して左右に振り分け | Initialise and route the Little Orchestra L’s YM2203 |
-| [0030](0030-ymfm-prescaler.patch) | YM2203とYM2608でアドレス書き込み時に分周比を切り替え | Apply YM2203 and YM2608 prescalers on address selection |
-| [0031](0031-fmgen-split.patch) | fmgenでも左右分離型の2枚でSSGとFMを振り分け | Honour both split-output YM2203 boards in fmgen builds |
-| [0032](0032-fmgen-psg-state.patch) | fmgenのSSG初期位相とエンベロープの復元 | Initialise fmgen PSG counters and restore the envelope |
-| [0033](0033-wss-no-opna.patch) | WSSのみのスロットにFMを割り当てない | Leave PCM-only WSS state independent of FM engine |
-| [0034](0034-fmgen-restore-volume.patch) | fmgenで復元時も現在のADPCM音量を使用 | Respect current ADPCM gain on fmgen state load |
-| [0035](0035-opna-mixer.patch) | リセット時のマスター音量と復元後のWaveStarの音量を反映 | Honour master gain at reset and the active engine on WaveStar |
-| [0036](0036-fmgen-board-capabilities.patch) | fmgenで非搭載のSSG・リズム・ADPCMの発音を防止 | Gate fmgen SSG, rhythm and ADPCM writes by socket capabilities |
-| [0037](0037-fmgen-state-check.patch) | fmgenが必要なステートをマシンの更新前に判定 | Check fmgen state requirements before replacing the machine |
-| [0038](0038-perf-vsync.patch) | IA-32の垂直同期待ちで、GDCの状態が変わらない反復のクロックをまとめて計上 | Account for complete IA-32 polling iterations while the GDC vertical sync bit is stable |
-| [0039](0039-perf-ia32-operands.patch) | 同じコードページでIA-32の連続命令を読み直し、検証済みRAM・通常VRAMへのアクセスを短縮 | Decode live IA-32 instructions within one code page and shorten verified RAM and planar VRAM accesses |
-| [0040](0040-perf-dirty-planes.patch) | 変更したセルの数に応じて個別展開とNEON合成を使い分け | Select individual cell updates or a masked NEON tile by the number of dirty cells |
-| [0041](0041-perf-mixed-palette.patch) | 文字色の並びを確認してグラフィックとの重ね合わせをNEONで変換 | Check the current text palette before combining text with graphics using NEON |
-| [0042](0042-perf-string-loops.patch) | IA-32で通常RAMの書き込みと一致比較の反復をまとめ、ITF上の同期待ちにも対応 | Batch eligible STOS/LOOP and SCAS/LOOPE iterations and handle sync polling in ITF code |
-| [0043](0043-perf-ia32-stack.patch) | IA-32の実モードスタック、即値転送、短い分岐を短縮 | Shorten real-mode stack operations, immediate moves and selected short branches on IA-32 |
-| [0044](0044-perf-i286-string-loops.patch) | 80286・V30で通常実行時の4命令だけを対象に、同じ書き込み・一致比較の反復を短縮 | Batch the same loops on 80286 and V30 using four handlers in the normal execution tables |
-| [0045](0045-perf-i286-address.patch) | 80286・V30のメモリ操作で、24通りの実効アドレスを命令内で計算 | Compute the 24 effective address forms in the 80286 and V30 memory handlers |
-| [0046](0046-perf-ia32-dispatch.patch) | IA-32でx87などの命令の呼び出しを短縮し、レジスタと即値のTESTを直接処理 | Dispatch ordinary IA-32 handlers earlier and keep register-immediate TEST in the page loop |
-| [0047](0047-perf-i286-immediate.patch) | 80286・V30で上位メモリの命令取得を短縮し、83hのレジスタ指定と即値をまとめて読む | Shorten 80286 and V30 high-memory fetches and read the two operand bytes of register opcode 83h together |
-| [0050](0050-ia32-simd-buffers.patch) | SIMDのメモリオペランドを型の異なるポインタで読み書きしないよう修正 | Transfer SIMD operands without pointer aliasing |
-| [0051](0051-ia32-mmx-tags.patch) | SSEのMMX形式でもx87のタグとTOPを更新 | Set x87 tags and TOP for MMX forms of SSE instructions |
-| [0052](0052-ia32-sse2-movemask.patch) | SSE2のPMOVMSKBでXMMレジスタの全16バイトを参照 | Read the full XMM source for PMOVMSKB |
-| [0053](0053-ia32-wait.patch) | WAITを後続命令から独立させ、例外と割り込みの境界を復元 | Retire WAIT independently of the next instruction |
-| [0054](0054-ia32-address-size.patch) | XLATとビット操作の最終アドレスを16ビットで折り返す | Wrap 16-bit addresses for XLAT and register-indexed bit operations |
-| [0055](0055-ia32-bounds-frame.patch) | BOUNDの符号付き比較とENTERの16ビットフレーム参照を修正 | Fix signed bounds and 16-bit stack frame chains |
-| [0060](0060-hrt-resume.patch) | 高分解能タイマーの次の発火時刻と分周位相を復元 | Preserve the high-resolution timer deadline and divider phases |
-| [0067](0067-deterministic-ia32-registers.patch) | x87の80ビット転送と実モードのセグメント記述子で保存される未使用領域を初期化 | Initialize spare bytes in x87 register transfers and real-mode descriptors. |
-| [0068](0068-perf-ia32-conventional-page.patch) | テキストVRAM直前の通常RAMページを直接アクセスの対象に追加 | Allow the last whole RAM page up to 9FFFFh in the direct mapping |
-| [0070](0070-device-clock-products.patch) | シリアル・MIDI・TSC のクロック換算を64ビット化 | Widen clock products in serial, MIDI and TSC conversion |
-| [0071](0071-audio-clock-precision.patch) | 音声とBEEPのクロック比を丸めずに変換 | Preserve sample ratios and 16.16 speaker intervals |
-| [0072](0072-long-device-waits.patch) | 倍速動作時もディスク交換とFDCの待ち時間を維持 | Carry long device deadlines across board clock wraps |
-| [0073](0073-effective-multiplier.patch) | クロック折り返しを防ぎ、ゲストによる倍率変更を補正 | Bound board Hz and retain the full multiplier across guest switches |
-| [0074](0074-mxcsr-task-switch.patch) | プロセス切り替え時のMXCSRの例外と復元 | Restore lazy SIMD ownership before MXCSR memory access |
-| [0077](0077-simd-fault.patch) | SIMD浮動小数点例外（#XM）の再試行と割り込みフレーム | Deliver #XM without an error code at the faulting EIP. |
-| [0078](0078-perf-egc-fill.patch) | IA-32のEGCでシフトが1ワードごとに初期状態に戻る連続書き込みをまとめる。通常のラッチと画面待ちを保持（NP2A_EGC_FILL） | Batch fixed-point EGC fills while preserving latches, dirty bits, masks and waits |
-| [0080](0080-ia32-ide-work-byte.patch) | 物理0457hのIDE用バイト書き込み規則をTLBヒット時と別名マッピングでも維持 | Preserve the IDE byte rule on cached writes and aliases of physical page zero |
-| [0083](0083-ia32-sse42-text.patch) | SSE4.2の4種類の文字列比較で有効長、最上位の位置、XMM0への出力、フラグを修正 | Compare packed strings with correct lengths, index, mask and flags |
-| [0084](0084-ia32-live-task-maps.patch) | タスクを切り替えずにI/O許可表の位置を変更した場合も、現在のTSSに従ってポートとV86割り込みを処理 | Read the current TSS offsets for port access and V86 interrupts |
-| [0085](0085-ia32-v86-word-gate.patch) | 仮想8086モードから16ビット割り込みゲートを通るときの9ワードを保存 | Save the nine-word frame on virtual-8086 interrupts through a 16-bit gate |
-| [0086](0086-ia32-smsw-register.patch) | 32ビットレジスタへのSMSWはCR0全体を返し、メモリには16ビットだけ書き込む | Return all of CR0 for SMSW r32 and retain word-sized memory writes |
-| [0087](0087-ia32-286-task-registers.patch) | 286形式のタスクを読み込む際の汎用レジスタ上位をFFFFhに統一 | Fill the high halves of the eight general registers on a 286 task load |
-| [0088](0088-ia32-enter-final-stack.patch) | ENTERで確保後のスタック位置への書き込み権限を調べ、例外時にはフレームポインタを維持 | Probe the final stack pointer before committing the ENTER frame pointer |
-| [0091](0091-ia32-system-registers.patch) | CR・DRの世代別判定とDR4/5の別名、予約番号の不正命令例外 | Decode MOV CR and DR, respect CR4.DE and deliver #UD for reserved registers |
-| [0092](0092-ia32-test-registers.patch) | 80386・i486のテストレジスタを独立した診断用メモリに接続 | Isolated diagnostic registers for 386/486, invalid opcode on later models |
-| [0093](0093-ia32-media-operands.patch) | SSE4.1の転送幅・レジスタ重複・PTEST・MPSADBWの演算を修正 | Use sized SSE4.1 operands, read before widening, and compute both PTEST flags and all byte differences |
-| [0094](0094-ia32-palignr.patch) | PALIGNRでMMX／XMMの元の値を連結し、指定バイト数だけ右シフト | Select a byte window from the original MMX or XMM operands and zero-pad large PALIGNR counts |
-| [0095](0095-ia32-single-step.patch) | 命令開始時のTFでシングルステップを判定し、割り込み許可と繰り返し命令を区別 | Sample TF before dispatch and deliver one step per REP element |
-| [0098](0098-ia32-halt.patch) | HLTの前置バイトとデバッグ例外を考慮し、割り込みまで停止状態を維持 | Keep halted CPUs asleep and resume after the complete HLT instruction |
-| [0099](0099-perf-ia32-rep-pages.patch) | 連続している通常RAMに限って、REP転送を4 KiB境界の先までまとめる（NP2A_REP_PAGES） | Join pre-validated RAM pages during forward IA-32 MOVS and STOS |
-| [0100](0100-ia32-x87-zero.patch) | SoftFloatでx87のゼロを正規化するときの64ビット幅シフトを回避 | Avoid shifts by 64 when normalizing a zero x87 significand |
-| [0104](0104-ia32-reset-tsc.patch) | CPUリセット直後のRDTSCが64ビット上限付近からゼロに戻るのを修正 | Preserve the prepaid slice when resetting the IA-32 TSC |
-| [0105](0105-ia32-x87-precision.patch) | x87の四則演算と平方根で制御語が指定する仮数の精度を反映 | Honour x87 precision control for arithmetic and square root |
-| [0106](0106-perf-ia32-x87.patch) | x87の通常値を整数演算で処理し、除算と平方根は余りを検証（NP2A_X87_MATH） | Specialize common binary80 operations and verify division and square root by residual |
-| [0108](0108-device-state.patch) | Cirrusの未使用転送位置とPCIの関数アドレスを保存状態から除外 | Save valid Cirrus transfer offsets and rebind PCI handlers locally |
-| [0109](0109-absolute-mouse.patch) | 非Windowsホストからもシームレスマウスの絶対座標を提供 | Allow other hosts to implement the NP21/W getmpos interface |
-| [0110](0110-cirrus-scanout.patch) | Cirrusの解像度・色深度・カーソルをホストの表示面に直接出力 | Optional native presentation of Cirrus graphics modes |
-| [0111](0111-perf-disabled-cirrus.patch) | 0022のHMA判定でCirrusが無効なときだけ残存するPCIアドレスを除外 | Ignore stale BARs in 0022’s HMA check when Cirrus is disabled |
-| [0117](0117-ide-init.patch) | IDE初期化時に未定義の引数を渡さない。NP21/W rev108β7と同じ修正 | Initialize the device pointer for the BIOS command 8300h |
-| [0118](0118-perf-cirrus-packed.patch) | Cirrusの通常の画面メモリに限り16・32ビット書き込みのモード判定を共有 | Check the mode once for packed Cirrus word and dword stores |
-| [0121](0121-pci-find.patch) | PCI BIOS B102hで指定された一致番号の機器を返し、同型の2枚目と検索終了を識別 | Respect SI and reject vendor FFFFh in Find PCI Device |
-| [0123](0123-pci-header.patch) | PCI Type 00h の割り込み線とピンを 3Ch・3Dh に置き、40h 以降の機器レジスタを保護 | Keep Type 00h IRQ fields at 3Ch–3Dh, outside chip registers |
-| [0127](0127-pci-function.patch) | 未実装のPCI機能への応答を止め、BIOS経由でも構成書き込みの保護と機器通知を有効化 | Decode PCI function zero once and route BIOS writes through the device mask and callback |
-| [0129](0129-ia32-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタの上書き前の値を使う | Preserve source lanes when UNPCKLPS or SHUFPD names the same register twice |
-| [0130](0130-ia32-movss.patch) | MOVSSでメモリから読み込むときだけ上位96ビットを消去 | Preserve the upper 96 bits on register-to-register MOVSS |
-| [0131](0131-ia32-packed-shift.patch) | SSE2シフトの入力を下位64ビットに限定し、PSRADの全4要素とMMX・SSE2の算術右シフトを修正 | Use the low qword for SSE2 shift counts and shift every arithmetic lane with a bounded count |
-| [0132](0132-ia32-pit-tsc.patch) | PITなどが実行中に割り込み期限を早めた後のRDTSCの逆行を防ぐ | Reconcile a shortened event deadline when reading the IA-32 timestamp counter |
-| [0135](0135-wss-play-count.patch) | WSSのDMAとPIOで再生単位を揃え、割り込み出力を無効にしても完了を記録 | Count WSS playback units consistently and latch completion independently of the IRQ pin |
-| [0136](0136-wss-interpolate.patch) | WSSで未転送の音を補間に使わず、高音量時の整数オーバーフローを防ぐ | Interpolate only queued WSS samples and widen the gain calculation |
-| [0137](0137-atapi-read-cd.patch) | READ CDとREAD CD MSFで形式別のデータ位置と長さを守り、要求を次のセクタに引き継ぐ。ISOのトラック終端と読み出し失敗の処理も修正 | Select CD fields per sector, preserve the packet across transfers and report missing media and invalid reads |
-| [0138](0138-ia32-resume-flag.patch) | IA-32のフォルトとREP途中の割り込みで再開フラグを保存し、次の命令で解除 | Save RF on IA-32 faults and interrupted repetitions and consume it on instruction entry |
-| [0139](0139-ia32-resume-compare.patch) | 0015のCMPS・SCAS一括比較にも0138の再開処理を適用 | Apply 0138 to the optional CMPS and SCAS loop from 0015 |
-| [0140](0140-ia32-sysenter.patch) | Neko Processor IIのSYSENTERとSYSEXITでCS・SSの内部状態と特権レベルを更新 | Load flat CS and SS and switch privilege on SYSENTER and SYSEXIT with SEP enabled |
-| [0141](0141-atapi-cd-parity.patch) | READ CD と READ CD MSF で検査が有効なとき、Mode 1 と XA Form 1 の P・Q パリティを確認 | Check raw Mode 1 and XA Form 1 parity when CD error checking is enabled |
-| [0142](0142-scsi-boot-keys.patch) | SCSI HDD だけで起動する場合にも Tab で自動起動を解除できるよう、NP21/W rev108β7 と同様にキー待ちを共通化 | Share the bounded boot menu key wait with SCSI |
-| [0143](0143-ia32-exec-break.patch) | IA-32 の命令ブレークポイントで実行前に停止し、RF による再開とタスク切り替え時のローカル指定解除に対応 | Fault on enabled instruction breakpoints, respect RF and clear local enables on a hardware task switch |
-| [0144](0144-hostdrv-dos3-create.patch) | DOS 3 の共有フォルダで、ファイル作成に成功した直後の書き込みが拒否される問題を修正 | Preserve read/write access after a non-FCB DOS 3 CREATE on a writable share |
-| [0146](0146-gpib-reset-open.patch) | GP-IB 無効時は ROM を開かず、短い読み出しでも閉じてリセットごとのファイルリークを修正 | Check memory switch 4 before opening gpib.rom and close on a short read |
-| [0147](0147-optional-external-roms.patch) | 音源・PCI・SCSI・フォントの別名を含め、機種別に実機 ROM の読み込みを選択。未使用ポートの挙動は維持 | Let a port gate all names in each ROM family at the loader without changing NP2CFG or state layout |
-| [0148](0148-memory-font.patch) | 生成した文字をメモリ上で既存の BMP 読み込み処理に渡し、古い font.tmp と機種間の干渉を回避 | Feed the existing partial-bank BMP loader from memory, retaining gaiji and JIS mapping |
-| [0149](0149-rom-complete-read.patch) | 固定長のシステム・音源・IDE・GP-IB ROM を最後まで読めてからゲストに反映 | Stage fixed-size system, sound, IDE and GP-IB images until a complete read succeeds |
-| [0150](0150-pci-rom-window.patch) | PCI の 063Ch で D8000h〜DBFFFh の参照先を切り替え、IDE と隣接領域を保持 | Select a read-only PCI ROM at D8000h–DBFFFh via port 063Ch and preserve IDE and adjacent memory |
-| [0151](0151-i286-lock-prefix.patch) | 80286でLOCKの前のセグメント指定とREPを同じ命令に適用 | Keep segment overrides and REP across LOCK in the 80286 C interpreter |
-| [0152](0152-optional-rom-load-events.patch) | リセットで実際に読み込んだ外部 ROM とフォントを種類ごとに記録 | Report the external ROM groups read at reset and the origin of font banks |
+パッチは適用順に並んでいます。複数の効果がある場合は、主な目的で分類しています。
+
+- **バグ修正** (Bug fix)　既存の機能で起きる誤動作や異常終了を直します。
+- **機能追加** (Feature)　新しい機器や操作に対応し、設定の選択肢を増やします。
+- **高速化** (Performance)　処理の結果を保ちながら、計算やメモリアクセスの負荷を減らします。
+
+| Patch | 種別 / Type | 変更内容 | Change |
+| --- | --- | --- | --- |
+| [0001](0001-opna-reset-fmgen-leak.patch) | バグ修正 | リセット時に古いfmgenチップを解放 | Release the previous fmgen chip on OPNA reset |
+| [0002](0002-opl3-bind-one-generator-with-mame.patch) | バグ修正 | OPL3の二重発音を防止 | Use a single OPL3 generator when MAME is enabled |
+| [0003](0003-sound-room-for-32-streams.patch) | バグ修正 | ミキサーの上限を16から32に拡張 | Allow 32 sound streams so additional sources remain audible |
+| [0004](0004-diskdrv-scsi-paths.patch) | バグ修正 | 設定したSCSIドライブ4台のパスだけを使用 | Use the four configured SCSI paths |
+| [0005](0005-oplgen-decay-end.patch) | バグ修正 | OPLの減衰を無音の位置で停止 | Stop the OPL envelope at the silent endpoint |
+| [0006](0006-opl-restore-held-notes.patch) | バグ修正 | Sound Orchestra系のステート復元時に持続音とリズムを再現 | Restore sustained notes and rhythm on Sound Orchestra boards |
+| [0007](0007-diskdrv-failed-floppy.patch) | バグ修正 | フロッピーの交換失敗時に待機を解除して通知 | Clear and report a failed floppy insertion |
+| [0008](0008-newdisk-initial-sectors.patch) | バグ修正 | THD・Virtual98 HDDの先頭セクタと容量を初期化 | Initialise THD and Virtual98 HDD images to the declared size |
+| [0009](0009-newdisk-one-megabyte.patch) | バグ修正 | 1 MBのNHD・HDIを作成可能にする | Preserve the 1 MB geometry of NHD and HDI images |
+| [0011](0011-i286-preserve-v30-on-reset.patch) | バグ修正 | リセット時に選択したCPUを保持し、起動後のV30への切り替えと復元に対応 | Retain the i286 or V30 selection across reset and initialise both dispatch tables |
+| [0012](0012-perf-i286-ram.patch) | 高速化 | 80286とV30の通常RAMアクセスをインライン化 | Inline conventional RAM access for both 16-bit CPUs |
+| [0013](0013-perf-ia32-fetch.patch) | 高速化 | IA-32の命令取得、条件分岐、通常RAMアクセスを短縮 | Shorten IA-32 instruction fetch, short conditional branches and RAM access |
+| [0014](0014-perf-rep-transfers.patch) | 高速化 | クロック、ページ、転送方向と機器の制約を守り、連続転送をまとめて処理 | Batch eligible REP MOVS and STOS within timing and mapping limits |
+| [0015](0015-perf-rep-compare.patch) | 高速化 | RAM上の文字列検索・比較で結果が確定している区間をまとめて処理 | Skip proven matching spans in REPE CMPS and REPNE SCASB |
+| [0016](0016-perf-planar.patch) | 高速化 | arm64のNEONで4プレーンを画素に展開 | Expand four bitplanes with NEON on arm64 |
+| [0017](0017-perf-palette.patch) | 高速化 | arm64で16色・文字のパレットを16・32ビット画素に一括変換 | Convert groups of palette indices to 16- or 32-bit pixels on arm64 |
+| [0018](0018-perf-darwin-exceptions.patch) | 高速化 | Darwinでゲストの同期例外に備える処理を軽量化 | Reduce the cost of synchronous guest exception recovery on Darwin |
+| [0019](0019-perf-extended-video.patch) | 高速化 | PC-9821の256色表示で更新領域のコピーと色変換をまとめて処理 | Batch dirty cells and colour lookup for PC-9821 packed pixels |
+| [0020](0020-perf-overlapping-movs.patch) | 高速化 | MOVSで直前に書いたデータを読み返す場合に、転送方向に沿って繰り返しを展開 | Expand overlapping MOVS patterns in instruction order |
+| [0021](0021-perf-i286-dispatch.patch) | 高速化 | 80286とV30でLOOP・JZ・JNZを直接実行し、arm64ではHLTとレジスタ間の算術・論理演算・MOV・TESTも直接処理 | Share 16-bit branch dispatch, handle HLT and decode register ALU, MOV and TEST pairs on arm64 |
+| [0022](0022-perf-upper-memory.patch) | 高速化 | A20・ROMバンク・拡張ボードの割り当てを守り、高位メモリとITFのアクセスを短縮 | Shorten HMA accesses and ITF reads while respecting A20, ROM banks and display windows |
+| [0023](0023-perf-vram-dword.patch) | 高速化 | 通常のVRAMの32ビット読み出しを1回にまとめ、2ワード分の待ち時間を維持 | Load a planar VRAM dword in one operation while retaining both word waits |
+| [0024](0024-perf-ia32-registers.patch) | 高速化 | arm64でIA-32のレジスタ演算・MOV・TEST・短いJZ・JNZ・LOOPと即値指定のIN・TESTを直接処理 | Fast paths for IA-32 register ALU, MOV, TEST, short JZ, JNZ, LOOP and immediate IN and TEST on arm64 |
+| [0025](0025-i286-single-step.patch) | バグ修正 | 80286とV30でシングルステップの再設定後に1命令実行してから割り込む | Wait for the next instruction when rearming single-step mode on the 80286 and V30 |
+| [0026](0026-perf-pcm-queue.patch) | 高速化 | PCMの未再生分を次の書き込みに必要なときだけ詰め直す | Compact queued PCM only when needed for the next write |
+| [0027](0027-ymfm-fix.patch) | 機能追加 | OPN系・OPL3にymfm-fixを接続し、ボードごとのミキサーと保存状態を維持 | Attach ymfm-fix to OPN and OPL3 and preserve mixing and chip state |
+| [0028](0028-fmgen-quiet.patch) | 高速化 | 任意のfmgenで減衰による無音を先に判定 | Detect fully attenuated operators in optional fmgen |
+| [0029](0029-little-orchestra.patch) | バグ修正 | Little Orchestra LのYM2203を初期化して左右に振り分け | Initialise and route the Little Orchestra L’s YM2203 |
+| [0030](0030-ymfm-prescaler.patch) | バグ修正 | YM2203とYM2608でアドレス書き込み時に分周比を切り替え | Apply YM2203 and YM2608 prescalers on address selection |
+| [0031](0031-fmgen-split.patch) | バグ修正 | fmgenでも左右分離型の2枚でSSGとFMを振り分け | Honour both split-output YM2203 boards in fmgen builds |
+| [0032](0032-fmgen-psg-state.patch) | バグ修正 | fmgenのSSG初期位相とエンベロープの復元 | Initialise fmgen PSG counters and restore the envelope |
+| [0033](0033-wss-no-opna.patch) | バグ修正 | WSSのみのスロットにFMを割り当てない | Leave PCM-only WSS state independent of FM engine |
+| [0034](0034-fmgen-restore-volume.patch) | バグ修正 | fmgenで復元時も現在のADPCM音量を使用 | Respect current ADPCM gain on fmgen state load |
+| [0035](0035-opna-mixer.patch) | バグ修正 | リセット時のマスター音量と復元後のWaveStarの音量を反映 | Honour master gain at reset and the active engine on WaveStar |
+| [0036](0036-fmgen-board-capabilities.patch) | バグ修正 | fmgenで非搭載のSSG・リズム・ADPCMの発音を防止 | Gate fmgen SSG, rhythm and ADPCM writes by socket capabilities |
+| [0037](0037-fmgen-state-check.patch) | バグ修正 | fmgenが必要なステートをマシンの更新前に判定 | Check fmgen state requirements before replacing the machine |
+| [0038](0038-perf-vsync.patch) | 高速化 | IA-32の垂直同期待ちで、GDCの状態が変わらない反復のクロックをまとめて計上 | Account for complete IA-32 polling iterations while the GDC vertical sync bit is stable |
+| [0039](0039-perf-ia32-operands.patch) | 高速化 | 同じコードページでIA-32の連続命令を読み直し、検証済みRAM・通常VRAMへのアクセスを短縮 | Decode live IA-32 instructions within one code page and shorten verified RAM and planar VRAM accesses |
+| [0040](0040-perf-dirty-planes.patch) | 高速化 | 変更したセルの数に応じて個別展開とNEON合成を使い分け | Select individual cell updates or a masked NEON tile by the number of dirty cells |
+| [0041](0041-perf-mixed-palette.patch) | 高速化 | 文字色の並びを確認してグラフィックとの重ね合わせをNEONで変換 | Check the current text palette before combining text with graphics using NEON |
+| [0042](0042-perf-string-loops.patch) | 高速化 | IA-32で通常RAMの書き込みと一致比較の反復をまとめ、ITF上の同期待ちにも対応 | Batch eligible STOS/LOOP and SCAS/LOOPE iterations and handle sync polling in ITF code |
+| [0043](0043-perf-ia32-stack.patch) | 高速化 | IA-32の実モードスタック、即値転送、短い分岐を短縮 | Shorten real-mode stack operations, immediate moves and selected short branches on IA-32 |
+| [0044](0044-perf-i286-string-loops.patch) | 高速化 | 80286・V30で通常実行時の4命令だけを対象に、同じ書き込み・一致比較の反復を短縮 | Batch the same loops on 80286 and V30 using four handlers in the normal execution tables |
+| [0045](0045-perf-i286-address.patch) | 高速化 | 80286・V30のメモリ操作で、24通りの実効アドレスを命令内で計算 | Compute the 24 effective address forms in the 80286 and V30 memory handlers |
+| [0046](0046-perf-ia32-dispatch.patch) | 高速化 | IA-32でx87などの命令の呼び出しを短縮し、レジスタと即値のTESTを直接処理 | Dispatch ordinary IA-32 handlers earlier and keep register-immediate TEST in the page loop |
+| [0047](0047-perf-i286-immediate.patch) | 高速化 | 80286・V30で上位メモリの命令取得を短縮し、83hのレジスタ指定と即値をまとめて読む | Shorten 80286 and V30 high-memory fetches and read the two operand bytes of register opcode 83h together |
+| [0050](0050-ia32-simd-buffers.patch) | バグ修正 | SIMDのメモリオペランドを型の異なるポインタで読み書きしないよう修正 | Transfer SIMD operands without pointer aliasing |
+| [0051](0051-ia32-mmx-tags.patch) | バグ修正 | SSEのMMX形式でもx87のタグとTOPを更新 | Set x87 tags and TOP for MMX forms of SSE instructions |
+| [0052](0052-ia32-sse2-movemask.patch) | バグ修正 | SSE2のPMOVMSKBでXMMレジスタの全16バイトを参照 | Read the full XMM source for PMOVMSKB |
+| [0053](0053-ia32-wait.patch) | バグ修正 | WAITを後続命令から独立させ、例外と割り込みの境界を復元 | Retire WAIT independently of the next instruction |
+| [0054](0054-ia32-address-size.patch) | バグ修正 | XLATとビット操作の最終アドレスを16ビットで折り返す | Wrap 16-bit addresses for XLAT and register-indexed bit operations |
+| [0055](0055-ia32-bounds-frame.patch) | バグ修正 | BOUNDの符号付き比較とENTERの16ビットフレーム参照を修正 | Fix signed bounds and 16-bit stack frame chains |
+| [0060](0060-hrt-resume.patch) | バグ修正 | 高分解能タイマーの次の発火時刻と分周位相を復元 | Preserve the high-resolution timer deadline and divider phases |
+| [0067](0067-deterministic-ia32-registers.patch) | バグ修正 | x87の80ビット転送と実モードのセグメント記述子で保存される未使用領域を初期化 | Initialize spare bytes in x87 register transfers and real-mode descriptors. |
+| [0068](0068-perf-ia32-conventional-page.patch) | 高速化 | テキストVRAM直前の通常RAMページを直接アクセスの対象に追加 | Allow the last whole RAM page up to 9FFFFh in the direct mapping |
+| [0070](0070-device-clock-products.patch) | バグ修正 | シリアル・MIDI・TSC のクロック換算を64ビット化 | Widen clock products in serial, MIDI and TSC conversion |
+| [0071](0071-audio-clock-precision.patch) | バグ修正 | 音声とBEEPのクロック比を丸めずに変換 | Preserve sample ratios and 16.16 speaker intervals |
+| [0072](0072-long-device-waits.patch) | バグ修正 | 倍速動作時もディスク交換とFDCの待ち時間を維持 | Carry long device deadlines across board clock wraps |
+| [0073](0073-effective-multiplier.patch) | バグ修正 | クロック折り返しを防ぎ、ゲストによる倍率変更を補正 | Bound board Hz and retain the full multiplier across guest switches |
+| [0074](0074-mxcsr-task-switch.patch) | バグ修正 | プロセス切り替え時のMXCSRの例外と復元 | Restore lazy SIMD ownership before MXCSR memory access |
+| [0077](0077-simd-fault.patch) | バグ修正 | SIMD浮動小数点例外（#XM）の再試行と割り込みフレーム | Deliver #XM without an error code at the faulting EIP. |
+| [0078](0078-perf-egc-fill.patch) | 高速化 | IA-32のEGCでシフトが1ワードごとに初期状態に戻る連続書き込みをまとめる。通常のラッチと画面待ちを保持（NP2A_EGC_FILL） | Batch fixed-point EGC fills while preserving latches, dirty bits, masks and waits |
+| [0080](0080-ia32-ide-work-byte.patch) | バグ修正 | 物理0457hのIDE用バイト書き込み規則をTLBヒット時と別名マッピングでも維持 | Preserve the IDE byte rule on cached writes and aliases of physical page zero |
+| [0083](0083-ia32-sse42-text.patch) | バグ修正 | SSE4.2の4種類の文字列比較で有効長、最上位の位置、XMM0への出力、フラグを修正 | Compare packed strings with correct lengths, index, mask and flags |
+| [0084](0084-ia32-live-task-maps.patch) | バグ修正 | タスクを切り替えずにI/O許可表の位置を変更した場合も、現在のTSSに従ってポートとV86割り込みを処理 | Read the current TSS offsets for port access and V86 interrupts |
+| [0085](0085-ia32-v86-word-gate.patch) | バグ修正 | 仮想8086モードから16ビット割り込みゲートを通るときの9ワードを保存 | Save the nine-word frame on virtual-8086 interrupts through a 16-bit gate |
+| [0086](0086-ia32-smsw-register.patch) | バグ修正 | 32ビットレジスタへのSMSWはCR0全体を返し、メモリには16ビットだけ書き込む | Return all of CR0 for SMSW r32 and retain word-sized memory writes |
+| [0087](0087-ia32-286-task-registers.patch) | バグ修正 | 286形式のタスクを読み込む際の汎用レジスタ上位をFFFFhに統一 | Fill the high halves of the eight general registers on a 286 task load |
+| [0088](0088-ia32-enter-final-stack.patch) | バグ修正 | ENTERで確保後のスタック位置への書き込み権限を調べ、例外時にはフレームポインタを維持 | Probe the final stack pointer before committing the ENTER frame pointer |
+| [0091](0091-ia32-system-registers.patch) | バグ修正 | CR・DRの世代別判定とDR4/5の別名、予約番号の不正命令例外 | Decode MOV CR and DR, respect CR4.DE and deliver #UD for reserved registers |
+| [0092](0092-ia32-test-registers.patch) | 機能追加 | 80386・i486のテストレジスタを独立した診断用メモリに接続 | Isolated diagnostic registers for 386/486, invalid opcode on later models |
+| [0093](0093-ia32-media-operands.patch) | バグ修正 | SSE4.1の転送幅・レジスタ重複・PTEST・MPSADBWの演算を修正 | Use sized SSE4.1 operands, read before widening, and compute both PTEST flags and all byte differences |
+| [0094](0094-ia32-palignr.patch) | バグ修正 | PALIGNRでMMX／XMMの元の値を連結し、指定バイト数だけ右シフト | Select a byte window from the original MMX or XMM operands and zero-pad large PALIGNR counts |
+| [0095](0095-ia32-single-step.patch) | バグ修正 | 命令開始時のTFでシングルステップを判定し、割り込み許可と繰り返し命令を区別 | Sample TF before dispatch and deliver one step per REP element |
+| [0098](0098-ia32-halt.patch) | バグ修正 | HLTの前置バイトとデバッグ例外を考慮し、割り込みまで停止状態を維持 | Keep halted CPUs asleep and resume after the complete HLT instruction |
+| [0099](0099-perf-ia32-rep-pages.patch) | 高速化 | 連続している通常RAMに限って、REP転送を4 KiB境界の先までまとめる（NP2A_REP_PAGES） | Join pre-validated RAM pages during forward IA-32 MOVS and STOS |
+| [0100](0100-ia32-x87-zero.patch) | バグ修正 | SoftFloatでx87のゼロを正規化するときの64ビット幅シフトを回避 | Avoid shifts by 64 when normalizing a zero x87 significand |
+| [0104](0104-ia32-reset-tsc.patch) | バグ修正 | CPUリセット直後のRDTSCが64ビット上限付近からゼロに戻るのを修正 | Preserve the prepaid slice when resetting the IA-32 TSC |
+| [0105](0105-ia32-x87-precision.patch) | バグ修正 | x87の四則演算と平方根で制御語が指定する仮数の精度を反映 | Honour x87 precision control for arithmetic and square root |
+| [0106](0106-perf-ia32-x87.patch) | 高速化 | x87の通常値を整数演算で処理し、除算と平方根は余りを検証（NP2A_X87_MATH） | Specialize common binary80 operations and verify division and square root by residual |
+| [0108](0108-device-state.patch) | バグ修正 | Cirrusの未使用転送位置とPCIの関数アドレスを保存状態から除外 | Save valid Cirrus transfer offsets and rebind PCI handlers locally |
+| [0109](0109-absolute-mouse.patch) | 機能追加 | 非Windowsホストからもシームレスマウスの絶対座標を提供 | Allow other hosts to implement the NP21/W getmpos interface |
+| [0110](0110-cirrus-scanout.patch) | 機能追加 | Cirrusの解像度・色深度・カーソルをホストの表示面に直接出力 | Optional native presentation of Cirrus graphics modes |
+| [0111](0111-perf-disabled-cirrus.patch) | 高速化 | 0022のHMA判定でCirrusが無効なときだけ残存するPCIアドレスを除外 | Ignore stale BARs in 0022’s HMA check when Cirrus is disabled |
+| [0117](0117-ide-init.patch) | バグ修正 | IDE初期化時に未定義の引数を渡さない。NP21/W rev108β7と同じ修正 | Initialize the device pointer for the BIOS command 8300h |
+| [0118](0118-perf-cirrus-packed.patch) | 高速化 | Cirrusの通常の画面メモリに限り16・32ビット書き込みのモード判定を共有 | Check the mode once for packed Cirrus word and dword stores |
+| [0121](0121-pci-find.patch) | バグ修正 | PCI BIOS B102hで指定された一致番号の機器を返し、同型の2枚目と検索終了を識別 | Respect SI and reject vendor FFFFh in Find PCI Device |
+| [0123](0123-pci-header.patch) | バグ修正 | PCI Type 00h の割り込み線とピンを 3Ch・3Dh に置き、40h 以降の機器レジスタを保護 | Keep Type 00h IRQ fields at 3Ch–3Dh, outside chip registers |
+| [0127](0127-pci-function.patch) | バグ修正 | 未実装のPCI機能への応答を止め、BIOS経由でも構成書き込みの保護と機器通知を有効化 | Decode PCI function zero once and route BIOS writes through the device mask and callback |
+| [0129](0129-ia32-sse-alias.patch) | バグ修正 | UNPCKLPSとSHUFPDで同じXMMレジスタの上書き前の値を使う | Preserve source lanes when UNPCKLPS or SHUFPD names the same register twice |
+| [0130](0130-ia32-movss.patch) | バグ修正 | MOVSSでメモリから読み込むときだけ上位96ビットを消去 | Preserve the upper 96 bits on register-to-register MOVSS |
+| [0131](0131-ia32-packed-shift.patch) | バグ修正 | SSE2シフトの入力を下位64ビットに限定し、PSRADの全4要素とMMX・SSE2の算術右シフトを修正 | Use the low qword for SSE2 shift counts and shift every arithmetic lane with a bounded count |
+| [0132](0132-ia32-pit-tsc.patch) | バグ修正 | PITなどが実行中に割り込み期限を早めた後のRDTSCの逆行を防ぐ | Reconcile a shortened event deadline when reading the IA-32 timestamp counter |
+| [0135](0135-wss-play-count.patch) | バグ修正 | WSSのDMAとPIOで再生単位を揃え、割り込み出力を無効にしても完了を記録 | Count WSS playback units consistently and latch completion independently of the IRQ pin |
+| [0136](0136-wss-interpolate.patch) | バグ修正 | WSSで未転送の音を補間に使わず、高音量時の整数オーバーフローを防ぐ | Interpolate only queued WSS samples and widen the gain calculation |
+| [0137](0137-atapi-read-cd.patch) | バグ修正 | READ CDとREAD CD MSFで形式別のデータ位置と長さを守り、要求を次のセクタに引き継ぐ。ISOのトラック終端と読み出し失敗の処理も修正 | Select CD fields per sector, preserve the packet across transfers and report missing media and invalid reads |
+| [0138](0138-ia32-resume-flag.patch) | バグ修正 | IA-32のフォルトとREP途中の割り込みで再開フラグを保存し、次の命令で解除 | Save RF on IA-32 faults and interrupted repetitions and consume it on instruction entry |
+| [0139](0139-ia32-resume-compare.patch) | バグ修正 | 0015のCMPS・SCAS一括比較にも0138の再開処理を適用 | Apply 0138 to the optional CMPS and SCAS loop from 0015 |
+| [0140](0140-ia32-sysenter.patch) | バグ修正 | Neko Processor IIのSYSENTERとSYSEXITでCS・SSの内部状態と特権レベルを更新 | Load flat CS and SS and switch privilege on SYSENTER and SYSEXIT with SEP enabled |
+| [0141](0141-atapi-cd-parity.patch) | バグ修正 | READ CD と READ CD MSF で検査が有効なとき、Mode 1 と XA Form 1 の P・Q パリティを確認 | Check raw Mode 1 and XA Form 1 parity when CD error checking is enabled |
+| [0142](0142-scsi-boot-keys.patch) | バグ修正 | SCSI HDD だけで起動する場合にも Tab で自動起動を解除できるよう、NP21/W rev108β7 と同様にキー待ちを共通化 | Share the bounded boot menu key wait with SCSI |
+| [0143](0143-ia32-exec-break.patch) | 機能追加 | IA-32 の命令ブレークポイントで実行前に停止し、RF による再開とタスク切り替え時のローカル指定解除に対応 | Fault on enabled instruction breakpoints, respect RF and clear local enables on a hardware task switch |
+| [0144](0144-hostdrv-dos3-create.patch) | バグ修正 | DOS 3 の共有フォルダで、ファイル作成に成功した直後の書き込みが拒否される問題を修正 | Preserve read/write access after a non-FCB DOS 3 CREATE on a writable share |
+| [0146](0146-gpib-reset-open.patch) | バグ修正 | GP-IB 無効時は ROM を開かず、短い読み出しでも閉じてリセットごとのファイルリークを修正 | Check memory switch 4 before opening gpib.rom and close on a short read |
+| [0147](0147-optional-external-roms.patch) | 機能追加 | 音源・PCI・SCSI・フォントの別名を含め、機種別に実機 ROM の読み込みを選択。未使用ポートの挙動は維持 | Let a port gate all names in each ROM family at the loader without changing NP2CFG or state layout |
+| [0148](0148-memory-font.patch) | バグ修正 | 生成した文字をメモリ上で既存の BMP 読み込み処理に渡し、古い font.tmp と機種間の干渉を回避 | Feed the existing partial-bank BMP loader from memory, retaining gaiji and JIS mapping |
+| [0149](0149-rom-complete-read.patch) | バグ修正 | 固定長のシステム・音源・IDE・GP-IB ROM を最後まで読めてからゲストに反映 | Stage fixed-size system, sound, IDE and GP-IB images until a complete read succeeds |
+| [0150](0150-pci-rom-window.patch) | 機能追加 | PCI の 063Ch で D8000h〜DBFFFh の参照先を切り替え、IDE と隣接領域を保持 | Select a read-only PCI ROM at D8000h–DBFFFh via port 063Ch and preserve IDE and adjacent memory |
+| [0151](0151-i286-lock-prefix.patch) | バグ修正 | 80286でLOCKの前のセグメント指定とREPを同じ命令に適用 | Keep segment overrides and REP across LOCK in the 80286 C interpreter |
+| [0152](0152-optional-rom-load-events.patch) | 機能追加 | リセットで実際に読み込んだ外部 ROM とフォントを種類ごとに記録 | Report the external ROM groups read at reset and the origin of font banks |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
 各パッチのヘッダーに対象ファイル、理由、上流への報告状況を記載しています。パッチとコピーには、変更したファイルの[上流のライセンス](../../THIRD-PARTY-NOTICES.md)が適用されます。
 
-高速化だけを行うパッチは `NNNN-perf-what.patch` と命名します。[比較試験](../../Docs/ja/performance.md)ではこの名前のパッチだけを外した基準版を一時ディレクトリに作ります。0011のV30修正と0025のシングルステップ修正は両方の版に入ります。
+[コアの比較試験](../../Docs/ja/performance.md)で基準版から外す高速化パッチは `NNNN-perf-what.patch` と命名します。`Scripts/benchmark-core` はファイル名で対象を選びます。0011 の V30 修正と 0025 のシングルステップ修正は両方の版に入ります。
+
+[0028](0028-fmgen-quiet.patch) も高速化ですが、オプション音源の fmgen 用です。コアの比較では残し、[音源の比較](../../Scripts/benchmark-sound)では基準版から外します。
 
 ## 上流に適用する / Standalone patch
 
@@ -201,7 +209,7 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 1. 移植固有の機能は[移植層](../../Sources/NP2Core/port/)に実装します。不具合の修正や高速化は目的ごとに分け、原則としてコアが直接コンパイルするソースを対象にします。ヘッダーの変更は、参照元と検索順を `Scripts/patch-upstream` が個別に検査するものに限ります。`sound/fmgen`で許可するパッチは、[変更表記](../../Notices/fmgen/NP2A.txt)のある0028と0032に限定しています。
 2. 元ファイルを作業用にコピーし、既存のパッチが同じファイルを変更している場合は先に適用します。この状態と修正後の差分を上流と同じ改行で作ります。ファイル名順に適用できるよう`NNNN-what.patch`とし、[下記の共通書式](#format)で英語のヘッダーを付けます。
 3. [Package.swift](../../Package.swift)の`NP2A-PATCHED-SOURCES`に上流ルートからの相対パスを1回だけ追加します。
-4. [適用順と確認する動作](review.md)を追記し、リポジトリのルートで[下記の検査](#checks)を実行します。パッチ、適用済みコピー、ソース一覧と生成ファイルの差分を一緒に確認します。
+4. [パッチ一覧](#パッチ一覧)に種別と日英の説明を、[適用順と確認する動作](review.md)に前提と試験方法を追記し、リポジトリのルートで[下記の検査](#checks)を実行します。パッチ、適用済みコピー、ソース一覧と生成ファイルの差分を一緒に確認します。
 
 [Scripts/patch-upstream](../../Scripts/patch-upstream)は名前順にパッチを適用し、コピーの置き場所に合わせて相対インクルードを調整します。`--check`は書き込まずに、パッチの適用可否、コピーの全バイト、ソース一覧を照合します。コピーの直接編集は再生成時に上書きされます。
 
@@ -222,9 +230,11 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 
 The [review table](review.md) gives a tested application order for each patch and lists the behaviour to exercise. Run `Scripts/test-patch-order 0148` to apply and reverse the font change in a temporary directory. Run `Scripts/test-font-transfer` to compare the character data with NP2kai.
 
-The [patch index above](#パッチ一覧) lists local fixes and optimisations for the pinned NP2kai sources. Keep `Vendor/NP2kai` pristine. Both cores compile the [checked-in copies](../../Sources/NP2Core/patched/). Patches and copies retain the [original file licences](../../THIRD-PARTY-NOTICES.md).
+The [patch index above](#パッチ一覧) lists changes to the pinned NP2kai sources in application order. The type identifies the main purpose of each patch. Keep `Vendor/NP2kai` pristine. Both cores compile the [checked-in copies](../../Sources/NP2Core/patched/). Patches and copies retain the [original file licences](../../THIRD-PARTY-NOTICES.md).
 
-Name performance-only patches `NNNN-perf-what.patch`. The [comparison suite](../../Docs/en/performance.md) omits only those patches when building the reference in a temporary directory. Both builds include the V30 reset and repeated single-step fixes.
+Name optimisations excluded from the [core reference build](../../Docs/en/performance.md) `NNNN-perf-what.patch`. `Scripts/benchmark-core` selects patches by filename. Both builds include the V30 reset and repeated single-step fixes.
+
+[0028](0028-fmgen-quiet.patch) speeds up the optional fmgen engine. Both core builds keep it. [The sound benchmark](../../Scripts/benchmark-sound) omits it from its reference build.
 
 1. Put port-specific features in the [port layer](../../Sources/NP2Core/port/). Use one patch per fix or optimisation. Target directly compiled sources. A header requires explicit checks of all includers and search paths in `Scripts/patch-upstream`. The only accepted changes in `sound/fmgen` are 0028 and 0032, accompanied by their [change notice](../../Notices/fmgen/NP2A.txt).
 2. Work on a scratch copy. Apply earlier patches touching the file first. Diff that baseline against your fix, preserving upstream line endings. Choose a `NNNN-what.patch` filename in application order and prepend the English header below.
