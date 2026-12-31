@@ -1490,8 +1490,12 @@ static void warm_draw(RS8Workspace *w, bool reset)
         probe.features = i;
         assert(rs8_metal_triangles(&probe));
     }
+    assert(rs8_metal_pixel_pending());
     probe.features = RS8_PIXEL_PROGRAM;
-    assert(rs8_metal_triangles(&probe));
+    assert(!rs8_metal_triangles(&probe));
+    uint32_t counters[RS8_METRICS];
+    assert(!rs8_metal_run(&probe, counters));
+    cube_span_path8(CUBE_PS11, 0, false, true);
     probe.features = RS8_PIXEL_PROGRAM20;
     assert(!rs8_metal_triangles(&probe));
     probe.features = RS8_POSITION_MASK;
@@ -1519,8 +1523,17 @@ static void warm_draw(RS8Workspace *w, bool reset)
     }
     dispatch_semaphore_signal(stages.resume);
     assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 60*NSEC_PER_SEC)));
-    assert(!rs8_metal_specializing() && !rs8_metal_mesh_map(&arena));
+    assert(!rs8_metal_pixel_pending() && rs8_metal_specializing());
     probe.mask = 0;
+    probe.features = RS8_PIXEL_PROGRAM;
+    assert(rs8_metal_triangles(&probe));
+    probe.features = RS8_PIXEL_PROGRAM20;
+    assert(!rs8_metal_triangles(&probe));
+    cube_span_metal8(CUBE_PS11, 0, false);
+    assert(rs8_stats.metal == before.metal + 2*N + 24);
+    dispatch_semaphore_signal(stages.resume);
+    assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 60*NSEC_PER_SEC)));
+    assert(!rs8_metal_specializing() && !rs8_metal_mesh_map(&arena));
     probe.features = RS8_PIXEL_PROGRAM20;
     assert(rs8_metal_triangles(&probe));
     probe.features = RS8_POSITION_MASK;
@@ -1529,7 +1542,7 @@ static void warm_draw(RS8Workspace *w, bool reset)
     for (unsigned pass = 0; pass < 2; ++pass) {
         compute_only = pass != 0;
         cube_span_metal8(CUBE_PS20, 0, false);
-        assert(rs8_stats.metal == before.metal + 2*N + 24*(pass + 1));
+        assert(rs8_stats.metal == before.metal + 2*N + 24*(pass + 2));
     }
     compute_only = false;
     if (reset) rs8_metal_close();
@@ -1563,7 +1576,7 @@ static void warm_draw(RS8Workspace *w, bool reset)
     dispatch_release(stages.resume);
     printf("RS-GPU first draw: CPU to projected to %s, timeout=%u %.3f ms\n",
            reset ? "reset" : "points", !!stages.expired, dt*1.e-6);
-    assert(!stages.expired && stages.steps == (reset ? 5u : 3u));
+    assert(!stages.expired && stages.steps == (reset ? 6u : 4u));
     free(input);
     free(d.pixels);
     free(d.gpu);

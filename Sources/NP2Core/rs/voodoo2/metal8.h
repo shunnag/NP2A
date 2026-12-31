@@ -118,8 +118,15 @@ static atomic_uint_fast64_t rs8_generation;
 static uint_fast64_t rs8_compiling;
 // The worker publishes disjoint groups after joining their last jobs.
 // Only the bus owner keeps the generation it is still waiting for.
-static atomic_uint_fast64_t rs8_projected, rs8_specialized;
+static atomic_uint_fast64_t rs8_fixed, rs8_projected, rs8_specialized;
 static uint_fast64_t rs8_warming, rs8_waiting;
+
+// The four fixed-function slots may be visible while PS 1.x is
+// still compiling. Wait only for draws that actually need it.
+bool rs8_metal_pixel_pending(void)
+{
+    return rs8_waiting && atomic_load_explicit(&rs8_projected, memory_order_acquire) != rs8_waiting;
+}
 
 // Monotonic between resets. Once acquired, no further polling is needed.
 bool rs8_metal_specializing(void)
@@ -333,20 +340,30 @@ static void rs8_compile(id<MTLDevice> device, uint_fast64_t generation)
 #endif
     if (!library) return;
     // GENERAL also covers the narrower 565 and layered specializations.
-    // Publish six slots first. The second batch must never write them.
-    static const unsigned common[] = {RS8_PIXEL, RS8_GENERAL, RS8_EXTENDED};
+    // Keep PS 1.x in flight without holding fixed draws on the CPU
+    // until the much larger pixel program finishes. The last fixed
+    // job acquires the three other slots before publishing all four.
+    static const unsigned common[] = {RS8_GENERAL, RS8_EXTENDED, RS8_PIXEL};
+    atomic_uint completed = 0;
+    atomic_uint *fixed = &completed;
     rs8_build_batch(library, 6, ^(unsigned job) {
-        unsigned i = common[job % 3];
-        if (job < 3) rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
-        else rs8_build_render(library, i);
-    });
-    if (rs8_pipelines[RS8_GENERAL] && !rs8_cancelled()) {
+        unsigned i = common[job / 2];
+        if (job & 1) rs8_build_render(library, i);
+        else rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
+        if (i == RS8_PIXEL || atomic_fetch_add_explicit(fixed, 1, memory_order_acq_rel) != 3 ||
+            !rs8_pipelines[RS8_GENERAL] || rs8_cancelled()) return;
 #ifdef RS8_VERIFY
         if (rs8_gate) rs8_gate(rs8_gate_context, 0);
 #endif
-        atomic_store_explicit(&rs8_projected, generation, memory_order_release);
+        atomic_store_explicit(&rs8_fixed, generation, memory_order_release);
 #ifdef RS8_VERIFY
         if (rs8_gate) rs8_gate(rs8_gate_context, 1);
+#endif
+    });
+    if (rs8_pipelines[RS8_GENERAL] && !rs8_cancelled()) {
+        atomic_store_explicit(&rs8_projected, generation, memory_order_release);
+#ifdef RS8_VERIFY
+        if (rs8_gate) rs8_gate(rs8_gate_context, 2);
 #endif
         static const unsigned variants[] = {
             RS8_PIXEL20, RS8_MSAA, RS8_BASE, RS8_LAYER_565, RS8_BASE_LAYERS,
@@ -371,7 +388,7 @@ static void rs8_compile(id<MTLDevice> device, uint_fast64_t generation)
         if (!rs8_cancelled()) {
             atomic_store_explicit(&rs8_specialized, generation, memory_order_release);
 #ifdef RS8_VERIFY
-            if (rs8_gate) rs8_gate(rs8_gate_context, 2);
+            if (rs8_gate) rs8_gate(rs8_gate_context, 3);
 #endif
             if (rs8_render[RS8_GENERAL] && !rs8_cancelled()) rs8_build_mesh(library);
         }
@@ -404,9 +421,9 @@ static void rs8_prepare(void)
         rs8_tried = true;
         if (prepare()) rs8_compile(queue.device, atomic_load_explicit(&rs8_generation, memory_order_relaxed));
     } else if (!rs8_build_done() &&
-               (!rs8_warming || atomic_load_explicit(&rs8_projected, memory_order_acquire) != rs8_warming)) {
+               (!rs8_warming || atomic_load_explicit(&rs8_fixed, memory_order_acquire) != rs8_warming)) {
         // Keep drawing on the CPU until this generation has published
-        // its projected render and compute pipelines.
+        // its fixed-function render and compute pipelines.
         return;
     }
     if (!rs8_pipelines[RS8_GENERAL]) return;
@@ -499,7 +516,8 @@ static unsigned rs8_variant(const RS8Region *r)
 static bool rs8_region_ready(const RS8Region *r)
 {
     return !rs8_metal_specializing() ||
-           (!r->mask && !(r->features & (RS8_PIXEL_PROGRAM20 | RS8_POSITION_MASK)));
+           (!r->mask && !(r->features & (RS8_PIXEL_PROGRAM20 | RS8_POSITION_MASK)) &&
+            (!(r->features & RS8_PIXEL_PROGRAM) || !rs8_metal_pixel_pending()));
 }
 
 // PCI uses compute for the per-board counters. The integrated device

@@ -662,7 +662,8 @@ static bool rs8_fixed_planes(RS8Target *r, const RS8PSBatch *batch)
 // immutable snapshot for both Metal and recovery on the CPU.
 static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
 {
-    if (ps->model20 && ps->model20 != RS8_FIXED_WIDE && rs8_metal_specializing()) return false;
+    bool wide = ps->model20 && ps->model20 != RS8_FIXED_WIDE;
+    if (wide ? rs8_metal_specializing() : rs8_metal_pixel_pending()) return false;
     // For an indexed packet Metal produces the attributes directly.
     unsigned faces = batch ? batch->visible : 0;
     if ((batch && (faces != r->q->count || !faces || faces > RS8_GROUP)) ||
@@ -696,7 +697,7 @@ static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch 
     // Recompute offsets and consult snapshot indices only after it.
     if (!rs8_enqueue(r, batch ? batch->position : NULL)) return false;
     a->region.features |= RS8_PIXEL_PROGRAM;
-    if (ps->model20 && ps->model20 != RS8_FIXED_WIDE) a->region.features |= RS8_PIXEL_PROGRAM20;
+    if (wide) a->region.features |= RS8_PIXEL_PROGRAM20;
     a->used = (a->used + 15u) & ~15u;
     RS8Material *m = a->map.materials + (a->materials - 1);
     m->program = a->used + 1;
