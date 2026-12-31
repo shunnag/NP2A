@@ -255,7 +255,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
     free(ram);
 }
 
-static bool sparse_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
+static bool sparse_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
 {
     return ps ? rs8_ps_enqueue(r, ps, batch) : rs8_fixed_planes(r, batch);
 }

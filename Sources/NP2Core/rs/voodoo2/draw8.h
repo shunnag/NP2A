@@ -1225,7 +1225,7 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
 #include "queue8.h"
 #else
 static void rs8_flush(void) {}
-static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
+static bool rs8_enqueue(RS8Target *r, const RS8Vertex *v)
 {
     (void)r;
     (void)v;

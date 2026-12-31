@@ -643,7 +643,7 @@ static void rs8_copy_planes(RS8Queue *a, const RS8Material *m, const RS8ClipBatc
 // The third-stage LOD slot can hold the same sparse offset as for
 // programs. With three texture maps the existing ordered split handles
 // the clipped spans instead. Offset zero is reserved for packed colours.
-static bool rs8_fixed_planes(const RS8Target *r, const RS8PSBatch *batch)
+static bool rs8_fixed_planes(RS8Target *r, const RS8PSBatch *batch)
 {
     unsigned faces = batch->visible;
     if (r->third.image.levels || faces > RS8_GROUP || faces != r->q->count ||
@@ -660,7 +660,7 @@ static bool rs8_fixed_planes(const RS8Target *r, const RS8PSBatch *batch)
 // draws. Preflight the whole packet before committing any queue entry.
 // The aligned program, extra vertex attributes and texels form an
 // immutable snapshot for both Metal and recovery on the CPU.
-static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
+static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
 {
     if (ps->model20 && ps->model20 != RS8_FIXED_WIDE && rs8_metal_specializing()) return false;
     // For an indexed packet Metal produces the attributes directly.
@@ -691,7 +691,7 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
         }
     }
     RS8Queue *a = &rs8_queue;
-    if (used > RS8_SNAPSHOT - ((a->used + 15u) & ~15u)) rs8_flush();
+    if (used > RS8_SNAPSHOT - ((a->used + 15u) & ~15u)) rs8_flush_draw(r);
     // The ordinary allocator can flush on a size, mode or bin limit.
     // Recompute offsets and consult snapshot indices only after it.
     if (!rs8_enqueue(r, batch ? batch->position : NULL)) return false;
@@ -788,8 +788,8 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
         // faces from the original batch in their original order.
         part.colors.used = 0;
         const RS8ClipBatch *colors = &batch->colors;
-        // Occlusion queries and extra render targets must be drained
-        // as a unit. Do not split them across immediate and queued work.
+        // Clipped colours on a counted or multi-target draw must stay
+        // together. Wireframe slope runs can still split on capacity.
         bool precise = colors->used && (r->counting || r->multiple);
         if (!precise && next < colors->used) {
             precise = colors->data[next].face == first;
@@ -811,7 +811,7 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
             continue;
         }
         rs8_stats.direct += part.visible;
-        rs8_flush();
+        rs8_flush_draw(r);
 #endif
         for (unsigned j = 0; j < part.visible; ++j) {
             r->colors = rs8_face_colors(colors, &next, first + j);

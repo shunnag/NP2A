@@ -92,7 +92,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
             rs8_raster(&r, face->v, ps, extra + (i - m->first));
         } else rs8_triangle(&r, face->v);
     }
-    if (r.counting) immediate->samples = r.samples;
+    if (r.counting) immediate->samples += r.samples;
 }
 
 static void rs8_plane(const RS8Queue *a, bool write)
@@ -209,7 +209,7 @@ static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats, RS8
         rs8_plane(a, true);
         rs8_stats.batches++;
         rs8_stats.metal += r->faces;
-        if (immediate && immediate->counting) immediate->samples = stats[0];
+        if (immediate && immediate->counting) immediate->samples += stats[0];
         // Count exactly once, when the colour and depth planes commit.
         // A failed pass takes the CPU path below using the same owner.
         if (a->perf) {
@@ -368,13 +368,10 @@ static void rs8_drain(RS8Target *immediate)
     if (!a->aa) rs8_pass(a, immediate);
     else {
         RS8Passes passes = rs8_passes(a);
-        unsigned passed = 0;
         while (passes.mask) {
             rs8_select_pass(a, &passes);
             rs8_pass(a, immediate);
-            if (immediate) passed += immediate->samples;
         }
-        if (immediate) immediate->samples = passed;
     }
     *a = (RS8Queue){0};
 }
@@ -382,6 +379,14 @@ static void rs8_drain(RS8Target *immediate)
 static void rs8_flush(void)
 {
     rs8_drain(NULL);
+}
+
+// Counted draws and extra targets start with an empty queue. If a
+// capacity limit splits their slope-bias runs, finish each part with
+// the same attachments and accumulate samples until the draw returns.
+static void rs8_flush_draw(RS8Target *r)
+{
+    rs8_drain(r->counting || r->multiple ? r : NULL);
 }
 
 // A DP2 draw may refer to a mutable surface, even at exactly the same
@@ -426,7 +431,7 @@ static const RS8Image *rs8_recent(const RS8Queue *a, const RS8Target *r, const u
     return other;
 }
 
-static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, unsigned reserve)
+static bool rs8_enqueue_reserved(RS8Target *r, const RS8Vertex *vertices, unsigned reserve)
 {
     const RS8Packet *q = r->q;
     bool mesh = vertices == NULL;
@@ -498,7 +503,7 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
                           a->chip != r->chip || a->perf != r->perf || a->stipple != r->stipple ||
                           b->cards != q->cards || a->width != q->width ||
         a->height != q->height || (!mesh && RS8_GROUP - b->faces < q->count) ||
-        a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
+        a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush_draw(r);
     const RS8Image *reuse[3] = {NULL};
     if (a->materials) {
         const RS8Material *old = &a->map.materials[a->materials - 1];
@@ -509,7 +514,7 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
         if (bytes[2]) reuse[2] = rs8_recent(a, r, sizes[2], image[2], &old->third.image);
         unsigned need = (reuse[0] ? 0 : bytes[0]) + (reuse[1] ? 0 : bytes[1]) + (reuse[2] ? 0 : bytes[2]);
         if (need + reserve > RS8_SNAPSHOT - a->used) {
-            rs8_flush();
+            rs8_flush_draw(r);
             reuse[0] = reuse[1] = reuse[2] = NULL;
         }
     }
@@ -616,7 +621,7 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
     return true;
 }
 
-static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
+static bool rs8_enqueue(RS8Target *r, const RS8Vertex *vertices)
 {
     return rs8_enqueue_reserved(r, vertices, 0);
 }

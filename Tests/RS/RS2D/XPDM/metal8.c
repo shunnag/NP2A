@@ -2240,11 +2240,14 @@ int main(void)
     for (unsigned path=0; path<3; ++path) line_texture_grid(path);
     puts("RS-GPU smooth lines: 64 textured stripes, alpha test, affine and projected mip levels OK");
     for (unsigned path=0; path<3; ++path) for (unsigned samples=1; samples<=4; samples*=2) {
-        polygon_grid(samples, path, false, false);
-        polygon_grid(samples, path, true, false);
-        polygon_grid(samples, path, false, true);
+        polygon_grid(samples, path, false, false, false);
+        polygon_grid(samples, path, true, false, false);
+        polygon_grid(samples, path, false, true, false);
     }
     puts("RS-GPU polygon fill: 1728 triangles, 2x/4x, slope bias and both stencil faces exact on Metal, compute and replay");
+    for (unsigned path=0; path<=2; path+=2) for (unsigned samples=1; samples<=4; samples*=2)
+        polygon_grid(samples, path, false, false, true);
+    puts("RS-GPU split wireframe: 1089 triangles, R32F, occlusion counts and 2x/4x exact on Metal and replay");
     for (unsigned f = 0; f < 4; ++f) for (unsigned path = 0; path < 3; ++path) {
         line_grid_alpha(f, false, path, 1, false);
         line_grid_alpha(f, true, path, 1, false);
