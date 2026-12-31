@@ -1,4 +1,4 @@
-# Windows 2000の拡大縮小、合成、直線を照合する
+# Windows 2000の拡大縮小、合成、直線、楕円を照合する
 
 [RS-GPUの導入](rs-gpu.md#導入手順) · [DDI 9のFD](windows2000-dx9.md#ddi-9の実験版) · [文字の照合](windows2000-text.md)
 
@@ -23,7 +23,7 @@ RS-GPU 0.8.129で、32ビットのデスクトップ用に次の6つの処理を
 ```sh
 Scripts/test-rs-xpdm --check --verify-metal
 Scripts/test-rs-nd2 --sanitize
-for probe in fx scale text lines index
+for probe in fx scale text lines index oval
 do
     Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
         --display rs-gpu --pci --memory-mb 256 --cpus 2 --cpu-multiplier 96 --mode auto \
@@ -32,7 +32,49 @@ do
 done
 ```
 
-それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成と直線、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。無効時に試験が終わらなければフレーム数を延ばしてください。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。無効時に試験が終わらなければフレーム数を延ばしてください。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+
+## 楕円と塗りの照合
+
+DDI 9 版の RS-GPU 0.8.132 と対応ホストを組み合わせると、1024×768、32 ビットの通常デスクトップで
+`DrvStrokePath`、`DrvFillPath`、`DrvStrokeAndFillPath` の楕円を扱います。
+単色の塗りと幅 1 画素の単色の線、コピー指定が対象です。幅と高さはそれぞれ 3～512 画素です。
+サブピクセル位置、太線、柄、任意の曲線は Windows に戻します。
+旧ホストでは 3 つの入口を登録しません。ドライバの導入は Windows の起動には不要です。
+
+[Windows 側](../../Tests/RS/RS2D/oval.h) は 1 回目に寸法、パスの属性、塗りと線の組み合わせを記録します。
+同じ条件で全体が見えているときに、フックを登録していない作業用ビットマップに GDI 自身で描画します。
+32 個の輪郭を保存し、色や位置は毎回の要求から読みます。表示面を閉じたときに作業用画像を解放します。
+[Mac 側](../../Sources/NP2Core/rs/nd2_output.h) は全行の区間を読み終え、順序と範囲を検査してから、
+最大 64 個の可視領域に描きます。16 ビット表示と別ページの表示中は描きません。
+
+### 曲線をそのまま受け取らない理由
+
+[PATHOBJ の説明](https://learn.microsoft.com/en-us/windows/win32/api/winddi/ns-winddi-pathobj) では
+`PO_ELLIPSE` と `PO_BEZIERS` の一方を指定するとされています。日本語版 Windows 2000 SP4 で
+`GCAPS_BEZIERS` を有効にした試作では、塗りで両方のビットが立ちました。
+`EngFillPath` を実行した前後で、同じパスのフラグが 3 から 2 に変わり、曲線数が 5 から 13 または 17 に変わりました。
+塗りの結果だけを使い回すと後続の太線で 338 画素ずれました。端点と制御点 13 個を比較しても解消しません。
+そこで GDI 側で先に折れ線へ変換する設定を使い、両ビットを含む塗りは必ず GDI に任せます。
+
+### 結果
+
+[RSOVAL](../../Tests/RS/Work/win32-oval.c) で 16 サイズ、8 種類の線と塗り、位置や可視領域を変えた 6 通りを試します。
+各画面をメモリ上の DIB と照合し、最後に Mac の画面からも 33,891 画素を読み直します。
+通常版の各行で 768 回、3,253,536 画素の不一致は 0、全画面の比較値は `90d969be`、最終画面は `b07ea1fc` です。
+件数は起動全体の `oval` 要求で、同じ楕円の線と塗りが別の要求になることがあります。
+
+| 表示ドライバ | CPU 数 | 楕円の処理を Mac に送る | 受理 | ゲストの描画時間 |
+| --- | ---: | --- | ---: | ---: |
+| 純正 NPDISP 0.4 | 1 | オフ | 0 | 550 ms |
+| RS-GPU 0.8.132 | 1 | オン | 758 | 530 ms |
+| RS-GPU 0.8.132 | 2 | オフ | 0 | 658 ms |
+| RS-GPU 0.8.132 | 2 | オン | 758 | 441 ms |
+
+時間はゲストの `GetTickCount` を 96 回集計した各 1 回の値です。短い区間の丸めやホストの負荷が影響します。
+別の開発用実行器で位置をずらしながら 48 回ずつ繰り返した試験では、36,864 回で
+0.8.131 が 8,687 ms、0.8.132 が 5,703 ms でした。各段階の最後の画像を比較しています。
+重なって後で隠れる画素の照合には、隣同士に間隔を空けた通常の RSOVAL を使います。
 
 ## パレット画像の拡大
 

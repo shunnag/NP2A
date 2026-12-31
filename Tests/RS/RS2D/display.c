@@ -18,6 +18,9 @@ typedef struct {
     HANDLE port;
     HDEV device;
     HSURF surface;
+#ifdef RS_XPDM_DDI9
+    HSURF oval_bitmap; // Unhooked, unlocked, at most one per live surface.
+#endif
     HPALETTE palette;
     ULONG mode, width, height, bpp, pitch;
 #ifdef RS_XPDM_LAB
@@ -192,6 +195,9 @@ DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *p
      * combinations pass the entire request, including this fill, to GDI. */
     if (p->bpp == 32 && p->pitch == p->width * 4)
         d.flGraphicsCaps |= GCAPS_OPAQUERECT;
+    if (p->mode == 0 && (info->DriverSpecificAttributeFlags & ND2_OVAL_ROWS))
+        // Have GDI flatten the shared path once, before the fill and stroke.
+        d.flGraphicsCaps |= GCAPS_ALTERNATEFILL | GCAPS_WINDINGFILL;
 #endif
 #ifdef RS_XPDM_GPU
     if ((info->DriverSpecificAttributeFlags & ND2_DISPLAY_RAMP) &&
@@ -246,6 +252,10 @@ void APIENTRY DrvDisableSurface(DHPDEV display)
         primary = NULL;
     }
     EngReleaseSemaphore(lock);
+#ifdef RS_XPDM_DDI9
+    if (p->oval_bitmap) EngDeleteSurface(p->oval_bitmap);
+    p->oval_bitmap = NULL;
+#endif
     if (p->surface) EngDeleteSurface(p->surface);
     if (p->registers) {
         VIDEO_MEMORY m = {(PVOID)p->registers};
@@ -295,6 +305,9 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
         if ((flags & 0x86) == 0x86) hooks |= HOOK_STRETCHBLT | HOOK_STRETCHBLTROP;
         if ((flags & 0x106) == 0x106) hooks |= HOOK_ALPHABLEND | HOOK_TRANSPARENTBLT | HOOK_GRADIENTFILL;
         if ((flags & 0x306) == 0x306) hooks |= HOOK_LINETO;
+        if (!p->mode && (flags & 0x106) == 0x106 &&
+            nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_OVAL_ROWS))
+            hooks |= HOOK_STROKEPATH | HOOK_FILLPATH | HOOK_STROKEANDFILLPATH;
     }
 #endif
     p->surface = (HSURF)EngCreateBitmap(size, p->pitch, format, BMF_TOPDOWN, p->bits);
@@ -328,6 +341,7 @@ void APIENTRY DrvDisableDriver(void)
 #ifdef RS_XPDM_DDI9
 #include "text.h"
 #include "effects.h"
+#include "oval.h"
 #endif
 #ifdef RS_XPDM_LAB
 #include "XPDM/ddraw.inc"
@@ -645,6 +659,7 @@ BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
         DRIVER(DrvIcmSetDeviceGammaRamp),
 #ifdef RS_XPDM_DDI9
         DRIVER(DrvTextOut), DRIVER(DrvLineTo), DRIVER(DrvGradientFill),
+        DRIVER(DrvStrokePath), DRIVER(DrvFillPath), DRIVER(DrvStrokeAndFillPath),
         DRIVER(DrvStretchBlt), DRIVER(DrvStretchBltROP), DRIVER(DrvAlphaBlend), DRIVER(DrvTransparentBlt),
 #endif
 #endif

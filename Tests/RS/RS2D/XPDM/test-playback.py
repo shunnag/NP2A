@@ -93,16 +93,18 @@ check_gdi("fx", 0x52534658, 1024, 8)
 check_gdi("scale", 0x52535343, 1024, 8)
 check_gdi("lines", 0x52534c4e, 2048, 18)
 check_gdi("index", 0x52534958, 512, 121)
+check_gdi("oval", 0x52534f56, 768, 96)
 
 limits = {}
 assert app["gdi_traffic"]([
     b"RS-GDI op=2 accepted=18 declined=4\n", b"RS-GDI op=6 accepted=4294967298 declined=0\n",
     b"RS-GDI op=2 accepted=3 declined=2\n", b"RS-GDI op=2 accepted=19 declined=9 extra\n",
     b"RS-GDI op=5 accepted=2 declined=3\n", b"unrelated line",
+    b"RS-GDI op=9 accepted=5 declined=2\n",
     b"RS-SCALE limit=xlate count=2\n", b"RS-SCALE limit=xlate count=3\n",
     b"RS-SCALE limit=halftone count=4294967298\n", b"RS-SCALE limit=xlate count=2 more",
     b"RS-SCALE limit=unknown count=1\n", b"RS-SCALE limit=snapshot count=-1",
-], limits) == {"stretch": (21, 6), "colour-key": (4294967298, 0)}
+], limits) == {"stretch": (21, 6), "colour-key": (4294967298, 0), "oval": (5, 2)}
 assert limits == {"xlate": 5, "halftone": 4294967298}
 
 
@@ -1906,7 +1908,7 @@ with TemporaryDirectory() as folder:
     key = app["options"]([*window_args, "--rskey-fd", "14000", "--llvm-mingw", folder])
     assert key.probe_frame == 14000 and key.expect_size == (1024, 768)
     for display in ("rs-gpu", "npdisp"):
-        for name in ("text", "fx", "scale", "lines", "index"):
+        for name in ("text", "fx", "scale", "lines", "index", "oval"):
             gdi = app["options"](["--disk", str(dummy), "--display", display, "--pci",
                                   f"--rs{name}-fd", "14000", f"--rs{name}-no-host"])
             assert gdi.probe_frame == 14000 and gdi.gdi_probe == name

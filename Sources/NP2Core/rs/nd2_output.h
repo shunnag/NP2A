@@ -30,6 +30,53 @@ static void output_span(ND2 *d, unsigned row, Rect clip, int x, int end, uint32_
     touched(d, (row+x)*4, (row+end)*4);
 }
 
+// RS-GPU only. The Windows driver reduced an unhooked GDI bitmap
+// to four half-open endpoints per scanline. Snapshot and check all
+// rows before the first write so a rejected packet can be replayed.
+enum { OVAL_ROWS = 9, OVAL_LIMIT = 512 };
+typedef struct { uint16_t a, b, c, d; } OvalRow;
+_Static_assert(sizeof(OvalRow) == 8, "review RS-GPU scanline ABI");
+
+static bool oval_enabled(const ND2 *d)
+{
+    // EnablePDEV queries capabilities before setting the mode. Like
+    // other GDI draws, the command gate rejects RGB565 and page flips
+    // away from the base of an XRGB framebuffer.
+    return d->gpu && d->effects && d->page;
+}
+
+static unsigned oval(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, unsigned count)
+{
+    unsigned width = q->value[2], height = q->value[3];
+    uint32_t pen = q->value[4], fill = q->value[5];
+    int x = (int32_t)q->value[0], y = (int32_t)q->value[1];
+    if (!oval_enabled(d) || q->surfaces != 9 || !q->arg[1] ||
+        q->dst_origin.x || q->dst_origin.y || !width || !height ||
+        width > OVAL_LIMIT || height > OVAL_LIMIT ||
+        x > INT32_MAX - OVAL_LIMIT || y > INT32_MAX - OVAL_LIMIT ||
+        pen > 0xffffff || (fill > 0xffffff && fill != UINT32_MAX))
+        return UNSUPPORTED;
+    OvalRow rows[OVAL_LIMIT];
+    if (!fetch(d, q->arg[1], rows, height * sizeof(*rows))) return INVALID;
+    for (unsigned i = 0; i < height; ++i) {
+        OvalRow r = rows[i];
+        if (r.a > r.b || r.b > r.c || r.c > r.d || r.d > width) return INVALID;
+    }
+    Rect box = {x, y, x + (int)width, y + (int)height};
+    for (unsigned i = 0; i < count; ++i) {
+        Rect c;
+        if (!intersect(box, clip[i], &c)) continue;
+        for (int j = c.top; j < c.bottom; ++j) {
+            OvalRow r = rows[j - y];
+            unsigned row = j * w;
+            output_span(d, row, c, x+r.a, x+r.b, pen);
+            if (fill != UINT32_MAX) output_span(d, row, c, x+r.b, x+r.c, fill);
+            output_span(d, row, c, x+r.c, x+r.d, pen);
+        }
+    }
+    return OK;
+}
+
 // PS_JOIN_ROUND widens the path to a polygon. A circle evaluated at
 // pixel centres is not equivalent. NPDISP 0.4 drops end cap, winding
 // and start corner. Only use widths with identical DIB coverage across

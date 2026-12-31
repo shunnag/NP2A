@@ -22,8 +22,9 @@ typedef struct { uint8_t op,flags,opacity,alpha; } BLENDFUNCTION;
 typedef struct { BLENDFUNCTION BlendFunction; } BLENDOBJ;
 typedef struct { LONG x, y; uint16_t r,g,b,a; } TRIVERTEX;
 typedef struct { ULONG first, last; } GRADIENT_RECT;
-typedef struct { void *dhpdev, *hsurf, *pvScan0; ULONG iType,iBitmapFormat; } SURFOBJ;
-typedef struct { ULONG *registers; void *surface, *bits; } Display;
+typedef struct { LONG cx, cy; } SIZEL;
+typedef struct { void *dhpdev, *hsurf, *pvScan0; ULONG iType,iBitmapFormat; SIZEL sizlBitmap; LONG lDelta; } SURFOBJ;
+typedef struct { ULONG *registers; void *surface, *bits, *oval_bitmap; } Display;
 typedef struct { ULONG iDComplexity; RECTL rclBounds; } CLIPOBJ;
 #define APIENTRY
 enum { FALSE, TRUE, DC_TRIVIAL = 0, DC_RECT, DC_COMPLEX = 3, CT_RECTANGLES = 0, CD_ANY = 4,
@@ -94,13 +95,16 @@ static void put(unsigned offset, ULONG value)
 /* Substitute guest addresses only after identifying each actual argument.
  * Cross a page in the command prefix, SURFOBJ, rectangle and bitmap data. */
 #define ID(p) ((ULONG)(uintptr_t)(p))
+static void wire_rows(GdiPacket *);
 static BOOL send_gdi(Display *d, const void *packet, ULONG command)
 {
     assert(lock && d == primary && command == 0x12);
     GdiPacket q = *(const GdiPacket *)packet;
     assert(q.arg[0] == ID(&screen) && q.count <= MAX_RECTS);
     assert(q.size == 156+16*q.count && q.offset == 156);
-    if (q.operation == 4) {
+    if (q.operation == 9) {
+        wire_rows(&q);
+    } else if (q.operation == 4) {
         assert(q.arg[1] == ID(&pen));
     } else if (q.operation == 8) {
         assert(q.arg[2] == ID(vertices) && q.arg[3] == ID(&mesh));
@@ -153,6 +157,109 @@ static BOOL send_gdi(Display *d, const void *packet, ULONG command)
     return nd2_read(&device,ND2_CONTROL+0x3c,4) == ND2_OK;
 }
 #include "../effects.h"
+
+/* Unhooked bitmap stub. A deliberately asymmetric contour makes any
+ * analytic substitute, including a reflected row, fail this test. */
+typedef uint16_t USHORT;
+typedef ULONG FLONG;
+typedef void *HSURF, XFORMOBJ;
+typedef struct { ULONG fl; struct { LONG l; } elWidth; } LINEATTRS;
+typedef struct { LONG xLeft, yTop, xRight, yBottom; } RECTFX;
+typedef struct { ULONG fl, cCurves; RECTFX box; } PATHOBJ;
+enum { XRES = W, YRES = H, PO_ELLIPSE = 2, PO_ALL_INTEGERS = 4, BMF_TOPDOWN = 1, BMF_NOZEROINIT = 2 };
+static ULONG sample[W*H];
+static SURFOBJ scratch = {NULL,NULL,sample,0,6,{W,H},W*4};
+static int created, allocations, pinned, sampled, invalid;
+enum { PO_BEZIERS = 1 };
+static int cubic;
+static void PATHOBJ_vGetBounds(PATHOBJ *p, RECTFX *r) { *r = p->box; }
+static HSURF EngCreateBitmap(SIZEL size, LONG pitch, ULONG fmt, ULONG flags, void *bits)
+{
+    assert(!lock && !created && !pinned && size.cx == W && size.cy == H);
+    assert(pitch == W*4 && fmt == 6 && flags == (BMF_TOPDOWN|BMF_NOZEROINIT) && !bits);
+    if (invalid == 1) return NULL;
+    memset(sample,0xa5,sizeof(sample)); // GDI need not initialize scratch memory.
+    ++allocations;
+    created = 1;
+    return &scratch;
+}
+static SURFOBJ *EngLockSurface(HSURF surface)
+{
+    assert(!lock && surface == &scratch && created && !pinned);
+    if (invalid == 2) return NULL;
+    pinned = 1;
+    return &scratch;
+}
+static void EngUnlockSurface(SURFOBJ *surface)
+{
+    assert(!lock && surface == &scratch && created && pinned);
+    pinned = 0;
+}
+static void EngDeleteSurface(HSURF surface)
+{
+    assert(!lock && surface == &scratch && created && !pinned);
+    created = 0;
+}
+static BOOL EngStrokeAndFillPath(SURFOBJ *dst, PATHOBJ *p, CLIPOBJ *c, XFORMOBJ *xf, BRUSHOBJ *stroke,
+                                 LINEATTRS *attrs, BRUSHOBJ *brush, POINTL *origin, MIX mix, FLONG options)
+{
+    assert(!lock && !xf && !origin && stroke == &pen && attrs && c == &clip);
+    if (dst == &screen) return punt(9, dst, c);
+    assert(dst == &scratch && created && pinned && mix == 0xd0d && options == (brush ? 1u : 0u));
+    assert(!attrs->fl && p->fl == PO_ELLIPSE);
+    sampled++;
+    ULONG *ptr = sample+(p->box.yTop/16)*W+p->box.xLeft/16;
+    if (invalid == 3) return FALSE;
+    if (invalid == 4) ptr[-1] = stroke->iSolidColor;
+    LONG h = (p->box.yBottom - p->box.yTop)/16 + 1;
+    LONG w = (p->box.xRight - p->box.xLeft)/16 + 1;
+    for (int y=0; y<h; ++y) {
+        if (!y) continue;
+        int left = y % 3, right = w-1-y%4;
+        for (int x=left; x<=right; ++x) {
+            if (x == left || x == right || y == 1) ptr[y*W+x] = stroke->iSolidColor;
+            else if (brush) ptr[y*W+x] = brush->iSolidColor;
+        }
+    }
+    if (invalid == 5) ptr[3*W+5] = 0x746573;
+    return TRUE;
+}
+#define EngStrokePath(d,p,c,x,b,o,a,m) EngStrokeAndFillPath(d,p,c,x,b,a,NULL,o,m,0)
+static BOOL EngFillPath(SURFOBJ *dst, PATHOBJ *p, CLIPOBJ *c, BRUSHOBJ *brush,
+                        POINTL *origin, MIX mix, FLONG options)
+{
+    assert(!lock && !origin && brush && c == &clip);
+    if (dst == &screen) return punt(9,dst,c);
+    assert(dst == &scratch && created && pinned && mix == 0xd0d && options == 1);
+    sampled++;
+    ULONG *ptr = sample+(p->box.yTop/16)*W+p->box.xLeft/16;
+    LONG h = (p->box.yBottom - p->box.yTop)/16 + 1;
+    LONG w = (p->box.xRight - p->box.xLeft)/16 + 1;
+    for (int y=1; y<h; ++y)
+        for (int x=1+y%3; x<w-1-y%4; ++x) ptr[y*W+x] = brush->iSolidColor;
+    return TRUE;
+}
+#include "../oval.h"
+
+static void wire_rows(GdiPacket *q)
+{
+    Outline *o = NULL;
+    for (int i=0; i<OV_SLOTS; ++i)
+        if (ID(outlines[i].rows) == q->arg[1]) o = &outlines[i];
+    assert(o && o->state == OV_READY && q->surfaces == 9 && q->value[3] == o->height);
+    q->arg[1] = DATA;
+    memcpy(ram+DATA, o->rows, o->height*sizeof(Scan));
+    if (invalid == 6) { // The last row must be checked before any earlier write.
+        Scan last = {0,1,3,OV_LIMIT+1};
+        memcpy(ram+DATA+(o->height-1)*sizeof last,&last,sizeof last);
+    } else if (invalid == 7) q->arg[1] = sizeof ram - 10;
+    else if (invalid == 8) q->value[0] = INT32_MAX;
+    else if (invalid == 9) q->value[3] = OV_LIMIT+1;
+    else if (invalid == 10) q->value[5] = 0x01000000;
+    else if (invalid == 11) q->dstOrigin.x = 1;
+    else if (invalid == 12) q->surfaces |= 2;
+}
+
 static unsigned long checked;
 static void reset(ULONG complexity)
 {
@@ -312,16 +419,116 @@ static void declined(void)
     EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,NULL,3));
 }
 
+static void check_oval(int x, int y, int w, int h, int kind, ULONG complexity, int expect, int packets)
+{
+    reset(complexity);
+    pen.iSolidColor = (unsigned)(x + 31*y) & 0xffffff;
+    BRUSHOBJ brush = {kind == 1 ? pen.iSolidColor : 0};
+    if (kind == 2 && !pen.iSolidColor) brush.iSolidColor = 1;
+    PATHOBJ path = {PO_ELLIPSE, 4, {16*x,16*y,16*(x+w-1)+1,16*(y+h-1)+1}};
+    if (cubic) { path.fl |= PO_BEZIERS; path.cCurves = 5; }
+    LINEATTRS attrs = {0,{1}};
+    BOOL result = kind == 3 ? DrvFillPath(&screen,&path,&clip,&brush,NULL,0xd0d,1) :
+                  kind ? DrvStrokeAndFillPath(&screen,&path,&clip,NULL,&pen,&attrs,&brush,NULL,0xd0d,1)
+                       : DrvStrokePath(&screen,&path,&clip,NULL,&pen,NULL,&attrs,0xd0d);
+    if (requests != packets || !!result != expect)
+        fprintf(stderr, "ellipse (%d,%d) %dx%d, kind %d, clip %u, error %d, packets %d, result %d\n",
+                x,y,w,h,kind,complexity,invalid,requests,result);
+    assert(created == !!display.oval_bitmap);
+    assert(!pinned && !lock && requests == packets && !!result == expect);
+    if (!expect) { assert(fallback == 9); return; }
+    assert(!fallback);
+    for (int j = 0; j < H; ++j) for (int i = 0; i < W; ++i) {
+        int a = i-x, b = j-y, n = j*W+i;
+        ULONG expected = before[n];
+        BOOL visible = !complexity || (complexity == DC_RECT ?
+            (i>=8 && i<31 && j>=7 && j<16) : (i<7*clips && i%7<5 && j>=2 && j<21));
+        if (visible && b>0 && b<h && a>=b%3 && a<w-b%4) {
+            if (kind == 3) {
+                if (a > b%3 && a < w-1-b%4) expected = brush.iSolidColor;
+            } else if (a == b%3 || a == w-1-b%4 || b == 1) expected = pen.iSolidColor;
+            else if (kind) expected = brush.iSolidColor;
+        }
+        assert(device.pixels[n] == expected);
+    }
+}
+static void ovals(void)
+{
+    assert(!device.gpu);
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu);
+    regs[10] = nd2_read(&device, ND2_CONTROL+0x28, 4); // Re-enable after declined().
+    unsigned reg = ND2_GPU_FEATURES7 / 4;
+    regs[reg] = nd2_read(&device, ND2_CONTROL+4*reg, 4);
+    assert(nd2_features7(regs[reg], ND2_OVAL_ROWS));
+    // The miniport sets 0x888 for the ordinary 32-bit desktop. The
+    // capability has to survive the transition from pre-mode queries.
+    put(24,ND2_XRGB);
+    assert(device.state.active == ND2_XRGB && !device.scan_base);
+    regs[reg] = nd2_read(&device, ND2_CONTROL+4*reg, 4);
+    assert(nd2_features7(regs[reg], ND2_OVAL_ROWS));
+    for (int k=0; k<4; ++k) {
+        int n = sampled;
+        check_oval(3,4,31,20,k,DC_TRIVIAL,0,0);
+        check_oval(2,2,31,20,k,DC_RECT,0,0);
+        assert(sampled == n);
+        check_oval(2,3,31,20,k,DC_TRIVIAL,1,1);
+        check_oval(-4,-3,31,20,k,DC_TRIVIAL,1,1);
+        check_oval(W-7,H-9,31,20,k,DC_TRIVIAL,1,1);
+        check_oval(5,6,31,20,k,DC_RECT,1,1);
+        check_oval(6,5,31,20,k,DC_COMPLEX,1,1);
+        assert(sampled == n+1);
+    }
+    // A fill with both flags may also prepare the contour for a
+    // subsequent geometric stroke. Leave it to GDI, even on a repeat.
+    int n = sampled;
+    cubic = 1;
+    check_oval(3,4,31,20,3,DC_TRIVIAL,0,0);
+    check_oval(5,6,31,20,3,DC_TRIVIAL,0,0);
+    assert(sampled == n);
+    cubic = 0;
+    // A single bitmap was shared by four styles. A concurrent caller
+    // borrows it under the lock. The next sample must work without it.
+    assert(allocations == 1 && created && display.oval_bitmap == &scratch);
+    HSURF prior = display.oval_bitmap;
+    display.oval_bitmap = NULL;
+    EngDeleteSurface(prior);
+    assert(!created);
+    for (invalid=1; invalid<=5; ++invalid) {
+        check_oval(2,3,31+invalid,20,2,0,0,0);
+        check_oval(4,6,31+invalid,20,2,0,0,0);
+    }
+    for (invalid=6; invalid<=12; ++invalid) check_oval(4,6,31,20,2,0,0,1);
+    invalid = 0;
+    // The device still advertises the operation while a back buffer is
+    // visible. The common GDI gate must punt without touching the front.
+    device.scan_base = W*H*4;
+    check_oval(5,5,31,20,2,0,0,1);
+    device.scan_base = 0;
+    put(16,16); put(20,W*2); put(24,ND2_RGB565);
+    assert(device.state.active == ND2_RGB565);
+    check_oval(5,5,31,20,2,0,0,1);
+    put(16,32); put(20,W*4); put(24,1);
+    device.effects = false;
+    assert(!nd2_features7(nd2_read(&device, ND2_CONTROL+4*reg, 4), ND2_OVAL_ROWS));
+    check_oval(5,5,31,20,2,0,0,1);
+    device.effects = true;
+    regs[reg] ^= ND2_FEATURE_TAG7;
+    check_oval(5,5,31,20,2,0,0,0);
+    assert(device.gdi_calls[9].accepted == 20 && device.gdi_calls[9].declined == 8);
+    puts("NT5 ellipse rows: 6144000 pixels, 4 styles, cubic fallback, late errors and unlocked fallback OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device,page,ram));
     device.track_gdi = true;
     put(8,W); put(12,H); put(16,32); put(20,W*4); put(24,1);
     regs[10] = nd2_read(&device,ND2_CONTROL+0x28,4);
-    display = (Display){regs,&device,device.pixels};
+    display = (Display){regs,&device,device.pixels,NULL};
     primary = &display;
-    screen = (SURFOBJ){primary,&device,device.pixels,0,6};
-    memory = (SURFOBJ){NULL,dib,dib,0,6};
+    screen = (SURFOBJ){primary,&device,device.pixels,0,6,{W,H},W*4};
+    memory = (SURFOBJ){NULL,dib,dib,0,6,{SW,SH},SW*4};
     for (int i=0; i<W*H; i++)
         before[i] = i%7 ? 0xd0000000u|((i*1234567u)&0x7f7f7f) : 0x80030507u;
     for (int y=0; y<SH; y++) for (int x=0; x<SW; x++)
@@ -338,6 +545,7 @@ int main(void)
         assert(device.gdi_calls[i].accepted == accepted[i]);
         assert(device.gdi_calls[i].declined == rejected[i]);
     }
+    ovals();
     nd2_destroy(&device);
     assert(!device.gdi_calls[FX_ALPHA].accepted && !device.gdi_calls[FX_STRETCH].declined);
     printf("NT5 GDI: %lu pixels, six callbacks, overlapping and bottom-up sources, fallback OK\n", checked);

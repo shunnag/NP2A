@@ -336,6 +336,7 @@ GDI_PROBES = {
     "scale": (0x52535343, 1024, 8, "SCALE", "clipped and overlapping stretches"),
     "lines": (0x52534c4e, 2048, 18, "EFFECTS", "integer lines in eight directions and split clips"),
     "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
+    "oval": (0x52534f56, 768, 96, "EFFECTS", "GDI ellipses, pen widths and split clips"),
 }
 
 
@@ -2471,11 +2472,11 @@ def gdi_traffic(stream, scale_limits=None):
     # A mode change or reset can close a device. Aggregate the numeric
     # diagnostics across all devices without copying arbitrary log lines.
     names = {1: "text", 2: "stretch", 3: "stretch-rop", 4: "line", 6: "colour-key",
-             7: "alpha", 8: "gradient"}
+             7: "alpha", 8: "gradient", 9: "oval"}
     totals = {}
     limits = re.compile(rb"RS-SCALE limit=(xlate|surface|source|mask|adjustment|rop|blackonwhite|"
                         rb"whiteonblack|halftone|other|extent|snapshot) count=([0-9]{1,20})\n?")
-    pattern = re.compile(rb"RS-GDI op=([1234678]) accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
+    pattern = re.compile(rb"RS-GDI op=([12346789]) accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
     for line in stream:
         match = pattern.fullmatch(line)
         if match:

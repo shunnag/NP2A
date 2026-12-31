@@ -212,6 +212,11 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         if (nd2_features(features, ND2_DISPLAY_RAMP))
             for (unsigned i = 0; i < size / sizeof(modes[0]); ++i)
                 ((PVIDEO_MODE_INFORMATION)out)[i].DriverSpecificAttributeFlags |= ND2_DISPLAY_RAMP;
+#ifdef RS_XPDM_DDI9
+        if ((!current || !a->current) &&
+            nd2_features7(VideoPortReadRegisterUlong(a->control + ND2_GPU_FEATURES7 / 4), ND2_OVAL_ROWS))
+            ((PVIDEO_MODE_INFORMATION)out)[0].DriverSpecificAttributeFlags |= ND2_OVAL_ROWS;
+#endif
 #endif
         p->StatusBlock->Information = size;
         return NO_ERROR;

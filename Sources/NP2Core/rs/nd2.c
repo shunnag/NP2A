@@ -764,7 +764,7 @@ static unsigned gdi(ND2 *d, unsigned *operation)
     } else if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP) {
         if (!d->scale || !q.arg[0]) return UNSUPPORTED;
     } else if (!d->effects || !q.arg[0] ||
-               (q.operation != LINE_TO && q.operation != GRADIENT &&
+               (q.operation != LINE_TO && q.operation != GRADIENT && q.operation != OVAL_ROWS &&
                 q.operation != COLOR_KEY && q.operation != ALPHA_BLEND))
         return UNSUPPORTED;
     Rect clip[MAX_CLIPS], opaque = {0};
@@ -782,6 +782,7 @@ static unsigned gdi(ND2 *d, unsigned *operation)
     }
     if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP)
         return stretch(d, &q, w, h, clip, count);
+    if (q.operation == OVAL_ROWS) return oval(d, &q, w, clip, count);
     if (q.operation == LINE_TO) return solid_line(d, &q, w, clip, count);
     if (q.operation == GRADIENT) return gradient(d, &q, w, h, clip, count);
     if (q.operation != 1) return composite(d, &q, w, h, clip, count);
@@ -1439,6 +1440,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES |
+                                           (oval_enabled(d) ? ND2_OVAL_ROWS : 0) |
                                            (d->accelerate ? ND2_DD_SOURCE_KEY : 0) |
                                            (d->text ? ND2_TEXT_ADVANCE : 0) : 0;
     case ND2_GPU_FEATURES6: {
