@@ -289,6 +289,23 @@ def d3d9_pixels(software):
         else:
             raise AssertionError((x, y))
 
+    check = app["check_pcfvs_rows"]
+    rows = list(app["pcfvs_rows"](software))
+    check(rows, software)
+    white, red, green = bytes([255])*3, bytes.fromhex("0000ff"), bytes.fromhex("00ff00")
+    assert rows[0][341*3:343*3] == (red if software else white) + white
+    assert rows[307][:3] == (red if software else white)
+    assert rows[308][:3] == (white if software else green)
+    assert rows[-1][-3:] == (green if software else bytes(3))
+    bad = rows.copy()
+    bad[308] = rows[307]
+    try:
+        check(bad, software)
+    except SystemExit as error:
+        assert "line 308 " in str(error)
+    else:
+        raise AssertionError("accepted a shifted shadow")
+
     check = app["check_pcf_rows"]
     rows = list(app["pcf_rows"](software))
     check(rows, software)
@@ -539,7 +556,7 @@ with TemporaryDirectory() as folder:
                 assert (de or dd or df) and "Incomplete" in str(error)
             else:
                 assert not (de or dd or df)
-    for probe, count, ends in (("square", 30, 12), ("shadow", 192, 12), ("pcf", 264, 24)):
+    for probe, count, ends in (("square", 30, 12), ("shadow", 192, 12), ("pcf", 264, 24), ("pcfvs", 42, 12)):
         for renderer in ("metal", "cpu"):
             for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
                 gpu = renderer == "metal"
@@ -1781,6 +1798,7 @@ with TemporaryDirectory() as folder:
     for invalid in (["--disk", str(dummy), "--display", "native", "--texture-heap"],
                     [*window_args, "--rsdx9-shadow"],
                     [*window_args, "--rsdx9-pcf"],
+                    [*window_args, "--rsdx9-pcfvs"],
                     [*window_args, "--rsdx9-heap"],
                     [*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
                      "--rsdx9-heap", "--rsdx9-tide"]):
@@ -1960,6 +1978,9 @@ with TemporaryDirectory() as folder:
     pcf = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                           "--rsdx9-pcf", "--rsdx9-sw"])
     assert not pcf.texture_heap and pcf.rsdx9_mode == "pcf" and pcf.rsdx9_sw and not pcf.rsdx9_aa
+    pcfvs = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                          "--rsdx9-pcfvs", "--rsdx9-sw"])
+    assert not pcfvs.texture_heap and pcfvs.rsdx9_mode == "pcfvs" and pcfvs.rsdx9_sw and not pcfvs.rsdx9_aa
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa

@@ -1,7 +1,9 @@
 // Retain two directional shadow maps and six point-light faces at once.
 // Read after the last write, then sample them into a 4 by 2 contact sheet.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static BOOL shadow_test;
+static BOOL shadow_test, pcf_vs_test;
+static IDirect3DVertexDeclaration9 *pcf_decl;
+static IDirect3DVertexShader9 *pcf_vs;
 static IDirect3DTexture9 *shadow_map[2];
 static IDirect3DCubeTexture9 *shadow_cube;
 static IDirect3DSurface9 *shadow_cube_z;
@@ -19,6 +21,10 @@ static void shadow_release(void)
         if (pcf_reader[i]) IDirect3DPixelShader9_Release(pcf_reader[i]);
         pcf_reader[i] = NULL;
     }
+    if (pcf_vs) IDirect3DVertexShader9_Release(pcf_vs);
+    if (pcf_decl) IDirect3DVertexDeclaration9_Release(pcf_decl);
+    pcf_vs = NULL;
+    pcf_decl = NULL;
     if (shadow_cube_z) IDirect3DSurface9_Release(shadow_cube_z);
     shadow_cube_z = NULL;
     if (shadow_cube) IDirect3DCubeTexture9_Release(shadow_cube);
@@ -261,6 +267,96 @@ static BOOL pcf_read(unsigned col)
     return TRUE;
 }
 
+// A sloped plane, viewed with an orthographic camera. The vertex
+// program transforms it into light space (w grows from 1 to 2).
+// Read D16 and D24 simultaneously, selecting the two outside samplers.
+static BOOL pcf_plane(void)
+{
+    static const D3DVERTEXELEMENT9 input[] = {
+        {0,0,D3DDECLTYPE_FLOAT4,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_POSITION,0},
+        D3DDECL_END()
+    };
+    static const DWORD vs[] = {
+        D3DVS_VERSION(3,0),
+        0x0200001f,0x80000000,0x900f0000, // dcl_position v0
+        0x0200001f,0x80000000,0xe00f0000, // dcl_position o0
+        0x0200001f,0x80050005,0xe00f0007, // dcl_texcoord5 o7
+        0x02000001,0xe00f0000,0x90e40000, // mov o0, v0
+        0x03000009,0xe0010007,0x90e40000,0xa0e40004, // dp4 o7.x, v0, c4
+        0x03000009,0xe0020007,0x90e40000,0xa0e40005,
+        0x03000009,0xe0040007,0x90e40000,0xa0e40006,
+        0x03000009,0xe0080007,0x90e40000,0xa0e40007,D3DVS_END()
+    };
+    static const DWORD ps[] = {
+        D3DPS_VERSION(3,0),
+        0x0200001f,0x80050005,0x900f0003, // dcl_texcoord5 v3
+        0x0200001f,0x90000000,0xa00f0800,
+        0x0200001f,0x90000000,0xa00f080f,
+        0x03010042,0x800f0000,0x90e40003,0xa0e40800, // texldp r0, v3, s0
+        0x03010042,0x800f0001,0x90e40003,0xa0e4080f, // texldp r1, v3, s15
+        0x02000001,0x80020000,0x80e40001, // mov r0.g, r1
+        0x03000005,0x80040000,0x80e40000,0x80e40001, // mul r0.b, r0, r1
+        0x02000001,0x800f0800,0x80e40000,D3DPS_END()
+    };
+    static const float plane[][4] = {{-1,1,.5f,1},{1,1,.5f,1},{-1,-1,.5f,1},{1,-1,.5f,1}};
+    const float matrix[][4] = {{1,0,0,1},{0,-.625f,0,.625f+1.f/(12*width)},
+                              {.5f,-.1875f,0,.8125f+1.f/(16*width)},{.5f,0,0,1.5f}};
+    if (!pcf_write(frames&1)) return FALSE;
+    shadow_map[1] = shadow_map[0];
+    shadow_map[0] = NULL;
+    if (!pcf_write(3-(frames&1))) return FALSE;
+    TRY("Plane declaration", IDirect3DDevice9_CreateVertexDeclaration(dev,input,&pcf_decl));
+    TRY("Plane VS", IDirect3DDevice9_CreateVertexShader(dev,vs,&pcf_vs));
+    TRY("Plane PS", IDirect3DDevice9_CreatePixelShader(dev,ps,&pcf_reader[3]));
+    TRY("Plane Z", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZENABLE,FALSE));
+    TRY("Plane writes", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZWRITEENABLE,FALSE));
+    TRY("Plane mask", IDirect3DDevice9_SetRenderState(dev,D3DRS_COLORWRITEENABLE,15));
+    TRY("Plane vertices", IDirect3DDevice9_SetVertexDeclaration(dev,pcf_decl));
+    TRY("Plane light", IDirect3DDevice9_SetVertexShaderConstantF(dev,4,matrix[0],4));
+    TRY("Bind plane VS", IDirect3DDevice9_SetVertexShader(dev,pcf_vs));
+    TRY("Bind plane PS", IDirect3DDevice9_SetPixelShader(dev,pcf_reader[3]));
+    for (unsigned i = 0; i < 2; ++i) {
+        DWORD s = 15*i;
+        TRY("Plane depth", IDirect3DDevice9_SetTexture(dev,s,(IDirect3DBaseTexture9 *)shadow_map[1-i]));
+        TRY("Plane min", IDirect3DDevice9_SetSamplerState(dev,s,D3DSAMP_MINFILTER,D3DTEXF_POINT));
+        TRY("Plane mag", IDirect3DDevice9_SetSamplerState(dev,s,D3DSAMP_MAGFILTER,D3DTEXF_POINT));
+        TRY("Plane clamp U", IDirect3DDevice9_SetSamplerState(dev,s,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP));
+        TRY("Plane clamp V", IDirect3DDevice9_SetSamplerState(dev,s,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP));
+    }
+    TRY("Begin plane", IDirect3DDevice9_BeginScene(dev));
+    TRY("Draw plane", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,plane,sizeof plane[0]));
+    TRY("End plane", IDirect3DDevice9_EndScene(dev));
+    TRY("Unbind plane D16", IDirect3DDevice9_SetTexture(dev,0,NULL));
+    TRY("Unbind plane D24", IDirect3DDevice9_SetTexture(dev,15,NULL));
+    TRY("Unbind plane VS", IDirect3DDevice9_SetVertexShader(dev,NULL));
+    TRY("Unbind plane PS", IDirect3DDevice9_SetPixelShader(dev,NULL));
+    TRY("Unbind plane input", IDirect3DDevice9_SetVertexDeclaration(dev,NULL));
+    return TRUE;
+}
+
+static unsigned pcf_plane_rgb(unsigned x, unsigned y)
+{
+    // Pixel centres are at integer coordinates. Scale u, v and z by
+    // the common denominator before comparing. Small offsets in c5/c6
+    // keep the edges away from pixel centres in all six modes.
+    unsigned w = width+x;
+    unsigned q = (4*x >= w) | ((20*y+1 >= 6*w) << 1);
+    unsigned z = 2*(width+8*x+4*y)+1;
+    unsigned a = q ^ ((frames + (frames&1) + software) & 3);
+    unsigned b = q ^ ((frames + 3 - (frames&1) + software) & 3);
+    BOOL red = z <= 2*(2*a+1)*w, green = z <= 2*(2*b+1)*w;
+    return red && green ? 0xffffff : red ? 0xff0000 : green ? 0x00ff00 : 0;
+}
+
+static unsigned pcf_grid_rgb(unsigned x, unsigned y)
+{
+    static const unsigned pass[] = {1,1,2,3}, grey[] = {191,128,64,0};
+    unsigned row = y/(height/8), col = x/(width/4);
+    unsigned z = row ^ ((frames + col + software) & 3);
+    unsigned c = row < 4 ? (z >= pass[row] ? 255 : 0) : grey[row-4];
+    return c*0x010101;
+}
+
 static BOOL pcf_check(void)
 {
     D3DLOCKED_RECT r;
@@ -268,12 +364,8 @@ static BOOL pcf_check(void)
     BOOL ok = r.pBits && r.Pitch >= (int)(width*bits/8) && (unsigned)r.Pitch <= 0x7fffffffu/height;
     for (unsigned y = 0; ok && y < height; ++y) {
         const BYTE *line = (const BYTE *)r.pBits + y*r.Pitch;
-        unsigned row = y/(height/8);
         for (unsigned x = 0; x < width; ++x) {
-            static const unsigned pass[] = {1,1,2,3}, grey[] = {191,128,64,0};
-            unsigned col = x/(width/4), z = row ^ ((frames + col + software) & 3);
-            unsigned c = row < 4 ? (z >= pass[row] ? 255 : 0) : grey[row-4];
-            expected = pack_pixel(c*0x010101);
+            expected = pack_pixel(pcf_vs_test ? pcf_plane_rgb(x,y) : pcf_grid_rgb(x,y));
             actual = bits == 16 ? ((const WORD *)line)[x] : ((const DWORD *)line)[x] & 0xffffff;
             if (actual != expected) {
                 bad_x = x;
@@ -311,14 +403,20 @@ static BOOL pcf_mode(void)
     if (!pump(FALSE)) return fail("Cancelled");
     TRY("PCF back buffer", IDirect3DDevice9_GetBackBuffer(dev,0,0,D3DBACKBUFFER_TYPE_MONO,&back));
     const DWORD *programs[] = {NULL,code13,code20,code30};
-    for (unsigned i = 1; i < 4; ++i)
-        TRY("Create PCF reader", IDirect3DDevice9_CreatePixelShader(dev,programs[i],&pcf_reader[i]));
+    if (!pcf_vs_test) {
+        for (unsigned i = 1; i < 4; ++i)
+            TRY("Create PCF reader", IDirect3DDevice9_CreatePixelShader(dev,programs[i],&pcf_reader[i]));
+    }
     TRY("PCF culling", IDirect3DDevice9_SetRenderState(dev,D3DRS_CULLMODE,D3DCULL_NONE));
     TRY("PCF lighting", IDirect3DDevice9_SetRenderState(dev,D3DRS_LIGHTING,FALSE));
     TRY("PCF less", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZFUNC,D3DCMP_LESS));
-    TRY("Clear PCF display", IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0x00ff00,1,0));
-    for (unsigned col = 0; col < 4; ++col)
-        if (!pcf_write(col) || !pcf_read(col)) return FALSE;
+    TRY("Clear PCF display", IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET,0xff00ff,1,0));
+    if (pcf_vs_test) {
+        if (!pcf_plane()) return FALSE;
+    } else {
+        for (unsigned col = 0; col < 4; ++col)
+            if (!pcf_write(col) || !pcf_read(col)) return FALSE;
+    }
     if (!pcf_check()) return FALSE;
     TRY("Present PCF", IDirect3DDevice9_Present(dev,NULL,NULL,NULL,NULL));
     ++frames;

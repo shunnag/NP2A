@@ -1147,6 +1147,10 @@ void start(void)
             pcf_test = TRUE;
             software = !lstrcmpiA(p+1, "/pcfsw");
         }
+        if (!lstrcmpiA(p+1, "/pcfvs") || !lstrcmpiA(p+1, "/pcfvssw")) {
+            pcf_test = pcf_vs_test = TRUE;
+            software = !lstrcmpiA(p+1, "/pcfvssw");
+        }
         if (!lstrcmpiA(p+1, "/square") || !lstrcmpiA(p+1, "/squaresw")) {
             square_test = TRUE;
             software = !lstrcmpiA(p+1, "/squaresw");
@@ -1285,6 +1289,8 @@ void start(void)
         software ? "software" : "hardware");
     else if (shadow_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "R32F shadow maps, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
+    else if (pcf_vs_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+        "VS3 projected shadows, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (pcf_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "D16/D24 PCF, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (square_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"

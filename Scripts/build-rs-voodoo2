@@ -127,6 +127,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /square  1024×1024の画面外描画と深度・ステンシル（DDI 9 版 0.8.106、ソフトウェア頂点処理は /squaresw）\n"
                          "A:\\RSDX9.EXE /shadow  R32F の 2048 角 2 枚と 512 角のキューブ 6 面、D24S8（DDI 9 版 0.8.123、対応 Mac 版、拡張メモリ、ソフトウェア頂点処理は /shadowsw）\n"
                          "A:\\RSDX9.EXE /pcf  4 種の深度テクスチャ、投影と比較後の 4 点補間（DDI 9 版 0.8.126、対応 Mac 版、ソフトウェア頂点処理は /pcfsw）\n"
+                         "A:\\RSDX9.EXE /pcfvs  シェーダーモデル 3 で D16 と D24 の影を同時に投影（DDI 9 版 0.8.126、対応 Mac 版、ソフトウェア頂点処理は /pcfvssw）\n"
                          "A:\\RSDX9.EXE /rtmip  通常テクスチャとキューブ6面の各ミップを描画先に指定（DDI 9 版 0.8.104、ソフトウェア頂点処理は /rtmipsw）\n"
                          "A:\\RSDX9.EXE /palette   頂点ごとに行列番号を選ぶ変形を検査（DDI 8 も可）\n"
                          "A:\\RSDX9.EXE /palettesw 同じ試験をソフトウェア頂点処理で実行\n"
