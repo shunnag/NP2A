@@ -181,22 +181,47 @@ static void mesh_light_ramp(bool lit)
         q.style.specular = 1;
         q.image.format = 0;
         q.style.stage = (RS8Stage){.color = 1, .alpha = 1};
-        for (unsigned e = 1; e <= 128; e *= 2) {
-            float power = (float)e;
+        const float powers[] = {
+            .25f, .5f, .75f, 1, 1.5f, 2, 3, 4, 8, 16, 24, 32, 0x1.ae89fap+5f, 64, 128
+        };
+        unsigned count = sizeof powers / sizeof powers[0];
+        assert(!rs8_legacy_profile);
+        for (unsigned e = 0; e <= 2*count; ++e) {
+            if (e == count) rs8_configure_raster("legacy", "8", NULL, NULL);
+            bool pair = e == 2*count;
+            float power = pair ? 0x1.ae89fap+5f : powers[e % count];
+            if (pair) {
+                // Two directional lights. A single step in the first
+                // power can move the sum from just below 73/255 to 73/255.
+                t.count = 2;
+                t.lights[1].kind = 3;
+                t.lights[1].direction[0] = 0xbf800000;
+                float intensity = 0x1.ceb124p-2f;
+                for (unsigned c = 0; c < 3; ++c)
+                    memcpy(&t.lights[1].specular[c], &intensity, sizeof intensity);
+            }
             memcpy(&t.surface.power, &power, sizeof power);
+            float bias = rs8_legacy_profile ? 0.f : .5f;
             unsigned expected[TILES];
             for (unsigned i = 0; i < TILES; ++i) {
-                float z = powf(((i % 255) + .5f) / 255.f, 1.f / power);
+                float z = powf(((i % 255) + 1.f - bias) / 255.f, 1.f / power);
                 if (i / 255 == 1) z = nextafterf(z, 0.f);
                 if (i / 255 == 2) z = nextafterf(z, 1.f);
                 if (i / 255 >= 3) z = (float)(i % 255) / 254.f;
+                if (i == TILES-2) z = 0x1.fffffcp-1f;
+                if (i == TILES-1) z = 0x1.fffffcp-5f;
+                if (pair) z = 0x1.f43b98p-1f;
                 // Use binary64 as an independent reference, then round
                 // to binary32 before the last scale to an 8-bit colour.
                 float reference = (float)pow((double)z, (double)power);
-                expected[i] = (unsigned)(reference * 255.f + .5f) * 0x010101u;
+                if (pair) {
+                    reference += 0x1.ceb124p-2f * (float)pow(0x1.b8ea3ep-1, (double)power);
+                    assert((unsigned)(reference * 255.f) == 72);
+                }
+                expected[i] = (unsigned)(reference * 255.f + bias) * 0x010101u;
                 for (unsigned k = 0; k < 4; ++k) {
                     float *v = (float *)(input + (4*i+k)*stride);
-                    v[3] = sqrtf(1.f - z*z);
+                    v[3] = pair ? 0x1.ed42c6p-3f : sqrtf(1.f - z*z);
                     v[4] = 0.f;
                     v[5] = -z;
                 }
@@ -213,9 +238,11 @@ static void mesh_light_ramp(bool lit)
                 assert((cpu.view[0].xrgb[p] & 0xffffff) == color);
                 mismatches += (gpu.view[0].xrgb[p] & 0xffffff) != color;
             }
-            printf("RS-GPU specular power %u: %u of %u colours differ\n", e, mismatches, W*W);
+            printf("RS-GPU specular power %g (%s, lights=%u): %u of %u colours differ\n",
+                   power, rs8_legacy_profile ? "floor" : "round", t.count, mismatches, W*W);
             assert(!mismatches);
         }
+        rs8_configure_raster(NULL, NULL, NULL, NULL);
     }
     free(input);
     free(d.pixels);

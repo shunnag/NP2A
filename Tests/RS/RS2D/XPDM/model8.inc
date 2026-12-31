@@ -952,6 +952,29 @@ static void model_spans(RS8Model model)
 }
 #endif
 
+// Specular power and spotlight falloff use the same curve. Check
+// monotonicity and accuracy before scaling the sum of the lights.
+static void model_light_power(void)
+{
+    assert(rs8_light_power(0, 0) == 1 && rs8_light_power(0, .25f) == 0);
+    assert(rs8_light_power(2, 3) == 8 && rs8_light_power(.5f, 0) == 1);
+    assert(rs8_light_power(0x1.f43b98p-1f, 0x1.ae89fap+5f) == 0x1.24ff20p-2f);
+    assert(rs8_light_power(0x1.fffffcp-1f, .25f) == 0x1.fffffep-1f);
+    assert(rs8_light_power(0x1.fffffcp-5f, .25f) == 0x1.fffffep-2f);
+    const float powers[] = {.1f, .25f, .5f, .9f, 1.5f, 3.f, 16.f, 53.8173714f, 127.75f};
+    for (unsigned i = 0; i < sizeof powers/sizeof powers[0]; ++i) {
+        float previous = 0;
+        for (unsigned j = 1; j <= 16384; ++j) {
+            float base = j / 16384.f;
+            float actual = rs8_light_power(base, powers[i]);
+            float ref = (float)pow((double)base, (double)powers[i]);
+            assert(actual >= previous && actual <= 1.f);
+            assert(actual >= nextafterf(ref, 0.f) && actual <= nextafterf(ref, 1.f));
+            previous = actual;
+        }
+    }
+}
+
 static void model_test(ND2 *d, V2Card *pair, unsigned cards)
 {
     const unsigned one = 0x3f800000;
@@ -994,6 +1017,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_grid_precision();
     model_legacy_mips();
     model_flat_order();
+    model_light_power();
     model_matrix_rounding();
     model_legacy_projection();
     model_projection_precision();

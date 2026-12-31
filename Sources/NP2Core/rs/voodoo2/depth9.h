@@ -82,36 +82,46 @@ static inline float rs8_glide_fog_channel(unsigned fog, unsigned density, float 
     return (float)value * (1.f / 255.f);
 }
 
-// Native exponentials can disagree by a float step at an 8-bit
-// fog transition. Use the same arithmetic for vertex and pixel fog.
-static inline float rs8_fog_exp(float t)
+// exp(-t + correction) for 0 <= t <= 87. The correction is a
+// low part of the exponent, small enough for a first-order adjustment.
+static inline float rs8_exp_negative(float t, float correction)
 {
     DS_PRECISE
-    if (!(t >= 0.f) || t > 87.f) return DS_EXP(-t);
     // exp(-t) = 2^-n * exp(r), |r| <= ln(2)/2. Split ln(2)
     // so that the high product is exact for all n through 126.
     unsigned n = (unsigned)(t * 0x1.715476p0f + .5f);
     float hi = (float)n * 0x1.62e4p-1f - t;
     float r = DS_FMA((float)n, 0x1.7f7d1cp-20f, hi);
     float rest = DS_FMA((float)n, 0x1.7f7d1cp-20f, hi - r);
-    // Ninth-degree Taylor expansion. Carry the rounding error of
-    // 1/6 and the last three steps to the final sum. The residual
+    // Eleventh-degree Taylor expansion. Keep the rounding error
+    // of the final coefficients and operations. The residual
     // of r contributes rest * exp(r) to first order.
-    float p = DS_FMA(r, 1.f/362880.f, 1.f/40320.f);
+    float p = DS_FMA(r, 1.f/39916800.f, 1.f/3628800.f);
+    p = DS_FMA(r, p, 1.f/362880.f);
+    p = DS_FMA(r, p, 1.f/40320.f);
     p = DS_FMA(r, p, 1.f/5040.f);
     p = DS_FMA(r, p, 1.f/720.f);
     p = DS_FMA(r, p, 1.f/120.f);
-    p = DS_FMA(r, p, 1.f/24.f);
-    float x = DS_FMA(r, p, 1.f/6.f);
-    float tail = DS_FMA(r, p, 1.f/6.f - x) - 0x1.555556p-28f;
+    float q = DS_FMA(r, p, 1.f/24.f);
+    float qerr = DS_FMA(r, p, 1.f/24.f - q) - 0x1.555556p-30f;
+    float x = DS_FMA(r, q, 1.f/6.f);
+    float tail = DS_FMA(r, qerr, DS_FMA(r, q, 1.f/6.f - x) - 0x1.555556p-28f);
     float y = DS_FMA(r, x, .5f);
     float error = DS_FMA(r, tail, DS_FMA(r, x, .5f - y));
     float z = DS_FMA(r, y, 1.f);
     error = DS_FMA(r, error, DS_FMA(r, y, 1.f - z));
     float value = DS_FMA(r, z, 1.f);
     error = DS_FMA(r, error, DS_FMA(r, z, 1.f - value));
-    float result = value + DS_FMA(rest, value, error);
+    float result = value + DS_FMA(rest + correction, value, error);
     return result * DS_FLOAT((127u - n) << 23);
+}
+
+// Native exponentials can disagree by a float step at an 8-bit
+// fog transition. Use the same arithmetic for vertex and pixel fog.
+static inline float rs8_fog_exp(float t)
+{
+    if (!(t >= 0.f) || t > 87.f) return DS_EXP(-t);
+    return rs8_exp_negative(t, 0.f);
 }
 
 // Pixel fog takes the viewport Z before bias or shader depth writes,
