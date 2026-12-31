@@ -16,6 +16,42 @@ root = Path(__file__).resolve().parents[4]
 app = runpy.run_path(str(root / "Scripts/test-rs-app-win2000"))
 save = app["save_timing"]
 
+def check_text():
+    # The two rows below the text are an integrity check, not part of
+    # the picture being compared. Include non-white BGR pixels here.
+    w, h = 237, 143
+    rows = [bytearray(3*(16+w)) for _ in range(16+h+2)]
+    checksum = 2166136261
+    for y in range(h):
+        for x in range(w):
+            color = (x+1)*599+y*1537
+            checksum = ((checksum ^ color)*16777619) & 0xffffffff
+            k = 3*(16+x)
+            rows[16+y][k:k+3] = color.to_bytes(3, "little")
+    words = (0x52535458, 8192, w*h*7, 235, 0x31dedbad, checksum)
+    for bit in range(32*len(words)):
+        ink = 255*((words[bit//32] >> (bit%32)) & 1)
+        k = 3*(16+bit)
+        rows[-2][k:k+3] = bytes([ink])*3
+        rows[-1][k:k+3] = bytes([255-ink])*3
+    assert app["text_result"](iter(rows)) == words[1:]
+    for row, x, pair in ((16, 16, False), (16+h-1, 16+w-1, False),
+                         (-1, 16, False), (-2, 16, True), (-2, 16+191, True)):
+        bad = [r[:] for r in rows]
+        for i in ((-2, -1) if pair else (row,)):
+            for k in range(x*3, x*3+3):
+                bad[i][k] ^= 255
+        try:
+            app["text_result"](iter(bad))
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("accepted corrupted text pixels or result strip")
+
+
+check_text()
+
+
 def check_processors():
     for count in (1, 2):
         row = dict(requestedProcessors=count, processors=count, apic=True, onlineMask=(1 << count)-1,
@@ -1812,6 +1848,15 @@ with TemporaryDirectory() as folder:
     window_args = ["--disk", str(dummy), "--display", "rs-gpu"]
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
     assert app["options"](window_args).cpus is None
+    for display in ("rs-gpu", "npdisp"):
+        text = app["options"](["--disk", str(dummy), "--display", display, "--pci",
+                               "--rstext-fd", "14000", "--rstext-no-host"])
+        assert text.probe_frame == 14000 and text.rstext_no_host and text.expect_size == (1024, 768)
+    for extras in (["--rstext-no-host"], ["--rstext-fd", "14000", "--keys", "100:0+3"],
+                   ["--display", "native", "--rstext-fd", "14000"]):
+        bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000",
+                              "--disk", dummy, *extras], capture_output=True)
+        assert bad.returncode == 2, bad.stderr
     for count in (1, 2):
         assert app["options"]([*window_args, "--cpus", str(count)]).cpus == count
     for extras in (["--cpus", "0"], ["--cpus", "4"], ["--cpus", "1", "--defaults"],

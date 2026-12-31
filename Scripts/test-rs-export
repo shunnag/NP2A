@@ -429,6 +429,7 @@ def main():
                          "Tests/RS/RS2D/XPDM/test-playback.py", "Tests/RS/RS2D/XPDM/desktop16.c",
                          "Tests/RS/RS2D/XPDM/retire.inc", "Tests/RS/RS2D/XPDM/version.rc",
                          "Tests/RS/RS2D/XPDM/ddraw.inc",
+                         "Tests/RS/RS2D/text.h", "Tests/RS/RS2D/XPDM/text.c", "Tests/RS/RS2D/cliplist.h",
                          "Tests/RS/RS2D/XPDM/flip8.c", "Tests/RS/RS2D/XPDM/flip8.inc",
                          "Sources/NP2Core/rs/voodoo2/program20.h", "Sources/NP2Core/rs/voodoo2/vertex_program20.h",
                          "Sources/NP2Core/rs/voodoo2/pixel_program20.h", "Sources/NP2Core/rs/voodoo2/pixel_math20.h",

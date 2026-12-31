@@ -187,6 +187,12 @@ DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *p
     p->height = info->VisScreenHeight;
     p->bpp = info->BitsPerPlane;
     p->pitch = info->ScreenStride;
+#ifdef RS_XPDM_DDI9
+    /* Let GDI pass the solid background with the run. Unsupported
+     * combinations pass the entire request, including this fill, to GDI. */
+    if (p->bpp == 32 && p->pitch == p->width * 4)
+        d.flGraphicsCaps |= GCAPS_OPAQUERECT;
+#endif
 #ifdef RS_XPDM_GPU
     if ((info->DriverSpecificAttributeFlags & ND2_DISPLAY_RAMP) &&
         bytes >= offsetof(DEVINFO, flGraphicsCaps2) + sizeof(d.flGraphicsCaps2)) {
@@ -280,6 +286,11 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
 #endif
     ULONG format = p->bpp == 16 ? BMF_16BPP : BMF_32BPP;
     ULONG hooks = p->bpp == 16 || p->pitch != STRIDE ? 0 : HOOK_BITBLT | HOOK_COPYBITS;
+#ifdef RS_XPDM_DDI9
+    if (p->bpp == 32 && p->pitch == p->width * 4 && (p->registers[10] & 0x46) == 0x46 &&
+        nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_TEXT_ADVANCE))
+        hooks |= HOOK_TEXTOUT;
+#endif
     p->surface = (HSURF)EngCreateBitmap(size, p->pitch, format, BMF_TOPDOWN, p->bits);
     if (!p->surface || !EngAssociateSurface(p->surface, p->device, hooks)) goto fail;
     EngAcquireSemaphore(lock);
@@ -308,6 +319,9 @@ void APIENTRY DrvDisableDriver(void)
     lock = NULL;
 }
 #include "blt.h"
+#ifdef RS_XPDM_DDI9
+#include "text.h"
+#endif
 #ifdef RS_XPDM_LAB
 #include "XPDM/ddraw.inc"
 #endif
@@ -622,6 +636,9 @@ BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
         DRIVER(DrvSetPointerShape), DRIVER(DrvMovePointer),
         DRIVER(DrvEscape),
         DRIVER(DrvIcmSetDeviceGammaRamp),
+#ifdef RS_XPDM_DDI9
+        DRIVER(DrvTextOut),
+#endif
 #endif
         DRIVER(DrvDisableDriver), DRIVER(DrvGetModes), DRIVER(DrvBitBlt), DRIVER(DrvCopyBits)
 #undef DRIVER

@@ -11,7 +11,13 @@ API int SetBkMode(void *, int);
 API int TextOutW(void *, int, int, const unsigned short *, int);
 API int ExtTextOutW(void *, int, int, unsigned, const int *, const unsigned short *, unsigned, const int *);
 
-enum { stages = 6, lines = 512 };
+#ifdef RS_TEXT_DISPLAY
+API void Sleep(unsigned);
+enum { lines = 8192, strip = 2 };
+#else
+enum { lines = 512, strip = 0 };
+#endif
+enum { stages = 6 };
 static const unsigned short sample[] = L"PC-9821  日本語の表示  Windows 2000";
 enum { chars = sizeof(sample)/sizeof(sample[0]) - 1 };
 
@@ -52,10 +58,32 @@ static void draw_lines(void *dc)
     if (!GdiFlush()) fail(0x61c);
 }
 
+#ifdef RS_TEXT_DISPLAY
+/* The ordinary app sees only the display. Keep the final text visible
+ * and encode a short receipt below it, after the DIB check and timing.
+ * A second row holds the inverted bits to catch partial scanout. */
+static void report_text(void *dc, Canvas actual, unsigned elapsed, unsigned fingerprint)
+{
+    unsigned *pixels = actual.bits;
+    unsigned hash = 2166136261u;
+    for (unsigned i = 0; i < width*height; ++i)
+        hash = (hash ^ (pixels[i] & 0xffffffu)) * 16777619u;
+    unsigned words[] = {0x52535458, lines, width*height*(stages+1), elapsed, fingerprint, hash};
+    for (unsigned bit = 0; bit < 8*sizeof(words); ++bit) {
+        unsigned ink = (words[bit/32] >> (bit%32)) & 1 ? 0xffffffu : 0;
+        pixels[bit] = ink;
+        pixels[bit+width] = ink ^ 0xffffffu;
+    }
+    if (!BitBlt(dc,0,height,8*sizeof(words),strip,actual.dc,0,0,srccopy) || !GdiFlush())
+        fail(0x632);
+    Sleep(120000);
+}
+#endif
+
 void mainCRTStartup(void)
 {
     processor_masks();
-    void *window = CreateWindowExA(8, "STATIC", "", 0x90000000u, 16, 16, width, height, 0, 0, 0, 0);
+    void *window = CreateWindowExA(8, "STATIC", "", 0x90000000u, 16, 16, width, height+strip, 0, 0, 0, 0);
     if (!window) fail(0x607);
     UpdateWindow(window);
     void *dc = GetDC(window);
@@ -105,6 +133,10 @@ void mainCRTStartup(void)
         if ((e[p] ^ a[p]) & mask) fail(0x631);
         fingerprint = (fingerprint * 33) ^ (a[p] & mask);
     }
+#ifdef RS_TEXT_DISPLAY
+    if (depth != 32) fail(0x633);
+    report_text(dc,actual,elapsed,fingerprint);
+#endif
     if (!SelectObject(dc, old) || !SelectObject(expected.dc, memory) || !DeleteObject(font)) fail(0x61d);
     release(actual);
     release(expected);

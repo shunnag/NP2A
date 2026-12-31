@@ -152,7 +152,12 @@ static inline bool nd2_features6(uint32_t value, uint32_t bits)
     return (value & 0xffff0000u) == ND2_FEATURE_TAG6 && (value & bits) == bits;
 }
 
-enum { ND2_FEATURE_TAG7 = 0x52370000, ND2_DEPTH_TEXTURES = 1 };
+enum { ND2_FEATURE_TAG7 = 0x52370000, ND2_DEPTH_TEXTURES = 1, ND2_TEXT_ADVANCE = 2 };
+
+// RS-GPU only. Keep NPDISP's direct glyph flag in bit zero so that a
+// decoder without the extension rejects the request before painting.
+// The driver's synchronous call keeps the guest array alive throughout.
+enum { ND2_TEXT_POSITIONED = 3, ND2_TEXT_HORIZONTAL = 2, ND2_TEXT_VERTICAL = 4, ND2_TEXT_REVERSED = 8 };
 
 static inline bool nd2_features7(uint32_t value, uint32_t bits)
 {

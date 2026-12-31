@@ -10,6 +10,7 @@ Windows 2000 で試せる機能
 | --- | --- |
 | いつもの設定を保ってWindowsを開く | [起動オプションとドライバ](windows2000-desktop.md) |
 | 文字の多いウインドウやマウスを軽くする | [専用ディスプレイ](windows2000-nd2.md) |
+| RS-GPUでWindowsの文字を画面と照合する | [GDIと文字描画](windows2000-text.md) |
 | Xe10のディスクから専用画面とホイールを設定済みのコピーを作る | [自動導入の手順](windows2000-nd2.md#xe10の環境から設定済みの複製を作る) |
 | ホイールで一覧をスクロールする | [RSMOUSEの導入と復元](windows2000-wheel.md) |
 | PCIなしで入れたWindowsを別のHDDでPCI対応にする | [PCIの準備](windows2000-pci.md) |

@@ -691,6 +691,30 @@ static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *us
 #include "nd2_effects.h"
 #include "nd2_output.h"
 
+// In this optional direct layout GDI may leave either coordinate
+// undefined after the first glyph. Work only on our private copy.
+static bool text_positions(GlyphPos *pos, unsigned count, unsigned flags, uint32_t increment)
+{
+    bool horizontal = (flags & ND2_TEXT_HORIZONTAL) != 0;
+    bool vertical = (flags & ND2_TEXT_VERTICAL) != 0;
+    if (!count || (flags & ~(ND2_TEXT_HORIZONTAL | ND2_TEXT_VERTICAL | ND2_TEXT_REVERSED)) ||
+        (horizontal && vertical) || (increment && !horizontal && !vertical)) return false;
+    int64_t step = increment;
+    if (flags & ND2_TEXT_REVERSED) step = -step;
+    for (unsigned i = 1; i < count; ++i) {
+        if (horizontal) pos[i].pos.y = pos[0].pos.y;
+        if (vertical) pos[i].pos.x = pos[0].pos.x;
+        if (step) {
+            // At most 256 glyphs, including when ulCharInc is UINT32_MAX.
+            int64_t next = (horizontal ? pos[0].pos.x : pos[0].pos.y) + step*i;
+            if (next < INT32_MIN || next > INT32_MAX) return false;
+            if (horizontal) pos[i].pos.x = (int32_t)next;
+            else pos[i].pos.y = (int32_t)next;
+        }
+    }
+    return true;
+}
+
 static unsigned gdi(ND2 *d)
 {
     enum { MAX_GLYPHS = 256, COPY_PEN = 13 };
@@ -705,7 +729,8 @@ static unsigned gdi(ND2 *d)
         // Solid COPY_PEN on the screen, with an optional opaque background.
         if (!d->text || q.arg[3] || (q.value[0] & 255) != COPY_PEN ||
             q.value[2] == UINT32_MAX || (q.arg[4] && q.value[3] == UINT32_MAX) ||
-            q.value[4] > 1 || q.glyphs > MAX_GLYPHS || q.glyphs != q.value[1] ||
+            (q.value[4] > 1 && !(d->gpu && q.glyphs && q.value[4] == ND2_TEXT_POSITIONED)) ||
+            q.glyphs > MAX_GLYPHS || q.glyphs != q.value[1] ||
             q.stride != sizeof(GlyphPos)) return UNSUPPORTED;
     } else if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP) {
         if (!d->scale || !q.arg[0]) return UNSUPPORTED;
@@ -741,6 +766,8 @@ static unsigned gdi(ND2 *d)
     if (bytes) {
         if (!q.value[4] && !packet_part(&q, q.extra, bytes)) return INVALID;
         if (!fetch(d, q.value[4] ? q.arg[10] : address + q.extra, pos, bytes)) return INVALID;
+        if (q.value[4] == ND2_TEXT_POSITIONED &&
+            !text_positions(pos, q.glyphs, q.value[5], q.value[6])) return UNSUPPORTED;
         for (unsigned i = 0; i < q.glyphs; ++i)
             if (!stage_glyph(d, &glyphs[i], pos[i], q.dst_origin, &used)) return UNSUPPORTED;
     }
@@ -1348,7 +1375,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_Z_FAIL: return d->counting_pixels ? d->stats.depth : 0;
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
-    case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES : 0;
+    case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES |
+                                           (d->text ? ND2_TEXT_ADVANCE : 0) : 0;
     case ND2_GPU_FEATURES6: {
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
                         (nd2_large_targets(d) ? ND2_LARGE_TARGETS : 0) |
