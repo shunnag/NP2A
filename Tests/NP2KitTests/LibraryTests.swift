@@ -59,6 +59,41 @@ struct LibraryTests {
         #expect(try Data(contentsOf: url) == replacement)
     }
 
+    @Test func romLengthsAreCheckedWithoutReadingImageContents() throws {
+        let base = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = EmulatorLibrary(baseDirectory: base)
+        try library.prepare()
+        let files = [
+            ("bios.rom", 0x18000), ("sound.rom", 0x4000), ("sound86.rom", 0x4000),
+            ("bank0.bin", 0x8000), ("pci.rom", 0x8000), ("gpib.rom", 0x2000),
+            ("ide.rom", 0x2000), ("d8000.rom", 0x2000), ("bank3.bin", 0x2000),
+            ("bios9821.rom", 0x2000), ("scsi.rom", 1), ("FONT.ROM", 0x46800),
+            ("FONT.BMP", 2048 * 256), ("PC88.FNT", 0x1800), ("KANJI1.ROM", 0x20000),
+            ("KANJI2.ROM", 0x20000)
+        ]
+        let rhythm = library.romsDirectory.appending(path: "2608_bd.wav")
+        try Data().write(to: rhythm)
+        for delta in [-1, 0, 1] {
+            for (name, count) in files {
+                try Data(count: count + delta).write(to: library.romsDirectory.appending(path: name))
+            }
+            let status = library.romStatus()
+            for (name, count) in files {
+                let file = try #require(status.first { $0.name.lowercased() == name.lowercased() })
+                #expect(file.isPresent)
+                #expect(file.byteCount == count + delta)
+                #expect(file.minimumByteCount == count)
+                #expect(file.isTooSmall == (delta < 0))
+            }
+            #expect(status.filter { $0.isTooSmall }.count == (delta < 0 ? files.count : 0))
+        }
+        // On a case-sensitive volume the first spelling can be short.
+        try Data([0]).write(to: library.romsDirectory.appending(path: "FONT.ROM"))
+        try Data(count: 0x46800).write(to: library.romsDirectory.appending(path: "font.rom"))
+        #expect(library.romStatus().first { $0.name == "font.rom" }?.isTooSmall == false)
+    }
+
     @Test(arguments: CoreKind.allCases) func libraryLayoutAndROMStatus(kind: CoreKind) throws {
         let base = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: base) }

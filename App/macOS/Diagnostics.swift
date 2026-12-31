@@ -120,7 +120,11 @@ enum Diagnostics {
         section("Files")
         add("Library", model.library.baseDirectory.path(percentEncoded: false))
         for rom in model.library.romStatus() {
-            add(rom.name, rom.isPresent ? "found" : "missing")
+            if rom.isTooSmall, let count = rom.byteCount, let minimum = rom.minimumByteCount {
+                add(rom.name, "too small (\(count) bytes, minimum \(minimum))")
+            } else {
+                add(rom.name, rom.isPresent ? "found" : "missing")
+            }
         }
         return sanitized(lines.joined(separator: "\n")) + "\n"
     }

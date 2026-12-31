@@ -65,7 +65,7 @@ struct GeneralPane: View {
                 rom("SND_ROM", "Sound BIOS", "Uses the file for the selected sound board first, then sound.rom.")
                 rom("SCSI_ROM", "SCSI BIOS", "Used when the SCSI interface is active.")
                 rom("GPIB_ROM", "GP-IB BIOS", "The GP-IB memory switch must also be on.")
-                rom("PCI_ROM", "PCI BIOS", "Selects the PCI ROM image independently of the BIOS32 setting.")
+                rom("PCI_ROM", "PCI BIOS", "Requires the PCI bus in Machine. BIOS32 is a separate setting.")
                 Text("ITF is built in. The start-up test can be changed in Machine.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -118,21 +118,33 @@ struct GeneralPane: View {
     private func rom(_ key: String, _ title: LocalizedStringResource, _ detail: LocalizedStringResource) -> some View {
         if editor.catalog.availability(of: key) == .live {
             let candidates = status.filter { $0.setting == key }
-            let found = candidates.filter(\.isPresent).map(\.name)
+            let found = candidates.filter { $0.isPresent && !$0.isTooSmall }.map(\.name)
+            let short = candidates.filter(\.isTooSmall)
             let names = candidates.map(\.name).joined(separator: ", ")
             Toggle(isOn: editor.bool(key)) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                     Text(detail).font(.callout).foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        presence(!found.isEmpty)
-                        Text(verbatim: found.isEmpty ? names : found.joined(separator: ", "))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                    if !found.isEmpty || short.isEmpty {
+                        HStack(spacing: 6) {
+                            presence(!found.isEmpty)
+                            Text(verbatim: found.isEmpty ? names : found.joined(separator: ", "))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .font(.caption)
+                        .settingsHelp(Text(verbatim: names))
                     }
-                    .font(.caption)
-                    .settingsHelp(Text(verbatim: names))
+                    ForEach(short) { file in
+                        if let count = file.byteCount, let minimum = file.minimumByteCount {
+                            Label("\(file.name) is too small (\(count) bytes, minimum \(minimum)).",
+                                  systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
         } else {

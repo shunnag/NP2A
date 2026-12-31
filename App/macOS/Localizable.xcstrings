@@ -141,12 +141,22 @@
         }
       }
     },
-    "Selects the PCI ROM image independently of the BIOS32 setting." : {
+    "Requires the PCI bus in Machine. BIOS32 is a separate setting." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "BIOS32 の設定とは独立して PCI の実機 ROM を選びます。"
+            "value" : "「マシン」で PCI バスを有効にすると使えます。BIOS32 は別の設定です。"
+          }
+        }
+      }
+    },
+    "%@ is too small (%lld bytes, minimum %lld)." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ のサイズが不足しています（%2$lld バイト、最低 %3$lld バイト）。"
           }
         }
       }

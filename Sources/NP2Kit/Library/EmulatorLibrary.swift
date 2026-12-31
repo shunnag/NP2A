@@ -162,6 +162,30 @@ public struct EmulatorLibrary: Sendable, Equatable {
         /// Key selecting this family of images. Rhythm samples are independent.
         public var setting: String?
         public var id: String { name }
+        /// File metadata only. Passing the length check does not validate the image.
+        public var byteCount: Int?
+        public var minimumByteCount: Int? {
+            switch setting {
+            case "USE_BIOS": 0x18000
+            case "IDE_BIOS", "GPIB_ROM": 0x2000
+            case "SND_ROM": 0x4000
+            case "PCI_ROM": 0x8000
+            case "SCSI_ROM": 1 // Variable length, including a single bank.
+            case "FONT_ROM":
+                switch name {
+                case "font.rom": 0x46800
+                case "font.bmp": 2048 * 256 // Pixel data alone. The header determines its offset.
+                case "PC88.FNT": 0x1800
+                case "KANJI1.ROM", "KANJI2.ROM": 0x20000
+                default: nil
+                }
+            default: nil
+            }
+        }
+        public var isTooSmall: Bool {
+            guard isPresent, let byteCount, let minimumByteCount else { return false }
+            return byteCount < minimumByteCount
+        }
     }
 
     /// Presence in the shared directory is independent of the current
@@ -170,16 +194,21 @@ public struct EmulatorLibrary: Sendable, Equatable {
         let fm = FileManager.default
         return Self.knownROMs.flatMap { setting, names in
             names.map { name in
-                func exists(_ file: String) -> Bool {
-                    var directory: ObjCBool = false
-                    let path = romsDirectory.appending(path: file).path(percentEncoded: false)
-                    return fm.fileExists(atPath: path, isDirectory: &directory) && !directory.boolValue
-                }
-                // The PC-98 font loaders try both spellings on a case-sensitive volume.
+                var result = ROMFile(name: name, role: setting == "FONT_ROM" ? .recommended : .optional,
+                                     isPresent: false, setting: setting)
+                // Try both spellings in the same order as the PC-98 loaders.
+                // A short uppercase font can be followed by a complete lowercase one.
                 let twoSpellings = name == "font.bmp" || name == "font.rom"
-                let present = exists(name) || (twoSpellings && exists(name.uppercased()))
-                return ROMFile(name: name, role: setting == "FONT_ROM" ? .recommended : .optional,
-                               isPresent: present, setting: setting)
+                for spelling in twoSpellings ? [name.uppercased(), name] : [name] {
+                    let url = romsDirectory.appending(path: spelling)
+                    var directory: ObjCBool = false
+                    guard fm.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &directory),
+                          !directory.boolValue else { continue }
+                    result.isPresent = true
+                    result.byteCount = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileSizeKey]).fileSize
+                    if !result.isTooSmall { break }
+                }
+                return result
             }
         }
     }
@@ -206,7 +235,7 @@ public struct EmulatorLibrary: Sendable, Equatable {
       sound.rom     sound board BIOS (the board-specific file takes priority)
       scsi.rom      SCSI BIOS
       gpib.rom      GP-IB BIOS (also requires the board's memory switch)
-      pci.rom       PCI BIOS (PC-9821)
+      pci.rom       PCI BIOS (PC-9821 with PCI, 32 KiB dump, also bank0.bin)
       2608_*.wav    YM2608 rhythm samples
 
     NP2A does not include or download these files. ITF.ROM is not used.

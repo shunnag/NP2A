@@ -67,7 +67,7 @@ Each mode remembers its disks and floppy write protection. Floppies go back in b
 NP2A starts with its built-in BIOS and **NP2A Dot 16**. To use images from your own PC-98, follow these steps.
 
 1. Choose **Help → Show ROM Folder in Finder** and add the files to this shared directory.
-2. In **Settings → General**, click **Check Again** and choose the images for this machine. The indicators show file presence. Loading also depends on the hardware and the format of the image.
+2. In **Settings → General**, click **Check Again** and choose the images for this machine. When a file in the shared folder is too small, the warning gives its byte count and the minimum. Loading also depends on the hardware and the format of the image.
 3. Save your work in the guest and reset the machine. Switching an image off leaves the file in place. Restoring a saved state brings back the memory from that state.
 
 The [NP21/W FAQ](https://simk98.github.io/np21w/faq.html) informed the defaults for new settings. Existing saved values are respected.
@@ -79,10 +79,14 @@ The [NP21/W FAQ](https://simk98.github.io/np21w/faq.html) informed the defaults 
 | Sound BIOS | On | Checks for the board-specific image such as `sound86.rom` before `sound.rom`. Check the board's own ROM switch too. |
 | SCSI BIOS | On | Uses `scsi.rom` when SCSI is active. |
 | GP-IB BIOS | On | Requires `gpib.rom` and bit 5 of memory switch 4. There is no connection to GP-IB devices. |
-| PCI BIOS | On | PC-9821 only. Looks for `pci.rom`, then `bank0.bin`. BIOS32 has a separate switch. |
+| PCI BIOS | On | Enable the PCI bus in **Machine** on PC-9821. NP2A looks for `pci.rom`, then `bank0.bin`. BIOS32 has a separate switch. |
 | Font | On | Use `font.rom` for software that relies on the original glyphs. Turning this off skips external font files, including the selected file. |
 
-SCSI, GP-IB and PCI keep their previous behaviour when the matching hardware and image are available. These switches leave hardware selection unchanged. The optional IDE geometry check is in **Drives → IDE Options**. It selects the built-in IDE BIOS if a hard disk has a geometry other than 8 heads and 17 sectors.
+The SCSI, GP-IB and PCI switches leave hardware selection unchanged. The optional IDE geometry check is in **Drives → IDE Options**. It selects the built-in IDE BIOS if a hard disk has a geometry other than 8 heads and 17 sectors.
+
+NP2A reads 96 KiB for the system BIOS, 16 KiB for sound, 8 KiB each for IDE and GP-IB, and 32 KiB for PCI. A short read leaves no partial image in guest memory. IDE and PCI stop at the first file they can open, even when it is short. SCSI accepts variable lengths as before. Padding a damaged file with zeros cannot restore its contents.
+
+When the guest sets bits 1 and 0 of port 063Ch to 01, D8000h–DBFFFh shows the first 16 KiB of the PCI image. The normal mapping is the IDE area. Model-specific RAM shadowing and C-bus PnP selection remain unimplemented. See [the hardware evidence and scope](../upstream-reports/14-pci-rom-window.md).
 
 ITF is built in. Change the start-up test in **Machine**. Neither `itf.rom` nor a separate PC-9801 `sasi.rom` is loaded. The YM2608 rhythm samples (`2608_*.wav`) are independent of the sound BIOS.
 
