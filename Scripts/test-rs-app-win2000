@@ -521,7 +521,7 @@ def dx9_counts(probes):
 
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False, glide_mirror=False,
-                 glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
+                 glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False, glide_restore_api=0,
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False, glide_range=False, glide_texchroma=False,
                  glide_legacy=False, glide_3df_api=0, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
                  glide_stats_api=0, glide_stipple=False, glide_pointcast=False, glide_fxt1=False, glide_dxt=False,
@@ -632,6 +632,13 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             require(glide and (ends, draws, count) in ((84, 69, 9), (90, 69, 69)),
                     "Incomplete OpenGL context sequence")
             frames, per_frame, calls = 3, 51, 23
+    elif glide_restore_api:
+        # One uploaded texture survives two full-screen resets. Glide
+        # 3 also sends a depth-rejected quad in the same draw packet.
+        wide = glide_restore_api == 3
+        require(glide and glide_restore_api in (2, 3, 21) and glide_early == (glide_restore_api == 21) and
+                (ends, draws) == (9 if wide else 6, 3), "Incomplete Glide desktop switch sequence")
+        frames, per_frame, calls = 3, 4 if wide else 2, 1
     elif glide_tall:
         # One 1024-square target, 32 tiles, one last-tile rewrite
         # through a restored auxiliary buffer and 24 sampled quads.
@@ -1361,6 +1368,14 @@ def check_glide_rgba(rows):
     print("Glide 3 ARGB8888: 16 write masks, all 786,432 display pixels match")
 
 
+def check_glide_restore(rows):
+    yellow, cyan = b"\x00\xff\xff", b"\xff\xff\x00"
+    top, bottom = cyan * 80 + yellow * 560, yellow * 640
+    require(len(rows) == 480 and all(row == (top if y < 160 else bottom) for y, row in enumerate(rows)),
+            "Incorrect full-screen image after restoring Glide")
+    print("Glide: 2 desktop switches, 15 guest pixels and 307,200 displayed pixels matched")
+
+
 def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False, lod=False,
                 front=False, lfb=False, aux16=False, pipe=False, triple=False, modes=False, ncc=False,
                 palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False,
@@ -1368,9 +1383,11 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                 texchroma=False, stipple=False, pointcast=False, fxt1=False, dxt=False, video=False, uma=False, big=False, combine=False,
                 rgba=False, pixel=False, prefog=False, aux32=False, pipe32=False, buffer=False,
                 argb1555=False, blend16=False, ss2=False, ss2a1=False, ss2a8=False,
-                ss4=False, ss4a1=False, ss4a8=False, ss8=False, ss8a1=False, ss8a8=False):
+                ss4=False, ss4a1=False, ss4a8=False, ss8=False, ss8a1=False, ss8a8=False, restore=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
+    if restore:
+        return check_glide_restore(list(screen_rows(image, 640, 480)))
     if blend16:
         return check_glide_blend16(list(screen_rows(image, 640, 480)))
     rows = list(screen_rows(image, 1024, 768))
@@ -2886,12 +2903,13 @@ def playback(args, binary, path, cpu_profile=None):
                     ss8=args.glide_ss8, ss8a1=args.glide_ss8a1, ss8a8=args.glide_ss8a8,
                     prefog=args.glide_prefog, aux32=args.glide_aux32, pipe32=args.glide_pipe32,
                     buffer=args.glide_buffer or args.glide_tall or args.glide_notall,
-                    uma=args.glide_uma, big=args.glide_big, combine=args.glide_combine)
+                    uma=args.glide_uma, big=args.glide_big, combine=args.glide_combine, restore=args.glide_restore)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout or args.glide_history, glide_front=args.glide_front,
                      glide_triple=args.glide_triple, glide_aux16=args.glide_aux16,
                      glide_early=args.glide_api == 21, game_modes=args.game_modes,
+                     glide_restore_api=args.glide_api if args.glide_restore else 0,
                      glide_ncc=args.glide_ncc, glide_palette=args.glide_palette, glide_range=args.glide_range,
                      glide_texchroma=args.glide_texchroma, glide_stipple=args.glide_stipple,
                      glide_pointcast=args.glide_pointcast, glide_fxt1=args.glide_fxt1, glide_dxt=args.glide_dxt,
@@ -3126,6 +3144,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
     p.add_argument("--glide-triple", action="store_true", help="check three-page rotation, visible and hidden contents")
     p.add_argument("--glide-modes", action="store_true", help="check all 14 sizes in early Glide 2.1")
+    p.add_argument("--glide-restore", action="store_true", help="minimize and restore twice with and without a background swap")
     p.add_argument("--glide-smooth", action="store_true", help="check Glide 2.1 or Glide 3 24-bit video smoothing")
     p.add_argument("--glide-read", action="store_true", help="check live colour and depth during Glide 2.1 writes")
     p.add_argument("--glide-front", action="store_true", help="check independent front and back drawing, locks and swaps")
@@ -3301,12 +3320,12 @@ def options(argv=None, *, training=False):
                  "argb1555", "blend16", "rgba", "pixel", "prefog", "aux32", "pipe32", "buffer",
                  "nobuffer", "tall", "notall", "uma", "big", "combine", "nocombine", "range", "texchroma",
                  "legacy", "scanout", "history", "stats", "stipple",
-                 "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
+                 "restore", "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:
                 p.error(f"--glide-{mode} requires --glide-fd without other Glide probes")
             args.glide_mode = mode
-    if args.glide_api == 21 and args.glide_mode not in ("", "3df", "fog", "aa", "dither", "clip", "alpha", "mp", "stats"):
+    if args.glide_api == 21 and args.glide_mode not in ("", "3df", "fog", "aa", "dither", "clip", "alpha", "mp", "stats", "restore"):
         p.error("--glide-api 21 uses a dedicated test without other Glide probes")
     if args.glide_smooth:
         if args.glide_fd is None or args.glide_api not in (3, 21) or args.glide_mode:
@@ -3487,8 +3506,8 @@ def options(argv=None, *, training=False):
             p.error("allow 2000..7000 frames after inserting the RSDX8 floppy")
     elif args.glide_fd is not None or args.rsdx9_fd is not None:
         option = "--rsdx9-fd" if args.rsdx9_fd is not None else "--glide-fd"
-        # The blend chart cycles through eight formats at a fixed resolution.
-        size = (640, 480) if args.glide_blend16 else (1024, 768)
+        # The blend and desktop switch tests finish at a fixed resolution.
+        size = (640, 480) if args.glide_blend16 or args.glide_restore else (1024, 768)
         if args.expect_size not in (None, size):
             p.error(f"{option} requires a final capture of {size[0]}x{size[1]}")
         if (args.display != "rs-gpu" or not args.llvm_mingw or args.rsdx8_mode or args.rsdx8_sw or

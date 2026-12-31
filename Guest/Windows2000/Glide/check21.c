@@ -338,6 +338,8 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
     return TRUE;
 }
 
+#include "check-restore.inc"
+
 static BOOL test(void)
 {
     static int boards[128];
@@ -351,6 +353,7 @@ static BOOL test(void)
     unsigned count = 3;
     for (const char *p = GetCommandLineA(); *p; ++p)
         if (*p == ' ' && !lstrcmpiA(p + 1, "/modes")) count = sizeof modes / sizeof modes[0];
+        else if (*p == ' ' && !lstrcmpiA(p + 1, "/restore")) restore_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/3df")) files_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/read")) live = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/stats")) stats_test = TRUE;
@@ -370,6 +373,7 @@ static BOOL test(void)
         if (!check_callback()) return FALSE;
     }
     grSstSelect(0);
+    if (restore_test) return check_restore(NULL);
     if (grSstOpen(7,0,0,0,0,1) || grSstOpen(7,0,0,0,0,4)) return FALSE;
     HWND window = NULL;
     for (unsigned i = 0; i < count * 2; ++i) {
@@ -416,7 +420,8 @@ void start(void)
     BOOL ok = test();
     grGlideShutdown();
     char text[200];
-    if (ok) wsprintfA(text, "PASS  %u frames / %u pixels\r\n%u RGB565 modes", frames, samples, frames / 2);
+    if (restore_test) restore_result(text, ok);
+    else if (ok) wsprintfA(text, "PASS  %u frames / %u pixels\r\n%u RGB565 modes", frames, samples, frames / 2);
     else if (*precision_error) lstrcpyA(text, precision_error);
     else wsprintfA(text, "FAIL %u / %u at %u,%u = %04x", frames, stage, px, py, actual);
     MessageBoxA(NULL, text, "RS Glide 2.1", MB_OK);

@@ -111,6 +111,8 @@ static struct {
     IDirect3D8 *api;
     IDirect3DDevice8 *dev;
     D3DPRESENT_PARAMETERS pp;
+    DWORD device_thread;
+    BOOL resetting;
     IDirect3DSurface8 *locked, *locked_z;
     IDirect3DTexture8 *linear_texture;
     D3DLOCKED_RECT rect, rect_z;
@@ -589,6 +591,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         close_device();
         return FALSE;
     }
+    g.device_thread = GetCurrentThreadId();
     D3DCAPS8 caps;
     BOOL got_caps = SUCCEEDED(IDirect3DDevice8_GetDeviceCaps(g.dev, &caps));
     g.ps14 = got_caps && caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
@@ -691,13 +694,18 @@ unsigned WINAPI grSstScreenHeight(void) { return g.state.height; }
 
 static BOOL available(void)
 {
-    if (!g.dev || g.locked) return FALSE;
+    if (!g.dev || g.locked || g.resetting) return FALSE;
 #ifdef RS_GLIDE3
     if (g.aux_detached && !g.lost) return FALSE;
 #endif
-    if (!g.lost) return TRUE;
-    invalidate_linear();
+    // A minimized game can stop calling Present. Check before a
+    // scene, clear or LFB transfer, even if no swap reported loss.
+    // Only the creating thread may test and reset a D3D8 device.
+    if (!g.lost && g.scene) return TRUE;
+    if (GetCurrentThreadId() != g.device_thread) return !g.lost;
     HRESULT hr = IDirect3DDevice8_TestCooperativeLevel(g.dev);
+    if (!g.lost && SUCCEEDED(hr)) return TRUE;
+    invalidate_linear();
     if (hr == D3DERR_DEVICENOTRESET) {
         g.scene = FALSE;
         g.used = 0;
@@ -708,7 +716,13 @@ static BOOL available(void)
         release_linear21();
 #endif
         free_programs();
-        hr = IDirect3DDevice8_Reset(g.dev, &g.pp);
+        // Reset can send window messages synchronously. Block a
+        // nested draw or swap until it returns, and keep the original
+        // presentation parameters if the runtime suggests a retry.
+        D3DPRESENT_PARAMETERS pp = g.pp;
+        g.lost = g.resetting = TRUE;
+        hr = IDirect3DDevice8_Reset(g.dev, &pp);
+        g.resetting = FALSE;
         if (SUCCEEDED(hr)) {
 #ifdef RS_GLIDE3
             g.aux_detached = FALSE;
@@ -749,7 +763,10 @@ static BOOL available(void)
 BOOL WINAPI grSstControl(unsigned code)
 {
     GLIDE_EVENT("control %u", code);
-    (void)code;
+    // In full screen MOVE and RESIZE are notifications, including
+    // while Windows is minimizing the window. Losing the display
+    // cannot make either fail. Defer device recovery to rendering.
+    if (code == 3 || code == 4) return TRUE;
     return available();
 }
 

@@ -953,6 +953,20 @@ with TemporaryDirectory() as folder:
                 else:
                     raise AssertionError("single-channel diagonal error went undetected")
 
+    restored = [bytes.fromhex("ffff00") * 80 + bytes.fromhex("00ffff") * 560] * 160
+    restored += [bytes.fromhex("00ffff") * 640] * 320
+    app["check_glide_restore"](restored)
+    for y, offset in ((0, 0), (159, 239), (159, 240), (160, 0), (479, 1919)):
+        damaged = list(restored)
+        damaged[y] = bytearray(restored[y])
+        damaged[y][offset] ^= 1
+        try:
+            app["check_glide_restore"](damaged)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("single-channel restore error went undetected")
+
     narrow = [b"".join(bytes.fromhex(c) * 80 for c in
                         ("00ffff", "0000ff", "00ff00", "ffff00", "ff0000", "00ff00", "000063", "bd7b42"))] * 480
     app["check_glide_blend16"](narrow)
@@ -1132,6 +1146,16 @@ with TemporaryDirectory() as folder:
                 assert (faces != total or draws < minimum) and "Incomplete RS8 draw stream" in str(error)
             else:
                 assert faces == total and draws >= minimum
+    for api, ends, total in ((21, 6, 6), (2, 6, 6), (3, 9, 12)):
+        for count, draws, faces in ((ends-1, 3, total), (ends, 2, total), (ends, 3, total-1), (ends, 3, total)):
+            (path / "log").write_text(f"RS8 ends={count} draws={draws} batches=3 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, glide_early=api == 21, glide_restore_api=api)
+            except SystemExit:
+                assert (count, draws, faces) != (ends, 3, total)
+            else:
+                assert (count, draws, faces) == (ends, 3, total)
     for mode in ("glide_detail", "glide_multibase", "glide_fog"):
         required = {"glide_detail": 894, "glide_multibase": 798, "glide_fog": 822}[mode]
         for faces in (606, 702, required-2, required-1, required, required+1):
@@ -2321,6 +2345,11 @@ with TemporaryDirectory() as folder:
     assert bad.returncode == 2 and b"--glide-range requires" in bad.stderr, bad.stderr
     legacy = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-legacy"])
     assert legacy.glide_mode == "legacy" and legacy.glide_api == 2 and not legacy.glide_pair
+    for api in (2, 3, 21):
+        restore = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                  "--glide-api", str(api), "--glide-restore"])
+        assert restore.glide_restore and restore.glide_api == api and restore.glide_mode == "restore"
+        assert restore.expect_size == (640, 480)
     front = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-front"])
     assert front.glide_front and not front.glide_scanout
     triple = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-triple"])
@@ -2548,6 +2577,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-chain"], b"--rsdx9-chain requires"),
         (["--rsdx9-modes"], b"--rsdx9-modes requires"),
         (["--glide-modes"], b"--glide-modes requires"),
+        (["--glide-restore"], b"--glide-restore requires"),
         (["--glide-read"], b"--glide-read requires"),
         (["--glide-smooth"], b"--glide-smooth requires"),
         (["--rsdx9-resolve"], b"--rsdx9-resolve requires"),

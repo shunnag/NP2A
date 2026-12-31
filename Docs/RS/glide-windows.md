@@ -66,6 +66,39 @@ Windows がクリップします。深度とステンシルの読み戻しには
   16 ビットでは緑とマゼンタを表示して裏面とデスクトップの色を照合します。
   [MesaFX の試験](opengl-windows.md#ウインドウ表示)でもこの経路を使います。
 
+## 最小化した後に全画面へ戻る
+
+ゲームが最小化中に画面の更新を止めると、Direct3D 8 の
+[`Present` がデバイスの喪失を通知する機会](https://alpyne.me/archive/dx8/directx_cpp/graphics/reference/cpp/d3d/interfaces/idirect3ddevice8/testcooperativelevel.htm)
+がありません。描画の再開時、色を消す前、画面メモリに触れる前にもデバイスの状態を
+調べます。復帰できる状態なら、デバイスを作ったスレッドで
+[`Reset`](https://alpyne.me/archive/dx8/directx_cpp/graphics/reference/cpp/d3d/interfaces/idirect3ddevice8/reset.htm)
+を呼び、Glide の設定を使って描画を再開します。描画中の三角形ごとには調べません。
+
+Glide 2.1 / 2.x の全画面では、`WM_MOVE` と `WM_SIZE` を受けたアプリが
+`grSstControl` に移動（4）やサイズ変更（3）を通知しても表示領域は変わりません。
+[Glide 2.4 の制御モード](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=71)
+に合わせて、最小化中もこの 2 つには成功を返します。ウィンドウへの通知の途中で
+デバイスの復旧を試みると、まだ描画できないことが移動の失敗として伝わり、
+アプリが画面を閉じる場合があります。
+
+1. `A:\RSGL21.EXE /restore`、`A:\RSGLTEST.EXE /restore`、
+   `A:\RSGL3TST.EXE /restore` のいずれかを実行します。
+   3 版とも 640×480 で試します。Glide 3 では ARGB8888 と D24S8 を使用します。
+2. [試験プログラム](../../Guest/Windows2000/Glide/check-restore.inc)が
+   2 回、自分のウインドウを最小化して戻します。1 回目は最小化中にも
+   `grBufferSwap` を呼び、2 回目は復帰まで描画を止めます。
+   Glide 2.1 / 2.x は 1 回目に移動とサイズ変更の通知も検査します。
+   テクスチャは最初に 1 回だけ転送します。
+3. 3 画面とも裏面で 3 点、表示後に表面で 2 点を読み戻します。
+   合格時は `PASS  3 frames / 15 pixels` と表示されます。
+   Glide 2.1 の画面メモリのポインターは復帰後に取り直します。
+
+Mac の `Scripts/test-rs-app-win2000` では `--glide-fd` に
+`--glide-api 21`、`--glide-api 2`、`--glide-api 3` のいずれかと
+`--glide-restore` を指定します。最後の画面は左上の 80×160 画素が水色、
+残りが黄色です。全 307,200 画素と、描画回数、三角形の数を調べます。
+
 ## テクスチャ用メモリを拡張して使う場合
 
 [テクスチャ用メモリの拡張](windows2000-dx9.md#テクスチャ用メモリの拡張)を

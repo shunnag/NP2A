@@ -1088,6 +1088,8 @@ static BOOL window_scene(HWND window)
 }
 #endif
 
+#include "check-restore.inc"
+
 static BOOL test(HWND window)
 {
     step = "Hardware";
@@ -1102,6 +1104,7 @@ static BOOL test(HWND window)
         if (!check_callback()) return FALSE;
     }
     grSstSelect(0);
+    if (restore_test) return check_restore(window);
 #ifdef RS_GLIDE3
     if (window_test) return window_scene(window);
     if (big_test && !big_size()) {
@@ -1191,6 +1194,7 @@ void start(void)
 {
     for (const char *arg = GetCommandLineA(); *arg; ++arg) {
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/key")) key_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/restore")) restore_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/depth")) depth_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/gamma")) gamma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lod")) lod_test = TRUE;
@@ -1272,6 +1276,8 @@ void start(void)
     grGlideShutdown();
     DestroyWindow(window);
     char message[256];
+    if (restore_test) restore_result(message, ok);
+    else
 #ifdef RS_GLIDE3
     if (ok && window_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\nWindowed Glide 3", frames, samples);
