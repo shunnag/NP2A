@@ -464,6 +464,17 @@ static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget
         unsigned scale = q->style.cull == RS8_SMOOTH_CULL ? 6u : 2u;
         unsigned span = scale * ((unsigned)(right-left) + (unsigned)(bottom-top));
         if (cost > span) cost = span;
+    } else {
+        // A thin diagonal can cross a whole target while touching very few
+        // samples. The unit cells of covered pixels fit in the triangle
+        // expanded by one pixel per side, even for offset samples. Inside
+        // the clipped box this adds at most 2*(width+height)+4 cells.
+        // Charge twice the triangle area to keep the full cost of ordinary
+        // screen quads. The tile list has its own separate reference limit.
+        uint64_t twice = (uint64_t)(area < 0 ? -area : area);
+        uint64_t bound = (twice + RS8_UNIT_AREA - 1) / RS8_UNIT_AREA +
+                         2u * ((unsigned)(right-left) + (unsigned)(bottom-top)) + 4;
+        if (bound < cost) cost = (unsigned)bound;
     }
     if (cost > *budget) return false;
     *budget -= cost;

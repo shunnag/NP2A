@@ -952,6 +952,54 @@ static void model_spans(RS8Model model)
 }
 #endif
 
+static void model_triangle_budget(void)
+{
+    RS8Packet q = {.width = 2048, .height = 2048, .primitive = RS8_SINGLE};
+    unsigned budget = RS8_AREA_LIMIT;
+    bool keep;
+    // The same full-target box can contain a narrow diagonal or half
+    // the screen. Repeated full halves must still exhaust the budget.
+    for (unsigned i = 0; i < 4096; ++i) {
+        RS8Vertex v[3] = {{0}, {.x = 2048, .y = 2048}, {.x = 2046, .y = 2048}};
+        unsigned before = budget;
+        assert(rs8_face(&q, v, &budget, &keep) && keep);
+        assert(before - budget >= 2048 && before - budget < 16384);
+    }
+    budget = RS8_AREA_LIMIT;
+    RS8Vertex full[3] = {{0}, {.x = 2048}, {.y = 2048}};
+    for (unsigned i = 0; i < RS8_AREA_LIMIT / (2048 * 2048); ++i)
+        assert(rs8_face(&q, full, &budget, &keep) && keep);
+    assert(!budget && !rs8_face(&q, full, &budget, &keep));
+
+    // Count the union of every sample pattern on clipped, nearly
+    // collinear triangles in both windings and on both vertex grids.
+    q.width = q.height = 64;
+    q.preserve_winding = 2;
+    for (int i = -64; i <= 128; ++i) for (int j = -5; j <= 5; ++j) {
+        RS8Vertex v[3] = {{.x = -7.25f, .y = i}, {.x = 72, .y = 64-i},
+                          {.x = 32.375f, .y = 32 + j/8.f}};
+        budget = 64 * 64;
+        assert(rs8_order_corners(&q, v, &budget, &keep, NULL, NULL, i & 1));
+        if (!keep) continue;
+        V2Point grid[3];
+        for (unsigned k = 0; k < 3; ++k)
+            grid[k] = (V2Point){(int)(v[k].x * RS8_GRID), (int)(v[k].y * RS8_GRID)};
+        unsigned touched = 0;
+        for (int y = 0; y < 64; ++y) {
+            uint64_t row = 0;
+            for (unsigned k = 0; k < 16; ++k) {
+                RS8Offset o = rs8_offset(k);
+                V2Point at = {o.x, y * RS8_GRID + o.y};
+                unsigned left = 0, right = 64;
+                if (v2_span_grid(grid, at, RS8_GRID, &left, &right))
+                    for (unsigned x = left; x < right; ++x) row |= UINT64_C(1) << x;
+            }
+            touched += __builtin_popcountll(row);
+        }
+        assert(touched <= 64 * 64 - budget);
+    }
+}
+
 // Specular power and spotlight falloff use the same curve. Check
 // monotonicity and accuracy before scaling the sum of the lights.
 static void model_light_power(void)
@@ -1013,6 +1061,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_shared_edge();
     model_wide_span();
     model_snapped_attributes();
+    model_triangle_budget();
     model_raster_profile();
     model_grid_precision();
     model_legacy_mips();
