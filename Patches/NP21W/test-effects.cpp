@@ -146,7 +146,7 @@ extern "C" void np21_trial_mark(unsigned n)
     } else if (accepted[6] < 26 || accepted[7] < 50 || accepted[8] < 52) abort();
 }
 #else
-static UINT8 ram[65536];
+static UINT8 ram[163840];
 static unsigned fault;
 static int read(void *, UINT32 address, void *dst, UINT32 n)
 {
@@ -213,6 +213,78 @@ static void scaling()
     printf("NP21/W COLORONCOLOR: %u pixels, 8/16/24/32 bpp, mismatches %u -> %u\n",
            pixels, oldWrong, fixedWrong);
     assert(oldWrong && !fixedWrong);
+}
+
+// Replay the single-rectangle 32-bpp COLORONCOLOR cases of RSINDEX.
+// The first is a control. The guest also makes complex-region requests,
+// which are outside this isolated test. Both scan directions use the
+// guest's actual DIB bytes, including their repeated RGB values.
+static void index32()
+{
+    enum { W = 237, H = 143, PITCH = W*4, INFO = 12000, IMAGE = 16384 };
+    static_assert(IMAGE + PITCH*H <= sizeof ram, "index DIB");
+    npdisp = {W, H, 32, 1, 1, 0};
+    for (int y=0; y<H; ++y) for (int x=0; x<PITCH; ++x)
+        ram[IMAGE+y*PITCH+x] = x%4 == 3 ? 0 : (UINT8)(x*61 + y*133 + x*y + 35);
+    struct Sample {
+        int dst[4], src[4];
+        NPDISP_W2K_RECT clip;
+        unsigned wrong;
+    };
+    const Sample cases[] = {
+        {{3,4,222,129},  {5,1,111,43},  {0,0,W,H}, 0},
+        {{1,2,229,114},  {1,7,229,84},  {0,0,W,H}, 9618},
+        {{17,0,190,141}, {3,2,33,141},  {23,9,171,136}, 1500},
+        {{0,0,161,87},   {9,3,218,123}, {0,0,W,H}, 12494}
+    };
+    unsigned oldWrong = 0, fixedWrong = 0;
+    for (int bottom = 0; bottom < 2; ++bottom) {
+        UINT32 first = IMAGE + (bottom ? (H-1)*PITCH : 0);
+        int stride = bottom ? -PITCH : PITCH;
+        UINT32 surf[] = {0,0,0,0,W,H,PITCH*H,IMAGE,first,(UINT32)stride,1,6,0};
+        memcpy(ram+INFO, surf, sizeof surf);
+        for (const auto &v : cases) {
+            int dx=v.dst[0], dy=v.dst[1], dw=v.dst[2], dh=v.dst[3];
+            int sx=v.src[0], sy=v.src[1], sw=v.src[2], sh=v.src[3];
+            int rect[] = {dx,dy,dx+dw,dy+dh,sx,sy,sx+sw,sy+sh};
+            memcpy(ram+8000, rect, sizeof rect);
+            NPDISP_W2K_HOSTCALL_GDI_REQUEST q = {};
+            q.version = 0x10000;
+            q.size = sizeof q;
+            q.command = 0x12;
+            q.operation = 3;
+            q.surfaceFlags = 9;
+            q.arg[0] = q.arg[1] = INFO;
+            q.arg[6] = 8000;
+            q.arg[7] = 8016;
+            q.value[0] = 3;
+            q.value[1] = 0xcccc;
+            q.clipType = 1;
+            q.clipBounds = v.clip;
+            memcpy(ram+4090, &q, sizeof q);
+            std::vector<UINT32> prior(W*H, 0xffffff), current(prior);
+            npdispwin = {prior.data(), PITCH};
+            assert(before::npdisp_w2k_hostCallStretch(4090,&q) == 1);
+            npdispwin.pBits = current.data();
+            assert(npdisp_w2k_hostCallGdi(4090) == 1);
+            unsigned changed = 0;
+            for (int y=0; y<H; ++y) for (int x=0; x<W; ++x) {
+                UINT32 expected = 0xffffff;
+                if (x>=dx && x<dx+dw && y>=dy && y<dy+dh &&
+                    x>=q.clipBounds.left && x<q.clipBounds.right &&
+                    y>=q.clipBounds.top && y<q.clipBounds.bottom) {
+                    int u = sx+(int)((x-dx+0.5)*sw/dw), t = sy+(int)((y-dy+0.5)*sh/dh);
+                    memcpy(&expected, ram+(int)first+t*stride+u*4, 4);
+                }
+                changed += !!((expected^prior[y*W+x]) & 0xffffff);
+                fixedWrong += !!((expected^current[y*W+x]) & 0xffffff);
+            }
+            assert(changed == v.wrong);
+            oldWrong += changed;
+        }
+    }
+    printf("NP21/W RSINDEX: 8 single-clip stages, mismatches %u -> %u\n", oldWrong, fixedWrong);
+    assert(oldWrong == 47224 && !fixedWrong);
 }
 
 int main()
@@ -346,5 +418,6 @@ int main()
 #endif
     puts("NP21/W GDI: clipped line, gradient, key, opacity, premultiplied pixels and late read failure OK");
     scaling();
+    index32();
 }
 #endif
