@@ -138,6 +138,9 @@ UINT8 IOOUTCALL pcidev_r8_0xcfc(UINT port);
 UINT16 IOOUTCALL pcidev_r16_0xcfc(UINT port);
 UINT32 IOOUTCALL pcidev_r32(UINT port);
 
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+void pcidev_unbind_rom(void);
+#endif
 void pcidev_basereset();
 void pcidev_reset(const NP2CFG *pConfig);
 void pcidev_bind(void);

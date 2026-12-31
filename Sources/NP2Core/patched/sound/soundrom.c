@@ -236,7 +236,7 @@ static BRESULT loadsoundrom(UINT address, const OEMCHAR *name)
 	OEMCHAR romname[24];
 	OEMCHAR path[MAX_PATH];
 	FILEH fh;
-	UINT rsize;
+	UINT8 *image;
 
 #if defined(ROM_ENABLED)
 	if (!ROM_ENABLED(SOUND)) {
@@ -253,11 +253,17 @@ static BRESULT loadsoundrom(UINT address, const OEMCHAR *name)
 	if (fh == FILEH_INVALID) {
 		goto lsr_err;
 	}
-	rsize = file_read(fh, mem + address, 0x4000);
-	file_close(fh);
-	if (rsize != 0x4000) {
+	image = (UINT8 *)_MALLOC(0x4000, "sound.rom");
+	if (!image || file_read(fh, image, 0x4000) != 0x4000) {
+		file_close(fh);
+		if (image) {
+			_MFREE(image);
+		}
 		goto lsr_err;
 	}
+	file_close(fh);
+	CopyMemory(mem + address, image, 0x4000);
+	_MFREE(image);
 	file_cpyname(soundrom.name, romname, NELEMENTS(soundrom.name));
 	soundrom.address = address;
 	if (address == 0xd0000) {

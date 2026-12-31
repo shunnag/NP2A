@@ -414,6 +414,69 @@ typedef struct {
 	MEM32WRITE	wr32;
 } VACCTBL;
 
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+/* This 32 KiB dispatch slot also contains DC000-DFFFF. Only D8000-DBFFF
+ * is banked. Read the PCI image in place so that a bank change cannot
+ * replace IDE, RAM, or the next board. Keep the normal write mask intact.
+ * Accesses crossing D8000 are split by the caller. Split at DC000 here. */
+static int memd800_pci(UINT32 address) {
+
+	return (pcidev.membankd8 & 3) == 1 && address < 0xdc000 &&
+	       pcidev.enable && pcidev.biosname[0];
+}
+
+static REG8 MEMCALL memd800_rd8(UINT32 address) {
+
+	if (!memd800_pci(address)) return memmain_rd8(address);
+	return pcidev.biosrom[address - 0xd8000];
+}
+
+static REG16 MEMCALL memd800_rd16(UINT32 address) {
+
+	if (!memd800_pci(address)) return memmain_rd16(address);
+	return memd800_rd8(address) | ((REG16)memd800_rd8(address + 1) << 8);
+}
+
+static UINT32 MEMCALL memd800_rd32(UINT32 address) {
+
+	if (!memd800_pci(address)) return memmain_rd32(address);
+	return memd800_rd16(address) | ((UINT32)memd800_rd16(address + 2) << 16);
+}
+
+static void MEMCALL memd800_wr8(UINT32 address, REG8 value) {
+
+	if (!memd800_pci(address)) memd000_wr8(address, value);
+}
+
+static void MEMCALL memd800_wr16(UINT32 address, REG16 value) {
+
+	if (!memd800_pci(address)) {
+		memd000_wr16(address, value);
+	}
+	else if (address == 0xdbfff) {
+		memd000_wr8(address + 1, (REG8)(value >> 8));
+	}
+}
+
+static void MEMCALL memd800_wr32(UINT32 address, UINT32 value) {
+
+	if (!memd800_pci(address)) {
+		memd000_wr32(address, value);
+	}
+	else if (address > 0xdbffc) {
+		memd800_wr16(address, (REG16)value);
+		memd800_wr16(address + 2, (REG16)(value >> 16));
+	}
+}
+#else
+#define memd800_rd8   memmain_rd8
+#define memd800_rd16  memmain_rd16
+#define memd800_rd32  memmain_rd32
+#define memd800_wr8   memd000_wr8
+#define memd800_wr16  memd000_wr16
+#define memd800_wr32  memd000_wr32
+#endif
+
 static MEMFN0 memfn0 = {
 	   {memmain_rd8,	memmain_rd8,	memmain_rd8,	memmain_rd8,	// 00
 		memmain_rd8,	memmain_rd8,	memmain_rd8,	memmain_rd8,	// 20
@@ -421,7 +484,7 @@ static MEMFN0 memfn0 = {
 		memmain_rd8,	memmain_rd8,	memmain_rd8,	memmain_rd8,	// 60
 		memmain_rd8,	memmain_rd8,	memmain_rd8,	memmain_rd8,	// 80
 		memtram_rd8,	memvram0_rd8,	memvram0_rd8,	memvram0_rd8,	// a0
-		memems_rd8,		memems_rd8,		memmain_rd8,	memmain_rd8,	// c0
+		memems_rd8,		memems_rd8,		memmain_rd8,	memd800_rd8,	// c0
 		memvram0_rd8,	memmain_rd8,	memmain_rd8,	memf800_rd8,	// e0
 		memmain_rd8,	memmain_rd8},
 
@@ -431,7 +494,7 @@ static MEMFN0 memfn0 = {
 		memmain_wr8,	memmain_wr8,	memmain_wr8,	memmain_wr8,	// 60
 		memmain_wr8,	memmain_wr8,	memmain_wr8,	memmain_wr8,	// 80
 		memtram_wr8,	memvram0_wr8,	memvram0_wr8,	memvram0_wr8,	// a0
-		memems_wr8,		memems_wr8,		memd000_wr8,	memd000_wr8,	// c0
+		memems_wr8,		memems_wr8,		memd000_wr8,	memd800_wr8,	// c0
 		memvram0_wr8,	memnc_wr8,		memnc_wr8,		memnc_wr8,		// e0
 		memmain_wr8,	memmain_wr8},
 
@@ -441,7 +504,7 @@ static MEMFN0 memfn0 = {
 		memmain_rd16,	memmain_rd16,	memmain_rd16,	memmain_rd16,	// 60
 		memmain_rd16,	memmain_rd16,	memmain_rd16,	memmain_rd16,	// 80
 		memtram_rd16,	memvram0_rd16,	memvram0_rd16,	memvram0_rd16,	// a0
-		memems_rd16,	memems_rd16,	memmain_rd16,	memmain_rd16,	// c0
+		memems_rd16,	memems_rd16,	memmain_rd16,	memd800_rd16,	// c0
 		memvram0_rd16,	memmain_rd16,	memmain_rd16,	memf800_rd16,	// e0
 		memmain_rd16,	memmain_rd16},
 
@@ -451,7 +514,7 @@ static MEMFN0 memfn0 = {
 		memmain_wr16,	memmain_wr16,	memmain_wr16,	memmain_wr16,	// 60
 		memmain_wr16,	memmain_wr16,	memmain_wr16,	memmain_wr16,	// 80
 		memtram_wr16,	memvram0_wr16,	memvram0_wr16,	memvram0_wr16,	// a0
-		memems_wr16,	memems_wr16,	memd000_wr16,	memd000_wr16,	// c0
+		memems_wr16,	memems_wr16,	memd000_wr16,	memd800_wr16,	// c0
 		memvram0_wr16,	memnc_wr16,		memnc_wr16,		memnc_wr16,		// e0
 		memmain_wr16,	memmain_wr16},
 
@@ -461,7 +524,7 @@ static MEMFN0 memfn0 = {
 		memmain_rd32,	memmain_rd32,	memmain_rd32,	memmain_rd32,	// 60
 		memmain_rd32,	memmain_rd32,	memmain_rd32,	memmain_rd32,	// 80
 		memtram_rd32,	memvram0_rd32,	memvram0_rd32,	memvram0_rd32,	// a0
-		memems_rd32,	memems_rd32,	memmain_rd32,	memmain_rd32,	// c0
+		memems_rd32,	memems_rd32,	memmain_rd32,	memd800_rd32,	// c0
 		memvram0_rd32,	memmain_rd32,	memmain_rd32,	memf800_rd32,	// e0
 		memmain_rd32,	memmain_rd32},
 
@@ -471,7 +534,7 @@ static MEMFN0 memfn0 = {
 		memmain_wr32,	memmain_wr32,	memmain_wr32,	memmain_wr32,	// 60
 		memmain_wr32,	memmain_wr32,	memmain_wr32,	memmain_wr32,	// 80
 		memtram_wr32,	memvram0_wr32,	memvram0_wr32,	memvram0_wr32,	// a0
-		memems_wr32,	memems_wr32,	memd000_wr32,	memd000_wr32,	// c0
+		memems_wr32,	memems_wr32,	memd000_wr32,	memd800_wr32,	// c0
 		memvram0_wr32,	memnc_wr32,		memnc_wr32,		memnc_wr32,		// e0
 		memmain_wr32,	memmain_wr32}};
 

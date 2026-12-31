@@ -116,6 +116,8 @@
 | [0146](0146-gpib-reset-open.patch) | GP-IB 無効時は ROM を開かず、短い読み出しでも閉じてリセットごとのファイルリークを修正 | Check memory switch 4 before opening gpib.rom and close on a short read |
 | [0147](0147-optional-external-roms.patch) | 音源・PCI・SCSI・フォントの別名を含め、機種別に実機 ROM の読み込みを選択。未使用ポートの挙動は維持 | Let a port gate all names in each ROM family at the loader without changing NP2CFG or state layout |
 | [0148](0148-memory-font.patch) | 生成した文字をメモリ上で既存の BMP 読み込み処理に渡し、古い font.tmp と機種間の干渉を回避 | Feed the existing partial-bank BMP loader from memory, retaining gaiji and JIS mapping |
+| [0149](0149-rom-complete-read.patch) | 固定長のシステム・音源・IDE・GP-IB ROM を最後まで読めてからゲストに反映 | Stage fixed-size system, sound, IDE and GP-IB images until a complete read succeeds |
+| [0150](0150-pci-rom-window.patch) | PCI の 063Ch で D8000h〜DBFFFh の参照先を切り替え、IDE と隣接領域を保持 | Select a read-only PCI ROM at D8000h–DBFFFh via port 063Ch and preserve IDE and adjacent memory |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

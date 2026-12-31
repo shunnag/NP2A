@@ -20,3 +20,5 @@ These are working notes for upstream. Draft numbers are independent of patch num
 | [10](10-gpib-reset.md) | GP-IB ROM handles left open on reset | [0146](../../Patches/NP2kai/0146-gpib-reset-open.patch) |
 | [11](11-select-roms.md) | Select external ROMs per device while sharing a directory | [0147](../../Patches/NP2kai/0147-optional-external-roms.patch) |
 | [12](12-font-transfer.md) | Compare generated glyphs in memory with the original file loader | [0148](../../Patches/NP2kai/0148-memory-font.patch) |
+| [13](13-short-rom-reads.md) | Preserve existing memory when a fixed-size ROM read stops early | [0149](../../Patches/NP2kai/0149-rom-complete-read.patch) |
+| [14](14-pci-rom-window.md) | A read-only PCI ROM window on PC-9821, with checks for the neighbouring memory | [0150](../../Patches/NP2kai/0150-pci-rom-window.patch) |

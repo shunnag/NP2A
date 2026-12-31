@@ -270,34 +270,38 @@ UINT32 IOOUTCALL pcidev_r32(UINT port) {
 	return 0xffffffff;
 }
 
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+/* Keep the latch in PCIDEV. The memory handlers select the read source.
+ * Neither the ordinary D8 bank nor the ROM is a swap buffer. */
 static void IOOUTCALL pci_o063c(UINT port, REG8 dat) {
 
-	//// とりあえずバンク切り替えらしきが出来るように･･･（手抜きなので頻繁に切り替えられると困る）
-	switch(dat & 0x3) {
-		case 0x1:
-			if((pcidev.membankd8 & 0x3) != 0x01){
-				memcpy(pcidev.biosromtmp, mem + 0x0d8000, 0x8000);
-				memcpy(mem + 0x0d8000, pcidev.biosrom, 0x8000);
-			}
-			break;
-
-		case 0x2:
-		case 0x3:
-		case 0x0:
-		default:
-			if((pcidev.membankd8 & 0x3) == 0x01){
-				memcpy(pcidev.biosrom, mem + 0x0d8000, 0x8000);
-				memcpy(mem + 0x0d8000, pcidev.biosromtmp, 0x8000);
-			}
-			break;
-	}
 	pcidev.membankd8 = dat;
 	(void)port;
 }
+
 static REG8 IOINPCALL pci_i063c(UINT port) {
 
+	(void)port;
 	return pcidev.membankd8;
 }
+
+static void pci_bind_rom(void) {
+
+	if (pcidev.enable && pcidev.biosname[0]) {
+		iocore_attachout(0x63c, pci_o063c);
+		iocore_attachinp(0x63c, pci_i063c);
+	}
+}
+
+void pcidev_unbind_rom(void) {
+
+	if (pcidev.enable && pcidev.biosname[0]) {
+		iocore_detachout(0x63c);
+		iocore_detachinp(0x63c);
+	}
+	pcidev.membankd8 = 0xfe;
+}
+#endif
 
 // 謎のI/Oポート
 static void IOOUTCALL pci_o18f0(UINT port, REG8 dat) {
@@ -320,13 +324,19 @@ static REG8 IOINPCALL pci_i18f2(UINT port) {
 	return pcidev.unkreg[(pcidev.unkreg_bank2++) & 3][pcidev.unkreg_bank1];
 }
 
-void pcidev_basereset() {
+static void pci_reset_registers(void) {
 	OEMCHAR	path[MAX_PATH];
 	FILEH	fh;
 	OEMCHAR tmpbiosname[16];
 	
 	// 実機PCI BIOSがあれば配置
 	_tcscpy(pcidev.biosname, OEMTEXT(""));
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+	if (!pcidev.enable) {
+		fh = FILEH_INVALID;
+	}
+	else
+#endif
 #if defined(ROM_ENABLED)
 	if (!ROM_ENABLED(PCI)) {
 		fh = FILEH_INVALID;
@@ -355,12 +365,29 @@ void pcidev_basereset() {
 	}else{
 		TRACEOUT(("use simulate pci.rom"));
 	}
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+	if (!pcidev.biosname[0]) {
+		ZeroMemory(pcidev.biosrom, sizeof(pcidev.biosrom));
+	}
+#endif
 	
 	// レジスタ初期化
 	pcidev.reg_cse = 0;
 	pcidev.reg_trc = 0;
 	pcidev.reg_fwd = 0;
 	pcidev.reg_cms = 0x80; // Configuration Mechanism #1 Enable
+}
+
+/* Warm reset keeps the I/O table. Cold reset runs before iocore_build. */
+void pcidev_basereset(void) {
+
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+	pcidev_unbind_rom();
+#endif
+	pci_reset_registers();
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+	pci_bind_rom();
+#endif
 }
 
 void pcidev_reset(const NP2CFG *pConfig) {
@@ -375,7 +402,7 @@ void pcidev_reset(const NP2CFG *pConfig) {
 	
 	pcidev.membankd8 = 0xFE; // IDE bank にしておく
 	
-	pcidev_basereset();
+	pci_reset_registers();
 	
 	memset(pcidev.devices, 0xff, sizeof(_PCIDEVICE)*PCI_DEVICES_MAX);
 
@@ -498,8 +525,9 @@ void pcidev_bind(void) {
 	}
 	
 	// バンク切り替え
-	//iocore_attachout(0x63c, pci_o063c);
-	//iocore_attachinp(0x63c, pci_i063c);
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+	pci_bind_rom();
+#endif
 	
 	//iocore_attachout(0x18f0, pci_o18f0);
 	//iocore_attachout(0x18f2, pci_o18f2);

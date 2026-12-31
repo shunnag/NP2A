@@ -1,0 +1,113 @@
+Subject: keep incomplete fixed-size ROM reads out of guest memory
+Upstream-Status: candidate for NP2kai and NP21/W after the GP-IB close fix
+
+A short read currently modifies the destination before the existing
+length check can fail. The built-in BIOS stubs initialise only part of
+the window, and the GP-IB fallback can leave the entire prefix visible.
+Read into a temporary buffer only after opening an external image.
+Copy the expected bytes on success. On a short read or allocation
+failure close the handle and keep the existing missing-image path.
+
+Retain the file order and continue accepting larger physical dumps.
+The variable-size SCSI loader already reads into board-local storage.
+This does not change its accepted lengths or the font formats.
+
+Check: compare the whole window with a no-file reset, then supply one
+byte less than the required length. Repeat on both cores. Test a valid
+board-specific sound image, a short one with a complete generic sound
+image, IDE on PC-9821 and an enabled GP-IB switch. Never execute the
+sentinels. See ExternalROMTests in the NP2A test target.
+
+--- a/bios/bios.c
++++ b/bios/bios.c
+@@ -451,7 +451,14 @@
+ 	if(np2cfg.usebios){
+ 		fh = file_open_rb(path);
+ 		if (fh != FILEH_INVALID) {
+-			biosrom = (file_read(fh, mem + 0x0e8000, 0x18000) == 0x18000);
++			UINT8 *image = (UINT8 *)_MALLOC(0x18000, "bios.rom");
++			if (image != NULL) {
++				biosrom = (file_read(fh, image, 0x18000) == 0x18000);
++				if (biosrom) {
++					CopyMemory(mem + 0x0e8000, image, 0x18000);
++				}
++				_MFREE(image);
++			}
+ 			file_close(fh);
+ 		}
+ 	}
+--- a/cbus/gpibio.c
++++ b/cbus/gpibio.c
+@@ -347,8 +347,15 @@
+ 	
+ 	if (fh != FILEH_INVALID) {
+ 		// GP-IB BIOS
+-		UINT size = file_read(fh, mem + 0x0d4000, 0x2000);
++		UINT8 *image = (UINT8 *)_MALLOC(0x2000, "gpib.rom");
++		UINT size = image ? file_read(fh, image, 0x2000) : 0;
+ 		file_close(fh);
++		if (image != NULL) {
++			if (size == 0x2000) {
++				CopyMemory(mem + 0x0d4000, image, 0x2000);
++			}
++			_MFREE(image);
++		}
+ 		if (size == 0x2000) {
+ 			CPU_RAM_D000 &= ~(0x3 << 4);
+ 			TRACEOUT(("load gpib.rom"));
+--- a/cbus/ideio.c
++++ b/cbus/ideio.c
+@@ -1986,7 +1986,9 @@
+       }
+       if (fh != FILEH_INVALID) {
+         // IDE BIOS
+-        if (file_read(fh, mem + biosaddr, 0x2000) == 0x2000) {
++        UINT8 *image = (UINT8 *)_MALLOC(0x2000, "ide.rom");
++        if (image && file_read(fh, image, 0x2000) == 0x2000) {
++          CopyMemory(mem + biosaddr, image, 0x2000);
+           ideio.bios = IDETC_BIOS;
+           TRACEOUT(("load ide.rom"));
+           _tcscpy(ideio.biosname, tmpbiosname);
+@@ -1994,6 +1996,9 @@
+         } else {
+           CopyMemory(mem + biosaddr, idebios, sizeof(idebios));
+           TRACEOUT(("use simulate ide.rom"));
++        }
++        if (image) {
++          _MFREE(image);
+         }
+         file_close(fh);
+       } else {
+--- a/sound/soundrom.c
++++ b/sound/soundrom.c
+@@ -236,7 +236,7 @@
+ 	OEMCHAR romname[24];
+ 	OEMCHAR path[MAX_PATH];
+ 	FILEH fh;
+-	UINT rsize;
++	UINT8 *image;
+ 
+ #if defined(ROM_ENABLED)
+ 	if (!ROM_ENABLED(SOUND)) {
+@@ -253,11 +253,17 @@
+ 	if (fh == FILEH_INVALID) {
+ 		goto lsr_err;
+ 	}
+-	rsize = file_read(fh, mem + address, 0x4000);
++	image = (UINT8 *)_MALLOC(0x4000, "sound.rom");
++	if (!image || file_read(fh, image, 0x4000) != 0x4000) {
++		file_close(fh);
++		if (image) {
++			_MFREE(image);
++		}
++		goto lsr_err;
++	}
+ 	file_close(fh);
+-	if (rsize != 0x4000) {
+-		goto lsr_err;
+-	}
++	CopyMemory(mem + address, image, 0x4000);
++	_MFREE(image);
+ 	file_cpyname(soundrom.name, romname, NELEMENTS(soundrom.name));
+ 	soundrom.address = address;
+ 	if (address == 0xd0000) {

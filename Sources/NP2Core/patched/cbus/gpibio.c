@@ -347,8 +347,15 @@ void gpibio_reset(const NP2CFG *pConfig) {
 	
 	if (fh != FILEH_INVALID) {
 		// GP-IB BIOS
-		UINT size = file_read(fh, mem + 0x0d4000, 0x2000);
+		UINT8 *image = (UINT8 *)_MALLOC(0x2000, "gpib.rom");
+		UINT size = image ? file_read(fh, image, 0x2000) : 0;
 		file_close(fh);
+		if (image != NULL) {
+			if (size == 0x2000) {
+				CopyMemory(mem + 0x0d4000, image, 0x2000);
+			}
+			_MFREE(image);
+		}
 		if (size == 0x2000) {
 			CPU_RAM_D000 &= ~(0x3 << 4);
 			TRACEOUT(("load gpib.rom"));

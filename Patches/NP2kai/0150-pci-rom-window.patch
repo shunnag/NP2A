@@ -1,0 +1,306 @@
+Subject: expose the PCI ROM through port 063Ch without swapping guest memory
+Upstream-Status: optional PC-9821 C memory backend, requires hardware review
+
+The 32 KiB image read by pcidev_basereset never reaches the guest.
+The inactive port handlers would replace the entire D8 dispatch slot,
+including unrelated memory above the IDE window. Keep the register
+and saved image in PCIDEV. Read only the low 16 KiB at D8000h-DBFFFh
+while bits 1:0 select 01. Reject writes to that ROM. Do not change
+the current RAM mask or store pointers in snapshots. Keep the old
+structure layout including biosromtmp for file compatibility.
+
+Only define SUPPORT_PCI_ROM_WINDOW with SUPPORT_PCI and the IA-32
+C memory backend. Attachment needs an enabled controller and a full
+image. BIOS32 and INT 1Ah remain independent. Other latch values use
+the original mapping. Value 11 (C-bus PnP) and chipset-specific RAM
+shadow selection need separate hardware evidence.
+
+Check byte, word, dword, instruction fetch and stores on both edges.
+Switch while an IDE ROM is installed, toggle RAM writes, restore a
+selected bank and exercise cold and warm resets. Try the live PCI
+switch, an absent file, a short read and a disabled ROM preference.
+See the report on port 063Ch for the scope of the hardware evidence.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -410,6 +410,69 @@
+ 	MEM32WRITE	wr32;
+ } VACCTBL;
+ 
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++/* This 32 KiB dispatch slot also contains DC000-DFFFF. Only D8000-DBFFF
++ * is banked. Read the PCI image in place so that a bank change cannot
++ * replace IDE, RAM, or the next board. Keep the normal write mask intact.
++ * Accesses crossing D8000 are split by the caller. Split at DC000 here. */
++static int memd800_pci(UINT32 address) {
++
++	return (pcidev.membankd8 & 3) == 1 && address < 0xdc000 &&
++	       pcidev.enable && pcidev.biosname[0];
++}
++
++static REG8 MEMCALL memd800_rd8(UINT32 address) {
++
++	if (!memd800_pci(address)) return memmain_rd8(address);
++	return pcidev.biosrom[address - 0xd8000];
++}
++
++static REG16 MEMCALL memd800_rd16(UINT32 address) {
++
++	if (!memd800_pci(address)) return memmain_rd16(address);
++	return memd800_rd8(address) | ((REG16)memd800_rd8(address + 1) << 8);
++}
++
++static UINT32 MEMCALL memd800_rd32(UINT32 address) {
++
++	if (!memd800_pci(address)) return memmain_rd32(address);
++	return memd800_rd16(address) | ((UINT32)memd800_rd16(address + 2) << 16);
++}
++
++static void MEMCALL memd800_wr8(UINT32 address, REG8 value) {
++
++	if (!memd800_pci(address)) memd000_wr8(address, value);
++}
++
++static void MEMCALL memd800_wr16(UINT32 address, REG16 value) {
++
++	if (!memd800_pci(address)) {
++		memd000_wr16(address, value);
++	}
++	else if (address == 0xdbfff) {
++		memd000_wr8(address + 1, (REG8)(value >> 8));
++	}
++}
++
++static void MEMCALL memd800_wr32(UINT32 address, UINT32 value) {
++
++	if (!memd800_pci(address)) {
++		memd000_wr32(address, value);
++	}
++	else if (address > 0xdbffc) {
++		memd800_wr16(address, (REG16)value);
++		memd800_wr16(address + 2, (REG16)(value >> 16));
++	}
++}
++#else
++#define memd800_rd8   memmain_rd8
++#define memd800_rd16  memmain_rd16
++#define memd800_rd32  memmain_rd32
++#define memd800_wr8   memd000_wr8
++#define memd800_wr16  memd000_wr16
++#define memd800_wr32  memd000_wr32
++#endif
++
+ static MEMFN0 memfn0 = {
+ 	   {memmain_rd8,	memmain_rd8,	memmain_rd8,	memmain_rd8,	// 00
+ 		memmain_rd8,	memmain_rd8,	memmain_rd8,	memmain_rd8,	// 20
+@@ -417,7 +480,7 @@
+ 		memmain_rd8,	memmain_rd8,	memmain_rd8,	memmain_rd8,	// 60
+ 		memmain_rd8,	memmain_rd8,	memmain_rd8,	memmain_rd8,	// 80
+ 		memtram_rd8,	memvram0_rd8,	memvram0_rd8,	memvram0_rd8,	// a0
+-		memems_rd8,		memems_rd8,		memmain_rd8,	memmain_rd8,	// c0
++		memems_rd8,		memems_rd8,		memmain_rd8,	memd800_rd8,	// c0
+ 		memvram0_rd8,	memmain_rd8,	memmain_rd8,	memf800_rd8,	// e0
+ 		memmain_rd8,	memmain_rd8},
+ 
+@@ -427,7 +490,7 @@
+ 		memmain_wr8,	memmain_wr8,	memmain_wr8,	memmain_wr8,	// 60
+ 		memmain_wr8,	memmain_wr8,	memmain_wr8,	memmain_wr8,	// 80
+ 		memtram_wr8,	memvram0_wr8,	memvram0_wr8,	memvram0_wr8,	// a0
+-		memems_wr8,		memems_wr8,		memd000_wr8,	memd000_wr8,	// c0
++		memems_wr8,		memems_wr8,		memd000_wr8,	memd800_wr8,	// c0
+ 		memvram0_wr8,	memnc_wr8,		memnc_wr8,		memnc_wr8,		// e0
+ 		memmain_wr8,	memmain_wr8},
+ 
+@@ -437,7 +500,7 @@
+ 		memmain_rd16,	memmain_rd16,	memmain_rd16,	memmain_rd16,	// 60
+ 		memmain_rd16,	memmain_rd16,	memmain_rd16,	memmain_rd16,	// 80
+ 		memtram_rd16,	memvram0_rd16,	memvram0_rd16,	memvram0_rd16,	// a0
+-		memems_rd16,	memems_rd16,	memmain_rd16,	memmain_rd16,	// c0
++		memems_rd16,	memems_rd16,	memmain_rd16,	memd800_rd16,	// c0
+ 		memvram0_rd16,	memmain_rd16,	memmain_rd16,	memf800_rd16,	// e0
+ 		memmain_rd16,	memmain_rd16},
+ 
+@@ -447,7 +510,7 @@
+ 		memmain_wr16,	memmain_wr16,	memmain_wr16,	memmain_wr16,	// 60
+ 		memmain_wr16,	memmain_wr16,	memmain_wr16,	memmain_wr16,	// 80
+ 		memtram_wr16,	memvram0_wr16,	memvram0_wr16,	memvram0_wr16,	// a0
+-		memems_wr16,	memems_wr16,	memd000_wr16,	memd000_wr16,	// c0
++		memems_wr16,	memems_wr16,	memd000_wr16,	memd800_wr16,	// c0
+ 		memvram0_wr16,	memnc_wr16,		memnc_wr16,		memnc_wr16,		// e0
+ 		memmain_wr16,	memmain_wr16},
+ 
+@@ -457,7 +520,7 @@
+ 		memmain_rd32,	memmain_rd32,	memmain_rd32,	memmain_rd32,	// 60
+ 		memmain_rd32,	memmain_rd32,	memmain_rd32,	memmain_rd32,	// 80
+ 		memtram_rd32,	memvram0_rd32,	memvram0_rd32,	memvram0_rd32,	// a0
+-		memems_rd32,	memems_rd32,	memmain_rd32,	memmain_rd32,	// c0
++		memems_rd32,	memems_rd32,	memmain_rd32,	memd800_rd32,	// c0
+ 		memvram0_rd32,	memmain_rd32,	memmain_rd32,	memf800_rd32,	// e0
+ 		memmain_rd32,	memmain_rd32},
+ 
+@@ -467,7 +530,7 @@
+ 		memmain_wr32,	memmain_wr32,	memmain_wr32,	memmain_wr32,	// 60
+ 		memmain_wr32,	memmain_wr32,	memmain_wr32,	memmain_wr32,	// 80
+ 		memtram_wr32,	memvram0_wr32,	memvram0_wr32,	memvram0_wr32,	// a0
+-		memems_wr32,	memems_wr32,	memd000_wr32,	memd000_wr32,	// c0
++		memems_wr32,	memems_wr32,	memd000_wr32,	memd800_wr32,	// c0
+ 		memvram0_wr32,	memnc_wr32,		memnc_wr32,		memnc_wr32,		// e0
+ 		memmain_wr32,	memmain_wr32}};
+ 
+--- a/io/pcidev.c
++++ b/io/pcidev.c
+@@ -270,34 +270,38 @@
+ 	return 0xffffffff;
+ }
+ 
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++/* Keep the latch in PCIDEV. The memory handlers select the read source.
++ * Neither the ordinary D8 bank nor the ROM is a swap buffer. */
+ static void IOOUTCALL pci_o063c(UINT port, REG8 dat) {
+ 
+-	//// とりあえずバンク切り替えらしきが出来るように･･･（手抜きなので頻繁に切り替えられると困る）
+-	switch(dat & 0x3) {
+-		case 0x1:
+-			if((pcidev.membankd8 & 0x3) != 0x01){
+-				memcpy(pcidev.biosromtmp, mem + 0x0d8000, 0x8000);
+-				memcpy(mem + 0x0d8000, pcidev.biosrom, 0x8000);
+-			}
+-			break;
+-
+-		case 0x2:
+-		case 0x3:
+-		case 0x0:
+-		default:
+-			if((pcidev.membankd8 & 0x3) == 0x01){
+-				memcpy(pcidev.biosrom, mem + 0x0d8000, 0x8000);
+-				memcpy(mem + 0x0d8000, pcidev.biosromtmp, 0x8000);
+-			}
+-			break;
+-	}
+ 	pcidev.membankd8 = dat;
+ 	(void)port;
+ }
++
+ static REG8 IOINPCALL pci_i063c(UINT port) {
+ 
++	(void)port;
+ 	return pcidev.membankd8;
+ }
++
++static void pci_bind_rom(void) {
++
++	if (pcidev.enable && pcidev.biosname[0]) {
++		iocore_attachout(0x63c, pci_o063c);
++		iocore_attachinp(0x63c, pci_i063c);
++	}
++}
++
++void pcidev_unbind_rom(void) {
++
++	if (pcidev.enable && pcidev.biosname[0]) {
++		iocore_detachout(0x63c);
++		iocore_detachinp(0x63c);
++	}
++	pcidev.membankd8 = 0xfe;
++}
++#endif
+ 
+ // 謎のI/Oポート
+ static void IOOUTCALL pci_o18f0(UINT port, REG8 dat) {
+@@ -320,13 +324,19 @@
+ 	return pcidev.unkreg[(pcidev.unkreg_bank2++) & 3][pcidev.unkreg_bank1];
+ }
+ 
+-void pcidev_basereset() {
++static void pci_reset_registers(void) {
+ 	OEMCHAR	path[MAX_PATH];
+ 	FILEH	fh;
+ 	OEMCHAR tmpbiosname[16];
+ 	
+ 	// 実機PCI BIOSがあれば配置
+ 	_tcscpy(pcidev.biosname, OEMTEXT(""));
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++	if (!pcidev.enable) {
++		fh = FILEH_INVALID;
++	}
++	else
++#endif
+ #if defined(ROM_ENABLED)
+ 	if (!ROM_ENABLED(PCI)) {
+ 		fh = FILEH_INVALID;
+@@ -355,6 +365,11 @@
+ 	}else{
+ 		TRACEOUT(("use simulate pci.rom"));
+ 	}
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++	if (!pcidev.biosname[0]) {
++		ZeroMemory(pcidev.biosrom, sizeof(pcidev.biosrom));
++	}
++#endif
+ 	
+ 	// レジスタ初期化
+ 	pcidev.reg_cse = 0;
+@@ -363,6 +378,18 @@
+ 	pcidev.reg_cms = 0x80; // Configuration Mechanism #1 Enable
+ }
+ 
++/* Warm reset keeps the I/O table. Cold reset runs before iocore_build. */
++void pcidev_basereset(void) {
++
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++	pcidev_unbind_rom();
++#endif
++	pci_reset_registers();
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++	pci_bind_rom();
++#endif
++}
++
+ void pcidev_reset(const NP2CFG *pConfig) {
+ 
+ 	int i;
+@@ -375,7 +402,7 @@
+ 	
+ 	pcidev.membankd8 = 0xFE; // IDE bank にしておく
+ 	
+-	pcidev_basereset();
++	pci_reset_registers();
+ 	
+ 	memset(pcidev.devices, 0xff, sizeof(_PCIDEVICE)*PCI_DEVICES_MAX);
+ 
+@@ -498,8 +525,9 @@
+ 	}
+ 	
+ 	// バンク切り替え
+-	//iocore_attachout(0x63c, pci_o063c);
+-	//iocore_attachinp(0x63c, pci_i063c);
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++	pci_bind_rom();
++#endif
+ 	
+ 	//iocore_attachout(0x18f0, pci_o18f0);
+ 	//iocore_attachout(0x18f2, pci_o18f2);
+--- a/io/pcidev.h
++++ b/io/pcidev.h
+@@ -138,6 +138,9 @@
+ UINT16 IOOUTCALL pcidev_r16_0xcfc(UINT port);
+ UINT32 IOOUTCALL pcidev_r32(UINT port);
+ 
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++void pcidev_unbind_rom(void);
++#endif
+ void pcidev_basereset();
+ void pcidev_reset(const NP2CFG *pConfig);
+ void pcidev_bind(void);
+--- a/io/np2sysp.c
++++ b/io/np2sysp.c
+@@ -544,6 +544,9 @@
+   case NP21W_SWITCH_PCIENABLE:
+ #if defined(SUPPORT_PCI)
+     if (configvalue == 0) {
++#if defined(SUPPORT_PCI_ROM_WINDOW)
++      pcidev_unbind_rom();
++#endif
+       pcidev.enable = configvalue;
+     } else {
+       if (!pcidev.enable) {

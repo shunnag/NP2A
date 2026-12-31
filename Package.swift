@@ -269,6 +269,7 @@ let upstreamSources: [String] = [
 // PCI headers resolved by the patched-before-upstream search order.
 // BEGIN NP2A-PATCHED-SOURCES
 let patchedSources: Set<String> = [
+    "bios/bios.c",
     "bios/bios1a.c",
     "bios/bios1b.c",
     "bios/sxsibios.c",
@@ -285,6 +286,7 @@ let patchedSources: Set<String> = [
     "cbus/boardx2.c",
     "cbus/cs4231io.c",
     "cbus/gpibio.c",
+    "cbus/ideio.c",
     "cbus/mpu98ii.c",
     "cbus/pc9861k.c",
     "cbus/scsiio.c",
@@ -846,6 +848,7 @@ let ia32Defines: [String] = [
     "SUPPORT_IDEIO_48BIT",
     "SUPPORT_FPU_SOFTFLOAT3",
     "SUPPORT_PCI",
+    "SUPPORT_PCI_ROM_WINDOW",
     "USE_FPU",
     "USE_MMX",
     "USE_3DNOW",

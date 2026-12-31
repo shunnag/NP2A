@@ -544,6 +544,9 @@ static void np2sysp_cngconfig(const void *arg1, long arg2) {
   case NP21W_SWITCH_PCIENABLE:
 #if defined(SUPPORT_PCI)
     if (configvalue == 0) {
+#if defined(SUPPORT_PCI_ROM_WINDOW)
+      pcidev_unbind_rom();
+#endif
       pcidev.enable = configvalue;
     } else {
       if (!pcidev.enable) {
