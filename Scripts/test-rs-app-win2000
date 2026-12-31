@@ -235,6 +235,60 @@ def launch(frame, drive, program="rsinfo.exe"):
     return ",".join(actions + [f"{t+4}:return+3"])
 
 
+TIDE_KEYS = ("2", "3", "4", "1", "right", "left", "r", "r", "right", "left")
+
+
+def tide_frames(total):
+    # Leave a still frame between mode changes. Include two device
+    # resets, then require a real phase change and an exact return.
+    return range(total - 180 * len(TIDE_KEYS), total + 1, 180)
+
+
+def captures_at(args):
+    user = set(args.shot_at)
+    if args.rsdx9_tide:
+        user.update(tide_frames(args.frames))
+        user.discard(args.frames)
+    return sorted(user)
+
+
+def tide_keys(frame, total, software):
+    keys = launch(frame, "a", "tide.exe /still" + ("sw" if software else ""))
+    for time, key in zip(tide_frames(total), TIDE_KEYS):
+        keys += f",{time+30}:{key}+5"
+    return keys
+
+
+def check_tide_views(views):
+    # Centred 640x480 client on the Windows 2000 1024x768 desktop.
+    # Sample the interior, away from window decorations and the clock.
+    # Use the same pixels across captures. Ignore small cursor overlays
+    # when classifying a view, but require identical stationary returns.
+    sea, height, normals, mesh, back, step, undo, reset, repeat, moved, final = views
+    require(sea == back == undo == reset == repeat == final, "Tide failed to restore the sea")
+    require(step == moved and sum(a != b for a, b in zip(sea, step)) > len(sea)//3,
+            "Tide phase did not advance after Reset")
+    require(sum(b > r + 35 for b, g, r in sea) > len(sea)//3 and
+            sum(r > 195 and g > 126 for b, g, r in sea) > 10,
+            "Missing Tide water or glints")
+    require(sum(b == g == r for b, g, r in height) > len(height)*98//100 and
+            len({r for b, g, r in height if b == g == r}) > 100, "Missing Tide displacement")
+    require(sum(b > 232 for b, g, r in normals) > len(normals)*9//10 and
+            len(set(normals)) > 1000, "Missing Tide normals")
+    wire = sum(r < 58 and g > 208 and b > 200 for b, g, r in mesh)
+    require(len(mesh)//10 < wire < len(mesh)//2, "Missing Tide wireframe")
+
+
+def check_tide(result, total):
+    views = []
+    for n in tide_frames(total):
+        rows = screen_rows(result / f"frame-{n:06d}.png", 1024, 768)
+        views.append([tuple(row[x:x+3]) for y, row in enumerate(rows) if 362 <= y < 602 and (y-362)%3 == 0
+                      for x in range(212*3, 812*3, 9)])
+    check_tide_views(views)
+    print("Direct3D 9 Tide, 4 views, forward/back and repeated Reset matched")
+
+
 def probe_floppy(path):
     # Build the probe from this checkout. Never run a program from a user-supplied FD.
     win = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
@@ -247,7 +301,7 @@ def probe_floppy(path):
     return image
 
 
-def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False, glide_3df=False, mesa=None):
+def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False, glide_3df=False, mesa=None, tide=False):
     # Only run the freshly built user application. No installation files.
     build = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
     work = path / "build"
@@ -268,6 +322,9 @@ def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False, g
     elif desktop16:
         files = build["build"](work, llvm.resolve(), desktop16=True)
         expected = {"MODE16.EXE"}
+    elif tide:
+        files = build["build"](work, llvm.resolve(), tide=True)
+        expected = {"TIDE.EXE"}
     elif d3d8 or d3d9:
         files = build["build"](work, llvm.resolve(), d3d8=d3d8, d3d9=d3d9, hold_last=True)
         expected = {"RSDX9.EXE" if d3d9 else "RSDX8.EXE"}
@@ -417,7 +474,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_rgba=False, glide_pixel=False, glide_prefog=False, glide_aux32=False, glide_pipe32=False,
                  glide_uma=False, glide_big=False, glide_combine=False, glide_buffer=False, glide_tall=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False, mesafx_rgba=False, mesafx_large=False,
-                 d3d9=False, software=False, zcopy=False, texcopy=False, rtmip=False, square=False, timestamp=False, index32=False, xrgb=False, unormrt=False, normvs=False, chanvs=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
+                 d3d9=False, software=False, tide=False, zcopy=False, texcopy=False, rtmip=False, square=False, timestamp=False, index32=False, xrgb=False, unormrt=False, normvs=False, chanvs=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, aas4=False, aa9=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, srgbtex=False, **probes):
     fprt = fprt or fpmrt
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
@@ -446,6 +503,18 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     stats = re.findall(rb"^RS8 Glide counters starts=(\d+) reads=(\d+)$", (path / "log").read_bytes(), re.M) if glide else []
     require(len(stats) <= 1, "Unexpected Glide counter intervals")
     n = dx9_counts(probes)
+    if tide:
+        # Each Present includes a textured sky and an indexed water draw.
+        # Clipping and the wireframe conversion affect the triangle count.
+        require(d3d9 and not any(probes.values()) and ends >= len(TIDE_KEYS)+1 and draws == 2*ends and
+                metal + direct >= 2000*ends and not (replays or replayed or refused),
+                "Incomplete Tide shader or Reset sequence")
+        if renderer == "metal":
+            require(metal and batches and not direct, "Tide did not stay on Metal")
+        elif renderer == "cpu":
+            require(direct and not (metal or batches), "Unexpected Metal draw in CPU Tide test")
+        print(f"Tide frames={ends} draws={draws} batches={batches} metal={metal} direct={direct}")
+        return
     if game_modes:
         require(not aa and not lockz and not pixel_fog and not any(probes.values()) and glide == glide_early,
                 "Invalid full-screen mode probe")
@@ -2011,7 +2080,7 @@ def check_captures(args, result, shots, period):
     """Validate the complete capture list before saving any requested image."""
     if not (args.compare_app or args.expect_size or args.final_png):
         return None
-    resolution = check_frames(result, shots, args.frames, period, args.expect_size, args.shot_at)
+    resolution = check_frames(result, shots, args.frames, period, args.expect_size, captures_at(args))
     if args.final_png:
         for at, output in sorted({**args.shot_at, args.frames: args.final_png}.items()):
             with private_output(output) as dest:
@@ -2180,7 +2249,7 @@ def playback(args, binary, path, cpu_profile=None):
     period = 1000 if args.rshal_flip else 3000 if args.compare_app else args.frames
     if args.compare_app or args.expect_size or args.final_png:
         cmd += ["--shot-every", str(period)]
-        for at in args.shot_at:
+        for at in captures_at(args):
             cmd += ["--shot-at", str(at)]
     frame = args.probe_frame
     if args.fast_until:
@@ -2189,7 +2258,7 @@ def playback(args, binary, path, cpu_profile=None):
         image = probe_floppy(path) if args.rsinfo_fd else tiles_floppy(
             path, args.llvm_mingw, bool(args.rsdx8_fd), bool(args.desktop_16_fd),
             args.glide_api if args.glide_fd else 0, d3d9=bool(args.rsdx9_fd), glide_3df=args.glide_3df,
-            mesa=args.glide_mesafx)
+            mesa=args.glide_mesafx, tide=args.rsdx9_tide)
         cmd += ["--floppy", image, "--floppy-at", str(frame)]
     if args.rshal_fd:
         # Reset a running animation to a known frame, then inspect its pixels.
@@ -2214,6 +2283,8 @@ def playback(args, binary, path, cpu_profile=None):
         mode += "800" if args.voodoo2 == 1 else ""
         suffix = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx8.exe" + suffix)]
+    elif args.rsdx9_tide:
+        cmd += ["--keys", tide_keys(frame, args.frames, args.rsdx9_sw)]
     elif args.rsdx9_fd:
         mode = "aa9legacy" if args.rsdx9_aa9 and args.raster_profile == "legacy" else args.rsdx9_mode
         mode += "sw" if args.rsdx9_sw else ""
@@ -2447,7 +2518,9 @@ def playback(args, binary, path, cpu_profile=None):
         probes = {name: getattr(args, "rsdx9_" + name) for name in DX9_PROBES}
         fp_targets = args.rsdx9_fprt or args.rsdx9_fpmrt
         capture = result / f"frame-{args.frames:06d}.png"
-        if args.game_modes:
+        if args.rsdx9_tide:
+            check_tide(result, args.frames)
+        elif args.game_modes:
             check_mode_image(capture, 9)
         elif args.rsdx9_index32 or args.rsdx9_index32up:
             check_d3d9_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw,
@@ -2519,6 +2592,7 @@ def playback(args, binary, path, cpu_profile=None):
                                args.rsdx9_psdynamic, args.rsdx9_shared, args.rsdx9_inst, args.rsdx9_project,
                                args.rsdx9_vs30, args.rsdx9_ps30, args.rsdx9_hlsl)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw, zcopy=args.rsdx9_zcopy,
+                     tide=args.rsdx9_tide,
                      texcopy=args.rsdx9_texcopy, rtmip=args.rsdx9_rtmip, square=args.rsdx9_square,
                      timestamp=args.rsdx9_timestamp, index32=args.rsdx9_index32 or args.rsdx9_index32up,
                      xrgb=args.rsdx9_xrgb, unormrt=args.rsdx9_unormrt, normvs=args.rsdx9_normvs, chanvs=args.rsdx9_chanvs,
@@ -2660,6 +2734,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-viewport", action="store_true", help="check D3D9 viewport, depth range and scissor after Present (0.8.83)")
     p.add_argument("--rsdx9-index32", action="store_true", help="check 32-bit vertex indices across 5 resets (0.8.108)")
     p.add_argument("--rsdx9-index32up", action="store_true", help="check 32-bit user-memory draws and cleared stream/index bindings (0.8.108)")
+    p.add_argument("--rsdx9-tide", action="store_true", help="check the SM3 sea, height, normals, wireframe and repeated device Reset")
     p.add_argument("--rsdx9-chanvs", action="store_true", help="check vertex reads of ten channel textures (0.8.113)")
     p.add_argument("--rsdx9-normvs", action="store_true", help="check normalized vertex texture lookups (0.8.111)")
     p.add_argument("--rsdx9-unormrt", action="store_true", help="check UNORM10/16 targets, masks and StretchRect (0.8.110)")
@@ -3005,7 +3080,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "texcopy", "rtmip", "square", "timestamp", "index32", "index32up", "xrgb", "unormrt", "normvs", "chanvs", "fptex", "fprt", "fpmrt"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "texcopy", "rtmip", "square", "timestamp", "index32", "index32up", "xrgb", "unormrt", "normvs", "chanvs", "fptex", "fprt", "fpmrt", "tide"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")
@@ -3078,6 +3153,8 @@ def options(argv=None, *, training=False):
         p.error("--presentation-window requires --flips and --gpu-log")
     if args.flips and (args.display != "rs-gpu" or args.compare_app):
         p.error("--flips requires --display rs-gpu on a single build")
+    if args.rsdx9_tide and (args.flips or args.gpu_log):
+        p.error("Tide uses windowed blits. Omit --flips and --gpu-log")
     if (args.rsdx8_mode == "aawin" or args.rsdx9_aawin) and (args.flips or args.gpu_log):
         p.error("Windowed AA uses blits. Omit --flips and --gpu-log for windowed AA tests")
     if args.raster_profile is not None and args.display != "rs-gpu":
@@ -3154,6 +3231,8 @@ def options(argv=None, *, training=False):
         p.error("choose a positive timeout and 1000..300000 frames")
     if frame is not None and not 1 <= frame <= args.frames - 1500:
         p.error("allow at least 1500 frames after launching the probe")
+    if args.rsdx9_tide and tide_frames(args.frames)[0] < frame + 2400:
+        p.error("allow at least 4200 frames after inserting the Tide floppy")
     if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
         p.error("end fast forward before the probe and allow at least 1000 normal frames")
     if args.compare_app and args.audio_buffer_ms is not None:

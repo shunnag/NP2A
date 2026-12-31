@@ -786,9 +786,62 @@ static void test_block_rows9(Frame *f)
     printf("Direct3D 9: %u compressed chains through 4096x4096, five FOURCC locks and partial uploads OK\n", 2u*N*N);
 }
 
+// Exercise repeated ContextCreate without a second CreateSurfaceEx.
+// Colliding handles on other DD locals must stay private.
+static void test_managed_buffers9(Frame *f)
+{
+    enum { VB = 10, IB = 266, V = 0x340000, I = 0x450000 };
+    DWORD local = 0, other = 0, addr;
+    RS8Image tmp, src = {.width=8, .height=8, .levels=1, .offset={V}, .pitch={32}};
+    assert(!staged_count9);
+    assert(!stage_buffer9(NULL, VB, V, 256) && !stage_buffer9(&local, 0, I, 6));
+    assert(stage_buffer9(&local, VB, V, 256) && stage_buffer9(&local, IB, I, 6));
+    assert(stage_buffer9(&other, VB, I, 128) && staged_count9 == 3);
+    assert(!texture_source9(&tmp, *staged9(&local, VB), RS8_8888));
+    assert(!staged_mips9(&local, 8, 8, RS8_8888));
+    for (unsigned reset = 0; reset < 3; ++reset) {
+        memset(f, 0, sizeof *f);
+        f->dd_local = &local;
+        restore_buffers9(f);
+        assert(f->used == 2 && !f->stream.vb && !f->stream.ib);
+        assert(stream_range8(f, VB, 192, 64, &addr) && addr == V + 192);
+        assert(stream_range8(f, IB, 2, 4, &addr) && addr == I + 2);
+        assert(!stream_range8(f, VB, 193, 64, &addr));
+        assert(!stream_range8(f, IB, 2, 5, &addr));
+        assert(!stream_range8(f, VB, UINT32_MAX, 1, &addr));
+        assert(!binding8(f, 0, VB, 4, &f->packet.image));
+        f->stream.vb = VB;
+        f->stream.ib = IB;
+    }
+    // Replacement, invalid mappings and unmap between contexts.
+    assert(stage_image9(&local, VB, &src));
+    assert(stage_buffer9(&local, IB, 0x7ffefffc, 6));
+    memset(f, 0, sizeof *f);
+    f->dd_local = &local;
+    restore_buffers9(f);
+    assert(!f->used && !*staged9(&local, IB));
+    assert(texture_source9(&tmp, *staged9(&local, VB), RS8_8888));
+    assert(stage_buffer9(&local, VB, V, 256));
+    assert(stage_buffer9(&local, VB, 0, 256));
+    restore_buffers9(f);
+    assert(!f->used && staged_count9 == 1);
+    release_staging9(&local);
+    f->dd_local = &other;
+    restore_buffers9(f);
+    assert(f->used == 1 && stream_range8(f, VB, 0, 128, &addr) && addr == I);
+    release_staging9(&other);
+    memset(f, 0, sizeof *f);
+    f->dd_local = &other;
+    restore_buffers9(f);
+    assert(!f->used && !staged_count9);
+    memset(f, 0, sizeof *f);
+    puts("Direct3D 9: managed VB/IB across Reset, DD local isolation and handle reuse OK");
+}
+
 static void test_upload9(void)
 {
     static Frame f;
+    test_managed_buffers9(&f);
     test_block_rows9(&f);
     enum { IN = 0x340000, OUT = FB_SIZE + 1024 };
     DWORD local = 0, other = 0;

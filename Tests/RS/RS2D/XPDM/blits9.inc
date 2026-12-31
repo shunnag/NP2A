@@ -32,6 +32,9 @@ typedef struct Staging9 {
     BOOL plain;
     unsigned depth, cube_face, volume_layout;
     unsigned row_count;
+#ifdef RS_XPDM_MANAGED_BUFFERS9
+    Buffer8 buffer;
+#endif
     union {
         RS8Image image;
         StoredLevel9 rows[RS8_WIDE_LODS];
@@ -84,12 +87,37 @@ static BOOL stage_image9(const void *local, DWORD key, const RS8Image *image)
         (*slot)->key = key;
     }
     vertex_copy8(&(*slot)->image, image, sizeof *image);
+#ifdef RS_XPDM_MANAGED_BUFFERS9
+    (*slot)->buffer = (Buffer8){0};
+#endif
     (*slot)->plain = FALSE;
     (*slot)->row_count = 0;
     (*slot)->depth = (*slot)->cube_face = 0;
     (*slot)->volume_layout = 1; // Dimensions in texels unless a volume reports block rows.
     return TRUE;
 }
+
+#ifdef RS_XPDM_MANAGED_BUFFERS9
+// Managed vertex and index buffers also belong to the DirectDraw local.
+// Reset drops stream bindings, not these mappings. Keep only a checked
+// user span, never a surface pointer or a snapshot of the vertex data.
+static BOOL stage_buffer9(const void *local, DWORD key, DWORD base, DWORD size)
+{
+    if (!process_range(base, 0, size)) return stage_image9(local, key, NULL);
+    RS8Image empty = {0};
+    if (!stage_image9(local, key, &empty)) return FALSE;
+    (*staged9(local, key))->buffer = (Buffer8){base, size};
+    return TRUE;
+}
+
+static void restore_buffers9(Frame *f)
+{
+    for (unsigned i = 0; i < STAGING_BUCKETS && staged_count9; ++i)
+        for (const Staging9 *s = staging9[i]; s; s = s->next)
+            if (s->local == f->dd_local && s->buffer.size)
+                register_buffer8(f, s->key, s->buffer.base, s->buffer.size);
+}
+#endif
 
 static inline void staged_rows9(Staging9 *entry, const StoredChain9 *rows)
 {
@@ -101,6 +129,9 @@ static inline void staged_rows9(Staging9 *entry, const StoredChain9 *rows)
 
 static BOOL texture_source9(RS8Image *out, const Staging9 *entry, unsigned format)
 {
+#ifdef RS_XPDM_MANAGED_BUFFERS9
+    if (entry->buffer.size) return FALSE;
+#endif
     if (!entry->row_count) {
         vertex_copy8(out,&entry->image,sizeof *out);
         // A packed descriptor cannot be reinterpreted with larger pitch

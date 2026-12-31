@@ -410,6 +410,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->ps14 = primary->ps14;
         owner->address_modes = primary->address_modes;
 #ifdef RS_XPDM_DDI9
+        if (primary->ddi9) restore_buffers9(owner);
         owner->vs20 = primary->vs20;
         owner->vs2x = primary->vs2x;
         owner->ps2b = primary->ps2b;
@@ -543,8 +544,11 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         }
         BOOL registered;
 #ifdef RS_XPDM_DDI9
-        if (g && g->fpVidMem && (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
-            (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && (cube_flags8(s) & DDSCAPS2_CUBEMAP))
+        const DWORD execute = DDSCAPS_SYSTEMMEMORY | DDSCAPS_EXECUTEBUFFER;
+        if (g && (s->ddsCaps.dwCaps & (execute | DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY)) == execute)
+            registered = stage_buffer9(d->lpDDLcl, handle, g->fpVidMem, g->dwLinearSize);
+        else if (g && g->fpVidMem && (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
+                 (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && (cube_flags8(s) & DDSCAPS2_CUBEMAP))
             registered = stage_cube9(primary, d->lpDDLcl, s);
         else
 #endif

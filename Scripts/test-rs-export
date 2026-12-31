@@ -418,6 +418,8 @@ def main():
                          "Tests/RS/RS2D/XPDM/test-pixel30.inc", "Guest/Windows2000/Voodoo2/d3d9/vs30.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/lineaa.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/ps30.inc", "Guest/Windows2000/Voodoo2/d3d9/hlsl.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/tide.c", "Guest/Windows2000/Voodoo2/d3d9/tide.hlsl",
+                         "Guest/Windows2000/Voodoo2/d3d9/coast.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-ps30.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-fprt.inc",
                          "Sources/NP2Core/rs/voodoo2/smooth_line8.h",

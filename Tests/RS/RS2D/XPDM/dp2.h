@@ -24,6 +24,7 @@ typedef struct {
 } VertexFunction8;
 #ifdef RS_XPDM_GPU
 #if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+#define RS_XPDM_MANAGED_BUFFERS9 1
 #define RS_XPDM_PALETTE9 1
 #define RS_XPDM_VOLUME_ANISO9 1
 #define RS_XPDM_WRAP_SM3 1

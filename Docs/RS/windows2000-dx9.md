@@ -40,7 +40,10 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.119の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.51が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.120の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.51が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+
+0.8.120 では、デバイスのリセット後に水面などの形状が消える問題を修正しました。
+[水面デモ Tide](#水面デモ-tide) で頂点テクスチャ、反射、リセットを試せます。
 
 0.8.119 では、RGB565、ARGB1555、ARGB8888 の各形式で
 [Glide 3 の 4 点描画](glide-windows.md#glide-3-の-4-点描画)を選べます。
@@ -70,6 +73,62 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
 Direct3D 9 で通常の 24 フレームと頂点テクスチャ 7 形式の 36 フレームを確認しました。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
+
+### 水面デモ Tide
+
+Windows 2000 のデスクトップを 1024×768、32 ビットにして、DirectX 9.0c と
+`d3dx9_42.dll` を導入した複製で試します。[Tide](../../Guest/Windows2000/Voodoo2/d3d9/tide.c)
+は起動時にシステムの D3DX で [HLSL](../../Guest/Windows2000/Voodoo2/d3d9/tide.hlsl)
+をコンパイルします。次の FD に入るのは `TIDE.EXE` だけです。ビルドには C23 の
+`#embed` に対応する LLVM-MinGW を使います。
+
+```sh
+Scripts/build-rs-voodoo2 --llvm-mingw "$llvm" --tide --output "$WORK/tide.hdm"
+```
+
+`A:\TIDE.EXE` を起動すると、640×480 の窓に夕暮れの海が現れます。
+`vs_3_0` が [頂点テクスチャ](https://learn.microsoft.com/en-us/windows/win32/direct3d9/vertex-textures-in-vs-3-0)
+から 2 方向の波の高さを読み、3,456 枚の三角形を動かします。
+`ps_3_0` は面の傾きと視線の向きから空や灯台の映り込みを計算します。
+`A:\TIDE.EXE /sw` は Windows のソフトウェア頂点処理を使います。どちらも
+Direct3D 9 HAL を使い、Mac 側では CPU と Metal の両方で試せます。
+
+| キー | 操作 |
+| --- | --- |
+| 1 / 2 / 3 / 4 | 海、波の高さ、法線、三角形の辺を切り替える |
+| Space | 一時停止または再生 |
+| ← / → | 64 ミリ秒戻す、進める。その位置で一時停止 |
+| Home | 最初の波に戻して一時停止 |
+| R | 波の時刻と表示方法を保ってデバイスをリセット |
+| Esc | 終了 |
+
+静止した状態から始めるには `/still`、ソフトウェア頂点処理なら `/stillsw` を指定します。
+一時停止して R を 2 回押し、→ と ← で同じ波が戻るか確認します。
+0.8.119 のハードウェア頂点処理ではリセット後に空だけを描き、
+海の描画命令が失敗しました。窓には直前の画面が残る場合があります。
+
+[管理対象の頂点・索引バッファ](https://learn.microsoft.com/en-us/windows/win32/direct3d9/managing-resources)
+は [Reset](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3ddevice9-reset)
+をまたいで残り、Windows が各バッファを再登録するとは限りません。0.8.120 は
+[DirectDraw のローカルオブジェクトとハンドル](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_createsurfaceex)
+ごとに範囲を検査したアドレスと長さを記録し、新しい描画コンテキストに
+[対応付けを復元](../../Tests/RS/RS2D/XPDM/blits9.inc)します。以前のストリーム設定は
+引き継ぎません。解放、ハンドルの再利用、DirectDraw の終了時には古い対応を破棄します。
+
+```sh
+Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
+    --display rs-gpu --pci --memory-mb 256 --cpu-multiplier 96 --audio 86 \
+    --issue --slice 4 --mode turbo --frames 44800 --fast-until 12900 \
+    --llvm-mingw "$llvm" --rsdx9-fd 37900 --rsdx9-tide --renderer metal
+```
+
+`--rsdx9-sw` で Windows の頂点処理、`--renderer cpu` で Mac の描画経路を変えられます。
+ウインドウ表示なので `--flips` と `--gpu-log` は外します。11 枚の各 16,000 画素を調べ、
+4 種類の表示、リセット前後の波の移動、元の画面への復帰、描画回数を確認します。
+別の開発用試験では、頂点処理ごとに CPU と Metal でこの 11 枚の窓内全画素が一致しました。
+再生中も含めて Metal に送った 63 組を CPU で再描画したところ、計 19,353,600 画素の
+色と深度が一致しました。ハードウェア頂点処理と Windows のソフトウェア頂点処理の
+間では、反射の縁などに差があります。
 
 ### Direct3D 9の描画とリセット
 

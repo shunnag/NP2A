@@ -1353,7 +1353,7 @@ with TemporaryDirectory() as folder:
     assert check(log.parent, images, 100, 100, (1024, 768), [19, 7]) == (1024, 768)
     capture = app["check_captures"]
     early, last = log.parent / "early.png", log.parent / "last.png"
-    opts = Mock(compare_app=None, expect_size=None, frames=100, final_png=last,
+    opts = Mock(compare_app=None, expect_size=None, frames=100, final_png=last, rsdx9_tide=False,
                 shot_at={7: early, 19: log.parent / "middle.png"})
     try:
         capture(opts, log.parent, images[:2] + [images[1]], 100)
@@ -1608,6 +1608,16 @@ with TemporaryDirectory() as folder:
     dummy.touch()
     window_args = ["--disk", str(dummy), "--display", "rs-gpu"]
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
+    for sw in (False, True):
+        tide = app["options"]([*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
+                               "--rsdx9-tide", *(["--rsdx9-sw"] if sw else [])])
+        assert tide.rsdx9_tide and tide.rsdx9_sw == sw and tide.rsdx9_mode == "tide"
+        schedule = list(app["tide_frames"](tide.frames))
+        assert len(schedule) == 11 and schedule[-1] == tide.frames
+        assert app["captures_at"](tide) == schedule[:-1]
+        keys = app["tide_keys"](13000, tide.frames, sw)
+        assert keys.startswith(app["launch"](13000, "a", "tide.exe /stillsw" if sw else "tide.exe /still"))
+        assert keys.endswith(f"{schedule[-2]+30}:left+5")
     iq = log.parent / "iq"
     assert app["options"]([*base_args, "--quality-images", str(iq)]).quality_images == iq
     for renderer in ("cpu", "metal"):
@@ -2439,10 +2449,29 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-resolve-alpha", "--rsdx9-aawin"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aa", "--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--rsdx9-aawin", "--flips"], b"Windowed AA uses blits"),
+        (["--rsdx9-tide"], b"Tide uses windowed blits"),
+        (["--rsdx9-tide", "--rsdx9-normvs"], b"without other Direct3D 9 scenes"),
         (["--fast-until", "14000"], b"end fast forward"),
     ]:
         bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *base_args,
                               "--rsdx9-fd", "13900", "--llvm-mingw", folder, *extra],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
         assert bad.returncode == 2 and key in bad.stderr, bad.stderr
+# Distinguish a successful reset from an old image still visible on screen.
+sea = [(130, 50, 9)]*1800 + [(151, 209, 235)]*200
+height = [(k%256,)*3 for k in range(2000)]
+normal = [(255, i//256, i%256) for i in range(2000)]
+wire = [(221, 230, 38)]*500 + [(20, 10, 10)]*1500
+shifted = [(151, 70, 20)]*2000
+views = [sea, height, normal, wire, sea, shifted, sea, sea, sea, shifted, sea]
+app["check_tide_views"](views)
+for i, broken in enumerate(views):
+    changed = views.copy()
+    changed[i] = shifted if broken == sea else sea
+    try:
+        app["check_tide_views"](changed)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError(f"bad Tide frame {i} accepted")
 print("signed-app RS-GPU layouts and private timing exports OK")
