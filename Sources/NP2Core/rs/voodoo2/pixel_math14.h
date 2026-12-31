@@ -55,6 +55,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
         PS_SHARED const RS8PSMap *s = m->map + dst;
         unsigned arg = i->src[0], reg = arg & 255, divide = arg >> 24;
         int tmu = i->op == 66 && dst < 2 && rs8_tmu_active(s->stage.color);
+        int cube = (m->cubes >> dst) & 1;
         int vary = i->op == 66 && (tmu || rs8_ps14_vary(s));
         // Evaluate the two adjacent lanes only when filter choice
         // depends on the footprint. Project before measuring it.
@@ -73,7 +74,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
                 r[dst] = rs8_ps1_limit(t, m->cubes);
                 break;
             }
-            if (!(PS_ABS(t.x) <= 1.e30f && PS_ABS(t.y) <= 1.e30f && PS_ABS(t.z) <= 1.e30f)) {
+            if (!rs8_sample_valid(t, rs8_sample_z(s, cube))) {
                 if (which == 0) return 0;
                 t = PS_SPLAT(0.f);
             }
@@ -82,7 +83,6 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
         if (i->op == 66) {
             unsigned at = vary ? lane : 0;
             RS8UV uv = coord[at].xy;
-            int cube = (m->cubes >> dst) & 1;
             unsigned face = cube ? rs8_ps_cube(coord[at], &uv) : 0;
             RS8Color g = PS_SPLAT(0.f);
             float lod = 0.f;

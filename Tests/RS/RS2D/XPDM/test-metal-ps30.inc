@@ -50,7 +50,8 @@ static void pixel_program30(bool replay, bool perspective, bool clip)
     s.helpers = info.dependent;
     assert(s.helpers == RS8_PS2A_QUAD && info.samples == 0x8000);
     s.constants[0] = (RS8Color){64,2,0,1};
-    s.high[191] = (RS8Color){.25f,.25f,0,1};
+    // The 2D read must retain W = 1 even with an oversized spare Z.
+    s.high[191] = (RS8Color){.25f,.25f,perspective ? 0x1p110f : 0.f,1};
     RS8PSMap *map = rs8_ps_mutable(&s.base,15);
     map->stage = (RS8Stage){.u=1,.v=1,.min=1,.mag=1,.mip=2};
     map->face[0] = (RS8Image){.width=2,.height=2,.format=RS8_8888,.levels=2,

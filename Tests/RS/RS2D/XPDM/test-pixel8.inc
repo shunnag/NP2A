@@ -213,9 +213,61 @@ static void ps_sampling_modes(void)
     rs8_configure_raster(NULL, NULL, NULL, NULL);
 }
 
+// The unused third component can hold an unrelated intermediate.
+// Red at (0,0) and green at (.75,.25) distinguish a bad fallback
+// coordinate from both the requested sample and a discarded pixel.
+static void test_plane_coordinates8(void)
+{
+    const uint16_t pixels[] = {0xf800,0x07e0,0x001f,0xffff,0xf81f};
+    const uint8_t *ram = (const uint8_t *)pixels;
+    const RS8Image plane = {.width=2, .height=2, .levels=2, .format=RS8_565,
+                            .offset={0,8}, .pitch={4,2}};
+    const float unused[] = {0, 0x1p110f, INFINITY, NAN};
+    for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode) {
+        RS8PS20State s = {0};
+        spatial_program8(&s,mode,SPATIAL_2D);
+        s.base.map[0].face[0] = plane;
+        for (unsigned i = 0; i < sizeof unused/sizeof *unused; ++i) {
+            RS8PSFace f = {0};
+            RS8Color w = {1,0,0,0}, step = {1,0,0,1}, zero = {0}, got = {0};
+            // The projected cases start inside the vertex input limits.
+            int project = mode == CUBE_PROJECT || (mode == CUBE_PS11 && i == 1);
+            s.base.projection = project ? 4 : 0;
+            float q = project ? 0x1p-110f : 1.f, depth = -1;
+            for (unsigned j = 0; j < 3; ++j)
+                f.v[j].t[0] = (RS8Color){.75f*q,.25f*q,project ? 1.f : unused[i],q};
+            if (s.base.model20)
+                assert(rs8_ps20_fragment(ram,&s,&f,w,&got,zero,1,step,&depth,(RS8PS20Steps){0}));
+            else assert(rs8_ps_fragment_at(ram,&s.base,&f,w,&got,zero,1,step,&depth,0));
+            assert(rs8_pack(got) == 0xff00ff00);
+        }
+    }
+
+    RS8VS20 vs = {.ram=ram};
+    vs.program.extended = RS8_VS30_MODE;
+    vs.program.output.sampler[0] = SPATIAL_2D;
+    vs.map[0].face[0] = plane;
+    vs.map[0].stage = (RS8Stage){.min=1,.mag=1,.mip=2,.u=3,.v=3};
+    RS8VSInstruction read = {.op=95,.arg={0xe40000,0xe40000}}; // texldl from r0, s0
+    int address[5] = {0};
+    for (unsigned i = 0; i < sizeof unused/sizeof *unused; ++i) {
+        RS8Vec r = {.75f,.25f,unused[i],0};
+        assert(rs8_pack(rs8_vs20_math(&vs,&read,&r,address)) == 0xff00ff00);
+        r.w = 1;
+        assert(rs8_pack(rs8_vs20_math(&vs,&read,&r,address)) == 0xffff00ff);
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        RS8Vec r = {.75f,.25f,0,0};
+        r[i] = INFINITY;
+        assert(rs8_pack(rs8_vs20_math(&vs,&read,&r,address)) == (i == 2 ? 0xff00ff00u : 0));
+    }
+    puts("RS-GPU 2D sampling: projected XY, ps_1_x, ps_2_0 and vertex LOD ignore unused Z");
+}
+
 static void ps_math(void)
 {
     ps_math14();
+    test_plane_coordinates8();
     test_cube_lod8();
     test_volume_span8();
     check_mip8();

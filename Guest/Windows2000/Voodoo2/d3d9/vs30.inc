@@ -42,26 +42,27 @@ static BOOL draw_vs30(unsigned pass)
         0x02000001,0xe00f0009,0x90e40000,
         0x02000001,0xe01f0007,0xabe4000a, D3DVS_END()
     };
+    unsigned k = pass - VS30_MOVE, unit = k == 1 ? 0 : k == 2 ? 2 : 3;
     DWORD texture_read[] = {
         D3DVS_VERSION(3,0),
         0x0200001f,0x80000000,0x900f0000,
         0x0200001f,0x80000000,0xe00f0009,
         0x0200001f,0x8000000a,0xe00f0007,
-        0x0200001f,0x90000000,0xa00f0800,
+        0x0200001f,0x90000000,0xa00f0800+unit,
         0x02000001,0xe00f0009,0x90e40000,
-        0x0300005f,0x800f001f,0xa0e4000a,0xa0e40800,
+        0x02000001,0x800f001e,0xa0e4000a,             // mov r30, c10
+        0x03000005,0x8004001e,0xa0aa000a,0xa0aa000a,  // mul r30.z, c10.z, c10.z
+        0x0300005f,0x800f001f,k == 2 ? 0x80e4001e : 0xa0e4000a,0xa0e40800+unit,
         0x02000001,0xe00f0007,0x80e4001f, D3DVS_END()
     };
-    unsigned k = pass - VS30_MOVE, unit = k == 1 ? 0 : k == 2 ? 2 : 3;
     DWORD sampler = D3DVERTEXTEXTURESAMPLER0 + unit;
-    texture_read[12] += unit;
-    texture_read[19] += unit;
     if (!vs30_shader[k])
         TRY("VS30 shader", IDirect3DDevice9_CreateVertexShader(dev,k ? texture_read : simple,&vs30_shader[k]));
     if (!vs30_bind_color()) return FALSE;
     TRY("VS30 program", IDirect3DDevice9_SetVertexShader(dev,vs30_shader[k]));
     const float value[] = {0.f,-1.f,2.f,1.f};
-    const float coord[] = {.125f,.125f,0.f,k == 1 ? -1.f : k == 2 ? 1.f : 0.f};
+    // The green level still comes from W=1 when the unused Z overflows.
+    const float coord[] = {.125f,.125f,k == 2 ? 0x1p80f : 0.f,k == 1 ? -1.f : k == 2 ? 1.f : 0.f};
     TRY("VS30 constant", IDirect3DDevice9_SetVertexShaderConstantF(dev,10,k ? coord : value,1));
     if (k) {
         if (!vs30_image) {

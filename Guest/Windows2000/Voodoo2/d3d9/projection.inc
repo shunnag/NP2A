@@ -49,10 +49,12 @@ static BOOL draw_projection(unsigned pass)
             a[j].y = (height-SIDE)*.5f + SIDE*(j>>1) - .5f;
             a[j].z = .25f;
             a[j].rw = 1.f - .5f*u;
-            a[j].u = 2.f*u;
-            a[j].v = .5f;
+            // Scale U, V and Q together. COUNT4 divides by Q, leaving
+            // the same image even though the unused R/Q is over 1e30.
+            a[j].u = 2.f*u * 0x1p-110f;
+            a[j].v = .5f * 0x1p-110f;
             a[j].r = 1.f;
-            a[j].q = 1.f+u;
+            a[j].q = (1.f+u) * 0x1p-110f;
         }
         TRY("Draw projected PS", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, a, sizeof a[0]));
         TRY("Reset project PS", IDirect3DDevice9_SetPixelShader(dev, NULL));

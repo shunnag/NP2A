@@ -49,7 +49,8 @@ static BOOL draw_pixel20(unsigned pass)
                        mip ? .25f : .75f, 1.f, {{0}},
                        {mip ? x : 2*x, mip ? .375f : 2*y, .25f + .5f*x, mip ? 1.f : 2.f}};
     }
-    float value[4] = {mip ? 32.f : 1.f, 1.f, 1.f, 1.f};
+    // TEXLDB uses XY and W. The large result in r4.z is unrelated.
+    float value[4] = {mip ? 32.f : 1.f, 1.f, mip ? 0x1p110f : 1.f, 1.f};
     TRY("ps_2_0 FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX8 | 0x80000000u));
     TRY("ps_2_0 bind", IDirect3DDevice9_SetPixelShader(dev, mip ? lookup20 : depth20));
     TRY("ps_2_0 c31", IDirect3DDevice9_SetPixelShaderConstantF(dev, 31, value, 1));

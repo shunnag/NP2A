@@ -31,6 +31,18 @@
 #endif
 #include "volume_math8.h"
 RS8_PIXEL_CODE(
+// Check the coordinates consumed by the fetch, after swizzling and
+// projection. A spare component may contain an unrelated calculation.
+static inline int rs8_sample_z(PS_SHARED const RS8PSMap *s, int cube)
+{
+    return cube || s->depth || rs8_shadow_format(s->face[0].format);
+}
+
+static inline int rs8_sample_valid(RS8Color t, int xyz)
+{
+    return PS_ABS(t.x) <= 1.e30f && PS_ABS(t.y) <= 1.e30f && (!xyz || PS_ABS(t.z) <= 1.e30f);
+}
+
 static inline RS8Color rs8_ps_arg(PS_LOCAL const RS8Color *r, unsigned a)
 {
     RS8Color value = r[a & 255];
@@ -377,8 +389,7 @@ static inline int rs8_ps_pixel_lanes(PS_SHARED const unsigned char *ram, PS_SHAR
             if (kill.x < 0 || kill.y < 0 || kill.z < 0) return false;
         }
         RS8Color tex = tc[0];
-        if (!(PS_ABS(tex.x) <= 1.e30f && PS_ABS(tex.y) <= 1.e30f && PS_ABS(tex.z) <= 1.e30f))
-            return false;
+        if (!rs8_sample_valid(tex, 0)) return false;
         r[2] = PS_FILTER(ram, m->map, 0, tex.xy, lod.x, grad[0], 0.f);
         PS_SHARED const RS8PSInstruction *i = m->program.inst + end;
         rs8_ps_put(r, i->dst, rs8_ps_alu(r, i, m));
@@ -427,12 +438,10 @@ static inline int rs8_ps_pixel_lanes(PS_SHARED const unsigned char *ram, PS_SHAR
             if (steps > 1) for (unsigned l = 0; l < 2; ++l) other[l].r[target] = at[l];
             continue;
         }
-        if (!(PS_ABS(tex.x) <= 1.e30f && PS_ABS(tex.y) <= 1.e30f && PS_ABS(tex.z) <= 1.e30f))
-            return false;
+        int cube = (m->cubes >> j) & 1, xyz = rs8_sample_z(s, cube);
+        if (!rs8_sample_valid(tex, xyz)) return false;
         if (steps) for (unsigned l = 0; l < 2; ++l)
-            if (!(PS_ABS(at[l].x) <= 1.e30f && PS_ABS(at[l].y) <= 1.e30f && PS_ABS(at[l].z) <= 1.e30f))
-                at[l] = tex;
-        int cube = (m->cubes >> j) & 1;
+            if (!rs8_sample_valid(at[l], xyz)) at[l] = tex;
         RS8Color g = grad[j];
         float level = steps & 1 ? rs8_dependent_lod(s, cube, tex, at[0], at[1], &g) : lod[j];
         r[target] = rs8_legacy_sample(ram, s, cube, tex, level, g, light);
@@ -467,15 +476,19 @@ RS8_PIXEL_CODE(
 // D3DTTFF_PROJECTED belongs to the stage, independently of the RHW
 // used to interpolate the original vector. Form the denominator at
 // the sample. A zero divisor follows the ps_1_4 projected-read rule.
-static inline RS8Color rs8_project_texture(RS8Color p, unsigned count)
+static inline RS8Color rs8_project_texture(PS_SHARED const RS8PSState *m, unsigned j,
+                                           RS8Color p, unsigned count)
 {
     PS_MATH
     float q = count == 4 ? p.w : count == 3 ? p.z : p.y;
     RS8Color uv = q != 0.f ? PS_DIVIDE(p, q) : PS_SPLAT(0.f);
     if (count < 4) uv.z = 0.f;
     if (count < 3) uv.y = 0.f;
-    if (!(PS_ABS(uv.x) <= 1.e30f && PS_ABS(uv.y) <= 1.e30f && PS_ABS(uv.z) <= 1.e30f))
-        uv = PS_SPLAT(0.f);
+    // COUNT4 divides XY by W even for 2D. Keep the projected Z
+    // available to legacy instructions such as TEXKILL.
+    int xyz = !(m->program.samples & (1u << j)) ||
+              rs8_sample_z(rs8_fixed_map(m, j), m->cubes & (1u << j));
+    if (!rs8_sample_valid(uv, xyz)) uv = PS_SPLAT(0.f);
     uv.w = 1.f;
     return uv;
 }
@@ -499,7 +512,7 @@ static inline int rs8_ps_fragment_group(PS_SHARED const unsigned char *ram, PS_S
         int cube = !PS_DIRECT && rs8_direct_cube(m, j);
         if (!PS_DIRECT && (count || cube)) {
             PS_SHARED const RS8PSMap *map = rs8_fixed_map(m, j);
-            if (count) tc[j] = rs8_project_texture(tc[j], count);
+            if (count) tc[j] = rs8_project_texture(m, j, tc[j], count);
             // Divide the neighbours before measuring the footprint:
             // q may vary even for a triangle with constant RHW.
             if ((m->program.samples & (1u << j)) && rs8_ps14_vary(map)) {
@@ -508,12 +521,12 @@ static inline int rs8_ps_fragment_group(PS_SHARED const unsigned char *ram, PS_S
                 int coarse = count && rs8_mip_extent(map->sampling);
                 RS8Color origin = coarse ? helper : weights;
                 RS8Color center = coarse ?
-                    rs8_project_texture(rs8_ps14_coord(f, j, origin, perspective, step, 0), count) : tc[j];
+                    rs8_project_texture(m, j, rs8_ps14_coord(f, j, origin, perspective, step, 0), count) : tc[j];
                 RS8Color dx = rs8_ps14_coord(f, j, origin, perspective, step, 1);
                 RS8Color dy = rs8_ps14_coord(f, j, origin, perspective, step, 2);
                 if (count) {
-                    dx = rs8_project_texture(dx, count);
-                    dy = rs8_project_texture(dy, count);
+                    dx = rs8_project_texture(m, j, dx, count);
+                    dy = rs8_project_texture(m, j, dy, count);
                 }
                 float level;
                 if (cube)
@@ -548,7 +561,7 @@ static inline int rs8_ps_fragment_group(PS_SHARED const unsigned char *ram, PS_S
             unsigned count = (m->projection >> (3*j)) & 7u;
             for (unsigned l = 0; l < 2; ++l) {
                 RS8Color t = rs8_ps14_coord(f, j, weights, perspective, step, l+1);
-                adjacent[l][j] = count ? rs8_project_texture(t, count) : t;
+                adjacent[l][j] = count ? rs8_project_texture(m, j, t, count) : t;
             }
         }
         return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary, adjacent[0], adjacent[1]);
@@ -559,7 +572,7 @@ static inline int rs8_ps_fragment_group(PS_SHARED const unsigned char *ram, PS_S
             unsigned count = (m->projection >> (3*j)) & 7u;
             for (unsigned l = 0; l < 2; ++l) {
                 RS8Color t = rs8_ps14_coord(f, j, weights, perspective, step, l+1);
-                adj[l].t[j] = count ? rs8_project_texture(t, count) : t;
+                adj[l].t[j] = count ? rs8_project_texture(m, j, t, count) : t;
             }
         }
         return rs8_ps_pixel_lanes(ram, m, tc, lod, grad, src, secondary, depth, adj);

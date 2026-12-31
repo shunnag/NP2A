@@ -216,6 +216,7 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
     unsigned unit = gradients ? (i->dst >> 8) & 15 : i->src[1], control = (i->op >> 16) & 3;
     PS_SHARED const RS8PSMap *s = unit < 6 ? m->base.map + unit : m->extra + (unit - 6);
     int vary = !level && rs8_ps14_vary(s), cube = (m->base.cubes >> unit) & 1;
+    int xyz = rs8_sample_z(s, cube);
     RS8UV uv[4];
     RS8Color coord[4];
     unsigned side[4] = {0,0,0,0};
@@ -223,8 +224,7 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
     for (unsigned j = 0; j < n; ++j) {
         RS8Color t = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[0]);
         if (control == 1) t = t.w != 0.f ? PS_DIVIDE(t, t.w) : PS_SPLAT(0.f);
-        if (!(PS_ABS(t.x) <= 1.e30f && PS_ABS(t.y) <= 1.e30f && PS_ABS(t.z) <= 1.e30f))
-            t = PS_SPLAT(0.f);
+        if (!rs8_sample_valid(t, xyz)) t = PS_SPLAT(0.f);
         coord[j] = t;
         uv[j] = t.xy;
         if (cube) side[j] = rs8_ps_cube(t, uv + j);

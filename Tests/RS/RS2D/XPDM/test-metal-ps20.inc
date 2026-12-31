@@ -330,7 +330,9 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         RS8PSUV *t = &extra[i/3].v[i%3];
         float x = v[i].x / width, y = v[i].y / height;
         t->t[6] = (RS8Color){x, y, .25f, x-.25f};
-        t->t[7] = (RS8Color){(aniso ? 256*x : 4*x)-.25f, 2*y, 0, 2};
+        // Homogeneous rescaling must not shift the 2D TEXLDP sample.
+        float q = srgb ? 0x1p-110f : 2.f;
+        t->t[7] = (RS8Color){((aniso ? 128*x : 2*x)-.125f)*q, y*q, 1, q};
     }
     for (unsigned j = 0; j < 2; ++j) {
         assert(rs8_ps_coords(&s.base, v + 3*j, extra+j));

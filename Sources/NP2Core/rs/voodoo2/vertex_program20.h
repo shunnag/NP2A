@@ -102,9 +102,11 @@ static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,
     if (i->op == 95) {
         unsigned reg = i->arg[1], unit = reg & 3;
         const RS8PSMap *m = vs->map + unit;
+        unsigned type = vs->program.output.sampler[unit];
+        if (type == 2) a.z = 0.f; // 2D TEXLDL uses XY and the level in W.
         if (!rs8_finite(a)) return (RS8Vec)0;
         RS8UV uv = a.xy;
-        unsigned face = vs->program.output.sampler[unit] == 3 ? rs8_ps_cube(a, &uv) : 0;
+        unsigned face = type == 3 ? rs8_ps_cube(a, &uv) : 0;
         RS8Color texel = rs8_vs_filter(vs->ram, m, face, uv, a.z, a.w);
         return rs8_swizzle(texel, reg >> 16);
     }

@@ -6,7 +6,7 @@ enum { VOLUME_SPAN_WORDS = 4681, VOLUME_SPAN_CASES = 16 };
 static void volume_span8(RS8PS20State *s, unsigned mode, unsigned base, uint32_t *pixels, unsigned test)
 {
     static const unsigned limits[VOLUME_SPAN_CASES] = {1,2,4,8,16,16,16,10,16,16,16,16,16,16,16,16};
-    spatial_program8(s,mode,true);
+    spatial_program8(s,mode,SPATIAL_VOLUME);
     RS8PSMap *m = &s->base.map[0];
     m->stage.min = 3;
     m->stage.mag = 2;
