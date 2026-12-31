@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Package the NP21/W review patches and standalone probes, with upstream notices.
+Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import io
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PATCHES = "Patches/NP21W"
+SUPPORT = ("LICENSE", "Scripts/test-core-sse", "Tests/CoreBench/sse-alias.c",
+           "Tests/CoreBench/packed-shift.c", "Tests/CoreBench/resume.S")
+NOTICES = ("LICENSE.TXT", "LICENSE-GD54XX.TXT", "LICENSE-I386C.TXT",
+           "LICENSE-I386C-FPU.TXT", "LICENSE-I386C-SIMD.TXT")
+
+
+def contents(archive):
+    # Validate the same bytes from which we copy notices. The source ZIP is
+    # supplied by the reviewer, never included or downloaded by this script.
+    sources = io.BytesIO(archive.read_bytes())
+    versions = runpy.run_path(str(ROOT / PATCHES / "test-win-objects.py"))["REVISIONS"]
+    if hashlib.sha256(sources.getbuffer()).hexdigest() not in versions:
+        raise SystemExit("Expected the reviewed rev108 beta 7 or 8 source ZIP")
+    data = {}
+    with zipfile.ZipFile(sources) as upstream:
+        for name in NOTICES:
+            rel = "LICENSES/" + name
+            data[rel] = upstream.read("np21w-src-rev108-scanlines-v2/" + rel)
+
+    # Avoid including local guest data, build output or untracked changes.
+    paths = subprocess.check_output(["git", "ls-files", "-z", "--", PATCHES], cwd=ROOT)
+    names = [p for p in paths.decode().split("\0") if re.fullmatch(
+        PATCHES + r"/(README\.md|rev108b[78]-[a-z0-9-]+\.patch|test-[a-z0-9-]+\.(py|c|cpp))", p)]
+    for name in [*names, *SUPPORT, PATCHES + "/package.md"]:
+        source = ROOT / name
+        if source.is_symlink() or not source.is_file():
+            raise SystemExit(f"Expected a regular source file: {name}")
+        data["README.md" if name.endswith("/package.md") else name] = source.read_bytes()
+
+    # Every proposal in the review guide must have a corresponding file, and
+    # no new patch should be distributed without its explanation.
+    guide = data[PATCHES + "/README.md"].decode()
+    inventory = {PATCHES + "/" + name for name in re.findall(r"\((rev108b[78]-[\w-]+\.patch)\)", guide)}
+    if not inventory or inventory != {name for name in data if name.endswith(".patch")}:
+        raise SystemExit("Update the NP21/W patch list in README.md before packaging")
+    for test in re.findall(r"\((test-[\w-]+\.py)\)", guide):
+        if PATCHES + "/" + test not in data:
+            raise SystemExit(f"Missing test: {test}")
+    data["SHA256SUMS"] = "".join(f"{hashlib.sha256(data[n]).hexdigest()}  {n}\n"
+                                  for n in sorted(data)).encode()
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path, help="np21w-src-rev108-scanlines-v2.zip")
+    parser.add_argument("output", type=Path, help="new review ZIP")
+    args = parser.parse_args()
+    files = contents(args.archive)
+    result = io.BytesIO()
+    with zipfile.ZipFile(result, "w") as out:
+        for name in sorted(files):
+            entry = zipfile.ZipInfo(name)  # fixed timestamp, no host paths
+            entry.create_system = 3
+            entry.external_attr = (0o100755 if name.endswith(".py") or name.startswith("Scripts/")
+                                   else 0o100644) << 16
+            out.writestr(entry, files[name], compress_type=zipfile.ZIP_DEFLATED)
+    try:
+        with args.output.open("xb") as dest:
+            dest.write(result.getbuffer())
+    except FileExistsError:
+        raise SystemExit(f"File exists: {args.output}") from None
+    print(f"{hashlib.sha256(result.getbuffer()).hexdigest()}  {args.output}")
+
+
+if __name__ == "__main__":
+    main()

@@ -37,6 +37,8 @@
 
 各試験は上記のソースZIPをそのまま受け取り、一時フォルダで対象の差分だけを適用します。MacではPython 3.9以降、Git、ClangとClang++を用意し、リポジトリのルートで次のように実行します。Windowsのディスクやゲスト用ドライバは不要です。
 
+NP2A-RSの作業ツリーからレビュー用のZIPを作るには、下記の `src` を指定して `Scripts/export-np21w "$src" review.zip` を実行します。差分、単独試験、実行手順、著作権表示と検証用のハッシュが入ります。元のソースZIPは含めません。既存の出力先は上書きしません。
+
 ```sh
 src="/path/to/np21w-src-rev108-scanlines-v2.zip"
 python3 Patches/NP21W/test-sep-clock.py "$src"
