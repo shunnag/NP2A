@@ -213,7 +213,10 @@ static bool rs8_build_done(void)
 // waiting for its predecessor, even during a burst of resets.
 static void rs8_enqueue_build(dispatch_block_t block)
 {
-    dispatch_queue_t worker = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    // Initial pipelines are on the path to interactive guest drawing.
+    // Utility QoS can leave the CPU rasterizing for most of a minute
+    // on a cold cache. Stay below the emulation thread's priority.
+    dispatch_queue_t worker = dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
     dispatch_group_t previous = rs8_building;
     dispatch_group_t next = dispatch_group_create();
     rs8_building = next;
