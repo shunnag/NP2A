@@ -271,14 +271,14 @@ static void color_samples8(unsigned n, unsigned mask, unsigned mode, bool comput
             unsigned at=8*c.stride+x, rgb=0, z=0;
             if ((mask & (1u<<i)) && (x>32 || offset[i]>0)) {
                 int dx=0;
-                if (x==32 || mask!=(1u<<n)-1) {
+                if ((mode || !rs8_legacy_profile) && (x==32 || mask!=(1u<<n)-1)) {
                     for (unsigned j=0; j<n; ++j) if ((mask & (1u<<j)) && (x>32 || offset[j]>0)) {
                         dx=offset[j];
                         break;
                     }
                 }
                 float t=((int)x-32)*256-16;
-                unsigned red=(unsigned)((t+dx)*255/8192+.5f);
+                unsigned red=(unsigned)(fmaxf(0.f,t+dx)*255/8192+.5f);
                 if (255-red>127) {
                     rgb=(red<<16)|((255-red)<<8)|64;
                     z=rs8_z(.25f+(t+offset[i])/16384);
@@ -289,6 +289,57 @@ static void color_samples8(unsigned n, unsigned mask, unsigned mode, bool comput
                         n,mask,mode,i,x,rgb,z,c.xrgb[at],c.depth[at],g.xrgb[at],g.depth[at]);
             assert(c.xrgb[at]==rgb && g.xrgb[at]==rgb && c.depth[at]==z && g.depth[at]==z);
         }
+    }
+    assert(!memcmp(a.gpu,b.gpu,n*ND2_GPU_BYTES));
+    state=saved;
+    free(a.pixels);
+    free(a.gpu);
+    free(b.gpu);
+}
+
+// At x=32, the first column lies 1/8 pixel to the left of this
+// one-pixel-wide triangle. The positive taps can still be covered.
+// Red extrapolates above one, green specular below zero. Both clamp
+// before modulation/addition, while blue stays inside the colour range.
+static void legacy_color_samples8(unsigned n, bool compute, bool replay)
+{
+    unsigned saved = state, before = submissions;
+    ND2 a = {.pixels=calloc(1,XPDM_BYTES), .gpu=calloc(n,ND2_GPU_BYTES), .gpu_capacity=n};
+    ND2 b = {.pixels=a.pixels, .gpu=calloc(n,ND2_GPU_BYTES), .gpu_capacity=n};
+    RS8Packet q = {.op=RS8_DRAW, .version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1,
+        .width=64, .height=64, .count=1, .fvf=0x1c4,
+        .style={.shade=2, .cull=1, .specular=1,
+            .stage={.color=4, .color1=2, .color2=0, .alpha=2, .alpha1=2,
+                    .u=3, .v=3, .min=1, .mag=1, .mip=1}},
+        .image={.width=1, .height=1, .levels=1, .format=RS8_8888, .offset={XPDM_HEAP}, .pitch={4}}};
+    RS8Target cpu, gpu;
+    assert(a.pixels && a.gpu && b.gpu && !rs8_pending() && rs8_legacy_profile);
+    a.pixels[XPDM_HEAP/4] = 0xff808080;
+    assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
+    cpu.aa = gpu.aa = sample_bits8(n, (1u<<n)-1);
+    RS8Vertex v[6];
+    quad(v,32.125f,0,1,64,1);
+    for (unsigned i = 0; i < 3; ++i) {
+        v[i].diffuse = i==1 ? 0xff008000 : 0xffff8080;
+        v[i].secondary = i==1 ? 0x0000ff00 : 0;
+        v[i].u = v[i].v = .5f;
+        v[i].rw = 1.f;
+    }
+    compute_only = compute;
+    failed = false;
+    fail = replay;
+    rs8_triangle(&cpu,v);
+    assert(rs8_enqueue(&gpu,v));
+    rs8_drain(NULL);
+    fail = compute_only = false;
+    assert(failed==replay && submissions==before+n && !rs8_pending());
+    for (unsigned i = 0; i < n; ++i) {
+        RS8View c=rs8_sample_view(cpu.view[0],i), g=rs8_sample_view(gpu.view[0],i);
+        unsigned at=8*c.stride+32, expected=dx8[origin8(n)+i]>=32 ? 0x804048 : 0;
+        if (c.xrgb[at]!=expected || g.xrgb[at]!=expected)
+            fprintf(stderr,"legacy colour %ux tap=%u want=%06x CPU=%06x Metal=%06x\n",
+                    n,i,expected,c.xrgb[at],g.xrgb[at]);
+        assert(c.xrgb[at]==expected && g.xrgb[at]==expected);
     }
     assert(!memcmp(a.gpu,b.gpu,n*ND2_GPU_BYTES));
     state=saved;
@@ -316,6 +367,14 @@ static void mesh_samples8(bool recovery, bool deferred)
     RS8Transform t = {.width=W, .height=H, .far_z=0x3f800000u};
     for (unsigned j = 0; j < 4; ++j) t.world[5*j] = t.view[5*j] = t.projection[5*j] = 0x3f800000;
     Vertex v[] = {{-.875f,.875f,.25f,~0u},{.875f,.875f,.25f,~0u},{-.875f,-.875f,.25f,~0u}};
+    if (rs8_legacy_profile) {
+        // A two-pixel-wide ramp starting at x=8+1/8. Each tap sees
+        // the same colour even when the centre is outside the mesh.
+        v[0].x = v[2].x = 8.125f / 64.f - 1.f;
+        v[1].x = 10.125f / 64.f - 1.f;
+        v[0].diffuse = v[2].diffuse = 0xff8000ff;
+        v[1].diffuse = 0xff0080ff;
+    }
     memcpy(input, v, sizeof v);
     for (unsigned j = 0; j < N*3; ++j) ((uint16_t *)(input+0x10000))[j] = j%3;
     if (!rs8_metal_alpha_supported()) {
@@ -352,8 +411,17 @@ static void mesh_samples8(bool recovery, bool deferred)
         for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
             int u = x*256+p.x, v = y*256+p.y;
             bool hit = u >= 8*256 && v >= 8*256 && u+v < W*256;
+            unsigned rgb = 0xffffff;
+            if (rs8_legacy_profile) {
+                int dx = u - (8*256+32), dy = v - 8*256;
+                hit = dx >= 0 && dy >= 0 && dx*56 + dy < 112*256;
+                if (hit) {
+                    unsigned red = 136 - 64*(x-8), green = x == 8 ? 0 : 64*(x-8) - 8;
+                    rgb = (red<<16) | (green<<8) | 255;
+                }
+            }
             unsigned at = y*plane.stride+x;
-            assert(plane.xrgb[at] == (hit ? 0xffffffu : 0));
+            assert(plane.xrgb[at] == (hit ? rgb : 0));
             assert(plane.d24s8[at] == (hit ? 0x40000000u : 0));
         }
     }

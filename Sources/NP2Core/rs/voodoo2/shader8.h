@@ -8,7 +8,8 @@ _Static_assert(RS8_GLIDE_1555 == 0x47350000, "Metal Glide 1555 control");
 _Static_assert(RS8_GLIDE_2X2 == 0x47443232 && RS8_GLIDE_4X4 == 0x47443434, "Metal Glide dither modes");
 _Static_assert(RS8_FOG_FBI == 0x400 && RS8_FOG_PREFOG == 0x800, "Metal Glide fog flags");
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
-_Static_assert(RS8_STAT_BINS == 256 && RS8_STAT_EVENTS == 5 && RS8_PIXEL_STATS == 4194304 && RS8_POSITION_MASK == (8191u << 9),
+_Static_assert(RS8_STAT_BINS == 256 && RS8_STAT_EVENTS == 5 && RS8_PIXEL_STATS == 4194304 &&
+               RS8_LEGACY_MSAA == (1u << 23) && RS8_POSITION_MASK == (8191u << 9),
                "Metal Glide statistics and sample position");
 _Static_assert(RS8_SHADE_PERSPECTIVE == 6 && RS8_FOG_COLOR == 16, "Metal colour interpolation");
 _Static_assert(RS8_CLIP_Z == 1u << 29, "Metal XYZRHW depth clip");
@@ -552,6 +553,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         float3 pixel = w, sampleWeights = w;
         float4 interior = 0.f;
         uint pass = (hasPS20 || legacyMSAA) ? (features >> 9) & 8191u : 0u;
+        bool fixedCenter = pass && (features & (1u << 23)) && (!ps || !ps->program.count);
         float4 hi, lo;
         if (pass) {
             RS8SampleEdge u = {e.x >> 8, int(tail.x), c.x-b.x, c.y-b.y};
@@ -560,7 +562,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 rhw = float4(v[0].rw,v[1].rw,v[2].rw,1.f);
             RS8Interpolants sample = rs8_interpolants(u,t,l,pass,f.inverse,rhw);
             pixel = sample.center.xyz;
-            w = sample.interior.xyz;
+            w = fixedCenter ? pixel : sample.interior.xyz;
             if (hasPS20 && ps && ps->model20) {
                 interior = sample.interior;
                 if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) interior *= rhw;
@@ -599,6 +601,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float ramp = second.w;
             second = rs8_color_at(t, s0, s1, s2);
             if (s.fog == 1) second.w = ramp;
+        }
+        if (fixedCenter) {
+            src = saturate(src);
+            second = saturate(second);
         }
         if (ps) {
             bool wide = hasPS20 && ps->model20 && ps->model20 != RS8_FIXED_WIDE;

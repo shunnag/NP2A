@@ -93,7 +93,7 @@ typedef struct {
 enum { RS8_NEEDS_EXTENDED = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
        RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256,
        RS8_POSITION_SHIFT = 9, RS8_POSITION_MASK = 8191u << RS8_POSITION_SHIFT,
-       RS8_PIXEL_STATS = 1u << 22 };
+       RS8_PIXEL_STATS = 1u << 22, RS8_LEGACY_MSAA = 1u << 23 };
 
 static inline unsigned rs8_region_pass(const RS8Region *r)
 {

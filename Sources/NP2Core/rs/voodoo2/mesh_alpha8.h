@@ -486,12 +486,13 @@
         float4 rhw = float4(gradientReciprocal(a.position.w), gradientReciprocal(first.position.w),
                             gradientReciprocal(last.position.w), 0.f);
         float3 shade = w;
+        bool fixedCenter = pass && !directDXT5 && state[v.material].legacy_profile;
         float4 hi = float4(float3(e >> 16) * 65536.f, 0.f);
         float4 lo = float4(float3(e & 65535L), 0.f);
         if (pass) {
             RS8Interpolants t = alphaSamples(e, a.grid, first.grid, last.grid, pass, inverse, rhw);
             w = t.center.xyz;
-            shade = t.interior.xyz;
+            shade = fixedCenter ? w : t.interior.xyz;
             hi = t.high;
             lo = t.low;
         }
@@ -533,8 +534,8 @@
         if (any(e < 0)) return;
         if (pass || (!directDXT5 && snapColors && m.s.shade != 1)) {
             MipColor value = alphaColors(a, first, last, colors, clipped, shade, rhw, m.s);
-            v.diffuse = v.diffuseP = value.diffuse;
-            v.secondary = v.secondaryP = value.secondary;
+            v.diffuse = v.diffuseP = fixedCenter ? saturate(value.diffuse) : value.diffuse;
+            v.secondary = v.secondaryP = fixedCenter ? saturate(value.secondary) : value.secondary;
         }
         // The fixed untextured variant still uses the snapped colour,
         // fog and depth above. No texture coordinate can contribute.
@@ -659,9 +660,10 @@
             RS8Interpolants t = alphaSamples(e, a.grid, b.grid, c.grid, pass, inverse, r);
             w = t.center.xyz;
             if (!indexedPS20) {
-                MipColor value = alphaColors(a, b, c, colors, clipped, t.interior.xyz, r, m.s);
-                v.diffuse = value.diffuse;
-                v.secondary = value.secondary;
+                bool fixedCenter = state[v.material].legacy_profile && (!ps || !ps->program.count);
+                MipColor value = alphaColors(a, b, c, colors, clipped, fixedCenter ? w : t.interior.xyz, r, m.s);
+                v.diffuse = fixedCenter ? saturate(value.diffuse) : value.diffuse;
+                v.secondary = fixedCenter ? saturate(value.secondary) : value.secondary;
             }
         }
         if (!coords) return;

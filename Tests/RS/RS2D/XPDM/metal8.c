@@ -1945,6 +1945,18 @@ int main(void)
         color_samples8(9,256,mode,true,false);
         color_samples8(9,427,mode,false,true);
     }
+    rs8_configure_raster("legacy", NULL, NULL, NULL);
+    for (unsigned mode=0; mode<3; ++mode) {
+        color_samples8(4,10,mode,true,false);
+        color_samples8(9,511,mode,false,false);
+    }
+    legacy_color_samples8(2,false,false);
+    legacy_color_samples8(4,true,false);
+    legacy_color_samples8(9,false,true);
+    mesh_samples8(false,false);
+    mesh_samples8(true,true);
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
+    puts("RS-GPU MSAA: legacy fixed colours clamped at centre, shader centroids unchanged");
     for (unsigned mask = 0; mask < 8; ++mask) metal_samples8(mask & 1 ? 2 : 4, mask & 2, mask & 4);
     for (unsigned i = 0; i < 4; ++i) metal_samples8(9, i & 1, i & 2);
     for (unsigned k = 0; k < 16; ++k)

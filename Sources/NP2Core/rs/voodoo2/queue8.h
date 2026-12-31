@@ -348,6 +348,7 @@ static void rs8_select_pass(RS8Queue *a, RS8Passes *p)
         rs8_move_faces(a, p->previous, offset);
         p->previous = offset;
         a->region.features |= position << RS8_POSITION_SHIFT;
+        if (rs8_legacy_profile) a->region.features |= RS8_LEGACY_MSAA;
     }
 }
 

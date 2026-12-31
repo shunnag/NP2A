@@ -866,6 +866,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     bool constant_second = !r->colors && v[0].secondary == v[1].secondary && v[1].secondary == v[2].secondary;
     // A smooth line uses weights from the original endpoints. The
     // padded triangle edges are not a residual of those weights.
+    bool fixed_center = r->pass && rs8_legacy_profile && (!ps || !ps->program.count);
     bool alpha_uv = affine && s->test && !ps && s->cull != RS8_SMOOTH_CULL &&
                     rs8_active(&q->image) && s->stage.color != 1;
     RS8Basis basis = rs8_basis(v, inverse * RS8_UNIT_AREA, s->cull == RS8_SMOOTH_CULL);
@@ -976,9 +977,9 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 RS8Color rhw = {v[0].rw,v[1].rw,v[2].rw,1};
                 RS8Interpolants t = rs8_interpolants(a,b,c,r->pass,inverse,rhw);
                 pixel = t.center;
-                // Diffuse and specular are shared by covered samples, even
-                // before ps_2_0. Depth and edge coverage stay per sample.
-                shade = t.interior;
+                // The legacy fixed pipeline extrapolates colours at the same
+                // centre as the UVs. Keep shader colour inputs at centroid.
+                shade = fixed_center ? pixel : t.interior;
                 if (ps && ps->model20) {
                     interior = t.interior;
                     if (!affine) interior *= rhw;
@@ -996,6 +997,12 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 float ramp = second.w;
                 second = rs8_color_at(t, extra[0], extra[1], extra[2]);
                 if (s->fog == 1) second.w = ramp;
+            }
+            // Clamp before modulation. Saturating only the combined result
+            // lets an extrapolated colour brighten or darken the texture.
+            if (fixed_center) {
+                src = rs8_normalize(src);
+                second = rs8_normalize(second);
             }
             RS8Color step = flat_step, helper = pixel;
             if (coarse_projected || (ps && (!affine || ps->program.phase14 || ps->model20)) ||
