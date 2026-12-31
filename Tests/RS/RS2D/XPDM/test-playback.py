@@ -16,6 +16,28 @@ root = Path(__file__).resolve().parents[4]
 app = runpy.run_path(str(root / "Scripts/test-rs-app-win2000"))
 save = app["save_timing"]
 
+# Leave FPS/probe windows intact. A final short read can occur after the
+# last complete second, including on a frame already seen by the sampler.
+def check_audio_events():
+    events = app["audio_events"]
+    fast = dict(endFrame=30, audioUnderruns=1, audioDroppedFrames=0)
+    ok = dict(fast, endFrame=90, audioUnderruns=0)
+    lost = dict(fast, endFrame=150, audioUnderruns=0, audioDroppedFrames=4)
+    rows = [fast, ok, lost]
+    assert list(events(rows, {}, 30)) == [lost]  # older report
+    for end in (150, 159):
+        tail = dict(ok, endFrame=end, audioUnderruns=8, audioUnderrunFrames=2000)
+        assert list(events(rows, {"partialInterval": tail}, 30)) == [lost, tail]
+        assert list(events([], {"partialInterval": tail}, 30)) == [tail]
+        assert list(events([], {"partialInterval": tail}, end)) == []
+        # Frame and callback counters are sampled independently.
+        assert list(events([], {"partialInterval": dict(tail, audioUnderruns=0)}, 30))
+    assert not list(events([ok], {"partialInterval": ok}, 0))
+    assert rows == [fast, ok, lost]
+
+
+check_audio_events()
+
 # A child must be able to write well over the pipe and file buffer
 # capacities. stdout/stderr retain byte order and the tail survives
 # both a nonzero exit and a failure in the parent.

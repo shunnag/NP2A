@@ -41,6 +41,16 @@ def private_output(path):
     return open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
 
 
+def audio_events(rows, audio, fast_until):
+    """Include the final partial second without adding it to the speed or level tests."""
+    tail = audio.get("partialInterval")
+    for row in rows if tail is None else [*rows, tail]:
+        if row["endFrame"] <= fast_until:
+            continue
+        if row["audioUnderruns"] or row["audioDroppedFrames"] or row.get("audioUnderrunFrames"):
+            yield row
+
+
 def publication_times(log, pacing):
     """Partition post-core time without requiring a copy on a clean flip."""
     samples = {}
@@ -2572,11 +2582,10 @@ def playback(args, binary, path, cpu_profile=None):
                   f"thread CPU {cpu/1e6:.2f} ms, publish {publish/1e6:.2f} ms, "
                   f"audio {before}->{queued}/{target}, underruns {count}")
         publication_times(log, pacing)
-    for row in rows:
-        if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
-            missing = ("padded", row["audioUnderrunFrames"]) if "audioUnderrunFrames" in row else ()
-            print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
-                  "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"], *missing)
+    for row in audio_events(rows, audio, args.fast_until):
+        missing = ("padded", row["audioUnderrunFrames"]) if "audioUnderrunFrames" in row else ()
+        print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
+              "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"], *missing)
     if frame and args.rsinfo is None:
         fd = r["floppy"]
         require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and
