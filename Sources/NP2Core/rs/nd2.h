@@ -117,7 +117,7 @@ static inline bool nd2_features5(uint32_t value, uint32_t bits)
 
 enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2,
        ND2_INDEX32 = 4, ND2_OPAQUE_BLIT = 8, ND2_UNORM_TARGETS = 16, ND2_VERTEX_CXV8U8 = 32,
-       ND2_GLIDE_1555 = 64, ND2_MULTISAMPLE9 = 128 };
+       ND2_GLIDE_1555 = 64, ND2_MULTISAMPLE9 = 128, ND2_GLIDE_SS2 = 256 };
 
 static inline bool nd2_features6(uint32_t value, uint32_t bits)
 {
@@ -219,6 +219,7 @@ enum { ND2_DISPLAY_MODE, ND2_DISPLAY_FLIP, ND2_DISPLAY_COPY, ND2_DISPLAY_RENDER,
 // In 9x mode the guest owns three planes per allocation. The same
 // offsets select two more triplets in private memory. No new guest
 // address range, PCI mapping or change to the ordinary video heap.
+// Glide can also keep two RGB565 or D16 planes in these banks.
 enum { ND2_BANK_WORDS = ND2_SIZE / ND2_PAGE / 64 };
 typedef struct {
     uint64_t bits[ND2_BANK_WORDS];
@@ -342,6 +343,7 @@ void nd2_destroy(ND2 *);
 bool nd2_request(ND2 *, void *packet, unsigned bytes);
 bool nd2_valid(const ND2State *);
 bool nd2_scan_valid(const ND2State *, uint32_t offset);
+bool nd2_primary_banks_valid(const uint64_t *, bool primary);
 bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
 unsigned nd2_pointer_size(const ND2Pointer *);
 const uint32_t *nd2_scanout(ND2 *);

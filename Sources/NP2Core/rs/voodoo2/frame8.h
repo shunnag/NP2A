@@ -60,6 +60,8 @@ static bool rs8_samples_busy(void)
 static bool rs8_submit_end(ND2 *d)
 {
     RS8Queue *a = &rs8_queue;
+    // A lockable Glide pair must be resolved before either page is read.
+    if (a->aa & RS8_GLIDE_SS2) return false;
     if (!d->gpu || d->gpu_finish != rs8_flush || !nd2_paged(d->state.active) ||
         !rs8_pending() || a->chip || rs8_owner ||
         (!a->mesh_bytes && !rs8_metal_triangles(&a->region))) return false;

@@ -381,8 +381,12 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     # with exactly the corresponding number of complete planes.
     for count, flags, tall, banks in ((1, 0, False, False), (2, 0x08000000, False, False),
                                       (4, 0x10000000, False, False), (9, 0x18000000, False, True),
-                                      (1, 0, True, False), (1, 0, False, True)):
+                                      (1, 0, True, False), (1, 0, False, True),
+                                      (2, 0x08000000, False, True)):
+        primary = banks and count == 2
         mode = f"xrgb-gpu{count}" + ("-tall" if tall else "") + ("-banks" if banks else "")
+        if primary:
+            mode += "-primary"
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
@@ -390,18 +394,34 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         tag, = struct.unpack_from("<I", data, start + 32)
         length = 0x800000 if tall else count * 0x600000
         tail = start + 36 + 0x300004 + length
-        bank_size = 2048 + 4*4096 if banks else 0
+        pages = 150 if primary else 1
+        bank_size = 2048 + 2*(pages+1)*4096 if banks else 0
         if (size != tail - start + bank_size + 8 or tag != (0x80300004 | flags) or
                 bool(data[start+6] & 0x40) != tall or bool(data[start+6] & 0x10) != (count == 9) or
-                bool(data[start+6] & 8) != banks):
+                bool(data[start+6] & 8) != banks or bool(data[start+6] & 4) != primary):
             raise SystemExit(f"Unexpected {mode} layout")
         bad = []
         invalid(mode + "-rows", data[:start+6] + bytes([data[start+6] ^ 0x40]) + data[start+7:])
         invalid(mode + "-bank-tag", data[:start+6] + bytes([data[start+6] ^ 8]) + data[start+7:])
         if banks:
             bitmap = data[tail:tail+2048]
-            if int.from_bytes(bitmap, "little") != ((1 << 768) | (1 << 16383)):
-                raise SystemExit("Unexpected 9x dirty map")
+            low = (1 << pages) - 1 if primary else 1 << 768
+            if int.from_bytes(bitmap, "little") != (low | (1 << 16383)):
+                raise SystemExit("Unexpected sample bank map")
+            if primary:
+                for label in ("tag", "hole", "size"):
+                    b = bytearray(data)
+                    if label == "tag":
+                        b[start+6] ^= 4
+                    elif label == "hole":
+                        b[tail] ^= 2
+                        b[tail+20] = 1
+                    else:
+                        b[tail+18] ^= 0x20
+                        b[tail+96] = 1
+                    checksum = start + size - 4
+                    struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+                    invalid(mode + "-primary-" + label, b)
             if count == 1:
                 # A valid CRC must not make guest scanout memory a sample bank.
                 b = bytearray(data)

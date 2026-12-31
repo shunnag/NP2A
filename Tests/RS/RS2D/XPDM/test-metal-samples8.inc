@@ -140,7 +140,7 @@ static void metal_samples8(unsigned n, bool compute, bool replay)
 
 // Coverage and Z move with the sample. A texture and the resulting
 // alpha test do not. Use a cutout that passes exactly on the midpoint.
-static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool compute, bool replay)
+static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool compute, bool replay, bool super)
 {
     enum { W=96, H=96 };
     unsigned saved=state, before=submissions, mask=(1u<<n)-1;
@@ -154,9 +154,15 @@ static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool c
     assert(a.pixels && a.gpu && b.gpu && !rs8_pending());
     a.pixels[XPDM_HEAP/4] = 0x00ffffff;
     a.pixels[XPDM_HEAP/4+1] = 0xffffffff;
+    if (super) {
+        q.version=RS8_VERSION;
+        // 126.504 rounds to 127 at x=37.75. Use the first
+        // passing byte above that tap to distinguish it from 38.25.
+        q.style.reference=128;
+    }
     RS8Target cpu,gpu;
     assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
-    cpu.aa = gpu.aa = sample_bits8(n, mask);
+    cpu.aa = gpu.aa = sample_bits8(n, mask) | (super ? RS8_GLIDE_SS2 : 0);
     RS8Vertex v[6];
     RS8PSFace face = {0};
     quad(v,6,6,64,64,1);
@@ -201,13 +207,15 @@ static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool c
             bool inside=a256>=0 && b256>=0 && a256+b256<64*256;
             // With twice the RHW at the right end, equal weights
             // meet a third of the way across the 64-pixel span.
-            bool hit=inside && (perspective ? 3*(x-6)>=64 : x>=38);
-            unsigned at=y*c.stride+x, want=hit ? 0xffffff : 0;
+            int u256=super ? a256 : (x-6)*256;
+            bool hit=inside && (perspective ? 3*u256>=64*256 : u256>=32*256);
+            unsigned at=y*c.stride+x, want=hit ? (super ? 0xffff : 0xffffff) : 0;
             unsigned depth=hit ? rs8_z(.25f+a256/32768.f) : 0;
-            if (c.xrgb[at]!=want || g.xrgb[at]!=want || c.depth[at]!=depth || g.depth[at]!=depth)
-                fprintf(stderr,"MSAA texture %u %ux perspective=%d sample=%u (%d,%d): expected=%06x/%u CPU=%06x/%u Metal=%06x/%u\n",
-                        mode,n,perspective,i,x,y,want,depth,c.xrgb[at],c.depth[at],g.xrgb[at],g.depth[at]);
-            assert(c.xrgb[at]==want && g.xrgb[at]==want && c.depth[at]==depth && g.depth[at]==depth);
+            unsigned left=super ? c.color[at] : c.xrgb[at], right=super ? g.color[at] : g.xrgb[at];
+            if (left!=want || right!=want || c.depth[at]!=depth || g.depth[at]!=depth)
+                fprintf(stderr,"%s texture %u %ux perspective=%d sample=%u (%d,%d): expected=%06x/%u CPU=%06x/%u Metal=%06x/%u\n",
+                        super ? "SSAA" : "MSAA",mode,n,perspective,i,x,y,want,depth,left,c.depth[at],right,g.depth[at]);
+            assert(left==want && right==want && c.depth[at]==depth && g.depth[at]==depth);
         }
     }
     assert(!memcmp(a.gpu,b.gpu,n*ND2_GPU_BYTES));

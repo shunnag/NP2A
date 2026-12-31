@@ -1933,8 +1933,12 @@ int main(void)
     for (unsigned p=0; p<3; ++p)
         for (unsigned i=0; i<8; ++i)
             for (unsigned mode=0; mode<3; ++mode)
-                texture_samples8(patterns[p], mode, i&1, i&2, i&4);
+                texture_samples8(patterns[p], mode, i&1, i&2, i&4, false);
     puts("RS-GPU MSAA texture cuts: fixed, ps_1_1 and ps_1_4 at pixel centres, Z per sample OK");
+    for (unsigned i=0; i<8; ++i)
+        for (unsigned mode=0; mode<3; ++mode)
+            texture_samples8(2, mode, i&1, i&2, i&4, true);
+    puts("RS-GPU Glide 2x RGB565: fixed, ps_1_1 and ps_1_4 texture, alpha test and Z per sample OK");
 
     for (unsigned mode=0; mode<3; ++mode) {
         color_samples8(2,3,mode,false,false);

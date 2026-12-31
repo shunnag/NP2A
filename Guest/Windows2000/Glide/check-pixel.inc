@@ -734,3 +734,138 @@ static BOOL pixel_screens(HWND window)
     }
     return TRUE;
 }
+
+// In H5 two-sample mode the diagonal points are a quarter pixel to
+// each side of centre. Use both geometry and texture boundaries.
+static void ss2_quad(float right, DWORD rgb, float z, float q)
+{
+    static Vertex2 p[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        p[i].x = i & 1 ? right : 0;
+        p[i].y = i & 2 ? 64.f : 0;
+        p[i].r = (float)((rgb >> 16) & 255);
+        p[i].g = (float)((rgb >> 8) & 255);
+        p[i].b = (float)(rgb & 255);
+        p[i].a = 255;
+        p[i].oow = q;
+        p[i].ooz = z;
+        p[i].uv[0] = (Projected){i & 1 ? 256.f : 0, 64.f, 0};
+    }
+    grDrawTriangle(p, p+1, p+2);
+    grDrawTriangle(p+2, p+1, p+3);
+}
+
+static BOOL ss2_chart(BOOL aux)
+{
+    unsigned h = width * 3/4;
+    int bits[4] = {0};
+    step = "SS2 format";
+    if (grGet(2, 16, bits) != 16 || bits[0] != 5 || bits[1] != 6 || bits[2] != 5 || bits[3] ||
+        grGet(1, 4, bits) != 4 || bits[0] != (aux ? 16 : 0)) return FALSE;
+    grDitherMode(0);
+    grColorMask(TRUE, FALSE);
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grAlphaBlendFunction(4, 0, 4, 0);
+    grDepthMask(aux);
+    grDepthBufferMode(aux);
+    grDepthBufferFunction(1);
+    grBufferClear(0x0000ff, 0, 65535);
+    ss2_quad(32.5f, 0xff0000, 16384, 1);
+    step = "SS2 edge";
+    if (!page_word3(BACK, 31, 24, 0xf800) || !page_word3(BACK, 32, 24, 0x8010) ||
+        !page_word3(BACK, 33, 24, 0x001f)) return FALSE;
+    if (aux) {
+        step = "SS2 depth";
+        if (!page_word3(AUX_BUFFER, 31, 24, 16384) || !page_word3(AUX_BUFFER, 33, 24, 65535)) return FALSE;
+        Mapping2 view = {.size = sizeof view};
+        if (!grLfbLock(WRITE_BUFFER, BACK, 0xff, 0, FALSE, &view) ||
+            view.format != 0 || view.stride < 2*width) return FALSE;
+        ((WORD *)((BYTE *)view.pixels + 24*view.stride))[31] = 0xffff;
+        if (!grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
+        // Only the blue half can pass LESS. Flattening either
+        // colour or Z on readback gives a different result.
+        ss2_quad(65.f, 0x00ff00, 32768, 1);
+        step = "SS2 reload";
+        if (!page_word3(BACK, 31, 24, 0xffff) || !page_word3(BACK, 32, 24, 0x8400) ||
+            !page_word3(BACK, 33, 24, 0x07e0)) return FALSE;
+        grDepthMask(FALSE);
+        grDepthBufferMode(0);
+    }
+    grBufferSwap(0);
+    ++frames;
+    step = "SS2 swap";
+    if (!page_word3(FRONT, 32, 24, aux ? 0x8400 : 0x8010)) return FALSE;
+    step = "SS2 front";
+    // After rotating the chain the right tap is still green or blue.
+    // Only the left tap takes the white foreground and logarithmic W.
+    grRenderBuffer(FRONT);
+    if (aux) {
+        grDepthBufferMode(2);
+        grDepthMask(TRUE);
+    }
+    ss2_quad(32.5f, 0xffffff, 49152, .25f);
+    grRenderBuffer(BACK);
+    if (!page_word3(FRONT, 32, 24, aux ? 0x87f0 : 0x841f)) return FALSE;
+    if (aux) {
+        if (!page_word3(AUX_BUFFER, 31, 24, 8192) || !page_word3(AUX_BUFFER, 33, 24, 32768)) return FALSE;
+        grDepthMask(FALSE);
+        grDepthBufferMode(0);
+    }
+    step = "SS2 texture";
+    WORD texels[4] = {0xfc00, 0x801f, 0xfc00, 0x801f};
+    Texture2 map = {LOD_2, LOD_2, SQUARE, ARGB1555, texels};
+    grTexDownloadMipMap(0, 0, 3, &map);
+    grTexSource(0, 0, 3, &map);
+    grColorCombine(3, 1, 0, 1, FALSE);
+    grAlphaCombine(3, 8, 1, 1, FALSE);
+    grTexFilterMode(0, 0, 0);
+    grBufferClear(0, 0, 0);
+    ss2_quad(65.f, 0xffffff, 0, 1);
+    if (!page_word3(BACK, 31, 24, 0xf800) || !page_word3(BACK, 32, 24, 0x8010) ||
+        !page_word3(BACK, 33, 24, 0x001f)) return FALSE;
+    grBufferSwap(0);
+    ++frames;
+    step = "SS2 diagonal";
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grBufferClear(0x0000ff, 0, 0);
+    static Vertex2 p[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        p[i].x = i == 1 ? (float)h : 0;
+        p[i].y = i == 2 ? (float)h : 0;
+        p[i].r = p[i].a = 255;
+        p[i].oow = 1;
+    }
+#ifdef RS_GLIDE_HOLD
+    if (width == 1024) SetCursor(NULL);
+#endif
+    grDrawTriangle(p, p+1, p+2);
+    grBufferSwap(0);
+    ++frames;
+    return page_word3(FRONT, h-18, 16, 0xf800) && page_word3(FRONT, h-17, 16, 0x8010) &&
+           page_word3(FRONT, h-16, 16, 0x001f);
+}
+
+static BOOL ss2_screens(HWND window)
+{
+    static const unsigned modes[] = {7, 8, 12}, widths[] = {640, 800, 1024};
+    OpenExt3 open = (OpenExt3)grGetProcAddress("grSstWinOpenExt");
+    SampleMask3 mask = (SampleMask3)grGetProcAddress("grTBufferWriteMaskExt");
+    int bits;
+    if (!open || !mask || grGet(RS8_GLIDE_SS2_QUERY, 4, &bits) != 4 || bits != RS8_GLIDE_SS2_REPLY) {
+        missing_extension = "2x RGB565";
+        return FALSE;
+    }
+    for (unsigned i = 0; i < 3; ++i) {
+        width = widths[i];
+        step = "SS2 open";
+        unsigned context = open(window, modes[i], 0, 0, 0, 6, i == 1 ? 3 : 2, i != 0);
+        if (!context || !setup3(context) || open(window, modes[i], 0, 0, 0, 0xff, 2, 0)) return FALSE;
+        mask(0); // H5 ignores the mask with fewer than four samples.
+        if (!ss2_chart(i != 0)) return FALSE;
+        if (i == 2) hold_screen();
+        if (!grSstWinClose(context)) return FALSE;
+    }
+    return TRUE;
+}

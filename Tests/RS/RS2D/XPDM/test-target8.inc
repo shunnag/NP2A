@@ -11,6 +11,9 @@ static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
         assert(t->size == sizeof sampled && t->code == op);
         memcpy(&sampled, t, sizeof sampled);
 #ifdef RS_XPDM_GLIDE_8888
+    } else if ((t->version & ~7u) == XPDM_VERSION_SS2) {
+        assert(f->glide_ss2 && f->target.rgb565 && t->format == XPDM_565 &&
+               t->size == sizeof *t && t->code == op);
     } else if (t->version == XPDM_VERSION_FRONT8888_D24S8) {
         assert(f->glide_rgba && f->glide_front && t->base == f->glide_front_base &&
                t->depth && t->z_pitch >= t->width * 4 && t->size == sizeof *t && t->code == op);
@@ -41,6 +44,32 @@ static BYTE *glide_heap9(void) { return aux_heap; }
 // active scenes and caller-supplied depth, including a correct guess.
 static void test_lfb9(void)
 {
+    {
+        static Frame pair;
+        pair.glide_ss2 = pair.target.rgb565 = pair.dirty = TRUE;
+        pair.target.base = FB_SIZE;
+        pair.target.depth = 2 * FB_SIZE;
+        XpdmTarget t = {XPDM_VERSION, sizeof t, XPDM_STORE, XPDM_565,
+                        FB_SIZE, 1280, 2*FB_SIZE, 1280, 640, 480};
+        reject_exchange = XPDM_STORE;
+        assert(!exchange_target8(&pair, &t, pair.sampling, TRUE));
+        reject_exchange = 0;
+        t.code = XPDM_BIND;
+        assert(exchange_target8(&pair, &t, pair.sampling, FALSE) && last_bind_version == XPDM_VERSION_SS2);
+        t.code = XPDM_STORE;
+        assert(exchange_target8(&pair, &t, pair.sampling, TRUE) && last_store_version == XPDM_VERSION_SS2);
+        t.code = XPDM_BIND;
+        t.version = XPDM_VERSION_FRONT565;
+        t.base = 0;
+        assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
+        assert(last_bind_version == (XPDM_VERSION_SS2 | XPDM_SS2_FRONT | XPDM_SS2_AUX));
+        t.base = FB_SIZE;
+        assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
+        assert(last_bind_version == (XPDM_VERSION_SS2 | XPDM_SS2_FRONT | XPDM_SS2_COLOR | XPDM_SS2_AUX));
+        t.version = XPDM_VERSION_D24S8;
+        assert(!exchange_target8(&pair, &t, pair.sampling, FALSE));
+        stores = binds = last_store_version = last_bind_version = 0;
+    }
     static Frame f;
     enum { back = 0x80013, z = 0x80134, key = 0x70707, depth = 2*FB_SIZE, source = 3*FB_SIZE };
     f.glide_chain32 = f.glide_rgba = f.glide_z24 = f.glide_prefog = f.d24s8 = TRUE;

@@ -118,7 +118,7 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
-    BOOL h5_active, argb1555, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
+    BOOL h5_active, ss2, argb1555, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
     struct {
         BOOL supported, color_on, depth_on;
         TextureBuffer3 image, aux;
@@ -462,11 +462,11 @@ static BOOL triple_supported(void)
 
 #ifdef RS_GLIDE3
 // D3D8 creates either an XRGB or a 565 flip chain. Activate the
-// native color layout on the owning device and flush the marker.
+// native layout or sampling on the owning device and flush the marker.
 // Reset creates a new DDI context and needs its own opt-in.
-static BOOL enable_alpha_page(void)
+static BOOL enable_special_page(void)
 {
-    DWORD tag = g.argb1555 ? RS8_GLIDE_1555_TAG : RS8_GLIDE_8888_TAG;
+    DWORD tag = g.ss2 ? RS8_GLIDE_SS2_TAG : g.argb1555 ? RS8_GLIDE_1555_TAG : RS8_GLIDE_8888_TAG;
     if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, tag)) ||
         !success(IDirect3DDevice8_Clear(g.dev, 0, NULL, D3DCLEAR_TARGET, 0, 1.f, 0))) return FALSE;
     IDirect3DSurface8 *back = NULL;
@@ -475,6 +475,7 @@ static BOOL enable_alpha_page(void)
     BOOL ok = success(IDirect3DSurface8_LockRect(back, &view, NULL, D3DLOCK_READONLY));
     if (ok) ok = success(IDirect3DSurface8_UnlockRect(back));
     IDirect3DSurface8_Release(back);
+    if (g.ss2) return ok && display_query(RS8_GLIDE_SS2_ACTIVE) == RS8_GLIDE_SS2_REPLY;
     if (g.argb1555) return ok && display_query(RS8_GLIDE_1555_ACTIVE) == ND2_LFB_1555;
     return ok && display_query(RS8_GLIDE_8888_ACTIVE) == RS8_GLIDE_8888_REPLY;
 }
@@ -494,7 +495,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
 #ifdef RS_GLIDE3
     BOOL rgba = format == 5; // GR_PIXFMT_ARGB_8888
     BOOL five = format == 4; // GR_PIXFMT_ARGB_1555
-    if (format != 3 && !five && !rgba) return FALSE;
+    BOOL two = format == 6; // GR_PIXFMT_AA_2_RGB_565
+    if (format != 3 && !five && !rgba && !two) return FALSE;
+    if (two && display_query(RS8_GLIDE_SS2_QUERY) != RS8_GLIDE_SS2_REPLY) return FALSE;
     if (five && display_query(ND2_1555_QUERY) != ND2_LFB_1555) return FALSE;
     BOOL wide = rgba && display_query(RS8_GLIDE_Z24_QUERY) == RS8_GLIDE_Z24_REPLY;
     if (rgba && ((aux && !wide) || display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY)) return FALSE;
@@ -525,7 +528,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         .Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
     };
 #ifdef RS_GLIDE3
-    if ((rgba || five) && (!pages || (colors == 3 && !triple) || (five && aux && !lockable))) {
+    if ((rgba || five || two) && (!pages || (colors == 3 && !triple) || (!rgba && aux && !lockable))) {
         close_device();
         return FALSE;
     }
@@ -547,11 +550,12 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
 #ifdef RS_GLIDE3
     g.rgba = rgba;
     g.argb1555 = five;
-    g.tb.supported = !five && rs && has_texture_buffers3();
+    g.ss2 = two;
+    g.tb.supported = !five && !two && rs && has_texture_buffers3();
     g.wide_pixel = wide;
     g.prefog = wide && display_query(RS8_GLIDE_PREFOG_QUERY) == RS8_GLIDE_PREFOG_REPLY;
-    if ((rgba || five) && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
-                           !enable_alpha_page())) {
+    if ((rgba || five || two) && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
+                           !enable_special_page())) {
         close_device();
         return FALSE;
     }
@@ -654,7 +658,7 @@ static BOOL available(void)
         if (SUCCEEDED(hr)) {
 #ifdef RS_GLIDE3
             g.aux_detached = FALSE;
-            if ((g.rgba || g.argb1555) && !enable_alpha_page()) { g.lost = TRUE; return FALSE; }
+            if ((g.rgba || g.argb1555 || g.ss2) && !enable_special_page()) { g.lost = TRUE; return FALSE; }
 #endif
             g.page = g.swap_phase = 0;
             g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));

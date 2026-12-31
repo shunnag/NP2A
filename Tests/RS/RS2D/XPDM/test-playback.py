@@ -640,7 +640,7 @@ with TemporaryDirectory() as folder:
             raise AssertionError("inconsistent MesaFX trace accepted")
 
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
-                        ("glide_argb1555", (18, 48, 99)),
+                        ("glide_argb1555", (18, 48, 99)), ("glide_ss2", (17, 14, 50)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
@@ -655,6 +655,16 @@ with TemporaryDirectory() as folder:
                 assert (ends, draws, faces) != valid
             else:
                 assert (ends, draws, faces) == valid
+
+    for faces in (24, 25, 26, 50):
+        (path / "log").write_text("RS8 ends=17 draws=14 batches=0 metal=0 "
+                                  f"direct={faces} replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "cpu", glide=True, glide_ss2=True)
+        except SystemExit:
+            assert faces != 25
+        else:
+            assert faces == 25
 
     # Only the H5 test reads RS8888.3DF. A truncated H5 run may
     # otherwise resemble a successful run of the Glide 2 test.
@@ -733,6 +743,21 @@ with TemporaryDirectory() as folder:
             pass
         else:
             raise AssertionError("single-channel stencil chart error went undetected")
+
+    diagonal = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex("840084") +
+                bytes.fromhex("ff0000") * (256+y) for y in range(768)]
+    app["check_glide_ss2"](diagonal)
+    for y in (0, 384, 767):
+        damaged = list(diagonal)
+        row = bytearray(diagonal[y])
+        row[3*(767-y)] ^= 1
+        damaged[y] = row
+        try:
+            app["check_glide_ss2"](damaged)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("single-channel diagonal error went undetected")
 
     fifteen = [b"".join(bytes.fromhex(c) * 256 for c in ("214aff", "94d639", "ff8439", "42bdff"))] * 768
     app["check_glide_argb1555"](fifteen)
@@ -1937,6 +1962,9 @@ with TemporaryDirectory() as folder:
     fifteen = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-argb1555"])
     assert fifteen.glide_mode == "argb1555" and not fifteen.glide_rgba
+    pair565 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                              "--glide-api", "3", "--glide-ss2"])
+    assert pair565.glide_mode == "ss2" and not pair565.glide_argb1555
     pixel = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "3", "--glide-pixel"])
     assert pixel.glide_mode == "pixel" and not pixel.glide_rgba
@@ -2248,6 +2276,7 @@ with TemporaryDirectory() as folder:
         (["--glide-dxt"], b"--glide-dxt requires"),
         (["--glide-video"], b"--glide-video requires"),
         (["--glide-argb1555"], b"--glide-argb1555 requires"),
+        (["--glide-ss2"], b"--glide-ss2 requires"),
         (["--glide-rgba"], b"--glide-rgba requires"),
         (["--glide-pixel"], b"--glide-pixel requires"),
         (["--glide-prefog"], b"--glide-prefog requires"),

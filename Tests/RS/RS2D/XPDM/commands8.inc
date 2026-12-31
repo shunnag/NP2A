@@ -412,9 +412,15 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
         }
         // The context must own a 16-bit display chain. A state block
         // or a texture render target cannot change the scanout layout.
+        if (value == RS8_GLIDE_SS2_TAG && f->glide_chain2 && f->target.rgb565 &&
+            !f->sampling.type && !f->fp_target && !f->packed_depth) {
+            if (!f->recording && !f->glide_1555 && !f->glide_ss2)
+                f->glide_ss2 = f->reload_target = TRUE;
+            return TRUE;
+        }
         if (value == RS8_GLIDE_1555_TAG && f->glide_chain15 && f->target.rgb565 &&
             !f->sampling.type && !f->fp_target && !f->packed_depth) {
-            if (!f->recording && !f->glide_1555 && activate_1555()) {
+            if (!f->recording && !f->glide_ss2 && !f->glide_1555 && activate_1555()) {
                 f->glide_1555 = TRUE;
                 f->glide_alpha = FALSE;
                 f->glide_control = RS8_GLIDE_1555 | (4 << 2);

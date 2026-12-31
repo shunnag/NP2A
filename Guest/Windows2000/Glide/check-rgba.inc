@@ -170,7 +170,7 @@ static BOOL rgba_screens(HWND window)
 
 // A1R5G5B5 lives in the color page. The alpha test and blend still
 // see all eight source bits, while Z has its own 16-bit surface.
-static BOOL word15(unsigned page, unsigned x, unsigned y, WORD expected)
+static BOOL page_word3(unsigned page, unsigned x, unsigned y, WORD expected)
 {
     WORD value = 0;
     if (!grLfbReadRegion(page, x, y, 1, 1, sizeof value, &value)) return FALSE;
@@ -196,7 +196,7 @@ static BOOL scene15(void)
     grColorMask(TRUE, FALSE);
     grBufferClear(0xff00ff00, 127, 0x4321);
     step = "1555 clear";
-    if (!word15(BACK, 1, 1, 0x03e0) || !word15(AUX_BUFFER, 1, 1, 0x4321)) return FALSE;
+    if (!page_word3(BACK, 1, 1, 0x03e0) || !page_word3(AUX_BUFFER, 1, 1, 0x4321)) return FALSE;
     grColorCombine(1, 0, 0, 0, FALSE);
     grAlphaCombine(1, 0, 0, 0, FALSE);
     for (unsigned i = 0; i < 16; ++i) {
@@ -227,7 +227,7 @@ static BOOL scene15(void)
     step = "1555 mask";
     grColorMask(FALSE, TRUE);
     grBufferClear(0x00ff00ff, 255, 0x3456);
-    if (!word15(BACK, LEFT+SIDE, TOP, 0x7c00) || !word15(AUX_BUFFER, LEFT, TOP, 0x3456)) return FALSE;
+    if (!page_word3(BACK, LEFT+SIDE, TOP, 0x7c00) || !page_word3(AUX_BUFFER, LEFT, TOP, 0x3456)) return FALSE;
     grColorMask(TRUE, TRUE);
     grAlphaBlendFunction(4, 0, 4, 0);
     grDepthMask(FALSE);
@@ -236,15 +236,15 @@ static BOOL scene15(void)
     ++frames;
     step = "1555 front";
     grBufferClear(0x000000ff, 255, 0);
-    if (!word15(FRONT, LEFT+SIDE, TOP, 0x7c00) || !word15(BACK, 2, 2, 0x801f)) return FALSE;
+    if (!page_word3(FRONT, LEFT+SIDE, TOP, 0x7c00) || !page_word3(BACK, 2, 2, 0x801f)) return FALSE;
     step = "1555 regions";
     WORD white = 0xffff;
     grLfbConstantAlpha(127);
     if (!grLfbWriteRegion(BACK, 3, 5, 0, 1, 1, FALSE, 2, &white) ||
-        !word15(BACK, 3, 5, 0x7fff)) return FALSE;
+        !page_word3(BACK, 3, 5, 0x7fff)) return FALSE;
     DWORD pair = 0x2a3b83e0;
     if (!grLfbWriteRegion(BACK, 4, 5, 14, 1, 1, FALSE, 4, &pair) ||
-        !word15(BACK, 4, 5, 0x83e0) || !word15(AUX_BUFFER, 4, 5, 0x2a3b)) return FALSE;
+        !page_word3(BACK, 4, 5, 0x83e0) || !page_word3(AUX_BUFFER, 4, 5, 0x2a3b)) return FALSE;
     step = "1555 locks";
     Mapping2 view = {.size = sizeof view};
     if (!grLfbLock(READ_BUFFER, BACK, 0xff, 1, FALSE, &view) ||
@@ -255,13 +255,13 @@ static BOOL scene15(void)
     if (!grLfbLock(WRITE_BUFFER, BACK, 0xff, 0, FALSE, &view) ||
         view.format != 2 || view.stride < 2*width) return FALSE;
     ((WORD *)view.pixels)[3] = 0x1234;
-    if (!grLfbUnlock(WRITE_BUFFER, BACK) || !word15(BACK, 3, 0, 0x1234)) return FALSE;
+    if (!grLfbUnlock(WRITE_BUFFER, BACK) || !page_word3(BACK, 3, 0, 0x1234)) return FALSE;
     step = "1555 pipeline";
     DWORD colors[2] = {0x80ff0000, 0x7fff0000};
     grAlphaBlendFunction(3, 7, 4, 0);
     if (!grLfbWriteRegion(BACK, 3, 5, 5, 2, 1, TRUE, 8, colors) ||
-        !word15(BACK, 3, 5, 0xffff) || !word15(BACK, 4, 5, 0x7c00) ||
-        !word15(AUX_BUFFER, 4, 5, 0x2a3b)) return FALSE;
+        !page_word3(BACK, 3, 5, 0xffff) || !page_word3(BACK, 4, 5, 0x7c00) ||
+        !page_word3(AUX_BUFFER, 4, 5, 0x2a3b)) return FALSE;
     grAlphaBlendFunction(4, 0, 4, 0);
     grBufferSwap(0);
     ++frames;
@@ -281,7 +281,7 @@ static BOOL scene15(void)
     ++frames;
     for (unsigned i = 0; i < 8; ++i) {
         unsigned x = width/4 * (i%4) + width/8, y = height/2 * (i/4) + height/4;
-        if (!word15(FRONT, x, y, words[i%4] | (i < 4 ? 0 : 0x8000))) return FALSE;
+        if (!page_word3(FRONT, x, y, words[i%4] | (i < 4 ? 0 : 0x8000))) return FALSE;
     }
     return TRUE;
 }

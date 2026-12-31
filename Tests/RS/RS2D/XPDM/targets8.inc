@@ -28,6 +28,9 @@ static unsigned target_bytes9(const Frame *f, unsigned format)
 
 static unsigned sample_flags8(const Frame *f, BOOL clear)
 {
+#ifdef RS_XPDM_GLIDE_8888
+    if (f->glide_ss2) return RS8_AA2 | (clear ? 0 : 3u << RS8_AA_SHIFT);
+#endif
     DWORD type = f->sampling.type, n = xpdm_sample_count(type);
     if (!n) return 0;
     if (n == 9) return RS8_AA9 | (!clear && !f->antialias ? RS8_AA_CENTER : 0);
@@ -40,6 +43,28 @@ static unsigned sample_flags8(const Frame *f, BOOL clear)
 
 static BOOL exchange_target8(Frame *f, const XpdmTarget *t, Samples8 s, BOOL present)
 {
+#ifdef RS_XPDM_GLIDE_8888
+    if (f->glide_ss2) {
+        if (s.type || t->format != XPDM_565 ||
+            (t->version != XPDM_VERSION && t->version != XPDM_VERSION_FRONT565)) return FALSE;
+        XpdmTarget pair = *t;
+        pair.version = XPDM_VERSION_SS2 | (t->version == XPDM_VERSION_FRONT565 ? XPDM_SS2_FRONT : 0);
+        // Page roles rotate. Track the physical byte addresses and
+        // never trust side planes left by a previous device or Reset.
+        DWORD key = t->base + 1, i = 0;
+        while (i < 3 && f->ss2_color[i] && f->ss2_color[i] != key) ++i;
+        if (t->code == XPDM_BIND) {
+            if (i < 3 && f->ss2_color[i] == key) pair.version |= XPDM_SS2_COLOR;
+            if (t->depth && f->ss2_depth == t->depth) pair.version |= XPDM_SS2_AUX;
+        }
+        if (!exchange8(f, t->code, &pair)) return FALSE;
+        if (t->code == XPDM_STORE) {
+            if (i < 3) f->ss2_color[i] = key;
+            if (t->depth) f->ss2_depth = t->depth;
+        }
+        return TRUE;
+    }
+#endif
     if (!s.type) return exchange8(f, t->code, t);
     XpdmSamples m = {*t, xpdm_sample_count(s.type), s.color, s.z_rows, (unsigned)!!present};
     if (!m.samples || !s.color || (t->version != XPDM_VERSION && t->version != XPDM_VERSION_D24S8))

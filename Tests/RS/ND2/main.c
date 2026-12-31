@@ -246,7 +246,7 @@ int main(int argc, char **argv)
         int linear = strstr(argv[2], "-lfb") != NULL;
         int paired = strstr(argv[2], "-read") != NULL;
         int tall = strstr(argv[2], "-tall") != NULL;
-        int banks = strstr(argv[2], "-banks") != NULL;
+        int banks = strstr(argv[2], "-primary") ? 2 : strstr(argv[2], "-banks") != NULL;
         unsigned planes = strstr(argv[2], "-gpu9") ? 9 : strstr(argv[2], "-gpu4") ? 4 :
                           strstr(argv[2], "-gpu2") ? 2 :
                           strstr(argv[2], "-gpu1") ? 1 : 0;
@@ -264,7 +264,7 @@ int main(int argc, char **argv)
             if (stipple) REQUIRE(nd2_draw_test(11));
             if (linear) REQUIRE(nd2_lfb_test(0, paired));
             if (planes) REQUIRE(nd2_planes_test(planes, tall, 0));
-            if (banks) REQUIRE(nd2_banks_test(1, 0));
+            if (banks) REQUIRE(nd2_banks_test(banks, 0));
             if (overlay) REQUIRE(nd2_shape_test(2));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
             REQUIRE(!memcmp(fb.pixels, visible, 3));

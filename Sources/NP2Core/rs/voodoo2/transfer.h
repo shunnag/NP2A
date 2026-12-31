@@ -104,14 +104,20 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &t, sizeof t) || t.code != op) return ND2_INVALID;
     if (t.version == XPDM_VERSION_AA || t.version == XPDM_VERSION_AA_D24S8)
         return rs8_exchange_samples(d, op, &t, w, h);
+    bool super = (t.version & ~(XPDM_SS2_FRONT | XPDM_SS2_COLOR | XPDM_SS2_AUX)) == XPDM_VERSION_SS2;
+    if (super && (d->state.active != ND2_RGB565 || d->argb1555 || !d->banks9 ||
+        d->gpu_capacity < 9 || t.format != XPDM_565 || t.height > ND2_GPU_ROWS ||
+        t.width != w || t.height != h || d->fence || d->swap.request ||
+        ((t.version & XPDM_SS2_AUX) && !t.depth) ||
+        (op == XPDM_STORE && (t.version & (XPDM_SS2_COLOR | XPDM_SS2_AUX))))) return ND2_INVALID;
     bool tall = t.height > ND2_GPU_ROWS;
     if (t.size != sizeof t || (tall && !rs8_tall_surface(d, t.base)) ||
-        (op == XPDM_STORE && (d->gpu_samples || d->gpu_tall != tall))) return ND2_INVALID;
+        (op == XPDM_STORE && (d->gpu_samples != (super ? 2u : 0u) || d->gpu_tall != tall))) return ND2_INVALID;
     bool packed = t.version == XPDM_VERSION_D24S8 || t.version == XPDM_VERSION_FRONT8888_D24S8;
     bool front32 = t.version == XPDM_VERSION_FRONT8888 || t.version == XPDM_VERSION_FRONT8888_D24S8;
-    bool front = front32 || t.version == XPDM_VERSION_FRONT565;
+    bool front = front32 || t.version == XPDM_VERSION_FRONT565 || (super && (t.version & XPDM_SS2_FRONT));
     if (front && tall) return ND2_INVALID;
-    if (packed ? !t.depth : !front && t.version != XPDM_VERSION) return ND2_INVALID;
+    if (packed ? !t.depth : !super && !front && t.version != XPDM_VERSION) return ND2_INVALID;
     unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
     unsigned step = rs8_target_bytes(t.format);
     if (step ? front : t.format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) return ND2_INVALID;
@@ -138,20 +144,25 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
         if (t.depth < end && bottom > t.base) return ND2_INVALID;
         if (bottom > end) end = bottom;
     } else if (t.z_pitch) return ND2_INVALID;
-    unsigned words = rs8_words(tall);
-    uint8_t *color = bytes == 2 ? (uint8_t *)d->gpu : (uint8_t *)((uint32_t *)d->gpu + words);
-    unsigned zbytes = packed ? 4 : 2;
-    uint8_t *z = packed ? (uint8_t *)rs8_packed_plane(d, bytes == 4, words) : (uint8_t *)(d->gpu + words);
-    for (unsigned y = 0; y < t.height; ++y) {
-        unsigned i = y * ND2_GPU_PITCH;
-        uint8_t *row = (uint8_t *)d->pixels + t.base + y * t.pitch;
-        uint8_t *depth = (uint8_t *)d->pixels + t.depth + y * t.z_pitch;
-        if (op == XPDM_STORE) {
-            if (!step) memcpy(row, color + i * bytes, t.width * bytes);
-            if (t.depth) memcpy(depth, z + i * zbytes, zbytes * t.width);
-        } else {
-            if (!step) memcpy(color + i * bytes, row, t.width * bytes);
-            if (t.depth) memcpy(z + i * zbytes, depth, zbytes * t.width);
+    if (super) {
+        rs8_exchange_pair(d, &t, false);
+        if (t.depth) rs8_exchange_pair(d, &t, true);
+    } else {
+        unsigned words = rs8_words(tall);
+        uint8_t *color = bytes == 2 ? (uint8_t *)d->gpu : (uint8_t *)((uint32_t *)d->gpu + words);
+        unsigned zbytes = packed ? 4 : 2;
+        uint8_t *z = packed ? (uint8_t *)rs8_packed_plane(d, bytes == 4, words) : (uint8_t *)(d->gpu + words);
+        for (unsigned y = 0; y < t.height; ++y) {
+            unsigned i = y * ND2_GPU_PITCH;
+            uint8_t *row = (uint8_t *)d->pixels + t.base + y * t.pitch;
+            uint8_t *depth = (uint8_t *)d->pixels + t.depth + y * t.z_pitch;
+            if (op == XPDM_STORE) {
+                if (!step) memcpy(row, color + i * bytes, t.width * bytes);
+                if (t.depth) memcpy(depth, z + i * zbytes, zbytes * t.width);
+            } else {
+                if (!step) memcpy(color + i * bytes, row, t.width * bytes);
+                if (t.depth) memcpy(z + i * zbytes, depth, zbytes * t.width);
+            }
         }
     }
     if (op == XPDM_STORE) {
@@ -165,7 +176,7 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
         }
     } else {
         d->gpu_used = true;
-        d->gpu_samples = 0;
+        d->gpu_samples = super ? 2 : 0;
         d->gpu_tall = tall;
     }
     return ND2_OK;

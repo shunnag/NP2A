@@ -321,6 +321,8 @@ typedef struct {
     BOOL glide_timing, glide_pages, glide_front, glide_filter, glide_stats;
     DWORD glide_swap;
 #ifdef RS_XPDM_GLIDE_8888
+    BOOL glide_chain2, glide_ss2;
+    DWORD ss2_color[3], ss2_depth;
     BOOL glide_chain15, glide_1555, glide_chain32, glide_rgba, glide_z24, glide_prefog;
     DWORD glide_control, glide_front_base, glide_aux, glide_aux_count;
 #endif

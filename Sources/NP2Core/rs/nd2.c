@@ -111,6 +111,26 @@ bool nd2_valid(const ND2State *s)
            modes[s->mode].width * modes[s->mode].height <= ND2_SIZE / 4;
 }
 
+// The primary page below the DirectDraw heap is always at byte zero.
+// Only a full-size RGB565 chain can use this part of the two banks.
+// After mode changes the largest written page survives until reset.
+bool nd2_primary_banks_valid(const uint64_t *bits, bool primary)
+{
+    unsigned pages = 0;
+    for (unsigned i = 0; i < ND2_DD_FIRST / ND2_PAGE; ++i) {
+        if (!(bits[i/64] & (UINT64_C(1) << (i%64)))) continue;
+        if (!primary || pages != i) return false;
+        ++pages;
+    }
+    if (!primary) return !pages;
+    for (unsigned i = 0; i < MODE_COUNT; ++i) {
+        unsigned w = modes[i].width, h = modes[i].height;
+        if (paged_mode(i) && w <= ND2_GPU_PITCH && h <= ND2_GPU_ROWS &&
+            pages == (w * h * 2 + ND2_PAGE - 1) / ND2_PAGE) return true;
+    }
+    return false;
+}
+
 bool nd2_scan_valid(const ND2State *s, uint32_t offset)
 {
     // A flip can select the primary or one complete, aligned page in
@@ -1298,6 +1318,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
                         (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |
                         (d->gpu && d->banks9 && d->gpu_capacity >= 9 ? ND2_MULTISAMPLE9 : 0) |
+                        (d->gpu && d->banks9 && d->gpu_capacity >= 9 ? ND2_GLIDE_SS2 : 0) |
                         (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }

@@ -158,7 +158,7 @@ void WINAPI grAlphaTestReferenceValue(BYTE value)
 void WINAPI grTBufferWriteMaskExt(unsigned mask)
 {
     // H5 ignores the mask below four samples, even when it is zero.
-    // grSstWinOpenExt only accepts single-sample formats here.
+    // This includes GR_PIXFMT_AA_2_RGB_565.
     (void)mask;
 }
 

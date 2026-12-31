@@ -33,6 +33,7 @@ static BOOL send8(Frame *f, unsigned op)
 #ifdef RS_XPDM_DDI9
     unsigned cards = q->cards;
     q->cards = rs8_sample_cards(op, cards, f->sample_mask);
+    if (f->glide_ss2 && (op & RS8_AA2)) q->cards |= RS8_GLIDE_SS2;
 #endif
     BOOL ok = packet8(primary->registers, RS8_COMMAND, q);
 #ifdef RS_XPDM_DDI9
@@ -110,7 +111,11 @@ static BOOL present8(Frame *f)
     // EndScene may flush an offscreen FP target before the next
     // SETRENDERTARGET. Only exchange its depth plane. A conventional
     // scan-format copy would overwrite the shader's floating output.
-    if (f->glide_front || f->sampling.type || f->fp_target) {
+    BOOL exchange = f->glide_front || f->sampling.type || f->fp_target;
+#ifdef RS_XPDM_DDI9
+    exchange |= f->glide_ss2;
+#endif
+    if (exchange) {
         if (f->glide_front) {
 #ifdef RS_XPDM_GLIDE_8888
             if (f->glide_rgba) {

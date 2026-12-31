@@ -1221,6 +1221,7 @@ static void rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState
         r->view[0] = rs8_sample_view(base, i);
         r->pass = rs8_position(r->aa, i);
         r->offset = rs8_offset(r->pass);
+        if (r->aa & RS8_GLIDE_SS2) r->pass = 0;
         rs8_raster_sample(r, vertices, ps, face);
     }
     r->view[0] = base;
@@ -1275,6 +1276,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     RS8OutputFP9 state9;
     RS8Multiple9 attachments;
     if (!nd2_request(d, &q, sizeof q)) return ND2_INVALID;
+    bool super = (q.cards & RS8_GLIDE_SS2) != 0;
+    if (super) q.cards &= ~RS8_GLIDE_SS2;
     unsigned mask9 = 0;
     if (q.op & RS8_AA9) {
         if (q.op & (RS8_AA2 | RS8_AA4 | RS8_AA_MASK)) return ND2_INVALID;
@@ -1324,13 +1327,23 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (!d->gpu || pair) return ND2_INVALID;
         q.style.bias = 0;
     }
+    if (super) {
+        unsigned flags = RS8_AA2 | (drawing ? 3u << RS8_AA_SHIFT : 0u);
+        if (r.aa != flags || q.version != RS8_VERSION || !d->banks9 || d->gpu_capacity < 9 || tall ||
+            d->argb1555 || packed || alpha || r.counting || r.clip_tl || planes || fill || line ||
+            (drawing && ((q.fvf & 14) != 4 || q.primitive == RS8_POINTS ||
+             (q.op != RS8_DRAW && q.op != RS8_DUAL && q.op != RS8_TRIPLE && q.op != RS8_ENV &&
+              q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW && q.op != RS8_PS_CASCADE))))
+            return ND2_INVALID;
+        r.aa |= RS8_GLIDE_SS2;
+    }
     if (r.aa) {
         unsigned mask = rs8_sample_mask(r.aa);
         if (!samples || samples > d->gpu_capacity || (samples == 9 && !d->banks9) ||
             pair || multi || !d->gpu || !nd2_paged(d->state.active) ||
             (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565) ||
             (samples == 2 && (r.aa & RS8_AA4)) || (mask >> samples) ||
-            (drawing ? q.style.z > 1 || d->gpu_samples != samples :
+            (drawing ? (!super && q.style.z > 1) || d->gpu_samples != samples :
                        q.op != RS8_CLEAR || mask || (r.aa & RS8_AA_CENTER))) return ND2_INVALID;
     } else if (drawing && d->gpu_samples) return ND2_INVALID;
     if (r.counting && (!drawing || pair || !d->gpu)) return ND2_INVALID;
@@ -1429,7 +1442,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             !isfinite(rs8_float(p->end)) || !isfinite(rs8_float(p->density))) return ND2_INVALID;
         q.style.fog = RS8_FOG_PIXEL | p->mode;
     } else if (glide_fog) {
-        if (pair || !d->gpu || separate || ((packed || extended) && !glide_rgba) || r.aa || q.primitive == RS8_POINTS ||
+        if (pair || !d->gpu || separate || ((packed || extended) && !glide_rgba) || (r.aa && !super) || q.primitive == RS8_POINTS ||
             (q.fvf & 255) != 0xe4 || (q.fvf & RS8_FVF_FOG) || !(q.style.fog & 3) ||
             (q.style.fog & ~(0x303u | RS8_FOG_PREFOG)) || (q.op != RS8_DRAW && q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW))
             return ND2_INVALID;

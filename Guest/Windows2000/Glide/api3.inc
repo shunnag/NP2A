@@ -93,6 +93,11 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         if (bytes != sizeof(int)) return 0;
         data[0] = grSstIsBusy();
         break;
+    case RS8_GLIDE_SS2_QUERY:
+        if (bytes != sizeof(int) ||
+            display_query(RS8_GLIDE_SS2_QUERY) != RS8_GLIDE_SS2_REPLY) return 0;
+        data[0] = RS8_GLIDE_SS2_REPLY;
+        break;
     case RS8_GLIDE_S8Z24_QUERY:
         // MesaFX selects a WGL format before it can create a device.
         // This is a private format query, not the complete H5 PIXEXT.

@@ -330,6 +330,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
 #ifdef RS_XPDM_DDI9
+                escape != RS8_GLIDE_SS2_QUERY && escape != RS8_GLIDE_SS2_ACTIVE &&
                 escape != ND2_1555_QUERY && escape != RS8_GLIDE_1555_ACTIVE &&
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
@@ -350,14 +351,18 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
-    if (escape == ND2_1555_QUERY || escape == RS8_GLIDE_1555_ACTIVE) {
+    BOOL ss2 = escape == RS8_GLIDE_SS2_QUERY || escape == RS8_GLIDE_SS2_ACTIVE;
+    if (ss2 || escape == ND2_1555_QUERY || escape == RS8_GLIDE_1555_ACTIVE) {
         BOOL ok = enabled && primary->front565 && primary->glide_dither && primary->output_ops &&
                   queue_supported(primary) && rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]) &&
-                  nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_1555);
+                  nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4],
+                                ND2_GLIDE_1555 | (ss2 ? ND2_GLIDE_SS2 : 0));
+        if (escape == RS8_GLIDE_SS2_ACTIVE)
+            ok = ok && owner && !owner->failed && owner->glide_ss2;
         if (escape == RS8_GLIDE_1555_ACTIVE)
             ok = ok && owner && !owner->failed && owner->glide_1555;
         EngReleaseSemaphore(lock);
-        return ok ? ND2_LFB_1555 : 0;
+        return ok ? (ss2 ? RS8_GLIDE_SS2_REPLY : ND2_LFB_1555) : 0;
     }
     if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
         escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
