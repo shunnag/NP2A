@@ -1,0 +1,589 @@
+Subject: ia32: offer a read-only, explicitly granted NT drive to Windows
+Upstream-Status: port-specific
+
+What: Limit NT directory replies to the Win32 record size. Enable the
+driver and POSIX adapter only in their own translation units. Bind only
+on request. Resolve reads relative to an open directory, deny writes
+and leave host handles out of machine state.
+
+Why: MAX_PATH is 4096 on this port, so the Windows 2000 driver could not
+enumerate even an empty directory. Keep both the DOS helper and the
+generic NT save/restore paths out of the Mac adapter. The portable
+directory fix is also provided separately for NP21/W.
+
+--- a/generic/hostdrvnt.c
++++ b/generic/hostdrvnt.c
+@@ -1,4 +1,7 @@
+ #include	"compiler.h"
++#if defined(NP2A_RS)
++#include <ntshare_abi.h>
++#endif
+ 
+ #if defined(SUPPORT_HOSTDRVNT)
+ 
+@@ -18,7 +21,7 @@
+ 
+ #include	"pccore.h"
+ #include	"ini.h"
+-#include	"iocore.h"
++#include	"io/iocore.h"
+ #include	"cpucore.h"
+ #if defined(SUPPORT_IA32_HAXM)
+ #include	"i386hax/haxfunc.h"
+@@ -30,6 +33,16 @@
+ #include	"hostdrvs.h"
+ #include	"hostdrvnt.h"
+ #include	"hostdrvntdef.h"
++#include <stddef.h>
++
++/* This is the NT driver's Win32 record, independent of host MAX_PATH.
++   Keep the existing Win32 stride and alignment for successive entries. */
++enum {
++	NP2_DIR_CHARS = 260,
++	NP2_DIR_BYTES = (offsetof(NP2_FILE_BOTH_DIR_INFORMATION, FileName) +
++		NP2_DIR_CHARS * sizeof(WCHAR) + 7u) & ~7u
++};
++typedef char NP2_DIR_FITS[sizeof(NP2_FILE_BOTH_DIR_INFORMATION) >= NP2_DIR_BYTES ? 1 : -1];
+ 
+ #ifndef FILE_ATTRIBUTE_REPARSE_POINT
+ #define FILE_ATTRIBUTE_REPARSE_POINT 0x00000400
+@@ -227,6 +240,14 @@
+ /// </summary>
+ void hostdrvNT_updateHDrvRoot(void)
+ {
++#if defined(NP2A_RS)
++	s_hdrvRoot[0] = 0;
++	s_hdrvAcc = 0;
++	if (!rs_nt_mounted()) return;
++	wcscpy(s_hdrvRoot, HD_W("\\RS"));
++	s_hdrvAcc = HDFMODE_READ;
++	s_FSChanged = 1;
++#else
+ 	TCHAR cfghdrvroot[MAX_PATH + 1] = { 0 };
+ 	int slen;
+ 
+@@ -304,11 +325,16 @@
+ 
+ 	// 更新する
+ 	s_FSChanged = 1;
++#endif
+ }
+ 
+ #if !defined(WIN32) && !defined(_WIN32)
+ static int hostdrvNT_sfn_wtooem(const WCHAR *src, OEMCHAR *dst, UINT cchDst)
+ {
++#if defined(NP2A_RS)
++	/* Never pass the synthetic volume to the DOS filename helpers. */
++	return 0;
++#endif
+ 	return src && dst && cchDst &&
+ 		WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, (int)cchDst, NULL, NULL) != 0;
+ }
+@@ -1309,7 +1335,7 @@
+ 	// 長すぎるファイル名は拒否。ルートなら.と..は列挙除外
+ 	while (1)
+ 	{
+-		if ((!fi->isRoot || wcscmp(findFileData.cFileName, HD_W(".")) != 0 && wcscmp(findFileData.cFileName, HD_W("..")) != 0) && wcslen(findFileData.cFileName) < MAX_PATH)
++		if ((!fi->isRoot || wcscmp(findFileData.cFileName, HD_W(".")) != 0 && wcscmp(findFileData.cFileName, HD_W("..")) != 0) && wcslen(findFileData.cFileName) < NP2_DIR_CHARS)
+ 		{
+ 			break;
+ 		}
+@@ -1319,7 +1345,8 @@
+ 		}
+ 	}
+ 
+-	bytesReturned = sizeof(NP2_FILE_BOTH_DIR_INFORMATION);
++	bytesReturned = NP2_DIR_BYTES;
++	ZeroMemory(dirInfo, bytesReturned);
+ 	if (findFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+ 	{
+ 		// ディレクトリ
+@@ -2148,7 +2175,14 @@
+ 			if (fileInfoClass == FileBothDirectoryInformation)
+ 			{
+ 				NP2_FILE_BOTH_DIR_INFORMATION dirInfo = { 0 };
+-				UINT32 bytesReturned = sizeof(dirInfo);
++				UINT32 bytesReturned = NP2_DIR_BYTES;
++				// バッファが足りているか確認
++				if (length < bytesReturned)
++				{
++					cpu_kmemorywrite_d(invokeInfo->statusAddr, NP2_STATUS_BUFFER_TOO_SMALL);
++					cpu_kmemorywrite_d(invokeInfo->statusAddr + 4, 0); // Information
++					return;
++				}
+ 
+ 				// ディレクトリの読み取り
+ 				if (!hostdrvNT_getOneEntry(fi, &dirInfo, filePattern))
+@@ -2169,13 +2203,6 @@
+ 					}
+ 				}
+ 
+-				// バッファが足りているか確認
+-				if (length < bytesReturned)
+-				{
+-					cpu_kmemorywrite_d(invokeInfo->statusAddr, NP2_STATUS_BUFFER_TOO_SMALL);
+-					cpu_kmemorywrite_d(invokeInfo->statusAddr + 4, 0); // Information
+-					return;
+-				}
+ 
+ 				// 書き込み
+ 				hostdrvNT_memwrite(invokeInfo->outBufferAddr, &dirInfo, bytesReturned);
+@@ -2202,7 +2229,7 @@
+ 				UINT32 lastWriteAddr = invokeInfo->outBufferAddr;
+ 				UINT32 writeAddr = invokeInfo->outBufferAddr;
+ 				NP2_FILE_BOTH_DIR_INFORMATION dirInfo = { 0 };
+-				UINT32 bytesReturnedOne = sizeof(NP2_FILE_BOTH_DIR_INFORMATION);
++				UINT32 bytesReturnedOne = NP2_DIR_BYTES;
+ 
+ 				if (length < bytesReturnedOne)
+ 				{
+@@ -2211,7 +2238,7 @@
+ 					cpu_kmemorywrite_d(invokeInfo->statusAddr + 4, 0); // Information
+ 					return;
+ 				}
+-				while (wLength < length - bytesReturnedOne)
++				while (wLength <= length - bytesReturnedOne)
+ 				{
+ 					// ディレクトリの読み取り
+ 					if (!hostdrvNT_getOneEntry(fi, &dirInfo, filePattern))
+@@ -2255,8 +2282,7 @@
+ 					// 少なくとも1つのデータを返した
+ 
+ 					// 直前データの次データオフセットを消す
+-					dirInfo.NextEntryOffset = 0;
+-					hostdrvNT_memwrite(lastWriteAddr, &dirInfo, bytesReturnedOne);
++					cpu_kmemorywrite_d(lastWriteAddr, 0);
+ 
+ 					cpu_kmemorywrite_d(invokeInfo->statusAddr, NP2_STATUS_SUCCESS);
+ 					cpu_kmemorywrite_d(invokeInfo->statusAddr + 4, wLength); // Information
+@@ -3910,6 +3936,9 @@
+ 
+ static void IOOUTCALL hostdrvNT_o7ec(UINT port, REG8 dat)
+ {
++#if defined(NP2A_RS)
++	if (!rs_nt_mounted()) return;
++#endif
+ 
+ 	hostdrvNT.dataAddr = (dat << 24) | (hostdrvNT.dataAddr >> 8);
+ 	(void)port;
+@@ -3917,6 +3946,9 @@
+ 
+ static void IOOUTCALL hostdrvNT_o7ee(UINT port, REG8 dat)
+ {
++#if defined(NP2A_RS)
++	if (!rs_nt_mounted()) return;
++#endif
+ 	if (dat == 'H')
+ 	{
+ 		hostdrvNT.cmdInvokePos = 1;
+@@ -3975,11 +4007,17 @@
+ 
+ static REG8 IOINPCALL hostdrvNT_i7ec(UINT port)
+ {
++#if defined(NP2A_RS)
++	if (!rs_nt_mounted()) return 0xff;
++#endif
+ 	return(98);
+ }
+ 
+ static REG8 IOINPCALL hostdrvNT_i7ee(UINT port)
+ {
++#if defined(NP2A_RS)
++	if (!rs_nt_mounted()) return 0xff;
++#endif
+ 	return(21);
+ }
+ 
+--- a/generic/hostdrvwincompat.c
++++ b/generic/hostdrvwincompat.c
+@@ -1,4 +1,7 @@
+ #include "compiler.h"
++#if defined(NP2A_RS)
++#include <ntshare_abi.h>
++#endif
+ 
+ #if (defined(SUPPORT_HOSTDRV9X) || defined(SUPPORT_HOSTDRVNT)) && !defined(WIN32) && !defined(_WIN32)
+ 
+@@ -281,6 +284,18 @@
+  * rather than selecting an arbitrary file on a case-sensitive host FS. */
+ static int hd_resolve_native_existing_raw(const char *input, char *out, size_t outSize)
+ {
++#if defined(NP2A_RS)
++	struct stat check;
++	if (!hd_normalize_native(input, out, outSize)) {
++		SetLastError(ERROR_INVALID_NAME);
++		return 0;
++	}
++	if (rs_nt_stat(out, &check)) {
++		SetLastError(hd_errno_error(errno));
++		return 0;
++	}
++	return 1;
++#else
+ 	char norm[HD_PATHBUF];
+ 	char current[HD_PATHBUF];
+ 	char work[HD_PATHBUF];
+@@ -342,6 +357,7 @@
+ 	if (strlen(current) >= outSize) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return 0; }
+ 	strcpy(out, current);
+ 	return 1;
++#endif
+ }
+ 
+ static int hd_resolve_existing(const WCHAR *path, char *out, size_t outSize)
+@@ -608,9 +624,17 @@
+ {
+ 	struct stat lst;
+ 	if (!hd_resolve_existing(path, resolved, resolvedSize)) return 0;
++#if defined(NP2A_RS)
++	if (rs_nt_stat(resolved, &lst) != 0) { SetLastError(hd_errno_error(errno)); return 0; }
++#else
+ 	if (lstat(resolved, &lst) != 0) { SetLastError(hd_errno_error(errno)); return 0; }
++#endif
+ 	if (isLink) *isLink = S_ISLNK(lst.st_mode) ? 1 : 0;
++#if defined(NP2A_RS)
++	*st = lst;
++#else
+ 	if (stat(resolved, st) != 0) *st = lst;
++#endif
+ 	return 1;
+ }
+ 
+@@ -643,6 +667,10 @@
+ 
+ BOOL SetFileAttributesW(const WCHAR *path, DWORD attributes)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	char resolved[HD_PATHBUF]; struct stat st; int link; mode_t mode;
+ 	if (!hd_stat_path(path, resolved, sizeof(resolved), &st, &link)) return FALSE;
+ 	mode = st.st_mode;
+@@ -654,6 +682,10 @@
+ 
+ BOOL CreateDirectoryW(const WCHAR *path, void *securityAttributes)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	char native[HD_PATHBUF]; struct stat st;
+ 	(void)securityAttributes;
+ 	if (!hd_resolve_for_create(path, native, sizeof(native))) return FALSE;
+@@ -679,6 +711,10 @@
+ 
+ BOOL RemoveDirectoryW(const WCHAR *path)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	char resolved[HD_PATHBUF]; struct stat st; int link;
+ 	if (!hd_stat_path(path, resolved, sizeof(resolved), &st, &link)) return FALSE;
+ 	if (!S_ISDIR(st.st_mode)) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
+@@ -689,6 +725,10 @@
+ 
+ BOOL DeleteFileW(const WCHAR *path)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	char resolved[HD_PATHBUF]; struct stat st; int link;
+ 	if (!hd_stat_path(path, resolved, sizeof(resolved), &st, &link)) return FALSE;
+ 	if (S_ISDIR(st.st_mode)) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
+@@ -755,6 +795,10 @@
+ 
+ BOOL MoveFileExW(const WCHAR *oldPath, const WCHAR *newPath, DWORD flags)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	char oldp[HD_PATHBUF], newp[HD_PATHBUF], requested[HD_PATHBUF], resolved[HD_PATHBUF];
+ 	struct stat oldst, newst; int link;
+ 	int newExists = 0;
+@@ -833,13 +877,23 @@
+ 	void *securityAttributes, DWORD creationDisposition, DWORD flagsAndAttributes,
+ 	HANDLE templateFile)
+ {
++#if defined(NP2A_RS)
++	if (creationDisposition != OPEN_EXISTING || hd_access_write(desiredAccess) || hd_access_delete(desiredAccess)) {
++		SetLastError(ERROR_ACCESS_DENIED);
++		return INVALID_HANDLE_VALUE;
++	}
++#endif
+ 	char native[HD_PATHBUF]; struct stat st; int exists, oflags, fd, isdir = 0;
+ 	HDRVWIN_HANDLE *h; DWORD successError = ERROR_SUCCESS;
+ 	(void)securityAttributes; (void)templateFile;
+ 	if (!path) { SetLastError(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE; }
+ 	exists = hd_resolve_existing(path, native, sizeof(native));
+ 	if (exists) {
++#if defined(NP2A_RS)
++		if (rs_nt_stat(native, &st) != 0) { SetLastError(hd_errno_error(errno)); return INVALID_HANDLE_VALUE; }
++#else
+ 		if (stat(native, &st) != 0) { SetLastError(hd_errno_error(errno)); return INVALID_HANDLE_VALUE; }
++#endif
+ 		isdir = S_ISDIR(st.st_mode);
+ 	} else {
+ 		if (creationDisposition == OPEN_EXISTING || creationDisposition == TRUNCATE_EXISTING) {
+@@ -867,7 +921,11 @@
+ 	case TRUNCATE_EXISTING: oflags |= O_TRUNC; break;
+ 	default: SetLastError(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE;
+ 	}
++#if defined(NP2A_RS)
++	fd = rs_nt_open(native, isdir);
++#else
+ 	fd = open(native, oflags, 0666);
++#endif
+ 	if (fd < 0) { SetLastError(hd_errno_error(errno)); return INVALID_HANDLE_VALUE; }
+ 	if (fstat(fd, &st) != 0) { SetLastError(hd_errno_error(errno)); close(fd); return INVALID_HANDLE_VALUE; }
+ 	if (!hd_share_compatible(&st, native, desiredAccess, shareMode)) { close(fd); SetLastError(ERROR_SHARING_VIOLATION); return INVALID_HANDLE_VALUE; }
+@@ -924,6 +982,10 @@
+ 
+ BOOL WriteFile(HANDLE handle, const void *buffer, DWORD bytesToWrite, DWORD *bytesWritten, void *overlapped)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	HDRVWIN_HANDLE *h = (HDRVWIN_HANDLE *)handle; ssize_t r; off_t pos;
+ 	(void)overlapped; if (bytesWritten) *bytesWritten = 0;
+ 	if (!h || h == INVALID_HANDLE_VALUE || h->type != HD_HANDLE_FILE) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+@@ -960,6 +1022,10 @@
+ 
+ BOOL SetEndOfFile(HANDLE handle)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	HDRVWIN_HANDLE *h = (HDRVWIN_HANDLE *)handle; off_t p;
+ 	if (!h || h == INVALID_HANDLE_VALUE || h->type != HD_HANDLE_FILE) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+ 	p = lseek(h->fd, 0, SEEK_CUR);
+@@ -1040,6 +1106,10 @@
+ 
+ BOOL SetFileTime(HANDLE handle, const FILETIME *creation, const FILETIME *access, const FILETIME *writeft)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	HDRVWIN_HANDLE *h = (HDRVWIN_HANDLE *)handle; struct stat st; struct timespec ts[2];
+ 	(void)creation;
+ 	if (!h || h == INVALID_HANDLE_VALUE || h->type != HD_HANDLE_FILE) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+@@ -1053,9 +1123,17 @@
+ static int hd_fill_find_data_native(const char *path, const char *name, WIN32_FIND_DATAW *data)
+ {
+ 	struct stat lst, st; int link;
++#if defined(NP2A_RS)
++	if (rs_nt_stat(path, &lst) != 0) return 0;
++#else
+ 	if (lstat(path, &lst) != 0) return 0;
++#endif
+ 	link = S_ISLNK(lst.st_mode);
++#if defined(NP2A_RS)
++	st = lst;
++#else
+ 	if (stat(path, &st) != 0) st = lst;
++#endif
+ 	memset(data, 0, sizeof(*data));
+ 	data->dwFileAttributes = hd_attrs_from_stat(path, &st, link);
+ 	hd_unix_to_filetime(st.st_mtime, 0, &data->ftCreationTime);
+@@ -1106,7 +1184,12 @@
+ 		if (!hd_resolve_native_existing_raw(parent, resolved, sizeof(resolved))) { free(h); return INVALID_HANDLE_VALUE; }
+ 		if (!hd_utf8_to_u16(leaf, wleaf, _countof(wleaf))) { free(h); SetLastError(ERROR_INVALID_NAME); return INVALID_HANDLE_VALUE; }
+ 		strncpy(h->find.directory, resolved, sizeof(h->find.directory) - 1); hd_wcsncpy(h->find.pattern, wleaf, _countof(h->find.pattern) - 1);
+-		h->find.dir = opendir(resolved); if (!h->find.dir) { SetLastError(hd_errno_error(errno)); free(h); return INVALID_HANDLE_VALUE; }
++#if defined(NP2A_RS)
++		h->find.dir = rs_nt_dir(resolved);
++#else
++		h->find.dir = opendir(resolved);
++#endif
++		if (!h->find.dir) { SetLastError(hd_errno_error(errno)); free(h); return INVALID_HANDLE_VALUE; }
+ 		if (!hd_find_next_internal(h, data)) { closedir(h->find.dir); free(h); return INVALID_HANDLE_VALUE; }
+ 	}
+ 	SetLastError(ERROR_SUCCESS); return h;
+@@ -1128,6 +1211,10 @@
+ 
+ BOOL GetDiskFreeSpaceExW(const WCHAR *root, ULARGE_INTEGER *freeAvail, ULARGE_INTEGER *total, ULARGE_INTEGER *totalFree)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	char resolved[HD_PATHBUF]; struct statvfs v; uint64_t fr;
+ 	if (!hd_resolve_existing(root, resolved, sizeof(resolved))) return FALSE;
+ 	if (statvfs(resolved, &v) != 0) { SetLastError(hd_errno_error(errno)); return FALSE; }
+@@ -1140,6 +1227,10 @@
+ 
+ BOOL GetDiskFreeSpaceW(const WCHAR *root, DWORD *spc, DWORD *bps, DWORD *freec, DWORD *totalc)
+ {
++#if defined(NP2A_RS)
++	SetLastError(ERROR_ACCESS_DENIED);
++	return FALSE;
++#endif
+ 	char resolved[HD_PATHBUF]; struct statvfs v; uint64_t fr, sectors, f, t;
+ 	if (!hd_resolve_existing(root, resolved, sizeof(resolved))) return FALSE;
+ 	if (statvfs(resolved, &v) != 0) { SetLastError(hd_errno_error(errno)); return FALSE; }
+--- a/generic/hostdrv.c
++++ b/generic/hostdrv.c
+@@ -1983,6 +1983,12 @@
+ // ---- for np2sysp
+ 
+ void hostdrv_mount(const void *arg1, long arg2) {
++#if defined(NP2A_RS)
++	if (np2cfg.hdrvntenable) {
++		np2sysp_outstr(OEMTEXT("ng"), 0);
++		return;
++	}
++#endif
+ 
+ 	if ((np2cfg.hdrvroot[0] == '\0') || (!np2cfg.hdrvenable) || (hostdrv.stat.is_mount)) {
+ 		np2sysp_outstr(OEMTEXT("ng"), 0);
+@@ -2014,6 +2020,9 @@
+ 	intrst.is_chardev = (CPU_FLAG & C_FLAG) == 0;
+ 	CPU_FLAG &= ~(C_FLAG | Z_FLAG);				// not fcb / chain
+ 	
++#if defined(NP2A_RS)
++	if (np2cfg.hdrvntenable) return;
++#endif
+ 	if (!np2cfg.hdrvenable) {
+ 		return;
+ 	}
+@@ -2198,6 +2207,10 @@
+ 	listarray_clr(hostdrv.fhdl);
+ 	listarray_clr(hostdrv.flist);
+ 
++#if defined(NP2A_RS)
++	/* Do not reopen DOS handles during a read-only NT session. */
++	if (np2cfg.hdrvntenable) return STATFLAG_FAILURE;
++#endif
+ 	ret = statflag_read(sfh, &sfhdrv, sizeof(sfhdrv));
+ 	if (sfhdrv.stat > sizeof(hostdrv.stat)) {
+ 		void* dummy;
+--- a/pccore.c
++++ b/pccore.c
+@@ -17,6 +17,7 @@
+ #include <rs_mp.h>
+ #include <rs_display.h>
+ #include <rs_storage.h>
++#include <ntshare.h>
+ #endif
+ #include <pccore.h>
+ #include <io/iocore.h>
+@@ -1398,6 +1399,8 @@
+   rs_nd2_reset();
+   rs_stor_reset();
+   rs_stor_bind();
++  rs_nt_reset();
++  rs_nt_bind();
+ #endif
+ 
+   CS_BASE = 0xf0000;
+--- a/statsave.c
++++ b/statsave.c
+@@ -27,6 +27,7 @@
+ #include <rs_mp.h>
+ #include <rs_display.h>
+ #include <rs_storage.h>
++#include <ntshare.h>
+ #endif
+ #if defined(SUPPORT_YMFM_FIX)
+ #include <np2_ymfm.h>
+@@ -1740,6 +1741,14 @@
+   tblterm = tbl + NELEMENTS(np2tbl);
+   while (tbl < tblterm) {
+ #if defined(NP2A_RS)
++    if (rs_nt_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
++      static const SFENTRY ntdrive = {"RS-NTHD", 1, STATFLAG_BIN, NULL, 0};
++      ret |= statflag_createsection(sffh, &ntdrive);
++      if (ret == STATFLAG_FAILURE || !rs_nt_save(&sffh->sfh)) {
++        ret = STATFLAG_FAILURE;
++        break;
++      }
++    }
+     if (rs_stor_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+       static const SFENTRY storage = {"RS-STOR", 1, STATFLAG_BIN, NULL, 0};
+       ret |= statflag_createsection(sffh, &storage);
+@@ -1862,7 +1871,7 @@
+   int ret;
+   BOOL done;
+ #if defined(NP2A_RS)
+-  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE;
++  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
+ #endif
+   const SFENTRY *tbl;
+   const SFENTRY *tblterm;
+@@ -1876,6 +1885,18 @@
+   ret = STATFLAG_SUCCESS;
+   while ((!done) && (ret != STATFLAG_FAILURE)) {
+     ret |= statflag_readsection(sffh);
++    if (ret != STATFLAG_FAILURE &&
++        !memcmp(sffh->sfh.hdr.index, "RS-NTHD\0\0", 10)) {
++#if defined(NP2A_RS)
++      if (rs_nt_seen || sffh->sfh.hdr.ver != 1 ||
++          !rs_nt_load(&sffh->sfh, sffh->sfh.hdr.size, false))
++        ret = STATFLAG_FAILURE;
++      rs_nt_seen = TRUE;
++#else
++      ret = STATFLAG_FAILURE;
++#endif
++      continue;
++    }
+     if (ret != STATFLAG_FAILURE &&
+         !memcmp(sffh->sfh.hdr.index, "RS-STOR\0\0", 10)) {
+ #if defined(NP2A_RS)
+@@ -1932,6 +1953,7 @@
+ #if defined(NP2A_RS)
+         if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
+         if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
++        if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
+ #endif
+         done = TRUE;
+         break;
+@@ -2021,7 +2043,7 @@
+   int ret;
+   BOOL done;
+ #if defined(NP2A_RS)
+-  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE;
++  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
+ #endif
+   const SFENTRY *tbl;
+   const SFENTRY *tblterm;
+@@ -2078,6 +2100,18 @@
+   done = FALSE;
+   while ((!done) && (ret != STATFLAG_FAILURE)) {
+     ret |= statflag_readsection(sffh);
++    if (ret != STATFLAG_FAILURE &&
++        !memcmp(sffh->sfh.hdr.index, "RS-NTHD\0\0", 10)) {
++#if defined(NP2A_RS)
++      if (rs_nt_seen || sffh->sfh.hdr.ver != 1 ||
++          !rs_nt_load(&sffh->sfh, sffh->sfh.hdr.size, true))
++        ret = STATFLAG_FAILURE;
++      rs_nt_seen = TRUE;
++#else
++      ret = STATFLAG_FAILURE;
++#endif
++      continue;
++    }
+     if (ret != STATFLAG_FAILURE &&
+         !memcmp(sffh->sfh.hdr.index, "RS-STOR\0\0", 10)) {
+ #if defined(NP2A_RS)
+@@ -2133,6 +2167,7 @@
+ #if defined(NP2A_RS)
+         if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
+         if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
++        if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
+ #endif
+         done = TRUE;
+         break;
+@@ -2258,6 +2293,7 @@
+   cbuscore_bind();
+ #if defined(NP2A_RS)
+   rs_stor_bind();
++  rs_nt_bind();
+ #endif
+   fmboard_bind();
+ 

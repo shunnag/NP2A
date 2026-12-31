@@ -165,7 +165,7 @@ user_input:
     or eax, 0x10000
     mov cr0, eax
 #endif
-#elif defined(X87)
+#elif defined(X87) || defined(MEDIA)
     mov eax, cr0
     and eax, -13
     mov cr0, eax
@@ -212,10 +212,30 @@ user_input:
     dec ecx
     jnz 1b
 #endif
+#if defined(MEDIA)
+    mov eax, cr4
+    or eax, 0x200
+    mov cr4, eax
+    mov edi, 0x52000
+    mov ecx, 2048
+#if defined(XMM_FLOAT)
+    mov eax, 0x3fc00000
+#else
+    mov eax, 0x815f2f07
+#endif
+    rep stosd
+#endif
 #elif defined(LIMIT) || defined(CS_LIMIT)
     lidt [0x1fc96]
     mov dword ptr [0x28068], 0x0008ff00
     mov dword ptr [0x2806c], 0x00018e00
+#elif defined(RAM_END)
+    /* Give the last RAM page two different successors. At one alias
+       the next byte is text VRAM. At the other it is normal RAM. */
+    mov dword ptr [0x411cc], 0x9f003
+    invlpg [0x73000]
+    mov byte ptr [0x74000], 0x23
+    mov byte ptr [0xa0000], 0x41
 #elif defined(ALIAS)
     /* Disjoint linear addresses may overlap in physical memory. */
     mov dword ptr [0x41154], 0x54003
@@ -303,6 +323,59 @@ again:
     cmp eax, [0x230001]
     jne failed
 #endif
+#elif defined(BANKS)
+    /* Unpaged, 32-bit XMS code and data, bank boundaries and A20.
+       Warm a store with a disjoint target before rewriting its own
+       next instruction. Re-enable A20 after the same code reads the
+       low alias. Compare registers as well as the frame transcript. */
+    mov edi, 0x218000
+    mov dword ptr [edi], 0x00ba1e89  /* mov [esi],ebx / mov edx,imm32 */
+    mov dword ptr [edi+3], 0x41736b21
+    mov dword ptr [edi+7], 0x00c3ea31 /* xor edx,ebp / ret */
+    mov ecx, 128
+    mov esi, 0x110004
+1:  add ebx, 0x11234567
+    call edi
+    cmp [esi], ebx
+    jne failed
+    cmp edx, 0x41736b21
+    jne failed
+    add esi, 0x801
+    loop 1b
+    lea esi, [edi+3]
+    call edi
+    cmp edx, ebx
+    jne failed
+    /* Store and load across both 32 KiB HMA slots and two XMS banks. */
+    mov [0x107fff], ebx
+    mov [0x11fffe], ebx
+    cmp [0x107fff], ebx
+    jne failed
+    cmp [0x11fffe], ebx
+    jne failed
+    mov [0x103400], ebx
+    mov ecx, ebx
+    not ecx
+    mov [0x3400], ecx
+    mov edx, 2
+    mov al, 3
+    out 0xf6, al
+    call read_hma
+    cmp esi, ecx
+    jne failed
+    mov al, 2
+    out 0xf6, al
+    call read_hma
+    cmp esi, ebx
+    jne failed
+    test edx, edx
+    jnz failed
+    jmp 2f
+read_hma:
+    mov esi, [0x103400]
+    dec edx
+    ret
+2:
 #elif defined(SPAN)
     /* Odd address across both page and 32 KiB boundaries, then copy
        both ways between low and extended memory. */
@@ -319,6 +392,60 @@ again:
     mov ecx, 4101
     rep movsd
     cmp eax, [edi-4]
+    jne failed
+#elif defined(MEDIA)
+    mov esi, 0x52000
+#if defined(XMM_FLOAT)
+    /* Accumulate 512 aligned vectors of four squares each. Read
+       across a page boundary, with no rounding for this input. */
+    mov ecx, 512
+    pxor xmm0, xmm0
+1:  movaps xmm1, [esi]
+    mulps xmm1, [esi]
+    addps xmm0, xmm1
+    add esi, 16
+    dec ecx
+    jnz 1b
+    movd eax, xmm0
+    cmp eax, 0x44900000           /* 512 × 1.5² = 1152 */
+    jne failed
+    cmp dword ptr [esi-4], 0x3fc00000
+#else
+    /* Blend two interleaved byte streams in RAM and accumulate sums.
+       The source is overwritten only after it has been consumed. */
+#if defined(MMX)
+    mov ecx, 1024
+    pxor mm0, mm0
+    pcmpeqb mm3, mm3
+1:  movq mm1, [esi]
+    pxor mm1, mm3
+    pavgb mm1, [esi]
+    paddd mm0, mm1
+    movq [esi], mm1
+    add esi, 8
+    dec ecx
+    jnz 1b
+    movd eax, mm0
+    emms
+    cmp eax, 0x02020000
+#else
+    mov ecx, 512
+    pxor xmm0, xmm0
+    pcmpeqb xmm3, xmm3
+1:  movdqu xmm1, [esi]
+    pxor xmm1, xmm3
+    pavgb xmm1, [esi]
+    paddd xmm0, xmm1
+    movdqu [esi], xmm1
+    add esi, 16
+    dec ecx
+    jnz 1b
+    movd eax, xmm0
+    cmp eax, 0x01010000
+#endif
+    jne failed
+    cmp dword ptr [esi-4], 0x80808080
+#endif
     jne failed
 #elif defined(X87_PAGES)
 #include "x87-pages.inc"
@@ -538,6 +665,33 @@ again:
     cmp dword ptr [0x50100], 2
     jne failed
 #endif
+#elif defined(RAM_END)
+    mov ebx, [0x26000]
+    xor ebx, 0x12981298
+    mov edi, 0x9fffa
+    mov byte ptr [edi], 0xb8
+    mov [0x73ffb], ebx
+    mov byte ptr [edi+5], 0xc3
+    call edi
+    cmp eax, ebx
+    jne failed
+    mov edx, [0x73ffc]
+    mov ecx, 128
+1:  add dword ptr [0x9fffc], 5
+    lock or dword ptr [0x73ffc], 0
+    add edx, 5
+    dec ecx
+    jnz 1b
+    cmp [0x73ffc], edx
+    jne failed
+    /* End a four-byte access exactly on the first character. */
+    mov dword ptr [0x9fffd], 0x42617283
+    cmp dword ptr [0x73ffd], 0x23617283
+    jne failed
+    mov dword ptr [0x73ffd], 0x24354657
+    cmp dword ptr [0x9fffd], 0x42354657
+    jne failed
+    mov byte ptr [0x74000], 0x23
 #elif defined(ALIAS)
     inc eax
     mov esi, 0x54000
@@ -868,6 +1022,46 @@ failed:
     xor di, di
     rep stosw
 
+#if defined(REAL_INT)
+    /* Point an IVT entry into its own destination frame. The legacy
+       preset reads the entry after writing the return IP and CS. */
+    xor ax, ax
+    mov es, ax
+    mov ss, ax
+    mov esp, 0x246
+    mov word ptr es:[0x240], 0x340
+    mov es:[0x242], cs
+    int 0x90
+    cmp sp, 0x240
+    jne int_failed
+    mov ax, 0x6800
+    mov ss, ax
+    mov esp, 4
+    mov word ptr es:[0x208], 0x320
+    mov es:[0x20a], cs
+    mov word ptr es:[0x20c], 0x320
+    mov es:[0x20e], cs
+    int 0x82                        /* wrap within the frame */
+    cmp sp, 4
+    jne int_failed
+    mov sp, 0x8000
+    /* The same translated CALL runs at 1fc0:0360 and 1ff0:0060.
+       A cached absolute return address would corrupt the second one. */
+    mov cx, 64
+1:  push cx
+    .byte 0x9a
+    .short 0x360, 0x1fc0
+    push cx
+    .byte 0x9a
+    .short 0x60, 0x1ff0
+    cmp sp, 0x8000
+    jne int_failed
+    loop 1b
+    mov word ptr es:[0x208], 0x280   /* same vector, new handler */
+    mov al, 0xff
+    out 2, al
+    out 0x0a, al
+#endif
 #if defined(STEP)
     /* INT 1 after one ADD. Mask external interrupts while TF and IF
        are set, including on cores that only trap with both bits set. */
@@ -1050,6 +1244,23 @@ again:
     sti
     rep stosw
     cli
+#elif defined(REAL_INT)
+    mov cx, 64
+    xor di, di
+    sti
+    std
+1:  .byte 0x9a
+    .short 0x200, 0x1fc0
+    jno int_failed
+    cmp ax, 0x8000
+    jne int_failed
+    cmp sp, 0x8000
+    jne int_failed
+    loop 1b
+    cld
+    cli
+    cmp di, 64
+    jne int_failed
 #elif defined(REAL32)
     /* 32-bit indices and dword elements with 16-bit default operands. */
     push ds
@@ -1550,6 +1761,24 @@ copy_ok:
     mov di, 0x453
     mov cx, 10
     rep stosb
+#elif defined(RS_POLL)
+    /* Re-establish DX on the backward edge, then check a counted loop
+       on the opposite signal level. Leave flags and indexes observable. */
+1:  mov dx, 0xa0
+    in al, dx
+    test al, 0x20
+    jz 1b
+    mov [0], ax
+    mov cx, 131
+    mov dx, 0x60
+2:  in al, dx
+    and al, 0x20
+    jnz 2b
+    loop 2b
+    pushf
+    pop word ptr [2]
+    mov [4], cx
+    mov [6], ax
 #elif defined(RETRACE)
     mov cx, 256
 1:  in al, 0xa0
@@ -1579,6 +1808,20 @@ disk_failed:
     mov es:[2], ax
     jmp disk_failed
 disk_ok:
+#elif defined(RS_DELAY)
+    /* Old DOS software often waits in a register-only loop. Keep
+       interrupts live. Both the pause and the state seen mid-lap
+       must agree, even when the initial count wraps through zero. */
+    sti
+    xor cx, cx
+1:  loop 1b
+    mov bx, 30000
+2:  dec bx
+    jnz 2b
+    mov dx, 0x005a
+3:  inc dh
+    jnz 3b
+    cli
 #elif defined(IDLE)
     sti
     hlt
@@ -1600,6 +1843,65 @@ disk_ok:
     jmp again
 #endif
 
+#if defined(REAL_INT)
+    .org 0x200
+    mov ax, 0x7fff
+    stc
+    adc ax, 0
+    int 0x82
+    .byte 0xcb
+    .org 0x280
+    pusha
+    mov bp, sp
+    mov ax, [bp+20]
+    and ax, 0x0fd5
+    cmp ax, 0x0e94                 /* OF DF IF SF AF PF */
+    jne int_failed
+    pushf
+    pop ax
+    and ax, 0x0600
+    cmp ax, 0x0400                 /* DF still set, IF cleared */
+    jne int_failed
+    push ds
+    push es
+    mov ax, cs
+    mov ds, ax
+    mov ax, 0x1234
+    int 0x83
+    cmp ax, 0x1235
+    jne int_failed
+    pop es
+    pop ds
+    inc word ptr [bp]              /* increment the saved DI */
+    popa
+    iret
+    .org 0x320
+    inc ax
+    iret
+    .org 0x340
+int_failed:
+    cli
+    mov ax, 0x2600
+    mov es, ax
+    mov dword ptr es:[0], 0
+    hlt
+    jmp int_failed
+    .org 0x360
+    mov dx, cs
+    .byte 0x9a
+    .short 0x180, 0x1fe0
+    mov ax, cs
+    cmp dx, ax
+    jne 1f
+    .byte 0xca, 2, 0
+    .org 0x380
+    mov bp, sp
+    cmp [bp+2], dx
+    jne 1f
+    .byte 0xcb
+1:  .byte 0xea
+    .short 0x340, 0x1fc0
+#endif
 #if defined(STEP)
     .org 0x300
     mov bp, sp

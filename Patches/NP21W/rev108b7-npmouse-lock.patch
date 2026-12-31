@@ -1,0 +1,21 @@
+Subject: npmouse/w2k: restore the caller's IRQL on an unexpected NP2 reply
+Upstream-Status: proposed
+
+Keep the probe and successful path unchanged. If any of the three
+port reads differs (for instance, no corresponding emulator command),
+the caller still needs the original IRQL before returning.
+
+--- a/np2tool/npmouse/w2k/npmouse.c
++++ b/np2tool/npmouse/w2k/npmouse.c
+@@ -50,7 +50,10 @@
+     for(i=0;i<sizeof(commandText)/sizeof(commandText[0])-1;i++)
+     {
+         tmp = READ_PORT_UCHAR((PUCHAR)NP2_CMD_PORT);
+-        if (tmp != commandText[i]) return FALSE;
++        if (tmp != commandText[i]) {
++            KeReleaseSpinLock(&g_IOSpinLock, oldIrql);
++            return FALSE;
++        }
+     }
+     
+     // ”r‘¼—ÌˆæI—¹

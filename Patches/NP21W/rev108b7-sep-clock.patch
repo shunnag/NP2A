@@ -1,0 +1,18 @@
+Subject: [PATCH] ia32: advance guest time on SYSENTER and SYSEXIT
+
+The normal IA-32 dispatchers rely on each handler to debit
+CPU_REMCLOCK. Both successful transfers currently cost zero,
+including the implicit CS and SS loads. Charge a nominal 12
+cycles at their common point after validation. This matches the
+NP2A-RS scheduling model, not the latency of a particular chip.
+
+Applies to rev108 beta 7 and 8. No change to the WHPX path.
+
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -1314,4 +1314,5 @@ sysenter_load_segments(UINT16 cs, int cpl)
+ 	descriptor_t desc;
+ 
++	CPU_WORKCLOCK(12);
+ 	memset(&desc, 0, sizeof(desc));
+ 	desc.u.seg.limit = 0xffffffff;

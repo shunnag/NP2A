@@ -1,0 +1,18 @@
+#!/bin/bash
+# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=.build/rs-host
+mkdir -p "$target"
+src=Sources/NP2Core/rs
+flags=(-arch arm64 -std=c11)
+if [[ "${1:-}" == --no-tso ]]; then
+    flags+=(-DNP2A_RS_NO_TSO)
+    shift
+fi
+flags+=(-O3 -Wall -Wextra -Werror -Wno-unused-parameter -I"$src" -framework Hypervisor)
+xcrun clang "${flags[@]}" Tests/RS/host-options.c -o "$target/options"
+"$target/options"
+xcrun clang "${flags[@]}" Tests/RS/host.c "$src/host.c" "$src/virtual.c" -o "$target/test"
+codesign --force --sign - --options runtime --entitlements Tests/RS/host.entitlements "$target/test"
+"$target/test" "$@"

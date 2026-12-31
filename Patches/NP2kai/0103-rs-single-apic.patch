@@ -1,0 +1,156 @@
+Subject: ia32: keep an optional RS APIC board active with one processor
+Upstream-Status: port-specific
+
+What: Gate APIC registers, interrupt routing, timer accounting and
+state records on the board installed at reset, independently of how
+many processors it has. Leave the ordinary single CPU path unchanged.
+
+Why: Windows 2000 PC-9800 distinguishes a uniprocessor MPS machine
+from a conventional PC-98 with no APIC. Changing processor count must
+not have to remove the interrupt controllers under an installed HAL.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -914,7 +914,7 @@
+ 
+ static REG8 MEMCALL memp_read8_slow(UINT32 address) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
++	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+ 		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+ 	if (hma_plain(address)) return mem[address];
+@@ -1016,7 +1016,7 @@
+ 
+ static REG16 MEMCALL memp_read16_slow(UINT32 address) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
++	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+ 		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+ 	REG16 ret;
+@@ -1127,7 +1127,7 @@
+ 
+ static UINT32 MEMCALL memp_read32_slow(UINT32 address) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK))
++	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
+ 		return rs_mp_read(address);
+ #endif
+ 	UINT32 ret;
+@@ -1604,7 +1604,7 @@
+ 
+ static void MEMCALL memp_write32_slow(UINT32 address, UINT32 value) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK)) {
++	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK)) {
+ 		rs_mp_write(address, value);
+ 		return;
+ 	}
+@@ -1846,7 +1846,7 @@
+ // ---- 通常メモリ読み込み関数
+ REG8 MEMCALL memp_read8(UINT32 address) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
++	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+ 		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+ 	
+@@ -1973,7 +1973,7 @@
+ 
+ REG16 MEMCALL memp_read16(UINT32 address) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
++	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+ 		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+ 
+@@ -2106,7 +2106,7 @@
+ 
+ UINT32 MEMCALL memp_read32(UINT32 address) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK))
++	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
+ 		return rs_mp_read(address);
+ #endif
+ 
+@@ -2790,7 +2790,7 @@
+ 
+ void MEMCALL memp_write32(UINT32 address, UINT32 value) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK)) {
++	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK)) {
+ 		rs_mp_write(address, value);
+ 		return;
+ 	}
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -184,7 +184,7 @@
+ 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
+ 	case 0:
+ #if defined(NP2A_RS)
+-		if (rs_mp_count > 1 && !rs_mp_enter()) return;
++		if (rs_apic_active && !rs_mp_enter()) return;
+ #endif
+ 		break;
+ 
+--- a/io/pic.c
++++ b/io/pic.c
+@@ -231,7 +231,7 @@
+ 
+ void pic_setirq(REG8 irq) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1) rs_mp_line(irq, 1);
++	if (rs_apic_active) rs_mp_line(irq, 1);
+ #endif
+ 
+ 	PICITEM	pi;
+@@ -272,7 +272,7 @@
+ 
+ void pic_resetirq(REG8 irq) {
+ #if defined(NP2A_RS)
+-	if (rs_mp_count > 1) rs_mp_line(irq, 0);
++	if (rs_apic_active) rs_mp_line(irq, 0);
+ #endif
+ 
+ 	PICITEM		pi;
+--- a/pccore.c
++++ b/pccore.c
+@@ -1913,7 +1913,7 @@
+     resetcnt++;
+ #endif
+ #if defined(NP2A_RS)
+-    if (rs_mp_count > 1) rs_mp_limit();
++    if (rs_apic_active) rs_mp_limit();
+ #endif
+ #if defined(USE_TSC)
+     baseclk = pccore_tsc_clocks(CPU_BASECLOCK);
+@@ -1923,7 +1923,7 @@
+ #endif
+ #endif
+ #if defined(NP2A_RS)
+-    if (rs_mp_count == 1 || rs_mp_pic())
++    if (!rs_apic_active || rs_mp_pic())
+ #endif
+     pic_irq();
+ #if defined(SUPPORT_IA32_HAXM)
+@@ -1999,7 +1999,7 @@
+ #endif
+     }
+ #if defined(NP2A_RS)
+-    if (rs_mp_count > 1) rs_mp_advance();
++    if (rs_apic_active) rs_mp_advance();
+ #endif
+ #if defined(USE_TSC)
+     CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
+--- a/statsave.c
++++ b/statsave.c
+@@ -1709,7 +1709,7 @@
+   tblterm = tbl + NELEMENTS(np2tbl);
+   while (tbl < tblterm) {
+ #if defined(NP2A_RS)
+-    if (rs_mp_count > 1 && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
++    if (rs_apic_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+       static const SFENTRY mp = {"RS-MP", 1, STATFLAG_BIN, NULL, 0};
+       ret |= statflag_createsection(sffh, &mp);
+       if (ret == STATFLAG_FAILURE || !rs_mp_save(&sffh->sfh)) {

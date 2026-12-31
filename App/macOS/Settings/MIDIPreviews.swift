@@ -21,7 +21,7 @@ private struct MIDIPanePreview: View {
          problem: MIDIStatus.Problem = .none, fileName: String? = nil) {
         SettingsWindowLayout.shared.maxPaneHeightOverride = 20_000
         let model = AppModel(preview: true, machineType: .pc9821)
-        var settings = MachineSettings(kind: .pc9821)
+        var settings = CoreCatalog(.pc9821).appDefaults
         settings[bool: "USEMPU98"] = boards
         settings[bool: "USE_SMPU"] = boards
         if let fileName {

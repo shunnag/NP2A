@@ -1,0 +1,281 @@
+Subject: rs: attach optional PCI accelerators on the PC-9821
+Upstream-Status: port integration
+
+Keep the device model out of NP2kai. Cover the generic and slow MMIO
+dispatchers, latch swaps at retrace, and validate a separate optional
+section before accepting a machine state. Non-RS builds are unchanged.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -28,6 +28,7 @@
+ #if defined(NP2A_RS)
+ #include <rs_mp.h>
+ #include <rs_display.h>
++#include <rs_voodoo2.h>
+ /* The caller checks that the access fits in the low dword of a 16-byte
+    slot. Sample once, even for the running timer register. */
+ static inline UINT32 rs_mp_read_lane(UINT32 address) {
+@@ -919,6 +920,8 @@
+ #if defined(NP2A_RS)
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+ 		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 1);
++	if (rs_v2_mmio(address & CPU_ADRSMASK))
++		return rs_v2_read(address & CPU_ADRSMASK, 1);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+ 		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+@@ -1023,6 +1026,8 @@
+ #if defined(NP2A_RS)
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+ 		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 2);
++	if (rs_v2_mmio(address & CPU_ADRSMASK))
++		return rs_v2_read(address & CPU_ADRSMASK, 2);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+ 		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+@@ -1136,6 +1141,8 @@
+ #if defined(NP2A_RS)
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+ 		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 4);
++	if (rs_v2_mmio(address & CPU_ADRSMASK))
++		return rs_v2_read(address & CPU_ADRSMASK, 4);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
+ 		return rs_mp_read(address);
+ #endif
+@@ -1375,6 +1382,10 @@
+ 
+ static void MEMCALL memp_write8_slow(UINT32 address, REG8 value) {
+ #if defined(NP2A_RS)
++	if (rs_v2_mmio(address & CPU_ADRSMASK)) {
++		rs_v2_write(address & CPU_ADRSMASK, 1, value);
++		return;
++	}
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+ 		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 1, value);
+ 		return;
+@@ -1497,6 +1508,10 @@
+ 
+ static void MEMCALL memp_write16_slow(UINT32 address, REG16 value) {
+ #if defined(NP2A_RS)
++	if (rs_v2_mmio(address & CPU_ADRSMASK)) {
++		rs_v2_write(address & CPU_ADRSMASK, 2, value);
++		return;
++	}
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+ 		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 2, value);
+ 		return;
+@@ -1625,6 +1640,10 @@
+ 
+ static void MEMCALL memp_write32_slow(UINT32 address, UINT32 value) {
+ #if defined(NP2A_RS)
++	if (rs_v2_mmio(address & CPU_ADRSMASK)) {
++		rs_v2_write(address & CPU_ADRSMASK, 4, value);
++		return;
++	}
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+ 		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 4, value);
+ 		return;
+@@ -1873,6 +1892,8 @@
+ #if defined(NP2A_RS)
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+ 		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 1);
++	if (rs_v2_mmio(address & CPU_ADRSMASK))
++		return rs_v2_read(address & CPU_ADRSMASK, 1);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+ 		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+@@ -2002,6 +2023,8 @@
+ #if defined(NP2A_RS)
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+ 		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 2);
++	if (rs_v2_mmio(address & CPU_ADRSMASK))
++		return rs_v2_read(address & CPU_ADRSMASK, 2);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+ 		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+@@ -2137,6 +2160,8 @@
+ #if defined(NP2A_RS)
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK))
+ 		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 4);
++	if (rs_v2_mmio(address & CPU_ADRSMASK))
++		return rs_v2_read(address & CPU_ADRSMASK, 4);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
+ 		return rs_mp_read(address);
+ #endif
+@@ -2513,6 +2538,10 @@
+ // ---- 通常メモリ書き込み関数
+ void MEMCALL memp_write8(UINT32 address, REG8 value) {
+ #if defined(NP2A_RS)
++	if (rs_v2_mmio(address & CPU_ADRSMASK)) {
++		rs_v2_write(address & CPU_ADRSMASK, 1, value);
++		return;
++	}
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+ 		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 1, value);
+ 		return;
+@@ -2665,6 +2694,10 @@
+ 
+ void MEMCALL memp_write16(UINT32 address, REG16 value) {
+ #if defined(NP2A_RS)
++	if (rs_v2_mmio(address & CPU_ADRSMASK)) {
++		rs_v2_write(address & CPU_ADRSMASK, 2, value);
++		return;
++	}
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+ 		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 2, value);
+ 		return;
+@@ -2833,6 +2866,10 @@
+ 
+ void MEMCALL memp_write32(UINT32 address, UINT32 value) {
+ #if defined(NP2A_RS)
++	if (rs_v2_mmio(address & CPU_ADRSMASK)) {
++		rs_v2_write(address & CPU_ADRSMASK, 4, value);
++		return;
++	}
+ 	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
+ 		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 4, value);
+ 		return;
+@@ -3035,7 +3072,7 @@
+ 	    np2clvga.gd54xxtype != CIRRUS_98ID_Xe10 ||
+ 	    np2clvga.pciLFB_Addr || np2clvga.pciMMIO_Addr ||
+ 	    g_cirrus_linear_write[2] != cirrus_linear_writel ||
+-	    rs_nd2_mmio(addr) || (rs_apic_active && rs_mp_mmio(addr)) ||
++	    rs_nd2_mmio(addr) || rs_v2_mmio(addr) || (rs_apic_active && rs_mp_mmio(addr)) ||
+ 	    !memp_fastmmio_range_is_marked(addr, 4))
+ 		return 0;
+ 	return cirrus_rs_pixels(addr, src, bytes);
+--- a/pccore.c
++++ b/pccore.c
+@@ -16,6 +16,7 @@
+ #if defined(NP2A_RS)
+ #include <rs_mp.h>
+ #include <rs_display.h>
++#include <rs_voodoo2.h>
+ #include <rs_storage.h>
+ #include <ntshare.h>
+ #endif
+@@ -1397,6 +1398,7 @@
+ #if defined(NP2A_RS)
+   rs_mp_reset();
+   rs_nd2_reset();
++  rs_v2_reset();
+   rs_stor_reset();
+   rs_stor_bind();
+   rs_nt_reset();
+@@ -1670,6 +1672,9 @@
+   MEMWAIT_GRCG = np2cfg.wait[5];
+   gdc_work(GDCWORK_MASTER);
+   gdc.vsync = 0x20;
++#if defined(NP2A_RS)
++  if (rs_v2_count) rs_v2_retrace();
++#endif
+   if (gdc.vsyncint) {
+     gdc.vsyncint = 0;
+     pic_setirq(2);
+--- a/statsave.c
++++ b/statsave.c
+@@ -26,6 +26,7 @@
+ #if defined(NP2A_RS)
+ #include <rs_mp.h>
+ #include <rs_display.h>
++#include <rs_voodoo2.h>
+ #include <rs_storage.h>
+ #include <ntshare.h>
+ #endif
+@@ -1765,6 +1766,14 @@
+         break;
+       }
+     }
++    if (rs_v2_count && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
++      static const SFENTRY display = {"RS-V2PCI", 1, STATFLAG_BIN, NULL, 0};
++      ret |= statflag_createsection(sffh, &display);
++      if (ret == STATFLAG_FAILURE || !rs_v2_save(&sffh->sfh)) {
++        ret = STATFLAG_FAILURE;
++        break;
++      }
++    }
+     if (rs_apic_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+       static const SFENTRY mp = {"RS-MP", 1, STATFLAG_BIN, NULL, 0};
+       ret |= statflag_createsection(sffh, &mp);
+@@ -1871,7 +1880,7 @@
+   int ret;
+   BOOL done;
+ #if defined(NP2A_RS)
+-  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
++  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_v2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
+ #endif
+   const SFENTRY *tbl;
+   const SFENTRY *tblterm;
+@@ -1922,6 +1931,18 @@
+       continue;
+     }
+     if (ret != STATFLAG_FAILURE &&
++        !memcmp(sffh->sfh.hdr.index, "RS-V2PCI\0", 10)) {
++#if defined(NP2A_RS)
++      if (rs_v2_seen || sffh->sfh.hdr.ver != 1 ||
++          !rs_v2_load(&sffh->sfh, sffh->sfh.hdr.size, false))
++        ret = STATFLAG_FAILURE;
++      rs_v2_seen = TRUE;
++#else
++      ret = STATFLAG_FAILURE;
++#endif
++      continue;
++    }
++    if (ret != STATFLAG_FAILURE &&
+         !memcmp(sffh->sfh.hdr.index, "RS-MP\0\0\0\0", 10)) {
+ #if defined(NP2A_RS)
+       if (rs_mp_seen || sffh->sfh.hdr.ver != 1 ||
+@@ -1952,6 +1973,7 @@
+       case STATFLAG_TERM:
+ #if defined(NP2A_RS)
+         if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
++        if (!!rs_v2_count != !!rs_v2_seen) ret = STATFLAG_FAILURE;
+         if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
+         if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
+ #endif
+@@ -2043,7 +2065,7 @@
+   int ret;
+   BOOL done;
+ #if defined(NP2A_RS)
+-  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
++  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE, rs_v2_seen = FALSE, rs_stor_seen = FALSE, rs_nt_seen = FALSE;
+ #endif
+   const SFENTRY *tbl;
+   const SFENTRY *tblterm;
+@@ -2137,6 +2159,18 @@
+       continue;
+     }
+     if (ret != STATFLAG_FAILURE &&
++        !memcmp(sffh->sfh.hdr.index, "RS-V2PCI\0", 10)) {
++#if defined(NP2A_RS)
++      if (rs_v2_seen || sffh->sfh.hdr.ver != 1 ||
++          !rs_v2_load(&sffh->sfh, sffh->sfh.hdr.size, true))
++        ret = STATFLAG_FAILURE;
++      rs_v2_seen = TRUE;
++#else
++      ret = STATFLAG_FAILURE;
++#endif
++      continue;
++    }
++    if (ret != STATFLAG_FAILURE &&
+         !memcmp(sffh->sfh.hdr.index, "RS-MP\0\0\0\0", 10)) {
+ #if defined(NP2A_RS)
+       if (rs_mp_seen || sffh->sfh.hdr.ver != 1 ||
+@@ -2166,6 +2200,7 @@
+       case STATFLAG_TERM:
+ #if defined(NP2A_RS)
+         if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
++        if (!!rs_v2_count != !!rs_v2_seen) ret = STATFLAG_FAILURE;
+         if (rs_stor_active != !!rs_stor_seen) ret = STATFLAG_FAILURE;
+         if (rs_nt_active != !!rs_nt_seen) ret = STATFLAG_FAILURE;
+ #endif
+@@ -2323,6 +2358,9 @@
+ 
+ #if defined(SUPPORT_PC9821) && defined(SUPPORT_PCI)
+   pcidev_bind();
++#if defined(NP2A_RS)
++  rs_v2_rebind();
++#endif
+ #endif
+ 
+ #if defined(CPUCORE_IA32)

@@ -1,0 +1,22 @@
+Subject: ia32: use the same single-step boundary on RS application processors
+Upstream-Status: port-specific
+
+What: Use the TF sample and flags-restore check from 0095 for secondary
+CPUs in the optional AP path in 0058.
+
+Why: A guest may schedule the same debugger on any CPU. The AP still
+does not own the board's DMA controller.
+
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -207,9 +207,5 @@
+ 		} else {
+ 			do {
+-				exec_1step();
+-				if (CPU_TRAP) {
+-					CPU_DR6 |= CPU_DR6_BS;
+-					INTERRUPT(1, INTR_TYPE_EXCEPTION);
+-				}
++				np2a_debug_step();
+ 			} while (CPU_REMCLOCK > 0);
+ 		}

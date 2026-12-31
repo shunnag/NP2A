@@ -18,8 +18,8 @@ import SwiftUI
 /// the Metal renderer at the default window size and read back) and
 /// report.json into the output directory, and exits: 0 on success, 1 on a
 /// failed check, 2 on bad arguments, 3 on a timeout. While the machine runs,
-/// the renderer uses an offscreen CAMetalLayer by default. With
-/// --presentation-window it shows a nonactivating Metal panel. Audio runs
+/// the renderer presents into a detached CAMetalLayer by default. Only
+/// --presentation-window shows a nonactivating MTKView panel. Audio runs
 /// muted at the mixer; its level is measured in the render callback before
 /// the mute. Afterwards the main window's screen and status bar are laid out
 /// in a window that is never shown, to check the window sizing (the
@@ -55,9 +55,12 @@ enum SelfTest {
                             show guest playback in a nonactivating Metal panel
                             (requires --playback-only, hidden by default)
           --presentation-start N
-                            open the panel after frame N during playback
-                            (requires --presentation-window)
+                            show the panel after N frames, before the first
+                            timed flip (requires --presentation-window)
+          --fast-until N    simulate the first input after N fast frames
+                            (playback only, before any scripted keys)
           --floppy PATH     insert a floppy image (read-only) into drive 1
+          --floppy-at FRAME delay --floppy until this frame, before its keys
           --test-floppy     generate and boot a floppy with keyboard echo and
                             a sustained 440 Hz FM tone, without external files
           --core-bench      for Scripts/benchmark-app only. With output-dir -,
@@ -80,6 +83,8 @@ enum SelfTest {
                             (seamless 0...65535), FRAME:L[+HOLD] or FRAME:R[+HOLD]
           --shot-every N    write frame-NNNNNN.png every N frames
           --shot-at N       also capture this frame during playback (repeatable)
+          --scene-shots     save up to eight native multi-scene flips after playback
+                            (requires timed RS-GPU flips and --playback-only)
           --sample-rate HZ  start the core at HZ (11025, 22050, 44100, 48000, 88200
                             or 96000; default 44100)
           --switch-rate HZ@FRAME
@@ -91,6 +96,13 @@ enum SelfTest {
                             directory) as Machine > Save State does, then check
                             that the sound goes on after it
           --core TYPE       the machine type to run: pc9821 (default) or pc9801
+          --rs-cpus N       start the RS-CPU (IA-32) guest profile with 1, 2, 4 or 8 CPUs
+          --rs-apic         keep the APIC board with --rs-cpus 1
+          --rs-windows2000  apply the Windows 2000 setup with primary IDE and APIC
+          --cpus 1|2        choose one or two CPUs for --rs-windows2000 (default 2)
+          --cpu-multiplier N, --memory-mb N
+                            use the same clock and RAM as a --windows-2000 launch
+          --audio-buffer-ms 50|80|100  set the Mac audio target with --rs-windows2000
           --switch          after the run, the app's machine type switch: start
                             the PC-9821 machine, switch to the PC-9801 one through
                             Settings > Machine > Machine mode (Cancel first: the
@@ -114,10 +126,12 @@ enum SelfTest {
         var playbackLimit: Double {
             playbackTimeout.map { Double($0) } ?? SelfTest.timeLimit(frames: frames)
         }
-        var floppy: URL?
-        var testFloppy = false
         var presentationWindow = false
         var presentationStart: UInt64?
+        var fastUntil: UInt64?
+        var floppy: URL?
+        var floppyFrame: UInt64?
+        var testFloppy = false
         var coreBench = false
         var reportOnly = false
         var hardDisks: [URL] = []
@@ -127,10 +141,16 @@ enum SelfTest {
         var mouse: MouseScript?
         var shotEvery = 0
         var shotFrames = Set<UInt64>()
+        var sceneShots = false
         var sampleRate: UInt32 = 44100
         var rateSwitch: (rate: UInt32, frame: UInt64)?
         var saveStateFrame: UInt64?
         var core = CoreKind.pc9821
+        var rsProcessors: Int?
+        var rsAPIC = false
+        var rsWindows2000 = false
+        var resources = RSWindows2000Launch.Resources()
+        var audioBuffer: RSWindows2000Launch.AudioBuffer?
         var machineTypeSwitch = false
     }
 
@@ -169,8 +189,18 @@ enum SelfTest {
                     throw ParseError.message("--playback-timeout needs a positive number of seconds")
                 }
                 options.playbackTimeout = seconds
+            case "--fast-until":
+                guard let n = UInt64(try value(arg)), n > 0 else {
+                    throw ParseError.message("--fast-until needs a positive frame number")
+                }
+                options.fastUntil = n
             case "--floppy":
                 options.floppy = URL(fileURLWithPath: try value(arg))
+            case "--floppy-at":
+                guard let n = UInt64(try value(arg)), n > 0 else {
+                    throw ParseError.message("--floppy-at needs a positive frame number")
+                }
+                options.floppyFrame = n
             case "--test-floppy":
                 options.testFloppy = true
             case "--report-only":
@@ -199,6 +229,8 @@ enum SelfTest {
                 } catch let error as ScriptError {
                     throw ParseError.message("--keys: \(error)")
                 }
+            case "--scene-shots":
+                options.sceneShots = true
             case "--shot-at":
                 guard let n = UInt64(try value(arg)), n > 0, options.shotFrames.insert(n).inserted else {
                     throw ParseError.message("--shot-at needs a distinct positive frame number")
@@ -223,6 +255,25 @@ enum SelfTest {
                     throw ParseError.message("--save-state needs a frame > 0")
                 }
                 options.saveStateFrame = frame
+            case "--rs-apic":
+                options.rsAPIC = true
+            case "--rs-windows2000":
+                options.rsWindows2000 = true
+            case "--cpus", "--cpu-multiplier", "--memory-mb":
+                let argument = try value(arg)
+                do { try options.resources.set(arg, to: argument) }
+                catch { throw ParseError.message("invalid or repeated \(arg)") }
+            case "--audio-buffer-ms":
+                guard options.audioBuffer == nil,
+                      let buffer = RSWindows2000Launch.AudioBuffer(argument: try value(arg)) else {
+                    throw ParseError.message("--audio-buffer-ms needs one of 50, 80 or 100")
+                }
+                options.audioBuffer = buffer
+            case "--rs-cpus":
+                guard let n = Int(try value(arg)), [1, 2, 4, 8].contains(n) else {
+                    throw ParseError.message("--rs-cpus needs 1, 2, 4 or 8")
+                }
+                options.rsProcessors = n
             case "--core":
                 guard let kind = CoreKind(rawValue: try value(arg)) else {
                     throw ParseError.message("--core needs pc9821 or pc9801")
@@ -244,6 +295,25 @@ enum SelfTest {
                 if arg.hasPrefix("--") { throw ParseError.message("unknown option \(arg)") }
             }
         }
+        if !options.resources.isEmpty && !options.rsWindows2000 {
+            throw ParseError.message("--cpus, --cpu-multiplier and --memory-mb require --rs-windows2000")
+        }
+        if options.audioBuffer != nil && !options.rsWindows2000 {
+            throw ParseError.message("--audio-buffer-ms requires --rs-windows2000")
+        }
+        if options.rsWindows2000 {
+            guard options.rsProcessors == nil, !options.rsAPIC, options.core == .pc9821 else {
+                throw ParseError.message("--rs-windows2000 requires pc9821 and selects the CPUs and APIC itself")
+            }
+            options.rsProcessors = options.resources.processors ?? 2
+            options.rsAPIC = options.rsProcessors == 1
+        }
+        if options.rsAPIC && options.rsProcessors != 1 {
+            throw ParseError.message("--rs-apic requires --rs-cpus 1")
+        }
+        if options.rsProcessors != nil && options.core != .pc9821 {
+            throw ParseError.message("--rs-cpus requires pc9821")
+        }
         if let start = options.presentationStart, !options.presentationWindow || start >= UInt64(options.frames) {
             throw ParseError.message("--presentation-start requires --presentation-window and a frame before the end")
         }
@@ -256,12 +326,27 @@ enum SelfTest {
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
         }
+        if options.sceneShots && (!options.playbackOnly || options.coreBench ||
+            ProcessInfo.processInfo.environment["NP2A_RS_FLIPS"] != "1" ||
+            ProcessInfo.processInfo.environment["NP2A_RS_GPU_TIMING"] != "1") {
+            throw ParseError.message("--scene-shots requires playback only and timed RS-GPU flips")
+        }
         if !options.shotFrames.isEmpty && (!options.playbackOnly || options.coreBench ||
             options.shotFrames.contains(where: { $0 > UInt64(options.frames) })) {
             throw ParseError.message("--shot-at requires playback only and a frame within --frames")
         }
         if options.mouse != nil && (!options.playbackOnly || options.coreBench) {
             throw ParseError.message("--mouse requires --playback-only")
+        }
+        if let frame = options.floppyFrame, options.floppy == nil || frame >= UInt64(options.frames) {
+            throw ParseError.message("--floppy-at requires --floppy and a frame before --frames")
+        }
+        if let frame = options.fastUntil {
+            guard options.playbackOnly, !options.coreBench, options.rateSwitch == nil,
+                  frame < UInt64(options.frames), options.keys.steps.allSatisfy({ $0.frame >= frame }),
+                  options.mouse?.steps.allSatisfy({ $0.frame >= frame }) != false else {
+                throw ParseError.message("--fast-until requires playback only, before --frames and no earlier input or rate change")
+            }
         }
         if options.coreBench {
             guard output == "-", options.floppy == nil, !options.testFloppy, options.baseDirectory == nil,
@@ -383,8 +468,7 @@ enum SelfTest {
             window.isRestorable = false
             window.isReleasedWhenClosed = false
             window.hidesOnDeactivate = false
-            window.title = "NP2A"
-            window.ignoresMouseEvents = true
+            window.title = "RS-GPU"
             let input = InputController(keyboard: KeyboardController(mapping: KeyMapping(layout: .jis)) { _, _ in })
             input.clickToCapture = false
             let host = NSHostingView(rootView: ScreenArea(renderer: renderer, input: input, startupError: nil)
@@ -455,6 +539,7 @@ enum SelfTest {
         }
 
         private func draw() {
+            guard view == nil else { return }
             renderer.draw(to: layer)
         }
     }
@@ -545,7 +630,10 @@ enum SelfTest {
 
         let kind = options.core
         DriveNames.machineType = kind
-        var configuration = library.configuration(for: kind)
+        // Exercise the same first use as the Mac app. Allow the test
+        // runner to choose the host engine through NP2A_RS_ENGINE.
+        var configuration = library.configuration(for: kind, rsBackend: options.coreBench ? nil : .automatic)
+        if ProcessInfo.processInfo.environment["NP2A_RS_ENGINE"] != nil { configuration.rsBackend = nil }
         configuration.loadSettings = options.baseDirectory != nil
         configuration.saveSettings = false
         configuration.sampleRate = options.sampleRate
@@ -570,9 +658,9 @@ enum SelfTest {
         let driver = renderer.map { PresentationDriver(renderer: $0, drawableSize: windowPixels(.pc98).pixels) }
 
         do {
-            try await session.start(configuration: configuration, kind: kind,
-                                    audio: AudioOutput.Options(isMuted: true),
-                                    paused: true)
+            var audio = AudioOutput.Options(isMuted: true)
+            if let buffer = options.audioBuffer { audio.targetLatency = buffer.seconds }
+            try await session.start(configuration: configuration, kind: kind, audio: audio, paused: true)
         } catch {
             failures.append("start: \(error)")
             return finish(report: report, failures: failures, options: options)
@@ -593,6 +681,44 @@ enum SelfTest {
         report["baseDirectory"] = base.path
         report["baseDirectoryKind"] = options.baseDirectory == nil ? "temporary" : "given"
         report["settingsDefaults"] = await settingsDefaultsCheck(session, options: options, failures: &failures)
+
+        // Cold-plug the guest CPUs through the same edit and reset as
+        // Settings, after checking defaults and before the first frame.
+        if let count = options.rsProcessors {
+            do {
+                let editor = MachineSettingsEditor(kind: kind)
+                await editor.load(session)
+                guard editor.isLoaded else { throw EmulatorError.invalidState }
+                if options.rsWindows2000 {
+                    guard let plan = RSWindows2000(editor.settings) else { throw EmulatorError.invalidState }
+                    editor.settings = try options.resources.applying(to: plan.configuration(prepareIDE: true))
+                    report["rsWindows2000"] = [
+                        "multiplier": Int(editor.settings.multiplier), "memoryMB": Int(editor.settings.memoryMB),
+                        "pci": editor.settings[bool: "USE98PCI"], "ide": editor.settings.ideEnabled,
+                        "voodoo2": editor.settings[number: "rs_v2"],
+                        "cirrus": editor.settings[bool: "USE_CLGD"], "npdisp": editor.settings[bool: "rs_nd2"],
+                        "soundBoard": Int(editor.settings.soundBoardID), "ioMask": editor.settings[number: "SYSIOMSK"]
+                    ] as [String: Any]
+                } else {
+                    let catalog = editor.catalog
+                    guard let index = catalog.cpuPresets.firstIndex(of: "RS-CPU (IA-32)"),
+                          let preset = catalog.cpuPresetSettings(index) else { throw EmulatorError.invalidState }
+                    for (key, value) in preset { editor.settings[value: key] = value }
+                    editor.settings[number: "rs_cpus"] = count
+                    editor.settings[bool: "rs_apic"] = options.rsAPIC
+                }
+                _ = try await editor.commit(to: session, save: false)
+                try await session.reset()
+                // The command completes before the new status notification reaches the UI.
+                let actual = try await session.perform { $0.rsStatus }
+                guard actual?.requestedProcessors == count, actual?.processors == count,
+                      actual?.hasAPIC == (count > 1 || options.rsAPIC) else {
+                    throw EmulatorError.failed
+                }
+            } catch {
+                failures.append("RS CPU selection: \(error)")
+            }
+        }
 
         // Disks: hard disks need a reset, so attach them first.
         var hardDisks = options.hardDisks
@@ -629,13 +755,16 @@ enum SelfTest {
                 failures.append("reset: \(error)")
             }
         }
-        if let floppy = options.floppy {
+        func insertTestFloppy() async {
+            guard let floppy = options.floppy else { return }
             do {
                 try await session.insertFloppy(drive: 0, url: floppy, readOnly: true)
+                report["floppyInsertedAt"] = options.floppyFrame ?? 0
             } catch {
                 failures.append("insert floppy: \(error)")
             }
         }
+        if options.floppyFrame == nil { await insertTestFloppy() }
 
         // The keyboard the app uses, sending to the core. Keys with a host
         // key go through the host key mapping (HID usage -> PC-98 code).
@@ -647,7 +776,9 @@ enum SelfTest {
         if let script = options.mouse {
             stops.formUnion(script.steps.lazy.map(\.frame).filter { $0 < frames })
         }
+        if let frame = options.fastUntil { stops.insert(frame) }
         if let frame = options.presentationStart { stops.insert(frame) }
+        if let frame = options.floppyFrame { stops.insert(frame) }
         stops.formUnion(options.shotFrames)
         if options.shotEvery > 0 {
             stops.formUnion(stride(from: UInt64(options.shotEvery), to: frames, by: options.shotEvery))
@@ -670,6 +801,8 @@ enum SelfTest {
         let sampler = Sampler(audio: session.audio)
         let initialCounts = session.frameStore.publicationCounts
         let startSequence = initialCounts.total
+        let startFlips = session.frameStore.flips
+        if options.sceneShots { session.frameStore.beginSceneSnapshots() }
         let samplerTask = Task { @MainActor in
             var lastFrames = startFrames
             var lastTime = playbackClock.now
@@ -726,6 +859,7 @@ enum SelfTest {
         // Account for all threads (including audio and presentation) only
         // during active playback. Sample at existing stops, never per frame.
         var processCPU: UInt64 = 0
+        if options.fastUntil != nil { session.speedMode = .untilInput }
         var cpuStart = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
         session.resume()
         for stop in stops.sorted() {
@@ -748,6 +882,22 @@ enum SelfTest {
                 driver?.stop()
                 if driver?.show() != true { failures.append("Cannot open the Metal presentation window") }
             }
+            if stop == options.fastUntil {
+                if session.speedMode != .untilInput { failures.append("fast forward stopped early") }
+                session.resumeOnInput()
+                if session.speedMode != .normal { failures.append("fast forward did not end") }
+                let stats = session.audio?.statistics
+                let skipped = try? await session.perform { $0.fastForwardedAudioFrames }
+                report["fastForward"] = [
+                    "frames": stop,
+                    "skippedAudioFrames": skipped ?? 0,
+                    "seconds": seconds(pausedAt - runStart - pausedTime),
+                    "processCPUSeconds": Double(processCPU) / 1e9,
+                    "underrunFrames": stats?.underrunFrames ?? 0,
+                    "underruns": stats?.underruns ?? 0, "droppedFrames": stats?.droppedFrames ?? 0
+                ] as [String: Any]
+            }
+            if stop == options.floppyFrame { await insertTestFloppy() }
             mouse.send(through: stop < frames ? stop : frames - 1)
             while stepIndex < keySteps.count, keySteps[stepIndex].frame == stop {
                 let step = keySteps[stepIndex]
@@ -819,8 +969,39 @@ enum SelfTest {
         if let script = options.mouse {
             report["mouse"] = ["sent": mouse.sent, "skippedAfterLastFrame": script.steps.count - mouse.sent]
         }
+        if options.sceneShots {
+            var images: [[String: Any]] = []
+            for (index, scene) in session.frameStore.endSceneSnapshots().enumerated() {
+                let name = "scene-\(index + 1).png"
+                do {
+                    guard let png = scene.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                    try png.write(to: options.output.appending(path: name), options: .withoutOverwriting)
+                    images.append(["file": name, "render": scene.renderID, "ends": scene.sceneEnds])
+                } catch {
+                    failures.append("scene screenshot \(name): \(error.localizedDescription)")
+                }
+            }
+            report["sceneShots"] = images
+            if images.isEmpty { failures.append("no timed multi-scene flips") }
+        }
+        report["pageFlipsPublished"] = session.frameStore.flips &- startFlips
         report["framesRequested"] = options.frames
         report["framesRun"] = framesRun
+        if let rs = try? await session.perform({ $0.rsStatus }) {
+            report["rs"] = [
+                "requested": rs.requested.rawValue, "jit": rs.jit, "vm": rs.vm, "tso": rs.tso,
+                "decoded": rs.decoded, "scalar": rs.scalar, "assists": rs.assists,
+                "boundary": rs.boundary, "compiled": rs.compiled, "runs": rs.runs,
+                "iterations": rs.iterations, "memoryRuns": rs.memoryRuns, "rejected": rs.rejected,
+                "virtualRuns": rs.virtualRuns, "virtualErrors": rs.virtualErrors,
+                "virtualMemoryRuns": rs.virtualMemoryRuns,
+                "boost": rs.boost, "boostSaved": rs.boostSaved, "boostLimited": rs.boostLimited,
+                "requestedProcessors": rs.requestedProcessors, "processors": rs.processors, "apic": rs.hasAPIC,
+                "batches": rs.batches, "parallel": rs.parallel, "jobs": rs.jobs, "conflicts": rs.conflicts,
+                "userBatches": rs.userBatches, "userParallel": rs.userParallel, "peak": rs.peak,
+                "onlineMask": rs.onlineMask, "starts": rs.starts, "slices": rs.slices, "ipis": rs.ipis
+            ] as [String: Any]
+        }
         report["elapsedSeconds"] = elapsed
         report["processCPUSeconds"] = Double(processCPU) / 1e9
         report["pausedSeconds"] = seconds(pausedTime)
@@ -980,6 +1161,12 @@ enum SelfTest {
             screen["textRow12"] = (rows["12"] ?? "").trimmingCharacters(in: .whitespaces)
             screen["textRow14"] = (rows["14"] ?? "").trimmingCharacters(in: .whitespaces)
         }
+        // A PC-98 console can scroll the GDC origin beyond row 25.
+        // Capture the character plane for scripted RS boot tests only.
+        if options.rsProcessors != nil, options.playbackOnly,
+           let cells = try? await session.readMemory(address: 0xa0000, count: 0x2000) {
+            screen["rsTextPlane"] = Data(cells).base64EncodedString()
+        }
         if options.testFloppy, frames - (options.rateSwitch?.frame ?? 0) >= UInt64(samplerCheckFrames),
            screen["textRow12"] as? String != TestDisks.defaultMessage {
             failures.append("the generated test floppy did not print its boot message")
@@ -1034,10 +1221,11 @@ enum SelfTest {
             if statusSampler.sampleCount == 0 || statusSampler.speedPercent == 0 {
                 failures.append("status bar sampler: \(statusSampler.sampleCount) samples, speed \(statusSampler.speedPercent) %")
             }
-            if options.floppy != nil, statusSampler.floppyLampsSeen & 1 == 0 {
+            let bootsFromFloppy = options.floppy != nil && options.floppyFrame == nil
+            if bootsFromFloppy, statusSampler.floppyLampsSeen & 1 == 0 {
                 failures.append("status bar sampler: never saw the drive 1 lamp lit while booting from the floppy")
             }
-            if options.floppy == nil, !hardDisks.isEmpty, !statusSampler.hardDiskLampSeen {
+            if !bootsFromFloppy, !hardDisks.isEmpty, !statusSampler.hardDiskLampSeen {
                 failures.append("status bar sampler: never saw the hard disk lamp lit while booting from the hard disk")
             }
         }
@@ -1046,11 +1234,13 @@ enum SelfTest {
         // also checks that sf2_file is empty again).
         report["midi"] = await midiCheck(session, output: options.output, failures: &failures)
 
+        // Photograph the active configuration before Restore Defaults changes it.
+        report["settingsPanes"] = await settingsPanesCheck(session, output: options.output, failures: &failures)
+
         // Restore Defaults, after the timed run (it changes settings).
         report["settingsRestore"] = await settingsRestoreCheck(session, base: base, save: options.baseDirectory == nil,
                                                                failures: &failures)
         report["settingsAdvanced"] = settingsAdvancedCheck(kind: session.kind, failures: &failures)
-        report["settingsPanes"] = await settingsPanesCheck(session, output: options.output, failures: &failures)
         report["newDiskSheet"] = await newDiskSheetCheck(session.kind, output: options.output, failures: &failures)
         report["boardSheets"] = await boardSheetsCheck(session, failures: &failures)
         report["menus"] = await menuCheck(output: options.output, failures: &failures)
@@ -1210,6 +1400,72 @@ enum SelfTest {
 
         await model.start()
         await phase("start", expect: .pc9821, icon: .ra43)
+        if model.catalog.hasFeature(.rs), model.settingsEditor.isLoaded {
+            // Use the button's action on a live single-CPU machine, then
+            // check the host-only case without resetting the guest.
+            let editor = model.settingsEditor
+            let machine = SettingsPaneFooter(pane: .machine, model: model, editor: editor)
+            editor.settings[number: "rs_cpus"] = 1
+            editor.settings[bool: "rs_apic"] = false
+            editor.settings[bool: "USE_BIOS"] = true
+            editor.settings.memoryMB = 32
+            let start = model.resetCount
+            model.reset()
+            await until(5) { model.resetCount > start }
+            await model.selectRSBackend(.portable)
+            let before = try? await model.session.perform { $0.rsStatus }
+            if before?.processors != 1 || before?.requested != .portable || !machine.canRestore(.machine) {
+                fail("cannot restore the one-CPU RS fixture")
+            }
+            await captureRSDefaults(model: model, output: output, failures: &failures)
+            machine.restore(.machine)
+            await model.commitSettings()
+            await until(2) { model.preferences.rsBackend == .automatic }
+            if !machine.resetPending || machine.canRestore(.machine) || model.resetCount != start + 1 {
+                fail("restoring the PC-9821 should wait for a reset")
+            }
+            model.reset()
+            await until(5) { model.resetCount > start + 1 }
+            let active = try? await model.session.perform { $0.rsStatus }
+            if active?.processors != 2 || active?.hasAPIC != true || active?.requested != .automatic ||
+                editor.settings.memoryMB != 64 || editor.settings.multiplier != 32 || editor.settings[bool: "USE_BIOS"] {
+                fail("restoring the PC-9821 did not start the two-CPU profile")
+            }
+            await model.selectRSBackend(.portable)
+            if !machine.canRestore(.machine) || machine.resetPending { fail("host-only restore should be available") }
+            machine.restore(.machine)
+            await until(2) { model.preferences.rsBackend == .automatic }
+            let restored = try? await model.session.perform { $0.rsStatus }
+            if restored?.requested != .automatic || model.resetCount != start + 2 || machine.resetPending
+                || machine.canRestore(.machine) { fail("host-only restore did not apply immediately") }
+            // With the CPU already correct, a change made in the Windows
+            // sheet must still offer a reset here, until the next boot.
+            editor.settings.rsWindowAccelerator = .off
+            editor.settings.soundBoardID = 0
+            editor.settings[bool: "IDE_BIOS"] = false
+            editor.settings.ideTypes[1] = .none
+            model.reset()
+            await until(5) { model.resetCount > start + 2 }
+            if let plan = RSWindows2000(editor.settings) {
+                await model.selectRSBackend(.portable)
+                model.applyWindows2000(plan, selection: .init(restoreDefaults: true))
+                await model.commitSettings()
+                await until(2) { model.preferences.rsBackend == .automatic }
+                if !machine.resetPending || editor.settings.rsWindowAccelerator != .cirrus ||
+                    editor.settings.soundBoardID != 0x04 || editor.settings[bool: "IDE_BIOS"] ||
+                    editor.settings.ideTypes[1] != .cdrom ||
+                    model.preferences.rsBackend != .automatic {
+                    fail("the Windows 2000 sheet did not stage the board and drive changes")
+                }
+                model.reset()
+                await until(5) { model.resetCount > start + 3 }
+                if machine.resetPending || !model.windows2000Changes.isEmpty {
+                    fail("Windows 2000 changes still pending after reset")
+                }
+            } else { fail("missing Windows 2000 setup") }
+            report["rsDefaults"] = ["processors": restored?.processors ?? 0, "memoryMB": editor.settings.memoryMB,
+                                    "backend": model.preferences.rsBackend.rawValue]
+        }
         // The SoundFont, one for both machine types: chosen in PC-9821
         // mode through the model (as the open panel's choice is), a file
         // that is no SoundFont refused with the first one playing on; each
@@ -1403,6 +1659,51 @@ enum SelfTest {
         model.preferences.volume = 0.375
         model.settingsEditor.settings.fmVolume = 37
         await model.commitSettings()
+
+        if model.settingsEditor.catalog.has("usehdrvn") {
+            // Resolve a real sandbox bookmark in this model's temporary
+            // library. The same INI path alone must not grant access.
+            let prior = model.settingsEditor.settings
+            let name = AppModel.sharedFolderBookmark
+            let share = folder.appending(path: "RS 読み取り", directoryHint: .isDirectory)
+            do {
+                try FileManager.default.createDirectory(at: share, withIntermediateDirectories: false)
+                model.settingsEditor.settings[bool: "use_hdrv"] = true
+                model.settingsEditor.settings[number: "hdrv_acc"] = 1
+                model.settingsEditor.settings[bool: "usehdrvn"] = true
+                model.settingsEditor.settings[text: "hdrvroot"] = share.path(percentEncoded: false)
+                if !(await model.commitSettings()) || model.sharedFolderAccess != nil {
+                    fail("the NT share accepted a path without a folder bookmark")
+                }
+                model.bookmarks.setFolder(share, name: name)
+                await model.updateSharedFolderAccess()
+                if model.sharedFolderAccess != .readOnly {
+                    fail("the NT share could not open the selected folder read-only")
+                }
+                model.bookmarks.setFolder(nil, name: name)
+                await model.updateSharedFolderAccess()
+                if model.sharedFolderAccess != nil || model.bookmarks.folderAccessMode(name: name) != nil {
+                    fail("the NT share retained a revoked bookmark")
+                }
+                report["ntFolder"] = ["unselected", "read-only", "revoked"]
+            } catch {
+                fail("could not create the NT folder fixture: \(error.localizedDescription)")
+            }
+            model.settingsEditor.settings = prior
+            if !(await model.commitSettings()) { fail("could not restore the shared-folder settings") }
+        }
+
+        // Exercise the real menu binding and the key path together. There
+        // is no persistent change to the volume or the background mute.
+        let beforeMute = model.session.audio?.isMuted
+        model.speedMode = .untilInput
+        model.input.focusLost()
+        if model.speedMode != .untilInput { fail("focus change ended fast forward") }
+        model.input.keyboard.pressCode(PC98Key.shift)
+        model.input.keyboard.releaseCode(PC98Key.shift)
+        if model.speedMode != .normal || model.session.audio?.isMuted != beforeMute {
+            fail("fast forward did not preserve mute or return to normal on a key")
+        }
 
         // The toolbar also works when Settings > Input was never opened.
         let captureOnClick = Bindable(model).clickToCapture
@@ -1996,6 +2297,8 @@ enum SelfTest {
     private static func settingsPanesCheck(_ session: EmulatorSession, output: URL, failures: inout [String]) async -> [String: Any] {
         let model = AppModel(preview: true, machineType: session.kind)
         await model.settingsEditor.load(session)
+        model.previewRSStatus = session.rsStatus
+        model.preferences.rsBackend = session.rsStatus?.requested ?? .automatic
         let layout = SettingsWindowLayout.shared
         let router = SettingsRouter.shared
         let savedSelection = router.selection
@@ -2098,9 +2401,10 @@ enum SelfTest {
                 // search field has a label (when the accessibility tree of a
                 // window that is not on screen is built at all).
                 if name == "main" {
-                    if pane == .devices, let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+                    if pane == .devices || pane == .machine,
+                       let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
                         hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-                        try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: "devices.png"))
+                        try? bitmap.representation(using: .png, properties: [:])?.write(to: output.appending(path: "\(pane.rawValue).png"))
                     }
                     let labels = Self.accessibilityLabels(of: hosting)
                     var found: [String: Bool] = ["pane": labels.contains(pane.title)]
@@ -2207,6 +2511,39 @@ enum SelfTest {
         #endif
         return ["checks": results.count, "maxPaneHeights": maxPaneHeights, "chrome": layout.chrome,
                 "accessibility": accessibility, "results": results, "skippedDebugOnly": skipped]
+    }
+
+    /// The default selection is a preview. Neither opening the sheet nor
+    /// rendering all the proposed changes may edit a running machine.
+    private static func captureRSDefaults(model: AppModel, output: URL, failures: inout [String]) async {
+        let editor = model.settingsEditor
+        let original = editor.settings
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        defer { window.contentView = nil; window.close() }
+        for (language, restore) in [("ja", false), ("ja", true), ("en", true)] {
+            let sheet = RSWindows2000Sheet(model: model, editor: editor, selection: .init(restoreDefaults: restore))
+                .environment(\.locale, Locale(identifier: language))
+                .background(Color(nsColor: .windowBackgroundColor))
+            let view = NSHostingView(rootView: sheet)
+            window.contentView = view
+            window.setContentSize(view.fittingSize)
+            window.makeFirstResponder(nil)
+            view.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(100))
+            view.layoutSubtreeIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                failures.append("Could not render Windows 2000 defaults (\(language))")
+                continue
+            }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let url = output.appending(path: restore ? "rs-defaults-\(language).png" : "rs-setup-\(language).png")
+            try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        if editor.settings != original || model.preferences.rsBackend != .portable {
+            failures.append("Windows 2000 preview changed settings before Apply")
+        }
     }
 
     /// Inspect new, unopened sheets. A floppy or a format that cannot
@@ -2426,7 +2763,7 @@ enum SelfTest {
         // unit has its own section (when the machine has one).
         let driveSettings = String(localized: "Drive Settings…")
         let items = allItems()
-        let helpTitle = String(localized: "NP2A Help")
+        let helpTitle = String(localized: "NP2A-RS Help")
         let help = items.first { $0.title == helpTitle }
         report["helpItem"] = help != nil
         if help == nil { failures.append("menus: no \(helpTitle) item") }
@@ -3240,14 +3577,15 @@ enum SelfTest {
     }
 
     /// On a fresh base directory (no np2a.ini) and fresh preferences, every
-    /// pane of the Settings window is at its defaults: the core's defaults
-    /// and AppPreferences.defaults agree with what the panes restore.
+    /// pane matches the app profile and preferences it will restore.
     private static func settingsDefaultsCheck(_ session: EmulatorSession, options: Options,
                                               failures: inout [String]) async -> [String: Any] {
         if options.baseDirectory != nil {
             return ["skipped": "--base-dir: the settings are that folder's np2a.ini"]
         }
-        if options.sampleRate != MachineSettings(kind: session.kind).sampleRate {
+        let catalog = CoreCatalog(session.kind)
+        let defaults = options.coreBench ? catalog.defaults : catalog.appDefaults
+        if options.sampleRate != defaults.sampleRate {
             return ["skipped": "--sample-rate \(options.sampleRate) is not the default"]
         }
         let kind = session.kind
@@ -3260,8 +3598,8 @@ enum SelfTest {
         let preferences = AppPreferences(store: MemoryPreferenceStore())
         var panes: [String: Any] = [:]
         for pane in SettingsPane.allCases {
-            let differing = editor.settings.keysDifferingFromDefaults(pane.coreKeys)
-            if pane.isAtDefaults(editor.settings, preferences) {
+            let differing = editor.settings.keysDifferingFromDefaults(pane.restoredKeys(in: kind), using: defaults)
+            if options.coreBench ? differing.isEmpty : pane.isAtDefaults(editor.settings, preferences) {
                 panes[pane.rawValue] = "at defaults"
             } else {
                 panes[pane.rawValue] = differing
@@ -3380,7 +3718,7 @@ enum SelfTest {
                 result["restored"] = written
                 result["resetPending"] = resetPending || written.contains(where: MachineSettings.takesEffectAtReset)
                 let core = MachineSettings(values: try await session.settings(catalog.machineSettingsKeys), kind: kind)
-                let differing = core.keysDifferingFromDefaults(restorable)
+                let differing = core.keysDifferingFromDefaults(restorable, using: catalog.appDefaults)
                 if !differing.isEmpty { fail("not the defaults in the core: \(differing)") }
                 if !preferences.isAtDefaults(pane.preferenceKeys) { fail("preferences not at their defaults") }
                 if !pane.isAtDefaults(editor.settings, preferences) { fail("the pane is not at its defaults") }
@@ -3417,7 +3755,7 @@ enum SelfTest {
         }
         let keys = SettingsPane.allCases.flatMap(\.coreKeys).filter(catalog.has)
         let missing = keys.filter { values[$0] == nil }
-        let differing = MachineSettings(values: values, kind: kind).keysDifferingFromDefaults(keys)
+        let differing = MachineSettings(values: values, kind: kind).keysDifferingFromDefaults(keys, using: catalog.appDefaults)
         if !missing.isEmpty || !differing.isEmpty {
             failures.append("settingsRestore: np2a.ini lacks \(missing), holds other values for \(differing)")
         }
@@ -3466,6 +3804,7 @@ enum SelfTest {
             p.gamepadButtons = mapping
         case .gamepadDPad: p.gamepadDPad = !d.gamepadDPad
         case .machineMode: p.machineMode = d.machineMode.other
+        case .rsBackend: p.rsBackend = .portable
         }
     }
 

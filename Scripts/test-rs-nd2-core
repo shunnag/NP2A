@@ -1,0 +1,586 @@
+#!/usr/bin/env python3
+"""Test RS devices, the shared page walker and state preflight without guest media.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import os
+import runpy
+import shutil
+import struct
+import subprocess
+import tempfile
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--asan", action="store_true", help="enable AddressSanitizer in the temporary core")
+parser.add_argument("--scalar-idle", action="store_true",
+                    help="exercise the portable idle comparison and register copy on Arm64")
+args = parser.parse_args()
+root = Path(__file__).resolve().parents[1]
+bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
+tests = root / "Tests/RS/ND2"
+with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
+    base = Path(tmp)
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    *(["-fsanitize=address,undefined"] if args.asan else []),
+                    "-I", root / "Guest/Windows2000/Mouse", tests.parent / "Mouse/packet.c",
+                    "-o", base / "mouse"], check=True)
+    subprocess.run([base / "mouse"], check=True)
+    project = base / "test"
+    manifest = bench["prepare_project"](project, False, rs=True)
+    # The scheduler reference pass must also disable the ordinary
+    # single-slice copy. Restrict this switch to the disposable core.
+    engine = project / "Sources/NP2Core/rs/engine.c"
+    code = engine.read_bytes()
+    call = b"pixel_loop(block, pc)"
+    if code.count(call) != 1:
+        raise SystemExit("Check the RS pixel dispatch before comparing schedulers")
+    engine.write_bytes(b"unsigned rs_reference_pixels;\n" +
+                       code.replace(call, b"!rs_reference_pixels && " + call) +
+                       b"\n" + (tests / "pixels.inc").read_bytes() +
+                       b"\n" + (tests / "mov.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/x87.c").open("ab") as out:
+        out.write(b"\n" + (tests / "x87.inc").read_bytes())
+    mp = project / "Sources/NP2Core/rs/mp.c"
+    prefix = b"#define RS_NO_NEON 1\n" if args.scalar_idle else b""
+    mp.write_bytes(prefix + mp.read_bytes() + b"\n" + (tests / "pair.inc").read_bytes())
+    with (project / "Sources/NP2Core/patched/wab/cirrus_vga.c").open("ab") as out:
+        out.write(b"\n" + (tests / "xe10.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:
+        out.write(b"\n" + (tests / "map.inc").read_bytes())
+        out.write(b"\n" + (tests / "mix.inc").read_bytes())
+        out.write(b"\n" + (tests / "span.inc").read_bytes())
+    with (project / "Sources/NP2Core/port/np2a_dosio.c").open("ab") as out:
+        out.write(b"\n" + (tests / "file-timing.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/storage.c").open("ab") as out:
+        out.write(b"\n" + (tests / "storage.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/clip_ports.c").open("ab") as out:
+        out.write(b"\n" + (tests / "clip.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/npjoy.c").open("ab") as out:
+        out.write(b"\n" + (tests / "joy.inc").read_bytes())
+    with (project / "Sources/NP2Core/port/np2a_input.c").open("ab") as out:
+        out.write(b"\n" + (tests / "wheel.inc").read_bytes())
+    with (project / "Sources/NP2Core/rs/ntshare.c").open("ab") as out:
+        out.write(b"\n" + (tests / "nt.inc").read_bytes())
+    # Only the host harness belongs in this target. blend.c is a standalone
+    # microbenchmark and setup.c targets the Windows 2000 guest.
+    (project / "Bench").mkdir()
+    shutil.copy2(tests / "main.c", project / "Bench")
+    exe = bench["compile_bench"](project, manifest, args.asan)
+    state = base / "display.s0"
+
+    def run(mode, *extra, board="true", cirrus="false", malformed=()):
+        machine = base / f"{mode}-{board}-{cirrus}"
+        machine.mkdir()
+        (machine / "np2a.ini").write_text(
+            f"[NP2A]\nExMemory=8\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\nrs_nd2={board}\n")
+        env = os.environ.copy()
+        env.pop("NP2A_RS_NPDISP_DDB", None)
+        env.pop("NP2A_RS_NPDISP_SUBMIT", None)
+        env.pop("NP2A_RS_NPDISP_SHAPES", None)
+        env.pop("NP2A_RS_NPDISP_POINTER", None)
+        if mode == "output-save":
+            env["NP2A_RS_NPDISP_SHAPES"] = "1"
+            env["NP2A_RS_NPDISP_EFFECTS"] = "1"
+        if mode == "submit-save":
+            env["NP2A_RS_NPDISP_SUBMIT"] = "1"
+        if mode in ("vram-save", "vram-restore", "movsd-heap") or mode.endswith("-lfb-heap") or mode.endswith("-lfb-read-heap"):
+            env["NP2A_RS_NPDISP_DDB"] = "vram"
+        subprocess.run([exe, machine, mode, state, *extra, *malformed], check=True, env=env)
+        # These disposable corrupt copies are used by a single invocation.
+        # Release them before generating the next set of large GPU images.
+        for path in malformed:
+            path.unlink()
+
+    folder = base.resolve() / "Shared files"
+    data = folder / "Data"
+    data.mkdir(parents=True)
+    (data / "test.txt").write_bytes(b"test")
+    (data / "test.link").symlink_to("test.txt")
+    (folder / "alias").symlink_to("Data")
+    os.mkfifo(data / "pipe")
+    run("file-timing", board="false")
+    run("wheel", board="false")
+    run("mov", board="false")
+    run("movsd")
+    run("movsd-heap")
+    run("x87", board="false")
+    run("pixels", board="false", cirrus="true")
+    run("nt", folder, data, board="false")
+    if (data / "test.txt").read_bytes() != b"test" or (data / "new.txt").exists():
+        raise SystemExit("The read-only share changed")
+    contents = state.read_bytes()
+    start = contents.index(b"RS-NTHD\0\0\0")
+    size, = struct.unpack_from("<I", contents, start + 12)
+    stop = start + 16 + ((size + 15) & ~15)
+    drive = contents[start:stop]
+    if b"\x5c\x00R\x00S\x00" in drive or os.fsencode(folder) in drive:
+        raise SystemExit("NT state stored a volume or Mac path")
+    cases = [b"", drive + drive, drive[:-16]]
+    for off in (10, 12, 16, 20, 22, 24, 26, 28, 16 + size - 1):
+        cases.append(drive[:off] + bytes([drive[off] ^ 1]) + drive[off+1:])
+    invalid_nt = []
+    for i, value in enumerate(cases):
+        path = base / f"nt-invalid-{i}.s0"
+        path.write_bytes(contents[:start] + value + contents[stop:])
+        invalid_nt.append(path)
+    run("ntbad", board="false", malformed=invalid_nt)
+    print(f"Read-only NT share, grant lifecycle, Windows cache and {len(cases)} invalid states OK", flush=True)
+    run("joy", board="false")
+    print("NPJOY sample, disconnect, reset and state load OK", flush=True)
+    run("clip", board="false")
+    print("NPCLIP UTF-16, reset and state load OK", flush=True)
+    run("save")
+    data = state.read_bytes()
+    pos = 48
+    while data[pos:pos+10] != b"NPDISP2K\0\0":
+        size, = struct.unpack_from("<I", data, pos + 12)
+        pos += 16 + ((size + 15) & ~15)
+    size, = struct.unpack_from("<I", data, pos + 12)
+    end = pos + 16 + ((size + 15) & ~15)
+    if size != 36 + 4099 + 4 or end >= len(data):
+        raise SystemExit("Unexpected NPDISP state size")
+    bad = []
+
+    def invalid(name, contents):
+        path = base / (name + ".s0")
+        path.write_bytes(contents)
+        bad.append(path)
+
+    invalid("missing", data[:pos] + data[end:])
+    invalid("duplicate", data[:end] + data[pos:])
+    invalid("truncated", data[:pos + 16 + size - 1])
+    for name, offset in (("version", 10), ("length", 12), ("mode", 20),
+                         ("pixels", 52), ("checksum", 16 + size - 1)):
+        i = pos + offset
+        invalid(name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+    run("restore", malformed=bad)
+    run("other", board="false")
+    run("other", cirrus="true")
+    print(f"NPDISP: page tables, MMIO, framebuffer, reset, state round trip, {len(bad)} invalid states, 2 incompatible boards OK")
+    old = base / "without-mix.s0"
+    old.write_bytes(data)
+    run("mix-save")
+    data = state.read_bytes()
+    size, = struct.unpack_from("<I", data, pos + 12)
+    start = pos + 16
+    checksum = start + size - 4
+    mix = start + 36 + 4099
+    if (size != 36 + 4099 + 16 + 48 * 48 + 4 or
+            struct.unpack_from("<I", data, start + 32)[0] != 4099 | 0x40000000 or
+            data[mix:mix+4] != b"RSX1"):
+        raise SystemExit("Unexpected RS-Mix layout")
+    bad = []
+    invalid("mix-short", data[:checksum-1])
+    invalid("mix-crc", data[:mix+8] + bytes([data[mix+8] ^ 1]) + data[mix+9:])
+
+    # Build the reflected Castagnoli table once. Some tests cover
+    # tens of MiB before the first changed field.
+    table = []
+    for value in range(256):
+        for _ in range(8):
+            value = (value >> 1) ^ ((value & 1) * 0x82f63b78)
+        table.append(value)
+
+    def crc32c(block, crc=0xffffffff):
+        for byte in block:
+            crc = (crc >> 8) ^ table[(crc ^ byte) & 255]
+        return crc
+
+    if crc32c(b"456789", crc32c(b"123")) ^ 0xffffffff != 0xe3069283:
+        raise SystemExit("Incorrect incremental CRC-32C")
+
+    # Recompute CRC-32C to exercise semantic validation in preflight.
+    for off, value in ((0, 0), (4, 4), (8, 65537), (16, 4), (20, 0x200001), (24, 65537),
+                       (28, 0), (32, 7), (36, 4), (40, 0xffffffff), (44, 0), (48, 65537)):
+        b = bytearray(data)
+        struct.pack_into("<I", b, mix + off, value)
+        struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+        invalid(f"mix-{off}", b)
+    run("mix-restore", old, malformed=bad)
+    print(f"RS-Mix: DMA, mid-sample resume, old states and {len(bad)} invalid images OK", flush=True)
+    # Both configurations have exactly the same aperture and voice table.
+    # The guest caches the global register addresses until the next boot.
+    run("submit-save")
+    if struct.unpack_from("<I", state.read_bytes(), pos+20)[0] != 0x60000002:
+        raise SystemExit("Expected submit mode with a pending bad-request result")
+    run("submit-other")
+    print("NPDISP 0.4 submit: independent results, RS-Mix playback, reset and profile mismatch OK", flush=True)
+
+    run("output-save")
+    run("output-off")
+    print("NPDISP 0.4 rectangles: split request, resume and disabled host fallback OK", flush=True)
+
+    run("save-pointer")
+    data = state.read_bytes()
+    pos = data.index(b"NPDISP2K\0\0")
+    size, = struct.unpack_from("<I", data, pos + 12)
+    if size != 36 + 4099 + 16 + 4 + 4:
+        raise SystemExit("Unexpected pointer trailer in NPDISP state")
+    bad = []
+    for name, offset in (("hotspot", 4), ("width", 8), ("pitch", 12), ("format", 14), ("alpha", 19)):
+        i = pos + 16 + 36 + 4099 + offset
+        invalid("pointer-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+    run("restore-pointer", malformed=bad)
+    print("NPDISP hardware pointer: VRAM, composite, save/load and malformed shapes OK", flush=True)
+
+    run("vram-save")
+    data = state.read_bytes()
+    start = pos + 16
+    size, = struct.unpack_from("<I", data, pos + 12)
+    pages = start + 36 + 4099
+    if (size != 36 + 4099 + 6144 + 4*4096 + 20 + 4 or
+            struct.unpack_from("<I", data, start + 4)[0] != 0x80000002):
+        raise SystemExit("Unexpected NPDISP sparse VRAM record")
+    bad = []
+    for name, at in (("mode", start+7), ("extra", pages+1), ("missing", pages),
+                     ("data", pages+6144), ("last", pages+6144+4*4096-1)):
+        mask = 1 if name != "mode" else 128
+        invalid("vram-" + name, data[:at] + bytes([data[at] ^ mask]) + data[at+1:])
+    run("vram-small")
+    run("vram-restore", old, malformed=bad)
+    print("NPDISP 0.4 VRAM: 4 sparse pages, cursor, incompatible apertures and malformed states OK", flush=True)
+
+    for mode, step in (("565", 2), ("xrgb", 4)):
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        size, = struct.unpack_from("<I", data, pos + 12)
+        if data[pos:pos+10] != b"NPDISP2K\0\0" or size != 36 + 0x300000 + step + 8:
+            raise SystemExit(f"Unexpected {mode} state size")
+        bad = []
+        for name, offset in (("tag", 16), ("mode", 20), ("data", 52), ("base", 16 + size - 8),
+                             ("alignment", 16 + size - 6), ("checksum", 16 + size - 1)):
+            i = pos + offset
+            invalid(mode + "-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+        run(f"restore-{mode}", malformed=bad)
+        print(f"NPDISP {mode} flipped page, save/load and malformed records OK", flush=True)
+        run(f"save-{mode}-ramp")
+        data = state.read_bytes()
+        size, = struct.unpack_from("<I", data, pos + 12)
+        if size != 36 + 0x300000 + step + 8 + 3*256:
+            raise SystemExit(f"Unexpected {mode} gamma state size")
+        bad = []
+        for name, offset in (("red", 0), ("green", 412), ("blue", 767)):
+            i = pos + 16 + size - 4 - 768 + offset
+            invalid(mode + "-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+        run(f"restore-{mode}-ramp", malformed=bad)
+        print(f"NPDISP {mode} display ramp and corrupt channel checks OK", flush=True)
+
+    # Check the display-only filter with and without DAC correction.
+    # A valid checksum cannot make that flag legal on a 32-bit mode.
+    for suffix in ("", "-ramp"):
+        mode = "565-smooth" + suffix
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        if size != 36 + 0x300002 + 8 + (768 if suffix else 0) or not data[start + 7] & 8:
+            raise SystemExit("Unexpected Glide filter flag or state size")
+        bad = []
+        invalid(mode + "-flag", data[:start+7] + bytes([data[start+7] ^ 8]) + data[start+8:])
+        run(f"restore-{mode}", malformed=bad)
+    run("save-xrgb-plain")
+    b = bytearray(state.read_bytes())
+    start = b.index(b"NPDISP2K\0\0") + 16
+    checksum = start + struct.unpack_from("<I", b, start - 4)[0] - 4
+    b[start + 7] |= 8
+    struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+    bad = []
+    invalid("xrgb-smooth", b)
+    b = bytearray(state.read_bytes())
+    b[start + 6] |= 0x20
+    struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+    invalid("xrgb-1555", b)
+    run("restore-xrgb-plain", malformed=bad)
+    print("RS-GPU Glide video filter: save/load with DAC, checksum and incompatible mode OK", flush=True)
+
+    # The history record precedes the optional gamma ramp. Check both
+    # halves of the record and reject a history tag on a 32-bit page.
+    for suffix in ("", "-smooth-ramp"):
+        mode = "565-history" + suffix
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        slot = start + 36 + 0x300002 + 4
+        if size != 36 + 0x300002 + 16 + (768 if suffix else 0) or not data[start + 7] & 2:
+            raise SystemExit("Unexpected Glide history flag or state size")
+        if struct.unpack_from("<II", data, slot) != (0xf0123456, 0x1234ffff):
+            raise SystemExit("Missing Glide swap history or retrace count")
+        bad = []
+        for name, offset in (("flag", start+7), ("packed", slot), ("clock", slot+4)):
+            invalid(mode + "-" + name, data[:offset] + bytes([data[offset] ^ 2]) + data[offset+1:])
+        run(f"restore-{mode}", malformed=bad)
+    run("save-xrgb-plain-2")
+    b = bytearray(state.read_bytes())
+    start = b.index(b"NPDISP2K\0\0") + 16
+    checksum = start + struct.unpack_from("<I", b, start - 4)[0] - 4
+    b[start + 7] |= 2
+    struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+    bad = []
+    invalid("xrgb-history", b)
+    run("restore-xrgb-plain-2", malformed=bad)
+    print("RS-GPU Glide swap history: save/load, DAC, checksum and incompatible mode OK", flush=True)
+
+    # The five 24-bit counters are independent of buffer swaps and the DAC.
+    for suffix in ("", "-history-smooth-ramp", "-stipple", "-history-smooth-ramp-stipple"):
+        mode = "565-stats" + suffix
+        stippled = "-stipple" in suffix
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        slot = start + 36 + 0x300002 + 4 + (8 if "-history" in suffix else 0)
+        checksum = start + size - 4
+        end = slot + 20 + (8 if stippled else 0) + (768 if "-ramp" in suffix else 0)
+        if checksum != end or not data[start + 7] & 1 or bool(data[start + 6] & 128) != stippled:
+            raise SystemExit("Unexpected Glide stats flag or state size")
+        if struct.unpack_from("<5I", data, slot) != (15, 1, 2, 3, 9):
+            raise SystemExit("Incorrect Glide statistics after wrap")
+        bad = []
+        for name, offset in (("flag", start+7), ("input", slot), ("output", slot+16)):
+            invalid(mode + "-" + name, data[:offset] + bytes([data[offset] ^ 1]) + data[offset+1:])
+        b = bytearray(data)
+        b[slot+11] = 1
+        struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+        invalid(mode + "-overflow", b)
+        if stippled:
+            if struct.unpack_from("<II", data, slot + 20) != (2, 0x52f80069):
+                raise SystemExit("Incorrect stipple position")
+            invalid(mode + "-word", data[:slot+24] + bytes([data[slot+24] ^ 1]) + data[slot+25:])
+            for name, offset, value in (("disabled", slot+20, 0), ("mode", slot+20, 4),
+                                        ("counter", start+7, data[start+7] ^ 1),
+                                        ("missing", start+6, data[start+6] ^ 128)):
+                b = bytearray(data)
+                b[offset] = value
+                struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+                invalid(mode + "-" + name, b)
+        run(f"restore-{mode}", malformed=bad)
+    print("RS-GPU Glide statistics: control, wrap, stipple, history, DAC, checksum and valid range OK", flush=True)
+
+    # Save the hardware pointer with a flipped page, a live lock and
+    # a filtered mode. Corrupt the trailer independently of the CRC.
+    for mode, written, extra in (("xrgb", 0x300004, 0), ("565-smooth-ramp", 0x300002, 768),
+                                 ("565-lfb-read-ramp", 0x600004, 768+188)):
+        mode += "-overlay"
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        checksum = start + size - 4
+        length = start + 36 + written
+        shape = checksum - 20
+        if (size != 36 + written + 8 + extra + 24 or not data[start+7] & 4 or
+                struct.unpack_from("<II", data, length) != (20, 0x300000) or
+                data[checksum-4:checksum] != b"\xef\xcd\xab\xff"):
+            raise SystemExit(f"Unexpected {mode} layout")
+        bad = []
+        for name, offset, mask in (("flag", start+7, 4), ("pixel", checksum-2, 1)):
+            invalid(mode + "-" + name, data[:offset] + bytes([data[offset] ^ mask]) + data[offset+1:])
+        if not extra:
+            prefix = crc32c(data[start:length])
+            for name, at, value in (("empty", length, 16), ("long", length, 0xffffffff),
+                                    ("short", length, 19), ("hot", shape+4, 1), ("pitch", shape+12, 4)):
+                b = bytearray(data)
+                struct.pack_into("<I", b, at, value)
+                struct.pack_into("<I", b, checksum, crc32c(b[length:checksum], prefix) ^ 0xffffffff)
+                invalid(f"{mode}-{name}", b)
+        run(f"restore-{mode}", malformed=bad)
+        print(f"RS-GPU {mode} save, restore, clear and {len(bad)} malformed states OK", flush=True)
+
+    # Legacy GPU images have no sample flags. A flag requires a GPU image
+    # with exactly the corresponding number of complete planes.
+    # Number of pages touched in each private bank before the last test
+    # byte. A single page is in the heap, 150 and 768 cover full primary
+    # images at 640x480x16 and 1024x768x32.
+    for count, flags, layout, pages in ((1, 0, 0, 0), (2, 0x08000000, 0, 0),
+                                      (4, 0x10000000, 0, 0), (9, 0x18000000, 0, 1),
+                                      (1, 0, 1, 0), (1, 0, 2, 0), (1, 0, 0, 1),
+                                      (2, 0x08000000, 0, 150), (2, 0x08000000, 0, 768),
+                                      (4, 0x10000000, 0, 768), (1, 0, 0, 768),
+                                      (8, 0x18000000, 0, 768), (8, 0x18000000, 0, 0)):
+        quad = pages == 768 and count in (1, 4, 8)
+        upper = quad and count in (1, 8)
+        banks, primary = pages > 0, pages > 1
+        mode = f"xrgb-gpu{count}" + ("", "-tall", "-large")[layout] + ("-banks" if banks else "")
+        if primary:
+            mode += "-primary32" if pages == 768 else "-primary"
+        if quad:
+            mode += "-eight" if upper else "-quad"
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        tag, = struct.unpack_from("<I", data, start + 32)
+        length = (count * 0x600000, 0x800000, 0x2000000)[layout]
+        tail = start + 36 + 0x300004 + length
+        bank_size = 2048 + 2*(pages+1)*4096 if banks else 0
+        extra_size = 2048 + 2*151*4096 if quad else 0
+        upper_size = 2048 + 4*151*4096 if upper else 0
+        if (size != tail - start + bank_size + extra_size + upper_size + 8 or tag != (0x80300004 | flags) or
+                bool(data[start+5] & 0x80) != (count == 8) or bool(data[start+5] & 0x40) != upper or
+                bool(data[start+6] & 2) != quad or
+                (data[start+6] & 0x41) != (0, 0x40, 1)[layout] or bool(data[start+6] & 0x10) != (count == 9) or
+                bool(data[start+6] & 8) != banks or bool(data[start+6] & 4) != primary):
+            raise SystemExit(f"Unexpected {mode} layout")
+        bad = []
+        invalid(mode + "-rows", data[:start+6] + bytes([data[start+6] ^ 0x40]) + data[start+7:])
+        invalid(mode + "-large", data[:start+6] + bytes([data[start+6] ^ 1]) + data[start+7:])
+        invalid(mode + "-bank-tag", data[:start+6] + bytes([data[start+6] ^ 8]) + data[start+7:])
+        invalid(mode + "-quad-tag", data[:start+6] + bytes([data[start+6] ^ 2]) + data[start+7:])
+        # Sample bank edits share the entire pixel payload. The tag
+        # edit starts in the header and needs a full recomputation.
+        if banks:
+            checksum = start + size - 4
+            prefix = crc32c(memoryview(data)[start:tail])
+
+            def bank_crc(image, header_changed=False):
+                part = memoryview(image)
+                crc = crc32c(part[start:tail]) if header_changed else prefix
+                struct.pack_into("<I", image, checksum, crc32c(part[tail:checksum], crc) ^ 0xffffffff)
+
+        if quad:
+            offset = tail + bank_size
+            extra = int.from_bytes(data[offset:offset+2048], "little")
+            if extra != ((1 << 150) - 1 | (1 << 16383)):
+                raise SystemExit("Unexpected quad sample bank map")
+            # Recompute the checksum. Neither a hole in the primary
+            # nor a fourth sample without its first pair is legal.
+            for label, bit, replacement in (("hole", 2, 767), ("orphan", 16383, 16382)):
+                b = bytearray(data)
+                b[offset + bit//8] ^= 1 << (bit%8)
+                b[offset + replacement//8] |= 1 << (replacement%8)
+                bank_crc(b)
+                invalid(mode + "-quad-" + label, b)
+        if upper:
+            offset = tail + bank_size + extra_size
+            if int.from_bytes(data[offset:offset+2048], "little") != extra:
+                raise SystemExit("Unexpected upper sample bank map")
+            for label, bit, replacement in (("hole", 2, 767), ("orphan", 16383, 16382)):
+                b = bytearray(data)
+                b[offset + bit//8] ^= 1 << (bit%8)
+                b[offset + replacement//8] |= 1 << (replacement%8)
+                bank_crc(b)
+                invalid(mode + "-eight-" + label, b)
+            # An 8x bank group cannot survive without the earlier four.
+            b = bytearray(data)
+            b[start+6] ^= 2
+            bank_crc(b, header_changed=True)
+            invalid(mode + "-eight-parent", b)
+        if banks:
+            bitmap = data[tail:tail+2048]
+            low = (1 << pages) - 1 if primary else 1 << 768
+            if int.from_bytes(bitmap, "little") != (low | (1 << 16383)):
+                raise SystemExit("Unexpected sample bank map")
+            if primary:
+                for label in ("tag", "hole", "size"):
+                    b = bytearray(data)
+                    if label == "tag":
+                        b[start+6] ^= 4
+                    else:
+                        # Keep the number of serialized pages unchanged.
+                        bit = 1 if label == "hole" else pages - 1
+                        b[tail + bit//8] ^= 1 << (bit%8)
+                        b[tail+96] = 1
+                    bank_crc(b, header_changed=label == "tag")
+                    invalid(mode + "-primary-" + label, b)
+            if count == 1 and not quad:
+                # A valid CRC must not make guest scanout memory a sample bank.
+                b = bytearray(data)
+                b[tail], b[tail+96] = 1, 0
+                bank_crc(b)
+                invalid(mode + "-outside", b)
+        # Combining the count bits requires exactly one of the two
+        # high sample count markers.
+        if count in (8, 9):
+            invalid(mode + "-eight-flag", data[:start+5] + bytes([data[start+5] ^ 0x80]) + data[start+6:])
+        invalid(mode + "-marker", data[:start+6] + bytes([data[start+6] ^ 0x10]) + data[start+7:])
+        for name, value in (("missing", 0x08300004), ("both", 0x80300004 if count >= 8 else 0x98300004),
+                            ("count", 0x90300004 if count < 4 else 0x88300004)):
+            invalid(mode + "-" + name, data[:start+32] + struct.pack("<I", value) + data[start+36:])
+        last = start + size - 9
+        invalid(mode + "-short", data[:last])
+        invalid(mode + "-crc", data[:last] + bytes([data[last] ^ 1]) + data[last+1:])
+        run(f"restore-{mode}", malformed=bad)
+        print(f"NPDISP {mode} plane boundaries and {len(bad)} invalid images OK", flush=True)
+
+    # Validate the active lock before adding the private tall-plane tag.
+    run("save-xrgb-gpu1-tall-lfb")
+    run("restore-xrgb-gpu1-tall-lfb")
+
+    # Restore a lock whose unbound texture and optional paired readback
+    # are in sparse video memory. Keep scanout and both destinations low.
+    for mode in ("565-lfb-heap", "565-1555-lfb-heap", "565-lfb-read-heap", "xrgb-lfb-heap"):
+        run(f"save-{mode}")
+        run(f"restore-{mode}")
+    print("RS-GPU: Glide RGB565/1555/8888 locks and paired readback in the upper texture heap OK")
+
+    # Exercise an active lock with and without a gamma ramp. Check
+    # offsets and compare modes even on images with a valid checksum.
+    for mode in ("565-lfb", "565-lfb-ramp", "565-lfb-read", "565-lfb-read-ramp",
+                 "565-1555-lfb", "565-1555-lfb-ramp", "xrgb-lfb", "xrgb-lfb-ramp"):
+        extra = 768 if "-ramp" in mode else 0
+        wide, paired = mode.startswith("xrgb"), "-read" in mode
+        written = 0x700008 if wide else 0x600004 if paired else 0x500004
+        version = 0x4c460401 if wide else 0x4c460101 if paired else 0x4c460501 if "-1555" in mode else 0x4c460001
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        checksum = start + size - 4
+        lock = checksum - 188
+        if (size != 36 + written + 8 + extra + 188 or
+                struct.unpack_from("<I", data, start + 32)[0] != 0x20000000 | written or
+                struct.unpack_from("<I", data, lock)[0] != version):
+            raise SystemExit(f"Unexpected {mode} layout")
+        bad = []
+        invalid(mode + "-short", data[:lock+187])
+        if "-1555" in mode:
+            b = bytearray(data)
+            b[start + 6] ^= 0x20
+            struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+            invalid(mode + "-wrong-layout", b)
+        invalid(mode + "-crc", data[:lock+180] + bytes([data[lock+180] ^ 1]) + data[lock+181:])
+        if not extra:
+            prefix = crc32c(data[start:lock])
+            fields = [(0, 0), (1, 0x300000), (2, 0x500000 if paired else 256),
+                      (3, 7 if wide else 8), (6, 1024), (10, 0x700000 if wide else 0x500000),
+                      (11, 1280 if wide else 4096), (19, 8), (22, 2)]
+            if "-1555" in mode:
+                fields[0] = (0, 0x4c460001)
+                fields.append((28, 15))
+            if wide:
+                fields.extend([(17, 0x1000000), (21, 16), (24, 8), (25, 8 << 16),
+                               (26, 10 << 8), (27, 2 << 24)])
+            for field, value in fields:
+                b = bytearray(data)
+                struct.pack_into("<I", b, lock + 4 * field, value)
+                struct.pack_into("<I", b, checksum, crc32c(b[lock:checksum], prefix) ^ 0xffffffff)
+                invalid(f"{mode}-{field}", b)
+        run(f"restore-{mode}", malformed=bad)
+        print(f"NPDISP {mode} mid-blend resume and {len(bad)} invalid images OK", flush=True)
+
+    disk = base / "data.hdi"
+    with disk.open("xb") as image:
+        image.write(struct.pack("<8I", 0, 0, 4096, 1048576, 512, 32, 8, 8))
+        image.truncate(4096 + 1048576)
+    state = base / "storage.s0"
+    run("storage", disk)
+    data = state.read_bytes()
+    pos = 48
+    while data[pos:pos+10] != b"RS-STOR\0\0\0":
+        size, = struct.unpack_from("<I", data, pos + 12)
+        pos += 16 + ((size + 15) & ~15)
+    size, = struct.unpack_from("<I", data, pos + 12)
+    assert size == 16
+    end = pos + 16 + size
+    bad = []
+    invalid("missing", data[:pos] + data[end:])
+    invalid("duplicate", data[:end] + data[pos:])
+    invalid("truncated", data[:end - 1])
+    for name, offset in (("version", 10), ("length", 12), ("address", 16),
+                         ("armed", 20), ("written", 24), ("checksum", 28)):
+        i = pos + offset
+        invalid(name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+    run("storage-restore", disk, malformed=bad)
+    print(f"npstor: SCSI ports, CHS, I/O, BUSY, DMA bounds, reset, state round trip, {len(bad)} invalid states OK")

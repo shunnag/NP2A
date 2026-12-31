@@ -1,0 +1,52 @@
+Subject: ia32: bind optional NPCLIP ports alongside the system port
+Upstream-Status: port-specific
+
+What: Connect the opt-in Windows 2000 text device at system-port
+binding time. This runs after a reset and after loading a saved machine.
+
+Why: No text or pending transaction should survive a machine change.
+The host endpoint is controlled by an explicit action in the Mac app.
+The base CPU and the other PC-98 devices keep their existing mapping.
+
+--- a/io/np2sysp.c
++++ b/io/np2sysp.c
+@@ -8,6 +8,9 @@
+ #include <bios/sxsibios.h>
+ #include <cpucore.h>
+ #include <io/iocore.h>
++#if defined(NP2A_RS)
++#include <clip.h>
++#endif
+ #include <pccore.h>
+ 
+ #if defined(SUPPORT_HOSTDRV)
+@@ -898,7 +901,19 @@
+ #define str_syspcredit str_null
+ #endif
+ 
++#if defined(NP2A_RS)
++/* The NT driver checks this service before touching the data ports. */
++static void text_device_version(const void *unused, long value) {
++  (void)unused;
++  (void)value;
++  setoutstr(rs_clip.enabled ? OEMTEXT("NPCL0101") : OEMTEXT("NOCL"));
++}
++#endif
++
+ static const SYSPCMD np2spcmd[] = {
++#if defined(NP2A_RS)
++  {"npclip", text_device_version, NULL, 0},
++#endif
+     {cmd_np2, np2sysp_outstr, rep_np2, 0},
+     {cmd_ver, np2sysp_outstr, str_syspver, 0},
+ 
+@@ -1025,6 +1040,9 @@
+ }
+ 
+ void np2sysp_bind(void) {
++#if defined(NP2A_RS)
++  rs_clip_bind();
++#endif
+ 
+   iocore_attachout(0x07ed, np2sysp_o7ed);
+   iocore_attachout(0x07ef, np2sysp_o7ef);

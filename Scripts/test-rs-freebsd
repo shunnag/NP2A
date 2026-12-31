@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Boot the original FreeBSD/pc98 8.4 floppies through sysinstall, without a hard disk.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+S = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
+inputs = runpy.run_path(str(ROOT / "Tests/RS/inputs.py"))["inputs"]
+require = S["require"]
+
+
+def check(ram, stats, label):
+    raw = ram[0xa0000:0xa0000 + 80 * 25 * 2:2]
+    text = "".join(chr(c) if 32 <= c < 127 else " " for c in raw)
+    screen = "\n".join(text[i:i+80].rstrip() for i in range(0, len(text), 80))
+    require(stats.get("swap") == 7 and "FreeBSD/i386 8.4-RELEASE - sysinstall Main Menu" in text
+            and "Begin a standard installation" in text and "Do post-install configuration" in text
+            and "Exit Install" in text and "panic:" not in text and "BTX halted" not in text, label + " failed\n" + screen)
+    require(stats["online"] == 1 and stats["starts"] == stats["slices"] == stats["ipis"] == 0,
+            label + " unexpectedly activated another CPU")
+    return screen
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--cache", type=Path, help="directory of original .flp files listed in Tests/RS/freebsd.txt")
+    p.add_argument("--fetch", action="store_true", help="download missing images over HTTPS")
+    p.add_argument("--binary", type=Path, help="prebuilt RS core-bench")
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), action="append")
+    args = p.parse_args()
+    if not args.fetch and not args.cache:
+        p.error("pass --fetch or --cache")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-freebsd-") as tmp:
+        t = Path(tmp)
+        images = inputs(ROOT / "Tests/RS/freebsd.txt", args.cache or t / "inputs", args.fetch)
+        for i, data in enumerate(images.values()):
+            (t / f"disk{i}.hdm").write_bytes(data)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = S["B"]["build"](t / "bench", False, False, rs=True)
+        modes = args.mode or ["auto"]
+        if any(m in ("hvf", "tso") for m in modes):
+            exe = S["W"]["admit_vm"](t, exe)
+        menu = None
+        for n in args.cpus or (1, 8):
+            previous = None
+            for mode in modes:
+                trace, ram, stats = S["boot"](exe, t, mode, n, t / "disk0.hdm", 24000, 8, action="freebsd")
+                label = f"{mode} {n} CPU(s), {len(trace)-1} frames"
+                screen = check(ram, stats, label)
+                if menu is not None:
+                    require(menu == screen, label + " different menu\n" + screen)
+                menu = screen
+                if previous is not None:
+                    require(previous == (trace, ram), label + " memory or frame differences between engines")
+                previous = trace, ram
+                print(f"{label}: 7 disk changes, APs parked, FreeBSD/pc98 sysinstall OK", flush=True)
+
+
+if __name__ == "__main__":
+    main()

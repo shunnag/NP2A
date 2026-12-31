@@ -1,0 +1,138 @@
+Subject: npmouse/w2k: use the WDM calling convention for KdPrint
+Upstream-Status: proposed
+
+The macro takes one parenthesized argument list. With separate
+arguments several calls fail preprocessing, even on a free build.
+Keep the diagnostic strings unchanged.
+
+--- a/np2tool/npmouse/w2k/npmouse.c
++++ b/np2tool/npmouse/w2k/npmouse.c
+@@ -234,7 +234,7 @@
+ )
+ {
+     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
+-    KdPrint("npmouse: pass %d\n", irpSp->MajorFunction);
++    KdPrint(("npmouse: pass %d\n", irpSp->MajorFunction));
+ 
+     IoSkipCurrentIrpStackLocation(Irp);
+     return IoCallDriver(((PDEVICE_EXTENSION)DeviceObject->DeviceExtension)->UpperConnectData.ClassDeviceObject, Irp);
+@@ -247,7 +247,7 @@
+ )
+ {
+     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
+-    KdPrint("npmouse: close %d\n", irpSp->MajorFunction);
++    KdPrint(("npmouse: close %d\n", irpSp->MajorFunction));
+     
+     SendNP2ShowCursor();
+ 
+@@ -272,7 +272,7 @@
+     PDEVICE_EXTENSION devExt;
+     PDEVICE_OBJECT lowerDeviceObject;
+ 
+-    KdPrint("npmouse: FilterAddDevice\n");
++    KdPrint(("npmouse: FilterAddDevice\n"));
+     
+ 	{
+ 		UNICODE_STRING deviceName;
+@@ -290,9 +290,9 @@
+ 		    &resultLength
+ 		);
+ 		if (NT_SUCCESS(status)) {
+-		    KdPrint("npmouse: FilterAddDevice called for device %ws\n", nameBuffer);
++		    KdPrint(("npmouse: FilterAddDevice called for device %ws\n", nameBuffer));
+ 		} else {
+-		    KdPrint("npmouse: FilterAddDevice IoGetDeviceProperty failed (0x%08X)\n", status);
++		    KdPrint(("npmouse: FilterAddDevice IoGetDeviceProperty failed (0x%08X)\n", status));
+ 		}
+ 	}
+ 
+@@ -308,7 +308,7 @@
+         return status;
+     }
+ 
+-    KdPrint("npmouse: FilterAddDevice IoCreateDevice success\n");
++    KdPrint(("npmouse: FilterAddDevice IoCreateDevice success\n"));
+ 
+     // 下位の PDO にアタッチ
+     lowerDeviceObject = IoAttachDeviceToDeviceStack(filterDeviceObject, PhysicalDeviceObject);
+@@ -317,7 +317,7 @@
+         return STATUS_NO_SUCH_DEVICE;
+     }
+ 
+-    KdPrint("npmouse: FilterAddDevice IoAttachDeviceToDeviceStack success\n");
++    KdPrint(("npmouse: FilterAddDevice IoAttachDeviceToDeviceStack success\n"));
+ 
+     // 拡張構造体の初期化
+     devExt = (PDEVICE_EXTENSION)filterDeviceObject->DeviceExtension;
+@@ -333,7 +333,7 @@
+     
+     SendNP2HideCursor();
+ 
+-    KdPrint("npmouse: FilterAddDevice success\n");
++    KdPrint(("npmouse: FilterAddDevice success\n"));
+ 
+     return STATUS_SUCCESS;
+ }
+@@ -354,7 +354,7 @@
+     devExt = (PDEVICE_EXTENSION) DeviceObject->DeviceExtension;
+     irpStack = IoGetCurrentIrpStackLocation(Irp);
+ 
+-    KdPrint("npmouse: Power %d\n", irpStack->MinorFunction);
++    KdPrint(("npmouse: Power %d\n", irpStack->MinorFunction));
+     
+ 	if(irpStack->MinorFunction == IRP_MN_SET_POWER) {
+ 	    if (irpStack->Parameters.Power.Type == SystemPowerState) {
+@@ -380,7 +380,7 @@
+     PDEVICE_EXTENSION devExt = (PDEVICE_EXTENSION)DeviceObject->DeviceExtension;
+     NTSTATUS status;
+ 
+-    KdPrint("npmouse: FilterPnP %d\n", irpStack->MinorFunction);
++    KdPrint(("npmouse: FilterPnP %d\n", irpStack->MinorFunction));
+     switch (irpStack->MinorFunction) {
+     case IRP_MN_REMOVE_DEVICE:
+         // アタッチ解除
+@@ -393,7 +393,7 @@
+ 
+     	SendNP2ShowCursor();
+ 
+-    	KdPrint("npmouse: IRP_MN_REMOVE_DEVICE\n");
++    	KdPrint(("npmouse: IRP_MN_REMOVE_DEVICE\n"));
+         // 次のドライバへ送る
+         Irp->IoStatus.Status = STATUS_SUCCESS;
+         IoSkipCurrentIrpStackLocation(Irp);
+@@ -414,14 +414,14 @@
+     PDEVICE_EXTENSION devExt;
+     int i;
+     
+-    KdPrint("npmouse: loading...\n");
++    KdPrint(("npmouse: loading...\n"));
+ 
+     // 排他ロック初期化　初期化のみで破棄処理はいらない
+     KeInitializeSpinLock(&g_IOSpinLock);
+     
+     if(!SendNP2Check())
+     {
+-    	KdPrint("npmouse: not np2\n");
++    	KdPrint(("npmouse: not np2\n"));
+         return STATUS_NO_SUCH_DEVICE;
+     }
+     
+@@ -444,7 +444,7 @@
+ 
+     if (!NT_SUCCESS(status)) return status;
+ 
+-    KdPrint("npmouse: IoCreateDevice success\n");
++    KdPrint(("npmouse: IoCreateDevice success\n"));
+ 
+     devExt = (PDEVICE_EXTENSION)deviceObject->DeviceExtension;
+     RtlZeroMemory(devExt, sizeof(DEVICE_EXTENSION));
+@@ -452,7 +452,7 @@
+     
+     DriverObject->DriverExtension->AddDevice = FilterAddDevice;
+ 
+-    KdPrint("npmouse: loaded\n");
++    KdPrint(("npmouse: loaded\n"));
+ 
+     return STATUS_SUCCESS;
+ }
+\ No newline at end of file

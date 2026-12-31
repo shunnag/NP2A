@@ -5,11 +5,13 @@
 //
 
 import AppKit
+import NP2Kit
 import SwiftUI
 
 struct QuickStartView: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         ScrollView {
@@ -26,7 +28,7 @@ struct QuickStartView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Starting your PC-98").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                    Text("NP2A starts in PC-9821 mode by default. Choose Machine > Machine Mode to switch to PC-9801.")
+                    Text("PC-9821 is the default mode. Choose Machine > Machine Mode to switch to PC-9801.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -39,8 +41,21 @@ struct QuickStartView: View {
                 }
                 .disabled(!model.session.isRunning || !model.machineTypeControlsEnabled)
             }
-            topic("BIOS and fonts", symbol: "cpu") {
+            if EmulatorCore.hasFeature(.rs, kind: .pc9821) {
+                topic("PC-9821 CPUs and timing", symbol: "cpu") {
+                    Text("For DOS and games, start with 1 CPU and Automatic. If the picture breaks up at high speed, lower the multiplier and reset. Test with a copy of your disk.")
+                    Text("A new PC-9821 starts with 2 CPUs and 64 MB for Windows 2000. In Machine settings, choose Review 2-CPU Setup, then Restore Defaults to preview this configuration. Started CPUs shows how many the guest has brought online.")
+                    Button("Machine Settings…") {
+                        SettingsRouter.shared.selection = .machine
+                        openSettings()
+                    }
+                }
+            }
+            topic("BIOS and fonts", symbol: "memorychip") {
                 Text("NP2A includes a BIOS and a 16-dot font. To use ROMs from your PC-98, put them in the ROM folder, choose which to use in Settings > General, then reset the machine.")
+                if EmulatorCore.hasFeature(.rs, kind: .pc9821) {
+                    Text("For multiple CPUs, keep System BIOS off. RS needs the built-in BIOS to start the other CPUs. You can use font.rom with either BIOS.")
+                }
                 Button("Show ROM Folder in Finder") { model.showROMFolder() }
             }
             topic("Mouse and keyboard", symbol: "keyboard") {

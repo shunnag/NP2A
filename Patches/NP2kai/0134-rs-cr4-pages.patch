@@ -1,0 +1,35 @@
+Subject: ia32: recognize RS paging features when checking CR4 writes
+Upstream-Status: port-specific
+
+What: Include the PSE and PGE bits exposed by RS CPUID in the CR4
+diagnostic mask for the live RS CPU. Keep the existing register write,
+TLB flush, faults and other CPU profiles unchanged.
+
+Why: Windows 2000 enables large pages and repeatedly toggles global
+pages. The page walker supports both features, but checking the base
+CPU alone queues a modal warning for every write in the Mac app.
+
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -38,4 +38,8 @@
+ 
+ #include <np2a_test_regs.h>
++#if defined(NP2A_RS)
++#include <rs_mp.h>
++#include <rs_real.h>
++#endif
+ 
+ /* Single CPU 386/486 diagnostics. Never expose the emulator's own
+@@ -390,4 +394,12 @@
+ 			 */
+ 			reg = CPU_CR4_PCE;		/* allow bit */
++#if defined(NP2A_RS)
++			/* RS advertises its paging extensions through CPUID leaf 1. */
++			if (rs_modern()) {
++				UINT32 features = rs_mp_features();
++				if (features & CPU_FEATURE_PSE) reg |= CPU_CR4_PSE;
++				if (features & CPU_FEATURE_PGE) reg |= CPU_CR4_PGE;
++			}
++#endif
+ 			if (i386cpuid.cpu_feature & CPU_FEATURE_PGE) {
+ 				reg |= CPU_CR4_PGE;

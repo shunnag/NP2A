@@ -251,11 +251,13 @@ struct MachineTypeTests {
         #expect(SettingsPane.machine.isAtDefaults(settings, preferences))
         #expect(!SettingsPane.advanced.isAtDefaults(settings, preferences))
 
-        // The PC-9821 machine: the Machine pane leaves the switch to the
-        // Advanced pane.
-        var pc9821 = MachineSettings(kind: .pc9821)
+        // RS also restores extended memory when SW3-8 had disabled it.
+        let catalog = CoreCatalog(.pc9821)
+        var pc9821 = catalog.appDefaults
         pc9821.selectsV30 = true
-        #expect(SettingsPane.machine.isAtDefaults(pc9821, preferences))
+        #expect(SettingsPane.machine.isAtDefaults(pc9821, preferences) == !catalog.hasRSSettings)
         #expect(!SettingsPane.advanced.isAtDefaults(pc9821, preferences))
+        SettingsPane.machine.restoreDefaults(&pc9821, preferences)
+        #expect(pc9821.selectsV30 == !catalog.hasRSSettings)
     }
 }
