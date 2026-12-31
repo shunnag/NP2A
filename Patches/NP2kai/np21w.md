@@ -36,12 +36,18 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0142](0142-scsi-boot-keys.patch) | rev108β7 | 移植。SCSI 単独起動時の Tab と複数の機器での待ち時間 | `bios/bios.c` | `test-core-devices` |
 | [0143](0143-ia32-exec-break.patch) | rev108β8 | 実行前の停止、SS 変更直後の抑制、反復命令の再開 | `i386c/ia32/cpu.c` `i386c/ia32/cpu.h` | `test-core-clocks` |
 | [0144](0144-hostdrv-dos3-create.patch) | rev108β6 | 移植。DOS 3 の作成直後の書き込みと読み取り専用で開いた場合 | `generic/hostdrv.h` | `test-core-devices` |
+| [0153](0153-i286-trap-boundaries.patch) | rev108β8 | 0025 に追加。80286 の SS 読み込み、次が HLT のときの IP、POPF と IRET の TF 解除 | `i286c/i286c.h` `i286c/i286c_0f.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
 β8 が `59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1` です。
 たとえば β8 の CD 検査は `diskimage/cddfile.c` にもあります。0141 の変更先は
 `cbus/atapicmd.c` だけなので、パッチが適用できても両方で検査していないか確認します。
+
+0153 は β8 の 80286 の停止条件を参考に、Kai のディスパッチに合わせた変更です。
+[再現手順と移植上の注意](../../Docs/upstream-reports/16-i286-trap-boundaries.md)を用意しています。
+0025 は V30 の再設定も含みます。Kai が 80286 側だけを変更したら 0025 を丸ごと削除せず、
+V30 の動作を確認して必要な差分を残します。
 
 ### 新しい NP21/W が出たら
 
@@ -56,7 +62,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 11 件中 8 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 12 件中 9 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai の更新候補を試すとき
 

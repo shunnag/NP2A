@@ -466,6 +466,10 @@ I286FN _push_ss(void) {							// 16: push ss
 	REGPUSH(I286_SS, 3);
 }
 
+/* Loading SS suppresses this step. NEXT_OPCODE already keeps the
+ * next instruction in the same slice after prefixes have unwound. */
+void i286c_inhibit_step(void);
+
 I286FN _pop_ss(void) {							// 17: pop ss
 
 	UINT	tmp;
@@ -474,6 +478,9 @@ I286FN _pop_ss(void) {							// 17: pop ss
 	I286_SS = tmp;
 	SS_BASE = SEGSELECT(tmp);
 	SS_FIX = SS_BASE;
+	if (I286_TRAP && !(CPU_TYPE & CPUTYPE_V30)) {
+		i286c_inhibit_step();
+	}
 	NEXT_OPCODE
 }
 
@@ -1794,6 +1801,9 @@ I286FN _mov_seg_ea(void) {					// 8E:	mov		segrem, EA
 			I286_SS = (UINT16)tmp;
 			SS_BASE = base;
 			SS_FIX = base;
+			if (I286_TRAP && !(CPU_TYPE & CPUTYPE_V30)) {
+				i286c_inhibit_step();
+			}
 			NEXT_OPCODE
 			break;
 
@@ -2770,7 +2780,11 @@ I286FN _repe(void) {						// F3:	repe
 I286FN _hlt(void) {							// F4:	hlt
 
 	I286_REMCLOCK = -1;
-	I286_IP--;
+	/* A stepped HLT returns directly through INT 1. Only the halted
+	 * wait path needs to leave IP on the opcode for the next IRQ. */
+	if (!I286_TRAP || (CPU_TYPE & CPUTYPE_V30)) {
+		I286_IP--;
+	}
 }
 
 I286FN _cmc(void) {							// F5:	cmc

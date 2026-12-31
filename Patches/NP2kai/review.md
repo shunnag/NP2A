@@ -143,6 +143,7 @@ Scripts/patch-upstream --check
 | [0068](0068-perf-ia32-conventional-page.patch) | — | テキストRAM直前の最後の通常ページと、その次の表示領域で読み書きの経路を確認する。 |
 | [0099](0099-perf-ia32-rep-pages.patch) | 0013 0014 0020 | MOVSとSTOSで連続ページ、非連続ページ、物理的に重なるページを組み合わせ、最初の未処理要素を比べる。 |
 | [0151](0151-i286-lock-prefix.patch) | — | [80286のLOCK](../../Docs/upstream-reports/15-i286-lock-prefix.md)。`26 F0` と `F2 F0` の順序を入れ替え、書き込み先と反復再開位置、V30の3つの命令表を [機器試験](../../Scripts/test-core-devices) で調べる。 |
+| [0153](0153-i286-trap-boundaries.patch) | 0025 | [80286 の INT 1](../../Docs/upstream-reports/16-i286-trap-boundaries.md)。SS と SP を続けて変更し、新しいスタックに積む IP と CS を確認。NOP の次が HLT の場合、TF を解除する POPF と IRET、次の命令の例外も両方の実行経路で調べる。 |
 
 ## IA-32のタスク・割り込み・例外
 

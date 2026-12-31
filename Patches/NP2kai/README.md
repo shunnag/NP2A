@@ -120,6 +120,7 @@
 | [0150](0150-pci-rom-window.patch) | PCI の 063Ch で D8000h〜DBFFFh の参照先を切り替え、IDE と隣接領域を保持 | Select a read-only PCI ROM at D8000h–DBFFFh via port 063Ch and preserve IDE and adjacent memory |
 | [0151](0151-i286-lock-prefix.patch) | 80286でLOCKの前のセグメント指定とREPを同じ命令に適用 | Keep segment overrides and REP across LOCK in the 80286 C interpreter |
 | [0152](0152-optional-rom-load-events.patch) | リセットで実際に読み込んだ外部 ROM とフォントを種類ごとに記録 | Report the external ROM groups read at reset and the origin of font banks |
+| [0153](0153-i286-trap-boundaries.patch) | 80286 で SS 読み込み後の停止を遅らせ、HLT 前後の戻り番地と TF 解除時の最終ステップを修正 | Correct 80286 single-step delivery around SS, HLT and TF changes |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

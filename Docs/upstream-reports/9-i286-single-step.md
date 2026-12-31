@@ -4,6 +4,8 @@ Observed with NP2kai `5939e0c` on macOS arm64. The 80286 and V30 C
 interpreters both exhibit the problem. Run the V30 test with the
 [reset fix](7-i286-v30-reset.md) to ensure it actually selects the V30.
 The IA-32 interpreter passes the same test.
+See [the 80286 follow-up](16-i286-trap-boundaries.md) for SS loads,
+HLT and instructions that clear TF.
 
 ## Reproduction
 
