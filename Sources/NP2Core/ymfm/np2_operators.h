@@ -153,7 +153,7 @@ public:
 	uint32_t eg_level_reset() const                  { return 0; } // OPL3+ only
 	uint32_t eg_timer_hold() const                   { return 0; } // OPLL only
 	uint32_t noise_enable() const                    { return 0; } // OPM only
-	uint32_t timer_b_prescale() const                { return 16; } // 32 on OPP
+	uint32_t timer_b_prescale() const                { return 16; } // 32 on OPP and OPZ
 	uint32_t rhythm_enable() const                   { return 0; } // OPL only
 
 	// per-channel register defaults
