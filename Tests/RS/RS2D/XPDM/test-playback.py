@@ -16,6 +16,44 @@ root = Path(__file__).resolve().parents[4]
 app = runpy.run_path(str(root / "Scripts/test-rs-app-win2000"))
 save = app["save_timing"]
 
+def check_ddkeys():
+    rows = [bytearray(272*3) for _ in range(168)]
+    for y in range(152):
+        for x in range(256):
+            u, v = x % 128, y % 76
+            panel = 2*(y//76) + x//128
+            colour = 0x203447
+            if 4 <= u < 124 and 4 <= v < 72:
+                cell = ((u+1)//5 + (v-1)//3) % 5
+                source = 0xd925af if not cell else 0x23d89a if cell == 1 else 0x520000 | (u+1)<<8 | (v-1)
+                if (panel < 2 and cell != 0) or (panel == 2 and cell != 1) or panel == 3:
+                    colour = source
+            k = 3*(16+x)
+            rows[16+y][k:k+3] = colour.to_bytes(3, "little")
+    trace = [b"RS-DD source-key=2\n", b"RS-DD source-key=1\n"]
+    check = app["check_dd_keys"]
+    assert check(iter(rows), trace) == 3
+    for bad, log in [(rows, trace[:1]), (rows[:-1], trace), (rows, [b"RS-DD source-key=3 extra\n"])]:
+        try:
+            check(iter(bad), log)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("accepted incomplete DirectDraw output")
+    for y, x in ((16, 16), (20, 20), (20, 148), (96, 20), (96, 148), (167, 271)):
+        rows[y][x*3] ^= 1
+        try:
+            check(iter(rows), trace)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("accepted corrupted keyed copy")
+        rows[y][x*3] ^= 1
+
+
+check_ddkeys()
+
+
 def check_gdi(probe, tag, calls, checks):
     # The two rows below the window are an integrity check, not part of
     # the picture being compared. Include non-white BGR pixels here.
@@ -1858,6 +1896,8 @@ with TemporaryDirectory() as folder:
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
     assert app["options"](window_args).cpus is None
     assert app["options"]([*window_args, "--gdi-counts"]).gdi_counts
+    key = app["options"]([*window_args, "--rskey-fd", "14000", "--llvm-mingw", folder])
+    assert key.probe_frame == 14000 and key.expect_size == (1024, 768)
     for display in ("rs-gpu", "npdisp"):
         for name in ("text", "fx", "scale"):
             gdi = app["options"](["--disk", str(dummy), "--display", display, "--pci",
@@ -1865,6 +1905,7 @@ with TemporaryDirectory() as folder:
             assert gdi.probe_frame == 14000 and gdi.gdi_probe == name
             assert getattr(gdi, f"rs{name}_no_host") and gdi.expect_size == (1024, 768)
     for extras in (["--rstext-no-host"], ["--rstext-fd", "14000", "--keys", "100:0+3"],
+                   ["--rskey-fd", "14000"], ["--rskey-fd", "14000", "--display", "npdisp", "--llvm-mingw", folder],
                    ["--rsscale-fd", "14000", "--rsfx-no-host"],
                    ["--rsfx-fd", "14000", "--rsscale-fd", "14100"],
                    ["--rsfx-fd", "0"], ["--rsscale-no-host"], ["--display", "native", "--gdi-counts"],

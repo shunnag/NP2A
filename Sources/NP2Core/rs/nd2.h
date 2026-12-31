@@ -152,7 +152,8 @@ static inline bool nd2_features6(uint32_t value, uint32_t bits)
     return (value & 0xffff0000u) == ND2_FEATURE_TAG6 && (value & bits) == bits;
 }
 
-enum { ND2_FEATURE_TAG7 = 0x52370000, ND2_DEPTH_TEXTURES = 1, ND2_TEXT_ADVANCE = 2 };
+enum { ND2_FEATURE_TAG7 = 0x52370000, ND2_DEPTH_TEXTURES = 1, ND2_TEXT_ADVANCE = 2,
+       ND2_DD_SOURCE_KEY = 4 };
 
 // RS-GPU only. Keep NPDISP's direct glyph flag in bit zero so that a
 // decoder without the extension rejects the request before painting.
@@ -330,6 +331,7 @@ typedef struct ND2 {
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
     // Host diagnostics only. Never part of the saved state or guest counters.
     bool track_gdi;
+    uint64_t dd_keyed_blits;
     struct { uint64_t accepted, declined; } gdi_calls[9];
 } ND2;
 

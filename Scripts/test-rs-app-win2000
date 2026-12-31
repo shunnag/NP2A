@@ -351,7 +351,8 @@ def probe_floppy(path, *, probe=None):
     return image
 
 
-def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False, glide_3df=False, mesa=None, tide=False, relief=False):
+def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False, glide_3df=False,
+                 mesa=None, tide=False, relief=False, ddkey=False):
     # Only run the freshly built user application. No installation files.
     build = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
     work = path / "build"
@@ -369,6 +370,9 @@ def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False, g
             expected.update({"RSRGB.3DF", "RSPAL.3DF", "RSAP.3DF", "RSYIQ.3DF", "RSAYIQ.3DF"})
             if glide == 3:
                 expected.add("RS8888.3DF")
+    elif ddkey:
+        files = build["build"](work, llvm.resolve(), ddkey=True)
+        expected = {"RSKEY.EXE"}
     elif desktop16:
         files = build["build"](work, llvm.resolve(), desktop16=True)
         expected = {"MODE16.EXE"}
@@ -412,6 +416,27 @@ def screen_rows(image, w, h):
                 packed[k::3] = bgr[k::4]
             bgr = packed
         yield bgr
+
+
+def check_dd_keys(rows, stream):
+    # Reconstruct the four panels independently of the guest's Lock readback.
+    # Reject software-only results even if DirectDraw emulates the same pixels.
+    window = [row[48:816] for i, row in enumerate(rows) if 16 <= i < 168]
+    require(len(window) == 152 and all(len(r) == 768 for r in window), "Incomplete RSKEY window")
+    expected = [bytearray(b"\x47\x34\x20" * 256) for _ in window]
+    for left, top, key in ((4, 4, 0xd925af), (132, 4, 0xd925af), (4, 80, 0x23d89a), (132, 80, None)):
+        for y in range(3, 71):
+            for x in range(5, 125):
+                phase = (x//5 + y//3) % 5
+                colour = (0xd925af, 0x23d89a)[phase] if phase < 2 else (0x520000 + 256*x + y)
+                if colour != key:
+                    k = 3*(left + x - 5)
+                    expected[top + y - 3][k:k+3] = colour.to_bytes(3, "little")
+    require(window == expected, "Incorrect DirectDraw key, override, BltFast or raw copy")
+    commands = sum(int(m[1]) for line in stream
+                   if (m := re.fullmatch(rb"RS-DD source-key=([0-9]{1,20})\n?", line)))
+    require(commands >= 3, f"Only {commands} DirectDraw source-key commands reached the host")
+    return commands
 
 
 def gdi_result(rows, probe):
@@ -2549,7 +2574,8 @@ def playback(args, binary, path, cpu_profile=None):
             image = tiles_floppy(
                 path, args.llvm_mingw, bool(args.rsdx8_fd), bool(args.desktop_16_fd),
                 args.glide_api if args.glide_fd else 0, d3d9=bool(args.rsdx9_fd), glide_3df=args.glide_3df,
-                mesa=args.glide_mesafx, tide=args.rsdx9_tide, relief=args.rsdx9_relief)
+                mesa=args.glide_mesafx, tide=args.rsdx9_tide, relief=args.rsdx9_relief,
+                ddkey=bool(args.rskey_fd))
         cmd += ["--floppy", image, "--floppy-at", str(frame)]
     if args.rshal_fd:
         # Reset a running animation to a known frame, then inspect its pixels.
@@ -2599,6 +2625,8 @@ def playback(args, binary, path, cpu_profile=None):
         cmd += ["--keys", launch(frame, "a", program + option)]
     elif args.gdi_probe:
         cmd += ["--keys", launch(frame, "a", f"rs{args.gdi_probe}.exe")]
+    elif args.rskey_fd:
+        cmd += ["--keys", launch(frame, "a", "rskey.exe")]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
     elif frame:
@@ -3005,6 +3033,11 @@ def playback(args, binary, path, cpu_profile=None):
         unit = "lines" if name == "text" else "calls"
         print(f"RS{name.upper()}: {calls} {unit}, {count:,} guest and 33,891 visible pixels match, "
               f"guest {elapsed} ms, {name}={fingerprint:08x} screen={screen:08x}")
+    elif args.rskey_fd:
+        capture = result / f"frame-{args.frames:06d}.png"
+        with (path / "log").open("rb") as stream:
+            commands = check_dd_keys(screen_rows(capture, *args.expect_size), stream)
+        print(f"RSKEY: 38,912 guest and 38,912 visible pixels match, {commands} host source-key copies")
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -3235,6 +3268,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-lfb", action="store_true", help="check RLE16, 16/32-bit LFB formats, byte order and partial updates")
     p.add_argument("--glide-aux16", action="store_true", help="check raw ZA16 and colour+depth LFB writes and depth tests")
     p.add_argument("--glide-pipe", action="store_true", help="check pipelined LFB writes, repeat blending and depth masks")
+    probe.add_argument("--rskey-fd", type=int, metavar="FRAME",
+                       help="check local DirectDraw Blt and BltFast colour keys and an override on RS-GPU")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
                        help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
@@ -3499,7 +3534,8 @@ def options(argv=None, *, training=False):
     args.gdi_probe = next((name for name in GDI_PROBES if getattr(args, f"rs{name}_fd") is not None), None)
     gdi_frame = getattr(args, f"rs{args.gdi_probe}_fd") if args.gdi_probe else None
     frame = args.probe_frame = next((f for f in (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd,
-                                                 args.rsdx9_fd, args.glide_fd, args.desktop_16_fd, gdi_frame)
+                                                 args.rsdx9_fd, args.glide_fd, args.desktop_16_fd,
+                                                 args.rskey_fd, gdi_frame)
                                      if f is not None), None)
     if args.keys is not None and (not args.keys.strip() or frame is not None):
         p.error("--keys requires a script and no other probe")
@@ -3615,6 +3651,10 @@ def options(argv=None, *, training=False):
                 "or --flips and --gpu-log with cpu or with metal and --quality-images")
     elif args.rsdx8_mode or args.rsdx8_png:
         p.error("Direct3D 8 modes and --rsdx8-png require --rsdx8-fd")
+    elif args.rskey_fd is not None:
+        if args.display != "rs-gpu" or not args.llvm_mingw or args.expect_size not in (None, (1024, 768)):
+            p.error("--rskey-fd requires --display rs-gpu, --llvm-mingw and a 1024x768 desktop")
+        args.expect_size = (1024, 768)
     elif args.desktop_16_fd is not None:
         if args.display != "rs-gpu" or not args.llvm_mingw or not args.mouse:
             p.error("--desktop-16-fd requires --display rs-gpu, --llvm-mingw and --mouse")
@@ -3624,7 +3664,7 @@ def options(argv=None, *, training=False):
                     not args.desktop_16_fd + 1500 <= int(when) < args.frames):
                 p.error("allow at least 1500 frames between --desktop-16-fd and the first mouse event")
     elif args.llvm_mingw and args.rshal_fd is None:
-        p.error("--llvm-mingw requires --rshal-fd, --rsdx8-fd, --rsdx9-fd, --glide-fd or --desktop-16-fd")
+        p.error("--llvm-mingw requires --rshal-fd, --rsdx8-fd, --rsdx9-fd, --glide-fd, --rskey-fd or --desktop-16-fd")
     if args.voodoo2 and (not args.pci or args.compare_app):
         p.error("--voodoo2 requires --pci on a single app")
     if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"

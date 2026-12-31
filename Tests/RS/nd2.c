@@ -1594,6 +1594,67 @@ static void texture_rectangles(unsigned bits)
     device.gpu = NULL;
 }
 
+// Compare keyed copies against an untouched snapshot, including overlapping
+// horizontal shifts on the same scanline and unaligned RGB565 crops.
+static void dd_source_keys(unsigned bits)
+{
+    enum { ROW = 100, ROWS = 16, N = ROW*ROWS };
+    unsigned step = bits/8, key = bits == 16 ? 0xf81fu : 0x2b8613u;
+    uint8_t *heap = (uint8_t *)pixels + ND2_DD_FIRST;
+    uint8_t before[2*N], expected[2*N];
+    memset(before, 0xa5, sizeof before);
+    for (unsigned y = 0; y < ROWS; ++y) for (unsigned x = 0; x < 21; ++x) {
+        unsigned v = (x+2*y)%3 ? y*21+x : key;
+        if (bits == 32) v |= ((x*17+y*73)&255) << 24;
+        memcpy(before + y*ROW + x*step, &v, step);
+    }
+    ND2Plane view = {ND2_DD_FIRST, ROW, 21, ROWS, 5, 5};
+    ND2Rect q = {ND2_RECT_KEYED, sizeof q, ND2_RECT_COPY, bits, 11, 6, key|0xff000000u, view, view};
+    assert(!device.gpu && rectangle(q) == ND2_INVALID);
+    bool diagnostics = device.track_gdi;
+    device.track_gdi = true;
+    device.dd_keyed_blits = 0;
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu && nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY));
+    device.accelerate = false;
+    assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY));
+    assert(rectangle(q) == ND2_UNSUPPORTED);
+    device.accelerate = true;
+    for (unsigned separate = 0; separate <= 1; ++separate) {
+        q.target.base = ND2_DD_FIRST + separate*N;
+        for (unsigned y = 0; y <= 10; ++y) for (unsigned x = 0; x <= 10; ++x) {
+            q.target.x = x; q.target.y = y;
+            memcpy(heap, before, sizeof before);
+            memcpy(expected, before, sizeof before);
+            for (unsigned j = 0; j < 6; ++j) for (unsigned i = 0; i < 11; ++i) {
+                const uint8_t *p = before + (5+j)*ROW + (5+i)*step;
+                if (reference_texel(p,step == 2 ? 2 : 3) != key)
+                    memcpy(expected + separate*N + (y+j)*ROW + (x+i)*step, p, step);
+            }
+            assert(rectangle(q) == ND2_OK && !memcmp(heap,expected,sizeof expected));
+        }
+    }
+    device.texture_epoch = 29;
+#define REJECT_KEY(field, value) do { ND2Rect bad = q; bad.field = (value); \
+    assert(rectangle(bad) == ND2_INVALID && !memcmp(heap,expected,sizeof expected)); } while (0)
+    REJECT_KEY(operation, ND2_RECT_POINT);
+    REJECT_KEY(operation, ND2_RECT_COPY | ND2_RECT_REPEAT9);
+    REJECT_KEY(operation, ND2_RECT_COPY | ND2_RECT_PAIR9);
+    REJECT_KEY(operation, ND2_RECT_FILL);
+    REJECT_KEY(operation, ND2_RECT_PROBE);
+    REJECT_KEY(source.x, 11);
+    REJECT_KEY(target.base, ND2_DD_FIRST + 4);
+    REJECT_KEY(target.pitch, 99);
+    REJECT_KEY(target.y, UINT32_MAX);
+    REJECT_KEY(bits, 48-bits);
+#undef REJECT_KEY
+    assert(device.texture_epoch == 29 && device.dd_keyed_blits == 242);
+    device.dd_keyed_blits = 0;
+    device.track_gdi = diagnostics;
+    free(device.gpu);
+    device.gpu = NULL;
+}
+
 static void dd_rectangles(unsigned bits)
 {
     unsigned bytes = bits / 8;
@@ -1614,6 +1675,7 @@ static void dd_rectangles(unsigned bits)
     fp_rectangles();
     depth_rectangles();
     texture_rectangles(bits);
+    dd_source_keys(bits);
     device.written = 0;
     enum { ROW = 96, ROWS = 16, N = ROW * ROWS };
     uint8_t reference[N], before[N];

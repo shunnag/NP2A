@@ -610,7 +610,7 @@ static ND2Plane plane(PDD_SURFACE_GLOBAL g, RECTL crop)
 // Older cores can decline it, leaving the in-guest path available.
 static BOOL submit_rectangle(Display *p, ND2Rect *q)
 {
-    q->version = ND2_RECT_VERSION;
+    if (!q->version) q->version = ND2_RECT_VERSION;
     q->size = sizeof(*q);
     q->bits = p->bpp;
     ULONG status = 0;
@@ -625,11 +625,45 @@ static BOOL submit_rectangle(Display *p, ND2Rect *q)
     EngReleaseSemaphore(lock);
     return status == 1;
 }
+#ifdef RS_XPDM_DDI9
+// Accept one native RGB source key only. Explicit alpha surfaces, colour
+// ranges, destination keys and additional effects stay with DirectDraw.
+static BOOL source_key(const Display *p, PDD_BLTDATA d, DWORD flags, DWORD *value)
+{
+    PDD_SURFACE_LOCAL src = d->lpDDSrcSurface, dst = d->lpDDDestSurface;
+    if (!p->dd_source_key || !src || !dst || !src->lpGbl || !dst->lpGbl ||
+        (flags & ~(DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE | DDBLT_ROP))) return FALSE;
+    if (((src->dwFlags & DDRAWISURF_HASPIXELFORMAT) && src->lpGbl->ddpfSurface.dwFlags != DDPF_RGB) ||
+        ((dst->dwFlags & DDRAWISURF_HASPIXELFORMAT) && dst->lpGbl->ddpfSurface.dwFlags != DDPF_RGB))
+        return FALSE;
+    DDCOLORKEY key;
+    if (flags & DDBLT_KEYSRCOVERRIDE) {
+        if (flags & DDBLT_KEYSRC) return FALSE;
+        key = d->bltFX.ddckSrcColorkey;
+    } else {
+        if (!(src->dwFlags & DDRAWISURF_HASCKEYSRCBLT)) return FALSE;
+        key = src->ddckCKSrcBlt;
+    }
+    DWORD mask = p->bpp == 16 ? 0xffffu : 0xffffffu;
+    *value = key.dwColorSpaceLowValue & mask;
+    return *value == (key.dwColorSpaceHighValue & mask);
+}
+#endif
+
 static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
 {
     Display *p = d->lpDD->dhpdev;
     DWORD format = d->dwFlags & ~DDBLT_WAIT;
     if (!p || p != primary || !p->bits || d->IsClipped) return DDHAL_DRIVER_NOTHANDLED;
+    DWORD rop = (format & DDBLT_ROP) ? d->bltFX.dwROP : SRCCOPY;
+#ifdef RS_XPDM_DDI9
+    DWORD key = 0;
+    BOOL keyed = (format & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE)) != 0;
+    if (keyed) {
+        if (!source_key(p, d, format, &key)) return DDHAL_DRIVER_NOTHANDLED;
+        format = DDBLT_ROP;
+    }
+#endif
 #ifdef RS_XPDM_GPU
     if ((flip_surface(d->lpDDDestSurface) ||
          (format == DDBLT_ROP && flip_surface(d->lpDDSrcSurface))) && flip_busy(p, d->dwFlags & DDBLT_WAIT)) {
@@ -655,8 +689,7 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
                 }
             }
         }
-    } else if (format == DDBLT_ROP &&
-               (d->bltFX.dwROP == SRCCOPY || d->bltFX.dwROP == (SRCCOPY & 0xffff0000u))) {
+    } else if (format == DDBLT_ROP && (rop == SRCCOPY || rop == (SRCCOPY & 0xffff0000u))) {
         // The NT 5 runtime can pass just the ROP3 byte (0xcc0000).
         RECTL s = d->rSrc;
         PDD_SURFACE_GLOBAL source = video_surface(p, d->lpDDSrcSurface, &s);
@@ -670,7 +703,17 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
             return DDHAL_DRIVER_NOTHANDLED;
         q.operation = ND2_RECT_COPY;
         q.source = plane(source, s);
+#ifdef RS_XPDM_DDI9
+        if (keyed) {
+            q.version = ND2_RECT_KEYED;
+            q.color = key;
+        }
+#endif
         BOOL submitted = submit_rectangle(p, &q);
+#ifdef RS_XPDM_DDI9
+        // Never let a declined keyed request fall through to the raw copy.
+        if (keyed && !submitted) return DDHAL_DRIVER_NOTHANDLED;
+#endif
         if (!submitted) {
             BOOL backwards = source->fpVidMem == target->fpVidMem &&
                              (s.top < r.top || (s.top == r.top && s.left < r.left));
@@ -820,6 +863,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
                       nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_PREFOG);
     p->fixed8 = p == primary && p->ps20 &&
                 nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_FIXED8);
+    p->dd_source_key = p->ddi9 &&
+                       nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_DD_SOURCE_KEY);
     p->depth_textures = p->ddi9 && p->fixed8 && p->d24s8 &&
                         nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_DEPTH_TEXTURES);
     p->srgb_channels = p == primary && p->ddi9 && p->srgb &&
@@ -892,6 +937,12 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     c->dwSize = sizeof(*c);
     c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_3D;
     c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED;
+#ifdef RS_XPDM_DDI9
+    if (p->dd_source_key) {
+        c->dwCaps |= DDCAPS_COLORKEY;
+        c->dwCKeyCaps |= DDCKEYCAPS_SRCBLT;
+    }
+#endif
 #ifdef RS_XPDM_GPU
     if (p->raster && can_flip(p)) {
         c->dwCaps |= DDCAPS_READSCANLINE;

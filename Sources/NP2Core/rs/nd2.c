@@ -83,6 +83,8 @@ void nd2_destroy(ND2 *d)
 {
     if (d->gpu_finish) d->gpu_finish();
     if (d->track_gdi) {
+        if (d->dd_keyed_blits)
+            fprintf(stderr, "RS-DD source-key=%llu\n", (unsigned long long)d->dd_keyed_blits);
         for (unsigned i = 1; i < sizeof d->gdi_calls / sizeof d->gdi_calls[0]; ++i) {
             if (d->gdi_calls[i].accepted || d->gdi_calls[i].declined)
                 fprintf(stderr, "RS-GDI op=%u accepted=%llu declined=%llu\n", i,
@@ -1037,6 +1039,22 @@ static unsigned depth_copy(ND2 *d, const ND2Rect *q, unsigned w, unsigned h)
     return OK;
 }
 
+// DirectDraw compares only the RGB bits, including for a key whose high
+// byte differs from the source. Copy the entire pixel on a miss. As with
+// memmove, a rightward shift within a row must consume the last pixel first.
+static void keyed_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q, bool backwards)
+{
+    unsigned step = q->bits / 8;
+    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu;
+    uint32_t key = q->color & mask;
+    for (unsigned i = 0; i < q->width; ++i) {
+        unsigned offset = (backwards ? q->width - i - 1 : i) * step;
+        uint32_t value = 0;
+        memcpy(&value, src + offset, step);
+        if ((value & mask) != key) memcpy(dst + offset, &value, step);
+    }
+}
+
 // Validate the whole request before writing. Distinct allocations must
 // not alias, but a scroll within a single surface is well-defined.
 static unsigned dd_rectangle(ND2 *d)
@@ -1048,6 +1066,11 @@ static unsigned dd_rectangle(ND2 *d)
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
     if (q.version == ND2_RECT_DEPTH) return depth_copy(d, &q, w, h);
+    bool keyed = q.version == ND2_RECT_KEYED;
+    if (keyed) {
+        if (!d->gpu || q.operation != ND2_RECT_COPY) return INVALID;
+        q.version = ND2_RECT_VERSION;
+    }
     unsigned banks = q.operation & (ND2_RECT_REPEAT9 | ND2_RECT_PAIR9);
     q.operation &= ~banks;
     bool paired = banks == ND2_RECT_PAIR9;
@@ -1097,7 +1120,9 @@ static unsigned dd_rectangle(ND2 *d)
                 uint8_t *page = k ? d->banks9->data[k-1] : ram;
                 uint8_t *target = page + top + y * dst.pitch;
                 const uint8_t *source = page + from + y * src.pitch;
-                if (opaque) {
+                if (keyed) {
+                    keyed_row(target, source, &q, src.base == dst.base && src.y == dst.y && dst.x > src.x);
+                } else if (opaque) {
                     // Both rows are DWORD aligned and the allocations are disjoint.
                     const uint32_t *in = (const uint32_t *)source;
                     uint32_t *out = (uint32_t *)target;
@@ -1156,6 +1181,7 @@ static unsigned dd_rectangle(ND2 *d)
         q.width == w && q.height == h && span == dst.pitch && src.base != dst.base &&
         !src.x && !src.y && src.pitch == span)
         d->display_event(d, ND2_DISPLAY_COPY, src.base);
+    if (keyed && d->track_gdi) ++d->dd_keyed_blits;
     // An off-screen DirectDraw allocation may also contain texels.
     d->texture_epoch = 0;
     if (!fp && end > d->scan_base && top < d->scan_base + w*h*step) touched(d, top, end);
@@ -1396,6 +1422,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES |
+                                           (d->accelerate ? ND2_DD_SOURCE_KEY : 0) |
                                            (d->text ? ND2_TEXT_ADVANCE : 0) : 0;
     case ND2_GPU_FEATURES6: {
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
