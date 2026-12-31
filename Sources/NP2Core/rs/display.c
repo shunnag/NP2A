@@ -188,6 +188,9 @@ _Static_assert(sizeof(ND2Stipple) == 8, "review Glide stipple record");
 // Additional H5 samples can cover a subset of the original pair.
 // They may outlive a flip or a switch to a different sample count.
 #define GPU_QUAD_BANKS_MODE 0x00020000u
+// The 2048-pixel stride uses 32 MiB. Never combine it with the earlier
+// 1024-square layout tag or with an active multisample plane.
+#define GPU_LARGE_MODE 0x00010000u
 _Static_assert(sizeof(ND2PixelStats) == 20, "review pixel statistics record");
 
 // The extended NPDISP aperture and the private 9x banks each have
@@ -273,8 +276,8 @@ bool rs_nd2_save(STFLAGH file)
         (!rs_nd2.gpu || !rs_nd2.display_clock ||
          !nd2_swap_valid(&header.state, rs_nd2.scan_base, rs_nd2.swap))) return false;
     unsigned samples = rs_nd2.gpu_samples;
-    bool tall = rs_nd2.gpu_tall;
-    if (tall && (!rs_nd2.gpu_used || samples || !nd2_tall_targets(&rs_nd2))) return false;
+    ND2Layout layout = rs_nd2.gpu_layout;
+    if (layout && (!rs_nd2.gpu_used || samples || !nd2_layout_supported(&rs_nd2, layout))) return false;
     if (samples && (!rs_nd2.gpu_used || samples > rs_nd2.gpu_capacity ||
                     (samples != 2 && samples != 4 && samples != 9))) return false;
     if (rs_nd2.gpu_used) {
@@ -293,7 +296,8 @@ bool rs_nd2_save(STFLAGH file)
             !nd2_lfb_active_valid(&rs_nd2, &header.state, rs_nd2.scan_base, rs_nd2.argb1555, &rs_nd2.lfb)) return false;
         header.size |= LFB_IMAGE;
     }
-    if (tall) header.state.mode |= GPU_TALL_MODE;
+    if (layout == ND2_GPU_TALL) header.state.mode |= GPU_TALL_MODE;
+    if (layout == ND2_GPU_LARGE) header.state.mode |= GPU_LARGE_MODE;
     if (samples == 9) header.state.mode |= GPU_AA9_MODE;
     if (rs_nd2.recording_swaps) {
         if (!rs_nd2.gpu || !rs_nd2.display_clock || header.state.active != ND2_RGB565) return false;
@@ -343,7 +347,7 @@ bool rs_nd2_save(STFLAGH file)
     if (statflag_write(file, &header, sizeof(header)) ||
         (rs_nd2.written && statflag_write(file, rs_nd2.pixels, rs_nd2.written))) return false;
     if (rs_nd2.gpu_used) {
-        unsigned bytes = tall ? 8 * ND2_GPU_MAX_WORDS : (samples ? samples : 1) * ND2_GPU_BYTES;
+        unsigned bytes = samples ? samples * ND2_GPU_BYTES : 8 * nd2_plane_words(layout);
         if (statflag_write(file, rs_nd2.gpu, bytes)) return false;
         crc = update_crc(crc, rs_nd2.gpu, bytes);
     }
@@ -351,7 +355,7 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | GPU_LARGE_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE);
     if (rs_nd2.vram && !save_pages(file, &crc, rs_nd2.vram->bits, ND2_EXTRA_PAGES / 64,
                                    (const uint8_t *)rs_nd2.pixels + ND2_SIZE, 1)) return false;
     if (banked && !save_pages(file, &crc, banks->bits, ND2_BANK_WORDS,
@@ -413,6 +417,9 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header))) return false;
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
     bool tall = !!(header.state.mode & GPU_TALL_MODE);
+    bool large = !!(header.state.mode & GPU_LARGE_MODE);
+    if (tall && large) return false;
+    ND2Layout layout = large ? ND2_GPU_LARGE : tall ? ND2_GPU_TALL : ND2_GPU_STANDARD;
     bool nine = !!(header.state.mode & GPU_AA9_MODE);
     bool banked = !!(header.state.mode & GPU_BANKS_MODE);
     bool primary = !!(header.state.mode & GPU_PRIMARY_BANKS_MODE);
@@ -436,17 +443,17 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | GPU_LARGE_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
     unsigned aa = header.size & (GPU_AA2_IMAGE | GPU_AA4_IMAGE);
     if (nine != (aa == (GPU_AA2_IMAGE | GPU_AA4_IMAGE))) return false;
     unsigned samples = nine ? 9 : aa == GPU_AA2_IMAGE ? 2 : aa == GPU_AA4_IMAGE ? 4 : 0;
-    if (tall && (!gpu || aa || !nd2_tall_targets(&rs_nd2))) return false;
+    if (layout && (!gpu || aa || !nd2_layout_supported(&rs_nd2, layout))) return false;
     if (aa && (!gpu || !samples || samples > rs_nd2.gpu_capacity)) return false;
     header.size &= ~(GPU_IMAGE | MIX_IMAGE | LFB_IMAGE | aa);
-    unsigned bytes_gpu = !gpu ? 0 : tall ? 8 * ND2_GPU_MAX_WORDS : (samples ? samples : 1) * ND2_GPU_BYTES;
+    unsigned bytes_gpu = !gpu ? 0 : samples ? samples * ND2_GPU_BYTES : 8 * nd2_plane_words(layout);
     unsigned bytes_audio = audio ? sizeof mixer : 0;
     if ((gpu && !rs_nd2.gpu) || header.size > ND2_SIZE ||
         size < sizeof(header) + header.size + bytes_gpu + bytes_audio + sizeof(crc) ||
@@ -614,7 +621,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         rs_nd2.gpu_samples = samples;
         // A query spanning a restore must report a discontinuity.
         if (rs_nd2.gpu_clock) rs_nd2.gpu_epoch = rs_nd2.gpu_clock();
-        rs_nd2.gpu_tall = tall;
+        rs_nd2.gpu_layout = layout;
         rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;
         rs_nd2.smooth = smooth;

@@ -64,6 +64,7 @@ static bool rs8_submit_end(ND2 *d)
     if (a->aa & RS8_GLIDE_SS) return false;
     if (!d->gpu || d->gpu_finish != rs8_flush || !nd2_paged(d->state.active) ||
         !rs8_pending() || a->chip || rs8_owner ||
+        a->width > 1024 || a->height > RS8_ROWS ||
         (!a->mesh_bytes && !rs8_metal_triangles(&a->region))) return false;
 
     rs8_frame.passes.mask = 0;

@@ -151,6 +151,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
                            const RS8Second *next, const RS8Second *third)
 {
     const RS8Packet *q = target->q;
+    if (q->width > 1024 || q->height > RS8_ROWS) return false;
     if (v2_unavailable || q->style.shade == 1 || q->style.fog == RS8_FOG_FACTOR) return false;
     // Adjacent faces can require different coordinates at the same
     // index. Keep Metal rasterization and expand their corners first.
@@ -320,6 +321,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
 {
     const RS8Packet *q = target->q;
     RS8PointDraw call;
+    if (q->width > 1024 || q->height > RS8_ROWS) return false;
     if (v2_unavailable || q->count < 256 || q->style.fog == RS8_FOG_FACTOR || !d->gpu || !d->page ||
         !rs8_point_range(q) || !nd2_request(d, &call, sizeof call)) return false;
     RS8Context c = {0};

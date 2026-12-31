@@ -275,7 +275,7 @@ typedef struct {
     BOOL unorm_targets;
 #endif
 #ifdef RS_XPDM_TALL_TARGETS
-    BOOL tall_targets;
+    BOOL tall_targets, large_targets;
 #endif
     BOOL mrt, extra_bound;
     DWORD extra_handle[RS8_TARGET_COUNT - 1], extra_write[RS8_TARGET_COUNT - 1];

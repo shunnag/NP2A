@@ -82,9 +82,9 @@ static inline int heap_valid(ULONG base, ULONG width, ULONG height, ULONG pitch,
 #ifndef XPDM_VARIABLE_ROWS
     const ULONG rows = YRES;
 #endif
-    return width && width <= XRES && height && height <= rows && rows <= XRES && !((base | pitch) & 3) &&
-           (bytes == 2 || bytes == 4) && bytes * width <= pitch && pitch <= STRIDE && base >= FB_SIZE &&
-           base <= VRAM - pitch * height;
+    return width && width <= xpdm_columns(rows) && height && height <= rows && rows <= xpdm_columns(rows) &&
+           !((base | pitch) & 3) && (bytes == 2 || bytes == 4) && bytes * width <= pitch &&
+           pitch <= 4 * xpdm_columns(rows) && base >= FB_SIZE && base <= VRAM - pitch * height;
 }
 
 #ifdef XPDM_VARIABLE_ROWS
@@ -118,7 +118,7 @@ static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pit
              : (!width || width > XRES || !height || height > YRES || pitch != width * bytes || (pitch & 3)))
         return 0;
     if (!depth) return !zPitch;
-    if (depth < FB_SIZE || ((depth | zPitch) & 3) || zPitch < width * 2 || zPitch > STRIDE ||
+    if (depth < FB_SIZE || ((depth | zPitch) & 3) || zPitch < width * 2 || zPitch > 4 * xpdm_columns(rows) ||
         depth > VRAM - zPitch * height)
         return 0;
     return depth >= base + pitch * height || depth + zPitch * height <= base;

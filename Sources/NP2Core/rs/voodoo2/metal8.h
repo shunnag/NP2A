@@ -5,7 +5,7 @@
 
 static const unsigned rs8_sizes[] = {
     RS8_GROUP * sizeof(RS8Face), RS8_MATERIALS * sizeof(RS8Material),
-    RS8_SNAPSHOT, 2 * RS8_PIXELS * sizeof(uint32_t), RS8_STAT_EVENTS * RS8_STAT_BINS * sizeof(uint32_t),
+    RS8_SNAPSHOT, 2 * RS8_LARGE_PIXELS * sizeof(uint32_t), RS8_STAT_EVENTS * RS8_STAT_BINS * sizeof(uint32_t),
     RS8_BINS * sizeof(uint32_t)
 };
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
@@ -506,7 +506,7 @@ static bool rs8_region_ready(const RS8Region *r)
 // can collect its optional Glide counters in the render pass.
 bool rs8_metal_triangles(const RS8Region *r)
 {
-    return rs8_target_image && rs8_region_ready(r) && rs8_render[rs8_variant(r)] && r->cards == 1;
+    return !rs8_large_region(r) && rs8_target_image && rs8_region_ready(r) && rs8_render[rs8_variant(r)] && r->cards == 1;
 }
 
 // Mixing fixed texture stages and pixel programs in a single render pass
@@ -640,8 +640,9 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
     @autoreleasepool {
         if ((r->tiled && r->tiled != 3 && r->tiled != 4) || !rs8_buffers[0] ||
             !r->faces || r->faces > RS8_GROUP || !r->width || !r->height ||
-            r->width > 1024 || r->left > 1024 - r->width ||
-            r->height > RS8_ROWS || r->top > RS8_ROWS - r->height || (r->cards != 1 && r->cards != 2))
+            r->width > RS8_LARGE || r->left > RS8_LARGE - r->width ||
+            r->height > RS8_LARGE || r->top > RS8_LARGE - r->height || (r->cards != 1 && r->cards != 2) ||
+            (rs8_large_region(r) && (r->cards != 1 || (r->features & (RS8_RENDER | RS8_POSITION_MASK | RS8_LEGACY_MSAA)))))
             return false;
         if ((r->features & RS8_PIXEL_STATS) && r->cards != 1) return false;
         if (!rs8_region_ready(r)) return false;

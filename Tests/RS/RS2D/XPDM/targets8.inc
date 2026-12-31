@@ -6,7 +6,7 @@ static BOOL exchange8(Frame *, DWORD, const XpdmTarget *);
 #ifdef RS_XPDM_TALL_TARGETS
 static unsigned target_rows9(const Frame *f)
 {
-    if (f->tall_targets) return XRES;
+    if (f->tall_targets) return f->large_targets ? 2048 : XRES;
     return YRES;
 }
 #else
@@ -364,7 +364,10 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     DWORD depth = z ? z->base : 0, pitch = z ? z->pitch : 0;
     if (z && z->sample_type != color->sample_type) return FALSE;
 #ifdef RS_XPDM_TALL_TARGETS
-    if (z && z->height > (color->sample_type ? YRES : target_rows9(f))) return FALSE;
+    if (z) {
+        unsigned rows = color->sample_type ? YRES : target_rows9(f);
+        if (z->width > xpdm_columns(rows) || z->height > rows) return FALSE;
+    }
 #endif
     Samples8 s = {color->sample_type, color->sample_base, color->sample_type && z ? z->height : 0};
     DWORD packed = z && z->depth != SURFACE_D16 ? z->depth : 0;

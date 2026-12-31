@@ -248,7 +248,7 @@ static void rs8_transfer_samples(ND2 *d, XpdmSamples m, unsigned high)
         if (d->written < high) d->written = high;
     } else {
         d->gpu_samples = n;
-        d->gpu_tall = false;
+        d->gpu_layout = ND2_GPU_STANDARD;
         d->gpu_used = true;
     }
 }

@@ -383,7 +383,28 @@ static void test_tall_targets9(void)
     assert(select_target8(&f, 10, 11) && f.tl.height == 1024 && binds == first+3);
     assert(!keep_color9(&f, 10, color, 4096, 1024, 1025, RS8_8888, FALSE));
     assert(!surface8(&f,10));
-    puts("RS-GPU: negotiated 1024-square targets, depth pairing, viewport, AA and front-page limits OK");
+    enum { wideZ = VRAM - 8192 * 2048 };
+    assert(!keep_color9(&f, 21, color, 8192, 2048, 2048, RS8_R32F, FALSE));
+    assert(!keep_surface8(&f, 22, wideZ, 8192, 2048, 2048, SURFACE_D24S8));
+    f.large_targets = TRUE;
+    assert(!keep_surface8(&f, 21, 0, 8192, 2048, 768, FALSE));
+    assert(!keep_surface8(&f, 21, color, 8196, 2049, 400, FALSE));
+    assert(!keep_surface8(&f, 21, color, 4096, 1024, 2049, FALSE));
+    assert(!keep_surface8(&f, 22, wideZ+4, 8192, 2048, 2048, SURFACE_D24S8));
+    assert(keep_color9(&f, 21, color, 8192, 2048, 2048, RS8_R32F, FALSE));
+    assert(keep_surface8(&f, 22, wideZ, 8192, 2048, 2048, SURFACE_D24S8));
+    assert(keep_surface8(&f, 23, color, 8192, 2048, 512, FALSE));
+    assert(keep_surface8(&f, 24, wideZ, 8192, 2048, 512, SURFACE_D24S8));
+    assert(!select_target8(&f, 21, 24));
+    surface8(&f,23)->sample_type = surface8(&f,24)->sample_type = 2;
+    assert(!select_target8(&f, 23, 24));
+    surface8(&f,23)->sample_type = surface8(&f,24)->sample_type = 0;
+    assert(select_target8(&f, 21, 22) && f.fp_target == RS8_R32F && f.packed_depth);
+    assert(f.tl.width == 2048 && f.tl.height == 2048 && f.packet.bottom == 2048 && f.rect.right == 2048);
+    f.dirty = TRUE;
+    assert(select_target8(&f, 23, 22) && f.tl.height == 512 && !f.fp_target);
+    assert(select_target8(&f, 13, 22) && f.tl.width == 1024 && f.tl.height == 768);
+    puts("RS-GPU: negotiated 1024/2048 targets, R32F, depth pairing, viewport, AA and front-page limits OK");
 }
 #endif
 

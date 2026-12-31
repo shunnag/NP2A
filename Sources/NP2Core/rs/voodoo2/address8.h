@@ -13,7 +13,7 @@ RS8_ADDRESS_CODE(
 // A fixed-function material or program sampler packs the target extent
 // for discrete mip selection. The high bit selects five-bit weights.
 // Generated sprite coordinates use the sentinel 1 and no extent.
-// Targets are at most 1024 rows. The next bit distinguishes fixed
+// Targets are at most 2048 rows. The next bit distinguishes fixed
 // cascades from pixel programs, which round after the sampler bias.
 enum { RS8_FILTER_5 = 0x80000000u, RS8_FIXED_LOD = 0x40000000u };
 static inline unsigned rs8_mip_extent(unsigned sampling)

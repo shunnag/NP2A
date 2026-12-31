@@ -779,12 +779,14 @@ static bool plane_bounds(const ND2 *d, const ND2Plane *p, const ND2Rect *r,
     bool fp = r->version == ND2_RECT_FLOAT;
     unsigned step = fp ? rs8_target_bytes(r->bits) : r->bits / 8;
     if (!step || ((fp || texture) && p->base < ND2_DD_FIRST)) return false;
-    unsigned pitch = texture ? RS8_TEXTURE_MAX * (step > 4 ? step : 4) : fp ? 1024 * step : 4096;
+    bool hidden = p->base >= ND2_DD_FIRST && nd2_paged(d->state.active);
+    unsigned width = texture ? RS8_TEXTURE_MAX :
+                     hidden && nd2_large_targets(d) ? ND2_GPU_LARGE_EDGE : ND2_GPU_PITCH;
+    unsigned rows = width > ND2_GPU_PITCH ? width :
+                    hidden && nd2_tall_targets(d) ? ND2_GPU_MAX_ROWS : ND2_GPU_ROWS;
+    unsigned pitch = width * (texture ? (step > 4 ? step : 4) : fp ? step : 4);
     unsigned align = texture ? step - 1 : 3;
-    unsigned rows = p->base >= ND2_DD_FIRST && nd2_paged(d->state.active) &&
-                    nd2_tall_targets(d) ? ND2_GPU_MAX_ROWS : ND2_GPU_ROWS;
-    if (!p->width || !p->height || p->width > (texture ? RS8_TEXTURE_MAX : 1024) ||
-        p->height > (texture ? RS8_TEXTURE_MAX : rows) ||
+    if (!p->width || !p->height || p->width > width || p->height > rows ||
         p->pitch < p->width * step || p->pitch > pitch || ((p->pitch | p->base) & align) ||
         p->x >= p->width || p->y >= p->height || r->width > p->width - p->x ||
         r->height > p->height - p->y) return false;
@@ -913,7 +915,7 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
     unsigned bytes = fp ? rs8_target_bytes(q->bits) : q->bits / 8, dx = 2*q->width, dy = 2*q->height;
     bool yuv = nd2_rect_yuv(q->version);
     unsigned bits = yuv ? 32 : q->bits;
-    ScaleTap column[1024];
+    ScaleTap column[ND2_GPU_LARGE_EDGE];
     for (unsigned x = 0; x < q->width; ++x) column[x] = scale_tap(x, sw, q->width, linear);
     for (unsigned y = 0; y < q->height; ++y) {
         ScaleTap t = scale_tap(y, sh, q->height, linear);
@@ -931,7 +933,7 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
                 unsigned p = v, r = scale_pixel(a, s.second, bytes, q);
                 unsigned u = scale_pixel(b, s.first, bytes, q), z = scale_pixel(b, s.second, bytes, q);
                 v = 0;
-                // 255 * (2*1024) * (2*1024) fits in a DWORD. Round once
+                // (255 + 0.5) * (2*2048)^2 fits in a DWORD. Round once
                 // per channel, in the source's native 565 or XRGB range.
                 for (unsigned k = 0; k < bits;) {
                     unsigned width = bits == 32 ? 8 : k == 5 ? 6 : 5, mask = (1u << width) - 1;
@@ -966,7 +968,7 @@ static bool depth_allocation(const ND2 *d, const ND2Plane *p, const ND2Rect *q,
 static unsigned depth_copy(ND2 *d, const ND2Rect *q, unsigned w, unsigned h)
 {
     if (!d->gpu || q->operation != ND2_RECT_COPY || (q->bits != 16 && q->bits != 32) ||
-        (q->color != 1 && (q->height > ND2_GPU_ROWS ||
+        (q->color != 1 && (q->width > ND2_GPU_PITCH || q->height > ND2_GPU_ROWS ||
          (q->color != 2 && q->color != 4 && !(q->color == 9 && d->banks9 && d->gpu_capacity >= 9))))) return INVALID;
     ND2Plane src = q->source, dst = q->target;
     unsigned fromEnd, toEnd;
@@ -1006,9 +1008,10 @@ static unsigned dd_rectangle(ND2 *d)
     bool paired = banks == ND2_RECT_PAIR9;
     if (banks && (!d->gpu || !d->banks9 || d->gpu_capacity < 9 ||
                   !nd2_paged(d->state.active) || q.target.base < ND2_DD_FIRST ||
-                  q.target.height > ND2_GPU_ROWS || q.operation == ND2_RECT_PROBE ||
+                  q.target.width > ND2_GPU_PITCH || q.target.height > ND2_GPU_ROWS ||
+                  q.operation == ND2_RECT_PROBE ||
                   (paired ? (q.operation != ND2_RECT_COPY || q.source.base < ND2_DD_FIRST ||
-                             q.source.height > ND2_GPU_ROWS ||
+                             q.source.width > ND2_GPU_PITCH || q.source.height > ND2_GPU_ROWS ||
                              (q.version != ND2_RECT_VERSION && q.version != ND2_RECT_OPAQUE))
                           : (banks != ND2_RECT_REPEAT9 || q.version == ND2_RECT_FLOAT ||
                              q.version == ND2_RECT_FLOAT_TEXTURE)))) return INVALID;
@@ -1339,6 +1342,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES6: {
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
+                        (nd2_large_targets(d) ? ND2_LARGE_TARGETS : 0) |
                         (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0) |
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
                         (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |

@@ -14,8 +14,9 @@ enum {
     RS8_FOG_COLOR = 16,
     RS8_MATERIALS = 1024,
     RS8_ROWS = 1024, RS8_COLUMNS = 1024 / 16, RS8_TILES = RS8_COLUMNS * (RS8_ROWS / 16),
-    RS8_REFS = 1 << 20, RS8_BINS = 4 * RS8_TILES + 1 + RS8_REFS,
+    RS8_REFS = 1 << 20, RS8_BINS = 16 * RS8_TILES + 1 + RS8_REFS,
     RS8_PIXELS = 1024 * RS8_ROWS,
+    RS8_LARGE = 2048, RS8_LARGE_PIXELS = RS8_LARGE * RS8_LARGE,
     RS8_SNAPSHOT = 64 * 1024 * 1024,
     RS8_METRICS = 6, RS8_STAT_BINS = 256, RS8_STAT_EVENTS = 5
 };
@@ -138,12 +139,25 @@ typedef struct {
 _Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 192 &&
                sizeof(RS8Material) == 624 && sizeof(RS8Region) == 96, "Metal draw layout");
 
+// Tile lists index absolute coordinates. Compute planes instead pack
+// just the affected rectangle, including any alignment at its origin.
+static inline bool rs8_large_region(const RS8Region *r)
+{
+    return r->width > 1024 || r->left > 1024 - r->width ||
+           r->height > RS8_ROWS || r->top > RS8_ROWS - r->height;
+}
+
+static inline unsigned rs8_depth_offset(const RS8Region *r)
+{
+    return r->width * r->height > RS8_PIXELS ? RS8_LARGE_PIXELS : RS8_PIXELS;
+}
+
 // Synchronous compute outputs are packed one active surface at a time.
 // Use one uint for 16/32-bit texels and two or four for wider formats.
 // The guest never supplies these offsets or this buffer's length.
 static inline unsigned rs8_output_bytes(const RS8Region *r)
 {
-    if (!r->mask || r->mask > 15 || !r->width || r->width > 1024 || !r->height || r->height > RS8_ROWS ||
+    if (!r->mask || r->mask > 15 || !r->width || r->width > RS8_LARGE || !r->height || r->height > RS8_LARGE ||
         !!(r->mask & 1) != !!r->formats[0]) return 0;
     unsigned bytes = 0;
     for (unsigned k = 0; k < 4; ++k) if (r->mask & (1u << k)) {

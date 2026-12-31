@@ -369,7 +369,7 @@ static void rs8_ps_sampling(const RS8Target *r, RS8PSState *ps)
         }
     }
     unsigned sampling = mip && rs8_legacy_mips ? q->width | (q->height << 16) : 0;
-    _Static_assert(ND2_GPU_MAX_ROWS < 16384, "target extent leaves two bits for sampling");
+    _Static_assert(ND2_GPU_LARGE_EDGE < 16384, "target extent leaves two bits for sampling");
     if (sampling && fixed) sampling |= RS8_FIXED_LOD;
     if (linear && rs8_legacy_filter) sampling |= RS8_FILTER_5;
     for (unsigned j = 0; j < RS8_PS_SAMPLERS; ++j) ps->map[j].sampling = sampling;

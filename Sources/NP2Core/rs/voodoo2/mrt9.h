@@ -27,6 +27,7 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
                          bool packed, const unsigned *formats)
 {
     unsigned w, h;
+    unsigned rows = rs8_surface_rows(nd2_layout(q->width, q->height));
     bool wide = q->version == RS8_VERSION_XRGB;
     if (!nd2_geometry(d, &w, &h) || wide == (d->state.active == ND2_RGB565) ||
         (!t->z && (packed || t->z_pitch))) return false;
@@ -51,10 +52,13 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
         }
         if (format) {
             unsigned size = rs8_target_bytes(format);
-            if (!size || !xpdm_float_rows(p.base, p.pitch, q->width, q->height, size, ND2_GPU_MAX_ROWS)) return false;
+            if (!size || !xpdm_float_rows(p.base, p.pitch, q->width, q->height, size, rows)) return false;
             m->extended |= 1u << slot;
             if (rs8_float_bytes(format)) m->floating |= 1u << slot;
-        } else if (!rs8_valid_surface(&p, z ? XPDM_HEAP : 0, XPDM_BYTES, ND2_GPU_MAX_ROWS)) return false;
+        } else {
+            unsigned limit = z && nd2_large_targets(d) ? ND2_GPU_LARGE_EDGE : rows;
+            if (!rs8_valid_surface(&p, z ? XPDM_HEAP : 0, XPDM_BYTES, limit)) return false;
+        }
         unsigned check = format ? XPDM_Z : p.code;
         if (!xpdm_hidden(check, p.base, p.pitch, q->width, q->height, w, h, d->scan_base, bytes) ||
             (d->swap.request && !xpdm_hidden(check, p.base, p.pitch, q->width, q->height,

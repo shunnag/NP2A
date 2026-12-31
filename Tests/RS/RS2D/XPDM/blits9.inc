@@ -517,7 +517,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         unsigned step = dst->fp ? target_bytes9(f, dst->fp) : q.bits/8, pitch = rs8_pitch_at(s, 0);
         if (s->format != (dst->fp ? dst->fp : step == 2 ? RS8_565 : dst->alpha ? RS8_8888 : RS8_X8888) ||
             s->levels != 1 ||
-            !s->width || s->width > XRES || !s->height || s->height > target_rows9(f) ||
+            !s->width || s->width > xpdm_columns(target_rows9(f)) || !s->height || s->height > target_rows9(f) ||
             pitch < s->width*step || pitch > RS8_TEXTURE_PITCH ||
             !process_range(s->offset[0], 0, (s->height-1)*pitch + s->width*step) ||
             !crop9(&a, p+4, s->width, s->height) || a.right-a.left != w || a.bottom-a.top != h)

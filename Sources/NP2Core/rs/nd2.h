@@ -51,8 +51,32 @@ enum {
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_ROWS = 768, ND2_GPU_WORDS = ND2_GPU_PITCH * ND2_GPU_ROWS, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS,
     // Single-sample targets can borrow part of the second sample allocation.
-    ND2_GPU_MAX_ROWS = 1024, ND2_GPU_MAX_WORDS = ND2_GPU_PITCH * ND2_GPU_MAX_ROWS
+    ND2_GPU_MAX_ROWS = 1024, ND2_GPU_MAX_WORDS = ND2_GPU_PITCH * ND2_GPU_MAX_ROWS,
+    ND2_GPU_LARGE_EDGE = 2048, ND2_GPU_LARGE_WORDS = ND2_GPU_LARGE_EDGE * ND2_GPU_LARGE_EDGE
 };
+
+// Off-screen single-sample targets reuse idle multisample storage.
+// Keep both older strides and all legacy plane offsets unchanged.
+typedef enum {
+    ND2_GPU_STANDARD, ND2_GPU_TALL, ND2_GPU_LARGE
+} ND2Layout;
+
+static inline ND2Layout nd2_layout(unsigned width, unsigned height)
+{
+    if (width > ND2_GPU_PITCH || height > ND2_GPU_MAX_ROWS) return ND2_GPU_LARGE;
+    return height > ND2_GPU_ROWS ? ND2_GPU_TALL : ND2_GPU_STANDARD;
+}
+
+static inline unsigned nd2_plane_pitch(ND2Layout layout)
+{
+    return layout == ND2_GPU_LARGE ? ND2_GPU_LARGE_EDGE : ND2_GPU_PITCH;
+}
+
+static inline unsigned nd2_plane_words(ND2Layout layout)
+{
+    return layout == ND2_GPU_LARGE ? ND2_GPU_LARGE_WORDS :
+           layout == ND2_GPU_TALL ? ND2_GPU_MAX_WORDS : ND2_GPU_WORDS;
+}
 
 // Newer RS-GPU capabilities can be read without submitting an unknown
 // rendering command to older hosts. Reject zero and open-bus values.
@@ -119,7 +143,8 @@ static inline bool nd2_features5(uint32_t value, uint32_t bits)
 enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2,
        ND2_INDEX32 = 4, ND2_OPAQUE_BLIT = 8, ND2_UNORM_TARGETS = 16, ND2_VERTEX_CXV8U8 = 32,
        ND2_GLIDE_1555 = 64, ND2_MULTISAMPLE9 = 128, ND2_GLIDE_SS2 = 256, ND2_GLIDE_SS2A1 = 512,
-       ND2_GLIDE_SS2A8 = 1024, ND2_GLIDE_SS4 = 2048, ND2_TEXTURE_HEAP = 4096 };
+       ND2_GLIDE_SS2A8 = 1024, ND2_GLIDE_SS4 = 2048, ND2_TEXTURE_HEAP = 4096,
+       ND2_LARGE_TARGETS = 8192 };
 
 static inline bool nd2_features6(uint32_t value, uint32_t bits)
 {
@@ -243,7 +268,8 @@ typedef struct ND2 {
     uint64_t (*gpu_clock)(void);
     uint64_t gpu_epoch;
     ND2Fence *fence;
-    bool gpu_used, gpu_tall;
+    bool gpu_used;
+    ND2Layout gpu_layout;
     bool sync_status; // host test policy, outside ND2State
     // Optional synchronous sink, borrowed for a single core call.
     uint64_t render_id, render_ends; // Only meaningful on flips counted by the timing sink.
@@ -315,6 +341,17 @@ static inline bool nd2_gpu_time(const ND2 *d)
 static inline bool nd2_tall_targets(const ND2 *d)
 {
     return d->gpu && d->gpu_capacity >= 2;
+}
+
+static inline bool nd2_large_targets(const ND2 *d)
+{
+    return d->gpu && d->gpu_capacity >= (8 * ND2_GPU_LARGE_WORDS + ND2_GPU_BYTES - 1) / ND2_GPU_BYTES;
+}
+
+static inline bool nd2_layout_supported(const ND2 *d, ND2Layout layout)
+{
+    return layout == ND2_GPU_STANDARD || (layout == ND2_GPU_TALL && nd2_tall_targets(d)) ||
+           (layout == ND2_GPU_LARGE && nd2_large_targets(d));
 }
 
 static inline void nd2_sync(ND2 *d)

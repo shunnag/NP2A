@@ -99,7 +99,7 @@ static BOOL texture_surface(const Display *p, PDD_SURFACE_LOCAL s)
 #ifdef RS_XPDM_DDI9
 static unsigned surface_rows9(const Display *p)
 {
-    if (p && p->tall_targets) return XRES;
+    if (p && p->tall_targets) return p->large_targets ? 2048 : XRES;
     return YRES;
 }
 #else
@@ -171,8 +171,10 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
 #ifdef RS_XPDM_DDI9
         else if (!(p->ddsCaps.dwCaps & (DDSCAPS_FLIP | DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER)) &&
                  (p->ddsCaps.dwCaps & (DDSCAPS_ZBUFFER | DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
-                 !sample_type8(p))
+                 !sample_type8(p)) {
             max_y = surface_rows9(display);
+            max_x = xpdm_columns(max_y);
+        }
 #endif
 #endif
         if (!g->wWidth || !g->wHeight || g->wWidth > max_x || g->wHeight > max_y) {
@@ -696,6 +698,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
               packet8(p->registers, ND2_RECT, &rect);
     DWORD features6 = p->registers[ND2_GPU_FEATURES6 / 4];
     p->tall_targets = p->ddi9 && nd2_features6(features6, ND2_TALL_TARGETS);
+    p->large_targets = p->tall_targets && nd2_features6(features6, ND2_LARGE_TARGETS);
     p->index32 = p->ddi9 && nd2_features6(features6, ND2_INDEX32);
     p->opaque_blit = p->ddi9 && nd2_features6(features6, ND2_OPAQUE_BLIT);
     shaders = p->ddi9;

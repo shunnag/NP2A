@@ -340,7 +340,8 @@ void rs_v2_destroy(void)
     rs_nd2.gpu_capacity = rs_nd2.gpu_samples = 0;
     rs_nd2.gpu_warm = NULL;
     rs_nd2.gpu_finish = NULL;
-    rs_nd2.gpu_used = rs_nd2.gpu_tall = false;
+    rs_nd2.gpu_used = false;
+    rs_nd2.gpu_layout = ND2_GPU_STANDARD;
     rs_nd2.counting_pixels = false;
     rs_nd2.stipple = (ND2Stipple){0};
     rs_nd2.display_event = NULL;

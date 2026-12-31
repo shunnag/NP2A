@@ -42,6 +42,17 @@ _Static_assert(sizeof(XpdmTarget) == 40, "NT5 render target layout");
 #define XPDM_VARIABLE_ROWS 1
 #endif
 
+// A 2048 limit is negotiated only for off-screen, non-AA DDI 9
+// surfaces. The scanout and older packets keep the 1024 limit.
+#ifdef XPDM_VARIABLE_ROWS
+static inline unsigned xpdm_columns(unsigned rows)
+{
+    return rows == 2048 ? 2048 : 1024;
+}
+#else
+#define xpdm_columns(rows) 1024
+#endif
+
 // A floating colour surface stays in the local video heap. Only Z is
 // exchanged with the display planes. Validate its full extent first,
 // including the stride of the last row and any unused components.
@@ -58,9 +69,9 @@ static inline int xpdm_float_surface(unsigned base, unsigned pitch, unsigned w, 
     const unsigned rows = 768;
 #endif
     return (bytes == 2 || bytes == 4 || bytes == 8 || bytes == 16) &&
-           w && w <= 1024 && h && h <= rows && rows <= 1024 &&
+           w && w <= xpdm_columns(rows) && h && h <= rows && rows <= xpdm_columns(rows) &&
            base >= XPDM_HEAP && base <= XPDM_BYTES &&
-           !((base | pitch) & 3) && pitch >= w * bytes && pitch <= 1024 * bytes &&
+           !((base | pitch) & 3) && pitch >= w * bytes && pitch <= xpdm_columns(rows) * bytes &&
            pitch * h <= XPDM_BYTES - base;
 }
 

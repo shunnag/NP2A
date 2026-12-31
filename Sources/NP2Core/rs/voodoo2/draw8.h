@@ -73,18 +73,20 @@ static RS8View rs8_sample_view(RS8View v, unsigned i)
 
 static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, ND2 *d, const RS8Packet *q)
 {
-    bool tall = q->height > ND2_GPU_ROWS;
-    if (!d->pixels || !q->width || !q->height || q->width > 1024 || q->height > ND2_GPU_MAX_ROWS ||
-        (tall && (pair || !nd2_tall_targets(d) || !nd2_paged(d->state.active) || (q->op & RS8_AA) ||
-                  (q->version == RS8_VERSION_XRGB) == (d->state.active == ND2_RGB565))) ||
+    ND2Layout layout = nd2_layout(q->width, q->height);
+    if (!d->pixels || !q->width || !q->height ||
+        q->width > ND2_GPU_LARGE_EDGE || q->height > ND2_GPU_LARGE_EDGE ||
+        (layout && (pair || !nd2_layout_supported(d, layout) || !nd2_paged(d->state.active) ||
+                    (q->op & RS8_AA) ||
+                    (q->version == RS8_VERSION_XRGB) == (d->state.active == ND2_RGB565))) ||
         (q->version != RS8_VERSION && (pair || q->version != RS8_VERSION_XRGB)) ||
         q->size != sizeof(*q) || q->cards != count ||
         (count != 1 && count != 2)) return false;
     if (!pair) {
         if (!d->gpu || count != 1) return false;
         bool wide = q->version == RS8_VERSION_XRGB;
-        unsigned words = rs8_words(tall);
-        r->view[0] = (RS8View){d->gpu, d->gpu + words, ND2_GPU_PITCH,
+        unsigned words = nd2_plane_words(layout);
+        r->view[0] = (RS8View){d->gpu, d->gpu + words, nd2_plane_pitch(layout),
             wide ? (uint32_t *)d->gpu + words : NULL,
             q->op & RS8_D24S8 ? rs8_packed_plane(d, wide, words) : NULL};
     } else if (d->gpu || (count == 2 && !v2_linked(pair, pair + 1))) return false;
@@ -388,7 +390,7 @@ static inline unsigned rs8_fixed_sampling(const RS8Target *r)
             mip = true;
         }
     }
-    _Static_assert(RS8_ROWS < 32768, "packed sampling flags");
+    _Static_assert(ND2_GPU_LARGE_EDGE < 32768, "packed sampling flags");
     unsigned extent = mip && rs8_legacy_mips ? q->width | (q->height << 16) : 0;
     return linear && rs8_legacy_filter ? extent | RS8_FILTER_5 : extent;
 }
@@ -1288,8 +1290,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_CASCADE8 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
-    bool tall = q.height > ND2_GPU_ROWS;
-    if (drawing && tall != d->gpu_tall) return ND2_INVALID;
+    ND2Layout layout = nd2_layout(q.width, q.height);
+    if (drawing && layout != d->gpu_layout) return ND2_INVALID;
     bool smooth = drawing && (q.primitive & RS8_LINE_AA);
     if (smooth) q.primitive &= ~RS8_LINE_AA;
     unsigned fill = drawing ? rs8_polygon_fill(q.primitive) : 0;
@@ -1309,7 +1311,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                                    RS8_AA2 | (drawing ? 3u << RS8_AA_SHIFT : 0u);
         bool wide = q.version == RS8_VERSION_XRGB;
         if (r.aa != flags || alpha != wide || (!wide && packed) || srgb ||
-            !d->banks9 || d->gpu_capacity < 9 || tall ||
+            !d->banks9 || d->gpu_capacity < 9 || layout ||
             (d->argb1555 && (wide || !d->output)) || (drawing && d->argb1555 != !!rs8_is_1555(q.style.dither)) ||
             r.counting || r.clip_tl || planes || fill || line ||
             (drawing && ((q.fvf & 14) != 4 || q.primitive == RS8_POINTS ||
@@ -1520,7 +1522,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
         // A new sample layout needs a bind or a complete clear. A
         // partial first clear would expose pixels from an older target.
-        if (((samples && samples != d->gpu_samples) || tall != d->gpu_tall) &&
+        if (((samples && samples != d->gpu_samples) || layout != d->gpu_layout) &&
             (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != 7) || q.left || q.top ||
              q.right != q.width || q.bottom != q.height ||
              (tbuffer && rs8_sample_mask(r.aa) != 15))) return ND2_INVALID;
@@ -1535,7 +1537,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             rs8_clear(&next);
         }
         d->gpu_samples = samples;
-        d->gpu_tall = tall;
+        d->gpu_layout = layout;
         if (multi) rs8_clear_extra(&attachments, &q, q.version == RS8_VERSION_XRGB, linear);
         break;
     case RS8_VS_DRAW:

@@ -439,6 +439,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->mrt = primary->mrt;
         owner->fp_targets = primary->fp_targets;
         owner->tall_targets = primary->tall_targets;
+        owner->large_targets = primary->large_targets;
         owner->independent_bits = primary->independent_bits;
         owner->d24s8 = primary->d24s8;
         owner->d24x4s4 = primary->d24x4s4;
@@ -531,7 +532,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         const DWORD plain = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
         BOOL offscreen = g && g->fpVidMem && (s->ddsCaps.dwCaps & (plain | DDSCAPS_TEXTURE |
                          DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY | DDSCAPS_EXECUTEBUFFER)) == plain &&
-                         g->wWidth && g->wWidth <= XRES && g->wHeight &&
+                         g->wWidth && g->wWidth <= xpdm_columns(surface_rows9(primary)) && g->wHeight &&
                          g->wHeight <= surface_rows9(primary) && g->lPitch > 0;
         if (offscreen) {
             image.width = g->wWidth;

@@ -280,12 +280,12 @@ __attribute__((visibility("default"))) int nd2_banks_test(int present, int resum
     return 1;
 }
 
-__attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int tall, int resume)
+__attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int layout, int resume)
 {
     unsigned active = count == 1 ? 0 : count;
-    unsigned words = tall ? ND2_GPU_MAX_WORDS : ND2_GPU_WORDS;
+    unsigned words = layout == 2 ? 2048*2048 : layout ? ND2_GPU_MAX_WORDS : ND2_GPU_WORDS;
     VERIFY(rs_nd2.gpu && rs_nd2.gpu_capacity >= count);
-    if (tall) VERIFY(!active && nd2_tall_targets(&rs_nd2));
+    if (layout) VERIFY(!active && nd2_layout_supported(&rs_nd2, layout));
     static uint64_t epoch;
     const uint32_t mask = CPU_ADRSMASK;
     CPU_ADRSMASK = UINT32_MAX;
@@ -306,11 +306,11 @@ __attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int t
     }
     CPU_ADRSMASK = mask;
     if (resume) {
-        VERIFY(rs_nd2.gpu_used && rs_nd2.gpu_samples == active && rs_nd2.gpu_tall == !!tall);
+        VERIFY(rs_nd2.gpu_used && rs_nd2.gpu_samples == active && rs_nd2.gpu_layout == (ND2Layout)layout);
     } else {
         rs_nd2.gpu_used = true;
         rs_nd2.gpu_samples = active;
-        rs_nd2.gpu_tall = !!tall;
+        rs_nd2.gpu_layout = (ND2Layout)layout;
     }
     // Distinguish every plane and its first and last colour/depth words.
     for (unsigned i = 0; i < count; ++i) {

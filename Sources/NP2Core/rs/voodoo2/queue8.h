@@ -150,7 +150,7 @@ static void rs8_plane(const RS8Queue *a, bool write)
         if (s->xrgb || ds) {
             // Keep both planes until completion. GPU failure can still
             // replay the original batch without modifying its input.
-            uint32_t *aux = pair + RS8_PIXELS;
+            uint32_t *aux = pair + rs8_depth_offset(p);
             if (write) {
                 if (s->xrgb) memcpy(s->xrgb + start, pair, 4 * p->width);
                 else for (unsigned x = 0; x < p->width; ++x) color[x] = (uint16_t)pair[x];
@@ -262,7 +262,7 @@ static void rs8_pass(RS8Queue *a, RS8Target *immediate)
     unsigned tiles = ((r->width + 15) / 16) * ((r->height + 15) / 16);
     // D3D queries use the synchronous compute counters.
     // Counted and multi-target draws own the queue until completion.
-    if (!immediate && !a->chip && rs8_metal_triangles(r)) {
+    if (!immediate && !a->chip && a->width <= 1024 && a->height <= RS8_ROWS && rs8_metal_triangles(r)) {
         a->region.features |= RS8_RENDER;
     } else if (r->faces > 128 || a->refs * 3 < tiles * r->faces) {
         // Each 16x16 reference expands to at most four 8x8 references.
@@ -278,7 +278,7 @@ static void rs8_pass(RS8Queue *a, RS8Target *immediate)
         a->region.left &= ~mask;
         a->region.top &= ~mask;
         a->region.tiled = shift;
-        rs8_bin(a->map.bins, r->faces, fine);
+        rs8_bin(a->map.bins, r->faces, fine, rs8_large_region(r));
     }
     rs8_plane(a, false);
     RS8Multiple9 *m = immediate ? immediate->multiple : NULL;
@@ -441,6 +441,10 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
     // and even between primitives. Keep that mode in raster order.
     if (r->stipple && r->stipple->mode == ND2_STIPPLE_ROTATE) return false;
     if (v2_unavailable || !q->count || (!mesh && q->count > RS8_GROUP)) return false;
+    // Large single-sample offscreen draws use the compute buffer. The
+    // interleaved render texture for mesh and projected passes stays 1K.
+    if (q->width > RS8_LARGE || q->height > RS8_LARGE ||
+        ((q->width > 1024 || q->height > RS8_ROWS) && (mesh || r->aa || r->chip || q->cards != 1))) return false;
     int x0 = (int)q->width, y0 = (int)q->height, x1 = 0, y1 = 0;
     uint64_t covered = 0;
     unsigned refs = 0;

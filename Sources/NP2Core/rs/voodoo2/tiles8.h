@@ -4,10 +4,9 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 
-// Half-open bounds in 8-pixel cells. Both endpoints fit in an
-// unsigned byte, including column 128 at the right edge of the display.
+// Half-open bounds in 8-pixel cells include endpoint 256 at 2048.
 typedef struct {
-    uint8_t left, top, right, bottom;
+    uint16_t left, top, right, bottom;
 } RS8Tiles;
 
 static inline RS8Tiles rs8_coarse(RS8Tiles t)
@@ -83,6 +82,11 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bo
         // Thus 3584*2304*256+1 fits int32, including an open edge.
         // The variable part alone is bounded by 3584*(1023+1023)*256.
         if (v[j].x < -1280 || v[j].y < -1280 || v[j].x > 2303 || v[j].y > 2303) return false;
+        // Large targets have no sample shift. Bound the variable part
+        // by 2049*4094*256 < INT32_MAX, the determinant by 2049^2*256.
+        // More distant vertices retain the full CPU edge precision.
+        if ((q->width > 1024 || q->height > RS8_ROWS) &&
+            (v[j].x < -1 || v[j].y < -1 || v[j].x > RS8_LARGE || v[j].y > RS8_LARGE)) return false;
         if (line && (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1280)) return false;
         if (rs8_active(&q->image)) {
             if (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f) return false;
@@ -154,10 +158,10 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bo
 // Start with counts, then the exclusive end of each list. Walking
 // faces backwards changes those ends to starts and preserves blend,
 // depth, alpha-test and counter order without sorting by material.
-static void rs8_bin(uint32_t *bins, unsigned faces, bool fine)
+static void rs8_bin(uint32_t *bins, unsigned faces, bool fine, bool large)
 {
-    unsigned columns = fine ? 2 * RS8_COLUMNS : RS8_COLUMNS;
-    unsigned count = fine ? 4 * RS8_TILES : RS8_TILES;
+    unsigned columns = RS8_COLUMNS * (fine ? 2 : 1) * (large ? 2 : 1);
+    unsigned count = columns * columns;
     memset(bins, 0, count * sizeof(*bins));
     for (unsigned i = 0; i < faces; ++i) {
         RS8Tiles t = fine ? rs8_tiles[i] : rs8_coarse(rs8_tiles[i]);

@@ -1485,6 +1485,27 @@ static void depth_rectangles(void)
     }
     q.target.base = 0;
     assert(rectangle(q) == ND2_INVALID);
+    // A 2K scaled blit needs all 2048 horizontal taps. Four white
+    // neighbours also exercise the largest rounded accumulation.
+    enum { SIDE = 2048, BASE = 16 << 20 };
+    q = (ND2Rect){ND2_RECT_VERSION, sizeof q, ND2_RECT_LINEAR, 32, SIDE, SIDE, 2 | (2u << 16),
+                  {BASE, 4*SIDE, SIDE, SIDE, 0, 0}, {A, 8, 2, 2, 0, 0}};
+    memset(src, 255, 16);
+    pixels[BASE/4 - 1] = pixels[BASE/4 + SIDE*SIDE] = 0x11223344;
+    assert(rectangle(q) == ND2_OK);
+    for (unsigned i = 0; i < SIDE*SIDE; ++i) assert(pixels[BASE/4 + i] == UINT32_MAX);
+    assert(pixels[BASE/4 - 1] == 0x11223344 && pixels[BASE/4 + SIDE*SIDE] == 0x11223344);
+    q.height = q.target.height = 1;
+    q.operation = ND2_RECT_FILL | ND2_RECT_REPEAT9;
+    assert(rectangle(q) == ND2_INVALID);
+    q.version = ND2_RECT_DEPTH;
+    q.operation = ND2_RECT_COPY;
+    q.source = q.target;
+    q.source.base = A;
+    q.color = 2;
+    assert(rectangle(q) == ND2_INVALID);
+    q.color = 1;
+    assert(rectangle(q) == ND2_OK);
     device.state.active = active;
     free(device.banks9);
     device.banks9 = NULL;
