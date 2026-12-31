@@ -248,7 +248,7 @@ public final class FrameStore: Sendable {
         }
     }
 
-    private let traceBlack = ProcessInfo.processInfo.environment["NP2A_RS_FRAME_BLACK"] == "1"
+    let traceBlack = ProcessInfo.processInfo.environment["NP2A_RS_FRAME_BLACK"] == "1"
     private let countBlackFrames: Bool
     private let storage: Mutex<Storage>
 

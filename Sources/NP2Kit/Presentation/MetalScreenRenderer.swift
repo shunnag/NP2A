@@ -482,10 +482,25 @@ extension MetalScreenRenderer {
         }
         if window {
             drawable.addPresentedHandler { shown in
-                let ns = shown.presentedTime * 1_000_000_000
-                let time = ns > 0 && ns < Double(UInt64.max) ? UInt64(ns) : 0
+                let time = displayNanoseconds(shown.presentedTime)
                 writeTiming("presented=\(id) ns=\(time)")
             }
+        }
+    }
+
+    private nonisolated static func displayNanoseconds(_ seconds: CFTimeInterval) -> UInt64 {
+        let ns = seconds * 1_000_000_000
+        return ns > 0 && ns < Double(UInt64.max) ? UInt64(ns) : 0
+    }
+
+    // Opt-in black-page diagnostics include desktop blits and redraws.
+    // Identify the texture being drawn, even if a newer publication is
+    // waiting in the store. A clear without a source is unknown, not black.
+    private static func observeWindow(_ drawable: any MTLDrawable, draw: UInt64, source: UInt64) {
+        FileHandle.standardError.write(Data("RS-Window draw=\(draw) source=\(source)\n".utf8))
+        drawable.addPresentedHandler { shown in
+            let time = displayNanoseconds(shown.presentedTime)
+            FileHandle.standardError.write(Data("RS-Window presented=\(draw) ns=\(time)\n".utf8))
         }
     }
 
@@ -588,6 +603,9 @@ extension MetalScreenRenderer {
             // An upload, a resize or an explicit redraw supersedes a retry.
             let repeating = retry && !needsRedraw
             let submission = windowPresentation.submit(retry: repeating)
+            if frameStore.traceBlack {
+                Self.observeWindow(drawable, draw: submission.number, source: drew ? lastSequence : 0)
+            }
             if drew {
                 if repeating { statistics.windowRetries += 1 }
                 observePicture(drawable, submission: submission)

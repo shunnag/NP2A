@@ -1563,6 +1563,55 @@ with TemporaryDirectory() as folder:
     assert both["interior_intervals"] == [dict(first=1, start_ns=5000, start_size=[640,480],
                                                previous_render=0, first_render=7, last_render=8,
                                                pages=3, flips=2, end_ns=1006000, duration_ms=1.001, next_render=9)]
+    # Display time is deliberately unrelated to the uptime above. The
+    # second draw is skipped, the third source is shown twice, the
+    # seventh callback is missing, and the ninth draw has no texture.
+    # Neither unknown gap can be charged to a dark interval.
+    def draw(i, source):
+        return f"RS-Window draw={i} source={source}\n".encode()
+
+    def shown(i, ns):
+        return f"RS-Window presented={i} ns={ns}\n".encode()
+
+    sources = (1, 2, 3, 3, 4, 5, 6, 7, 0, 8, 9)
+    times = (0, -1, 7, 11, 16, 27, None, 39, 45, 49, 57)
+    more = b"".join(page(i, 1100000+i, i % 2)[:-1] + b" interior=%d\n" % (i % 2) for i in range(5, 10))
+    draws = b"".join(draw(i, s) for i, s in enumerate(sources, 1))
+    callbacks = b"".join(shown(i, 10**10 + t*10**6 if t >= 0 else 0)
+                         for i, t in reversed(list(enumerate(times, 1))) if t is not None)
+    # A publication can finish logging after the draw it supplied.
+    stream = draws + tagged + more + callbacks
+    window_log = log.with_suffix(".window.json")
+    log.write_bytes(b"private/path\n" + stream)
+    output = track(log, window_log, 3, window_draws=11, require_window=True)
+    assert S_IMODE(window_log.stat().st_mode) == 0o600 and b"private" not in window_log.read_bytes()
+    assert output["black_pages"] == 5 and output["window"]["black_pictures"] == 5
+    window = output["window"]
+    assert (window["draws"], window["shown"], window["unique_sources"]) == (11, 8, 7)
+    assert (window["skipped"], window["pending"], window["no_source"]) == (1, 1, 1)
+    runs = window["intervals"]
+    assert [(v["first"], v["last"], v["duration_ms"], v["gap_at"]) for v in runs] == [
+        (3, 4, 9, None), (6, 6, None, 7), (8, 8, None, 9), (11, 11, None, None)]
+    assert (runs[0]["first_source"], runs[0]["last_source"], runs[0]["next_source"]) == (3, 3, 4)
+    assert window["interior_black_pictures"] == 6 and window["interior_intervals"][0]["duration_ms"] == 16
+    assert runs[-1]["end_ns"] is None and runs[-1]["next_source"] is None
+    for invalid in [stream.replace(draw(1, 1), b""), stream.replace(draw(3, 3), draw(2, 3)),
+                    stream.replace(draw(4, 3), draw(4, 2)), stream.replace(draw(11, 9), draw(11, 10)),
+                    stream + shown(1, 0), stream + shown(12, 1), stream + shown(7, 1 << 64),
+                    stream + b"RS-Window private\n", stream + b"RS-Window draw=12 source=10 private\n",
+                    stream[:-1], stream + shown(7, 10027000000), stream + shown(7, 10042000000),
+                    stream.replace(draw(11, 9), draw(11, 1 << 64)), draws + tagged + more,
+                    tagged + more, stream + draw(12, 9), callbacks + draws + tagged + more]:
+        log.write_bytes(invalid)
+        try:
+            track(log, black, 3, window_draws=11, require_window=True)
+        except SystemExit:
+            assert not black.exists()
+        else:
+            raise AssertionError(invalid)
+    # With no window records, old flip traces retain publication-only data.
+    log.write_bytes(tagged)
+    assert track(log, log.with_suffix(".old.json"), 3, window_draws=5) == both
     for data in [b"", a, a+c, b+a, a+page(2,4000,1), a+page(2,6000,1,0,2),
                  a+b+c+e[:-1], a+b+c+e+b"RS-Frame secret\n", a+b+c+c, tagged + b"RS-Frame private\n",
                  tagged.replace(b"black=1 interior=1", b"black=1 interior=0", 1), tagged.replace(b" interior=1", b"", 1)]:
@@ -1955,6 +2004,8 @@ with TemporaryDirectory() as folder:
     for cfg in (window_args, ["--disk", str(dummy), "--defaults"]):
         plain = app["options"]([*cfg, "--black-log", str(valid_black)])
         assert plain.black_log == valid_black and not plain.flips and not plain.gpu_log
+        observed = app["options"]([*cfg, "--black-log", str(valid_black), "--presentation-window"])
+        assert observed.presentation_window and not observed.flips and not observed.gpu_log
     assert app["options"]([*base_args, "--renderer", "cpu"]).rsdx8_renderer == "cpu"
     for invalid in ([*base_args, "--renderer", "metal"], [*window_args, "--renderer", "cpu", "--flips"],
                     [*window_args, "--renderer", "cpu", "--gpu-log", str(log.with_suffix(".capture.log"))],

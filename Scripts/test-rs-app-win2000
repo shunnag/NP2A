@@ -87,12 +87,83 @@ def publication_times(log, pacing):
               f"copy={int(bool(write))} flip={flip} dirty={dirty} resized={resize} messages={messages}")
 
 
-def save_black_intervals(log, target, required_flips, *, required_pages=0):
+def window_records(stream, draws):
+    """Collect numeric window records in draw order. Callbacks can arrive out of order."""
+    for raw in stream:
+        if raw.startswith(b"RS-Frame "):
+            yield raw.decode("ascii")
+        elif raw.startswith(b"RS-Window "):
+            queue = re.fullmatch(rb"RS-Window draw=([0-9]{1,20}) source=([0-9]{1,20})\n", raw)
+            if queue:
+                index, source = map(int, queue.groups())
+                require(index == len(draws) + 1 and source < 1 << 64, "Invalid window draw sequence")
+                draws.append((source, None))
+                continue
+            callback = re.fullmatch(rb"RS-Window presented=([0-9]{1,20}) ns=([0-9]{1,20})\n", raw)
+            require(callback, "Invalid window presentation record")
+            index, ns = map(int, callback.groups())
+            require(0 < index <= len(draws) and draws[index - 1][1] is None and ns < 1 << 64,
+                    "Unmatched window presentation")
+            draws[index - 1] = draws[index - 1][0], ns
+
+
+def window_history(history, draws):
+    """Join by publication ID. Never subtract host uptime from display time."""
+    previous = last_time = 0
+    for source, ns in draws:
+        if source:
+            require(previous <= source <= history["pages"], "Unknown or reversed window source")
+            previous = source
+        if ns:
+            require(ns > last_time, "Repeated or reversed window time")
+            last_time = ns
+    pages = [source for source, ns in draws if ns and source]
+    result = dict(draws=len(draws), shown=len(pages), unique_sources=len(set(pages)),
+                  skipped=sum(ns == 0 for _, ns in draws), pending=sum(ns is None for _, ns in draws),
+                  no_source=sum(bool(ns) and not source for source, ns in draws))
+    for prefix in ("", "interior_"):
+        key = prefix + "intervals"
+        if key not in history:
+            continue
+        # The verified source intervals are disjoint, in increasing
+        # order. A skipped drawable never replaces the visible picture.
+        intervals = iter(history[key])
+        group = next(intervals, None)
+        runs = []
+        current = None
+        for draw, (source, ns) in enumerate(draws, 1):
+            if ns == 0:
+                continue
+            if ns is None or not source:
+                # A missing callback or clear breaks the evidence. Do
+                # not count the gap as black, even if both sides are.
+                if current:
+                    current["gap_at"] = draw
+                    current = None
+                continue
+            while group and source >= group["first"] + group["pages"]:
+                group = next(intervals, None)
+            if group and source >= group["first"]:
+                if current is None:
+                    current = dict(first=draw, first_source=source, start_ns=ns, pictures=0,
+                                   end_ns=None, duration_ms=None, next_source=None, gap_at=None)
+                    runs.append(current)
+                current.update(last=draw, last_source=source, last_ns=ns, pictures=current["pictures"] + 1)
+            elif current:
+                current.update(end_ns=ns, duration_ms=(ns - current["start_ns"]) / 1e6, next_source=source)
+                current = None
+        result[key] = runs
+        result[prefix + "black_pictures"] = sum(r["pictures"] for r in runs)
+    return result
+
+
+def save_black_intervals(log, target, required_flips, *, required_pages=0, window_draws=0, require_window=False):
     """Time black pages published to the Mac frame store, including GDI draws."""
     timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
     result = {}
+    draws = []
     with log.open("rb") as stream:
-        lines = (raw.decode("ascii") for raw in stream if raw.startswith(b"RS-Frame "))
+        lines = window_records(stream, draws)
         try:
             for _ in timing["observe_pages"](lines, result, timed=False):
                 pass
@@ -101,6 +172,10 @@ def save_black_intervals(log, target, required_flips, *, required_pages=0):
     # Playback counts exclude any startup publications.
     require(result["pages"] >= required_pages and result["flips"] >= required_flips,
             "Missing frame publication records")
+    if draws or require_window:
+        require(draws and len(draws) == window_draws, "Missing window draws. Use a matching app build")
+        result["window"] = window_history(result, draws)
+        require(result["window"]["shown"] > 0, "No confirmed window picture")
     with private_output(target) as out:
         out.write((json.dumps(result, indent=2) + "\n").encode("ascii"))
     return result
@@ -2754,12 +2829,21 @@ def playback(args, binary, path, cpu_profile=None):
         check_game_modes(path, bool(args.glide_fd))
     if args.black_log:
         stats = save_black_intervals(path / "log", args.black_log, r.get("pageFlipsPublished", 0),
-                                     required_pages=r["renderer"]["framesPublished"])
+                                     required_pages=r["renderer"]["framesPublished"],
+                                     window_draws=r["renderer"].get("windowDraws", 0),
+                                     require_window=args.presentation_window and not (args.flips and args.gpu_log))
         print(f"Frame store: {stats['black_pages']} black of {stats['pages']} publications, "
               f"{len(stats['intervals'])} black intervals")
         if "interior_black_pages" in stats:
             print(f"Black inside the 1-pixel border on {stats['interior_black_pages']} publications, "
                   f"including {stats['black_pages']} fully black")
+        if "window" in stats:
+            window = stats["window"]
+            print(f"Window sources: {window['black_pictures']} black of {window['shown']} presentations, "
+                  f"{window['unique_sources']} different publications, {window['skipped']} skipped, "
+                  f"{window['pending']} pending, {window['no_source']} without source")
+        elif args.presentation_window:
+            print("No window source records from this app. Black intervals cover publication only.")
     if args.gpu_log:
         count = save_timing(path / "log", args.gpu_log, include_pages=bool(args.black_log),
                             cpu_only=args.probe_frame is None and args.rsdx8_renderer == "cpu")
@@ -3092,7 +3176,7 @@ def options(argv=None, *, training=False):
                    help="delay showing the panel until FRAME, before the first timed RS-GPU flip")
     p.add_argument("--presentation-window", action="store_true",
                    help="show the Windows guest on this Mac in a nonactivating MTKView panel for display timing")
-    p.add_argument("--black-log", type=Path, help="record black intervals in a new private JSON file with or without page flips")
+    p.add_argument("--black-log", type=Path, help="record black source intervals at publication and, with --presentation-window, display")
     p.add_argument("--quality-images", type=Path,
                    help="save just the four native 3DMark2001 SE image tests in a new directory")
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
@@ -3590,8 +3674,8 @@ def options(argv=None, *, training=False):
         p.error("--quality-images requires --flips, --gpu-log, a new directory and no probe")
     if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
         p.error("--presentation-start requires --presentation-window and a positive frame before the end")
-    if args.presentation_window and not (args.flips and args.gpu_log):
-        p.error("--presentation-window requires --flips and --gpu-log")
+    if args.presentation_window and not (args.black_log or (args.flips and args.gpu_log)):
+        p.error("--presentation-window requires --flips and --gpu-log, or --black-log")
     if args.flips and (args.display != "rs-gpu" or args.compare_app):
         p.error("--flips requires --display rs-gpu on a single build")
     if (args.rsdx9_tide or args.rsdx9_relief) and (args.flips or args.gpu_log):
