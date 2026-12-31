@@ -2795,7 +2795,16 @@ enum SelfTest {
             iconBitmap(NSApp.applicationIconImage, pixels: 256)
         }
         let originalAppearance = NSApp.appearance
-        let bundleTile = tile()
+        // Capture both system-rendered snapshots under one drawing appearance.
+        // The current drawing appearance can change across an await, even
+        // after restoring NSApp.appearance. Do not retain AppKit's live image.
+        let bundleAppearance = NSApp.effectiveAppearance
+        func bundleSnapshot() -> NSBitmapImageRep {
+            var snapshot: NSBitmapImageRep!
+            bundleAppearance.performAsCurrentDrawingAppearance { snapshot = tile() }
+            return snapshot
+        }
+        let bundleTile = bundleSnapshot()
         var dockReport: [String: Any] = [:]
         // (icon style, interface, dark artwork expected)
         let cases: [(String?, NSAppearance.Name, Bool)] = [
@@ -2853,11 +2862,17 @@ enum SelfTest {
         dock.reset()
         var reset = false
         for attempt in 1...20 {
-            let restored = tile()
+            let restored = bundleSnapshot()
             reset = dock.icon == AppIcon.bundleIcon && dock.showsDarkArtwork == nil && sameBitmaps(restored, bundleTile)
             if reset || attempt == 20 {
                 dockReport["resetChecks"] = attempt
                 if !reset {
+                    let difference = meanDifference(restored, bundleTile)
+                    dockReport["resetDetails"] = [
+                        "icon": dock.icon.rawValue, "appearance": bundleAppearance.name.rawValue,
+                        "restoredAppearance": NSApp.effectiveAppearance.name.rawValue,
+                        "meanDifference": difference.isFinite ? difference : -1,
+                    ] as [String: Any]
                     dockReport["before"] = writePNG(bundleTile, "dock-before.png")
                     dockReport["after"] = writePNG(restored, "dock-after.png")
                 }
@@ -2881,7 +2896,8 @@ enum SelfTest {
         bitmap.size = NSSize(width: pixels, height: pixels)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+        // Include transparent pixels in the snapshot independently of the backing store.
+        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels), from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
         return bitmap
     }

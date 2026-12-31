@@ -104,6 +104,9 @@ with os.fdopen(3, encoding="utf-8") as lines:
 kind = sys.argv[1]
 notices_path = Path(sys.argv[2])
 errors = list(r["failures"])
+tile = r.get("appIcon", {}).get("dockTile", {})
+if tile.get("reset") is False:
+    print("Dock reset", tile.get("resetChecks"), tile.get("resetDetails"), file=sys.stderr)
 print("New disk options", r["newDiskSheet"])
 info = plistlib.loads((notices_path.parents[1] / "Info.plist").read_bytes())
 short, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
