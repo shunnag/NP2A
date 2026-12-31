@@ -152,7 +152,9 @@
             if (!(c.sampled & (1u << j))) continue;
             constant RS8MeshCoord &slot = c.slot[j];
             float4 tc;
-            if (!slot.generate) {
+            if (!slot.generate && !slot.components) {
+                tc = float4(0, 0, 1, 0);
+            } else if (!slot.generate) {
                 tc = float4(v[slot.coord], 1, 0, 0);
                 if (slot.components > 1) tc.yz = float2(v[slot.coord + 1], 1.f);
                 if (slot.components > 2) tc.zw = float2(v[slot.coord + 2], 1.f);

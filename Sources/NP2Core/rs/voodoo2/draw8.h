@@ -275,9 +275,11 @@ static bool rs8_screen_offsets(const RS8Packet *q, unsigned offset[9])
     return q->stride == offset[sets];
 }
 
-static inline void rs8_screen_uv(float *uv, const uint8_t *src, const unsigned offset[9], unsigned set)
+static inline void rs8_screen_uv(float *uv, const uint8_t *src, const unsigned offset[9],
+                                  unsigned set, unsigned sets)
 {
     set = rs8_coord_index(set);
+    if (set >= sets) return;
     // The destination has already been zeroed. A 1D set supplies U only.
     if (offset[set+1] - offset[set] == 4) memcpy(uv, src + offset[set], 4);
     else memcpy(uv, src + offset[set], 8);
@@ -340,10 +342,11 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
         if (q->style.fog != RS8_FOG_FACTOR) v->far_z = 0.f;
     }
     v->u = v->v = v->u1 = v->v1 = v->u2 = v->v2 = 0;
-    if (q->fvf & 0xf00) {
-        if (third && third->image.levels) rs8_screen_uv(&v->u2, src, offset, third->stage.coord);
-        if (next->image.levels) rs8_screen_uv(&v->u1, src, offset, next->stage.coord);
-        if (q->image.levels) rs8_screen_uv(&v->u, src, offset, q->style.stage.coord);
+    unsigned sets = (q->fvf >> 8) & 15;
+    if (sets) {
+        if (third && third->image.levels) rs8_screen_uv(&v->u2, src, offset, third->stage.coord, sets);
+        if (next->image.levels) rs8_screen_uv(&v->u1, src, offset, next->stage.coord, sets);
+        if (q->image.levels) rs8_screen_uv(&v->u, src, offset, q->style.stage.coord, sets);
     }
     if (!q->image.levels && !next->image.levels && !(third && third->image.levels) &&
         !rs8_eye_fog(q->style.fog) && q->style.shade != RS8_SHADE_PERSPECTIVE) v->rw = 1.f;
@@ -552,21 +555,14 @@ static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigne
     return *size <= RS8_MAX_INDICES;
 }
 
-static inline bool rs8_screen_coords(const RS8Image *image, const RS8Stage *stage, unsigned sets)
+// D3DTSS_TEXCOORDINDEX selects one of eight sets. If that set is
+// missing, the fixed-function sampler uses (0,0) with normal filtering,
+// addressing and mip rules. Reject generators on transformed vertices.
+static inline bool rs8_screen_layers(const RS8Packet *q, const RS8Layer *next, const RS8Layer *third)
 {
-    if (!image->levels || rs8_coord_index(stage->coord) < sets) return true;
-    // Software T&L can omit TEXCOORD entirely for a constant texture.
-    // With one texel and no border every sample returns that texel.
-    return !sets && rs8_coord_index(stage->coord) < 8 && image->levels == 1 && image->width == 1 && image->height == 1 &&
-           (stage->u & 255u) != 4 && (stage->v & 255u) != 4;
-}
-
-static inline bool rs8_screen_layers(const RS8Packet *q, const RS8Layer *next, const RS8Layer *third,
-                                     unsigned sets)
-{
-    return rs8_screen_coords(&q->image, &q->style.stage, sets) &&
-           (!next || rs8_screen_coords(&next->image, &next->stage, sets)) &&
-           (!third || rs8_screen_coords(&third->image, &third->stage, sets));
+    return (!q->image.levels || rs8_coord_index(q->style.stage.coord) < 8) &&
+           (!next || !next->image.levels || rs8_coord_index(next->stage.coord) < 8) &&
+           (!third || !third->image.levels || rs8_coord_index(third->stage.coord) < 8);
 }
 
 #include "wrap8.h"
@@ -596,7 +592,7 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
     // not add a white highlight after the texture cascade.
     if (!(q->fvf & 128)) q->style.specular = 0;
     unsigned size, offset[9];
-    if (!rs8_screen_offsets(q, offset) || !rs8_screen_layers(q, next, third, coords) ||
+    if (!rs8_screen_offsets(q, offset) || !rs8_screen_layers(q, next, third) ||
         !rs8_input(d, q, offset[coords], &size)) return NULL;
     RS8Vertex *verts = rs8_vertex_storage(NULL, 0, q->count, origins, size);
     if (!verts) return NULL;

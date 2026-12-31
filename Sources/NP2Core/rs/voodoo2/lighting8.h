@@ -246,6 +246,27 @@ static bool rs8_normal_matrix(RS8Matrix *dst, const RS8Matrix *camera)
     return true;
 }
 
+// Longer fixed cascades share the pixel shader layout with no code.
+static inline bool rs8_fixed_inputs(const RS8PSState *ps)
+{
+    return !ps || !ps->program.count;
+}
+
+// Zero components denote the fixed-function default UV, never a read
+// at offset zero. Pixel shaders still require their declared inputs.
+static bool rs8_stream_coord(RS8Context *c, unsigned i, unsigned coord, unsigned sets,
+                             const unsigned offsets[9], bool fixed)
+{
+    if (coord >= sets) {
+        if (!fixed || coord >= 8) return false;
+        c->tex_offset[i] = c->tex_size[i] = 0;
+    } else {
+        c->tex_offset[i] = offsets[coord];
+        c->tex_size[i] = offsets[coord + 1] - offsets[coord];
+    }
+    return true;
+}
+
 static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
                               const RS8Second *next, const RS8Second *third,
                               const RS8Second *fourth, unsigned coords, const RS8PSState *ps)
@@ -302,11 +323,9 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         // ps_2_0, only a shader instruction may request a divide.
         if (fourth) matrix &= ~0x100u;
         coord &= 65535;
-        if (gen > 3 || (!gen && coord >= sets) ||
-            (fourth ? matrix > 4 : (matrix && matrix != 2))) return false;
+        if (gen > 3 || (fourth ? matrix > 4 : (matrix && matrix != 2))) return false;
         if (!gen) {
-            c->tex_offset[i] = offsets[coord];
-            c->tex_size[i] = offsets[coord + 1] - offsets[coord];
+            if (!rs8_stream_coord(c, i, coord, sets, offsets, rs8_fixed_inputs(ps))) return false;
         } else if (gen != 2) {
             if (!(q->fvf & 16)) return false;
             c->normal_needed = true;
@@ -617,7 +636,9 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
     for (unsigned i = 0; i < c->layers; ++i) {
         if (!(c->sampled & (1u << i))) continue;
         RS8Vec uv;
-        if (!c->generate[i]) {
+        if (!c->generate[i] && !c->tex_size[i]) {
+            uv = (RS8Vec){0,0,1,0}; // Same transform input as an explicit FLOAT2 zero.
+        } else if (!c->generate[i]) {
             uv = rs8_vector(src + c->tex_offset[i], c->tex_size[i], 0);
             if (c->tex_size[i] < 16) uv[c->tex_size[i] / 4] = 1;
         } else {

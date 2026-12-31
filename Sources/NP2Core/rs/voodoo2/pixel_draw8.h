@@ -238,7 +238,7 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PS20State *storage, un
 // DP2 may contain software-transformed XYZRHW data even with a pixel
 // shader. Derive each set's own width from FVF, including 3D directions.
 static bool rs8_screen_layout(RS8Context *ctx, const RS8Packet *q, unsigned mask,
-                              const unsigned coord_set[RS8_PS20_COORDS])
+                              const unsigned coord_set[RS8_PS20_COORDS], bool fixed)
 {
     unsigned sets = (q->fvf >> 8) & 15;
     unsigned offset[9];
@@ -246,9 +246,7 @@ static bool rs8_screen_layout(RS8Context *ctx, const RS8Packet *q, unsigned mask
     for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) {
         if (!(mask & (1u << j))) continue;
         unsigned coord = rs8_coord_index(coord_set[j]);
-        if (coord >= sets) return false;
-        ctx->tex_offset[j] = offset[coord];
-        ctx->tex_size[j] = offset[coord + 1] - offset[coord];
+        if (!rs8_stream_coord(ctx, j, coord, sets, offset, fixed)) return false;
     }
     return true;
 }
@@ -284,11 +282,11 @@ static bool rs8_ps_layout(RS8Context *ctx, const RS8PSState *ps, const RS8Packet
                 mask |= 1u << which;
                 set[which] = which;
             }
-        return rs8_screen_layout(ctx, q, mask, set);
+        return rs8_screen_layout(ctx, q, mask, set, false);
     }
     for (unsigned i = 0; i < (ps->model20 ? RS8_PS20_COORDS : RS8_PS14_SAMPLERS); ++i)
         set[i] = rs8_ps_map(ps, i)->stage.coord;
-    return rs8_screen_layout(ctx, q, ps->program.coords, set);
+    return rs8_screen_layout(ctx, q, ps->program.coords, set, rs8_fixed_inputs(ps));
 }
 
 static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8_t *src,

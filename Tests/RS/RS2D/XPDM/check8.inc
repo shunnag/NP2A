@@ -149,7 +149,7 @@ static void three_test(ND2 *d, V2Card *pair, unsigned cards, const RS8Dual *init
     m->deny = 1;
     assert(three_command(d, &packet) == ND2_INVALID);
     m->deny = 0;
-    last->stage.coord = 3;
+    last->stage.coord = 8;
     assert(three_command(d, &packet) == ND2_INVALID);
     last->stage.coord = 2;
     last->stage.color = RS8_BUMP;
@@ -163,9 +163,10 @@ static void three_test(ND2 *d, V2Card *pair, unsigned cards, const RS8Dual *init
     assert(three_command(d, &packet) == ND2_INVALID && pair->triangles == before);
     v[3].u2 = .25f;
     memcpy(m->pages[0] + 1, v, sizeof v);
-    static const uint16_t expected[] = {0x411f, 0xf902, 0x411f};
-    for (unsigned pass = 0; pass < 3; ++pass) {
+    static const uint16_t expected[] = {0x411f, 0xf902, 0x411f, 0x411f};
+    for (unsigned pass = 0; pass < 4; ++pass) {
         if (pass == 1) packet.middle_bump[0] = 0;
+        if (pass == 3) last->stage.coord = 3; // absent before the third matrix
         if (pass == 2) {
             q->op = RS8_TRIPLE_MODEL;
             q->fvf = 0x302;
@@ -233,7 +234,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
     m->deny = 1;
     assert(dual_command(d, &packet) == ND2_INVALID);
     m->deny = 0;
-    s->stage.coord = 2;
+    s->stage.coord = 8;
     assert(dual_command(d, &packet) == ND2_INVALID);
     s->stage.coord = 1;
     s->image.offset[0] = XPDM_BYTES - 2;
@@ -251,7 +252,7 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
     // Distinguish CURRENT vs DIFFUSE, UV sets 0 vs 1, and apply a
     // per-stage matrix to just the second set of model-space vertices.
     RS8Dual original = packet;
-    static const unsigned expected[] = {0xf800, 0x001f, 0x07e0, 0xf800, 0x001f, 0xf81f};
+    static const unsigned expected[] = {0xf800, 0x001f, 0x07e0, 0xf800, 0x001f, 0xf81f, 0x07e0};
     for (unsigned pass = 0; pass < sizeof expected / sizeof *expected; ++pass) {
         packet = original;
         s->stage.color2 = pass == 1 ? 0 : 1;
@@ -293,6 +294,9 @@ static void dual_test(ND2 *d, V2Card *pair, unsigned cards)
                 memcpy(p, &v[j], 20);
                 memcpy(p + 20, &v[j].u, 16);
             }
+        } else if (pass == 6) {
+            s->stage.coord = 2; // neither input set supplies the requested pair
+            memcpy(m->pages[0] + 1, v, sizeof v);
         }
         for (unsigned i = 0; i < cards; ++i) {
             V2Surface view;
@@ -670,6 +674,32 @@ static void screen_sets8(void)
         assert(v.u2 == 1 && v.v2 == ((code & 3) == 3 ? 0 : 2));
         q.stride -= 4;
         assert(!rs8_screen_offsets(&q, offset));
+    }
+    // Independently select a declared or missing set for each layer.
+    q.fvf = 0x104;
+    q.style.fog = 0;
+    q.stride = q.bytes = 24;
+    float single[6] = {1,2,.75f,1,.25f,.625f};
+    memcpy(m->index + 0xfed, single, sizeof single);
+    assert(rs8_screen_offsets(&q, offset));
+    for (unsigned i = 0; i < 512; ++i) {
+        unsigned set[RS8_PS20_COORDS] = {i & 7, (i >> 3) & 7, (i >> 6) & 7};
+        q.style.stage.coord = set[0];
+        next.stage.coord = set[1];
+        third.stage.coord = set[2];
+        rs8_set_wrap(&next.stage, 3);
+        bool discard = false;
+        assert(rs8_screen_layers(&q, &next, &third));
+        assert(rs8_decode_vertex(&v, &q, &next, &third, &r, 0, offset, &discard) && !discard);
+        assert(v.u == (set[0] ? 0 : .25f) && v.v == (set[0] ? 0 : .625f));
+        assert(v.u1 == (set[1] ? 0 : .25f) && v.v1 == (set[1] ? 0 : .625f));
+        assert(v.u2 == (set[2] ? 0 : .25f) && v.v2 == (set[2] ? 0 : .625f));
+        RS8Context c = {0};
+        assert(rs8_screen_layout(&c, &q, 7, set, false) == !i);
+        assert(rs8_screen_layout(&c, &q, 7, set, true));
+        for (unsigned j = 0; j < 3; ++j) assert(c.tex_size[j] == (set[j] ? 0 : 8));
+        next.stage.coord = 8;
+        assert(!rs8_screen_layers(&q, &next, &third));
     }
     q.fvf = 0x40104; // coordinate width set beyond the final set
     q.stride = 24;
@@ -1238,26 +1268,49 @@ static void projected_draw(ND2 *d, V2Card *pair, unsigned cards)
     assert(issue8(d, &q, RS8_DRAW) == ND2_INVALID); // index beyond the stream
     q.bytes += 16;
     assert(issue8(d, &q, RS8_DRAW) == ND2_INVALID); // unmapped after NaN
+    // End each stream at the last readable byte. A missing set must
+    // match FLOAT2(0,0), including bilinear taps outside the texture.
+    const uint16_t square[] = {0,1,2, 0,2,3};
+    memcpy(m->pages[0] + 0xe00, square, sizeof square);
+    q.count = 2;
+    q.image.width = q.image.height = 2;
+    q.image.pitch[0] = 8;
+    for (unsigned i = 1; i < 4; ++i) d->pixels[XPDM_HEAP/4 + i] = 0xff0000ff;
+    for (unsigned mode = 3; mode <= 4; ++mode) {
+        unsigned expected = 0;
+        for (unsigned variant = 0; variant < 3; ++variant) {
+            q.style.stage.u = q.style.stage.v = mode;
+            rs8_set_border(&q.style.stage, 0xffff0000);
+            q.stride = variant == 1 ? 16 : 24;
+            q.fvf = variant == 1 ? 4 : 0x104;
+            q.bytes = 4*q.stride;
+            q.vertices = 0x5000 - q.bytes;
+            for (unsigned i = 0; i < 4; ++i) {
+                float v[6] = {xyzw[i][0],xyzw[i][1],0,1,0,0};
+                if (variant == 2) v[4] = v[5] = .75f;
+                memcpy(m->pages[0] + ND2_PAGE - q.bytes + i*q.stride, v, q.stride);
+            }
+            assert(issue8(d, &q, RS8_CLEAR) == ND2_OK);
+            q.style.stage.coord = 8;
+            assert(issue8(d, &q, RS8_DRAW) == ND2_INVALID);
+            q.style.stage.coord = 1u << 16;
+            assert(issue8(d, &q, RS8_DRAW) == ND2_INVALID);
+            q.style.stage.coord = variant == 2 ? 7 : 0;
+            assert(issue8(d, &q, RS8_DRAW) == ND2_OK);
+            for (unsigned n = 0; n < cards; ++n) {
+                V2Surface s;
+                assert(v2_surface(pair + n, &s));
+                for (unsigned y = n; y < 8; y += cards) for (unsigned x = 0; x < 8; ++x) {
+                    unsigned color = pair[n].frame[v2_index(&s, pair[n].front ^ 1, x, y)];
+                    if (!variant && !x && !y) expected = color;
+                    assert(color == expected);
+                }
+            }
+        }
+        assert(mode == 3 ? expected == 0x07e0 : ((expected & 0xf800) && (expected & 0x07e0)));
+    }
     assert(issue8(d, &q, RS8_END) == ND2_OK);
     m->deny = 0;
-
-    RS8Stage t = q.style.stage;
-    t.coord = 7;
-    assert(rs8_screen_coords(&q.image, &t, 0) && !rs8_screen_coords(&q.image, &t, 1));
-    t.coord = 8;
-    assert(!rs8_screen_coords(&q.image, &t, 0));
-    t.coord = 0;
-    t.u = 4;
-    assert(!rs8_screen_coords(&q.image, &t, 0));
-    t.u = 1;
-    t.v = 4;
-    assert(!rs8_screen_coords(&q.image, &t, 0));
-    t.v = 1;
-    q.image.width = 2;
-    assert(!rs8_screen_coords(&q.image, &t, 0));
-    q.image.width = 1;
-    q.image.height = 2;
-    assert(!rs8_screen_coords(&q.image, &t, 0));
 }
 
 static void stream_test(V2Card *pair, unsigned cards)

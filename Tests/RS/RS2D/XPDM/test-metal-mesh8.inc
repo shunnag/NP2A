@@ -676,7 +676,8 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
 // Depth varies linearly across each strip, u varies as a ratio. Choose
 // coordinates away from texel boundaries to distinguish the
 // right perspective divide from either affine or double correction.
-static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool legacy, unsigned fog)
+static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool legacy,
+                             unsigned fog, bool missing)
 {
     enum { W = 256, H = 128, LEFT = 9, TOP = 13 };
     assert(cell == 4 || cell == 16);
@@ -708,6 +709,14 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool 
     // (x,y,z,1) -> (x,y,0.5,z)
     t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
     t.projection[14] = 0x3f000000;
+    if (missing) {
+        // Set zero varies across the grid, set seven is absent. Translate
+        // the implicit FLOAT2(0,0) to the centre of the fourth texel.
+        q.style.stage.coord = 7;
+        t.transform = 2;
+        t.texture[0] = 0x3f800000;
+        t.texture[8] = 0x3ee00000; // 7/16
+    }
     if (fog) {
         q.style.fog = 1;
         q.style.specular = 0;
@@ -775,7 +784,7 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool 
             // w=1 weight (cell-i), w=2 weight i/2. All inputs are exact.
             unsigned texel = (2*(cell-i) + 31*i) / (4*(2*cell-i));
             assert(texel < sizeof colors / sizeof *colors);
-            color = colors[texel] & 0xffffff;
+            color = colors[missing ? 3 : texel] & 0xffffff;
             if (shade) {
                 unsigned den = shade == 2 ? cell : 2*cell-i;
                 unsigned red = (255*i + den/2)/den;
@@ -799,7 +808,7 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool 
     printf("RS-GPU perspective: %u triangles, %s, viewport, %s and depth OK\n",
            q.count, recovery ? "recovery" : "Metal",
            fog ? (legacy ? "perspective fog" : "screen fog") :
-           legacy ? "legacy Gouraud" : !shade ? "texture" : shade == 2 ? "affine colours" : "perspective colours");
+           legacy ? "legacy Gouraud" : missing ? "default UV" : !shade ? "texture" : shade == 2 ? "affine colours" : "perspective colours");
     free(input);
     free(ram);
     free(d.gpu);

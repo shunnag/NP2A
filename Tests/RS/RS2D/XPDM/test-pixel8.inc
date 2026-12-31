@@ -519,7 +519,15 @@ static void pixel_draw14(ND2 *d)
     q->op = RS8_CASCADE8;
     call.vertex.binding.layers = 8;
     memcpy(ram + 0xff1, &eight, sizeof eight);
-    assert(pixel_issue(d, &call) == ND2_INVALID); // still FVF_TEX6
+    // FVF_TEX6 supplies neither of the two highest stages. The fixed
+    // cascade samples the first texel for both, unlike a shader input.
+    d->gpu[center] = 0;
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[center] == 0xf800);
+    eight.pair[1].extra[1].layer.stage.coord = 8;
+    memcpy(ram + 0xff1, &eight, sizeof eight);
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    eight.pair[1].extra[1].layer.stage.coord = 7;
+    memcpy(ram + 0xff1, &eight, sizeof eight);
     float extended[4][20] = {0};
     q->stride = sizeof *extended;
     q->bytes = sizeof extended;

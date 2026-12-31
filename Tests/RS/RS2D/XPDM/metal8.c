@@ -1828,11 +1828,12 @@ int main(void)
     printf("RS-GPU 2x/4x/9x: %d deferred pass tests, legacy resolves, masks, polling, early reads and failed passes OK\n",
            AA_TESTS * 12 + 3);
     for (unsigned i = 0; i < 2; ++i) {
-        mesh_perspective(4, i, 0, false, 0);
-        mesh_perspective(4, i, 2, false, 0);
+        mesh_perspective(4, i, 0, false, 0, false);
+        mesh_perspective(4, i, 0, false, 0, true);
+        mesh_perspective(4, i, 2, false, 0, false);
         for (unsigned fog = 0; fog < 4; ++fog) {
-            mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE, false, fog);
-            mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE, true, fog);
+            mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE, false, fog, false);
+            mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE, true, fog, false);
         }
     }
     for (unsigned mode = 0; mode < 8; ++mode)

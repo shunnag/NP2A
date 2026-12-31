@@ -12,7 +12,7 @@ static unsigned point_issue(ND2 *d, const RS8PointDraw *call)
 }
 
 // Use three independent primitives at x=2,7,12. A NaN drops only the
-// middle primitive. The sampler still needs the one texel, without UVs.
+// middle primitive. Each survivor needs the first texel without UVs.
 static void projected_expansion(ND2 *d)
 {
     Machine *m = d->context;
@@ -42,11 +42,11 @@ static void projected_expansion(ND2 *d)
         }
         for (unsigned y = 0; y < 16; ++y) memset(plane + y*1024, 0, 64);
         q->image.width = 2;
+        d->pixels[XPDM_HEAP/4+1] = 0xff00ff00;
+        q->style.stage.coord = 8;
         assert(point_issue(d, &call) == ND2_INVALID);
-        q->image.width = 1;
+        q->style.stage.coord = 7;
         q->style.stage.v = 4;
-        assert(point_issue(d, &call) == ND2_INVALID);
-        q->style.stage.v = 1;
         assert(point_issue(d, &call) == ND2_OK);
         assert((plane[4*1024+2] & 0xffffff) == (color & 0xffffff));
         assert((plane[4*1024+12] & 0xffffff) == (color & 0xffffff));
