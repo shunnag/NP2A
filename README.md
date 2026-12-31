@@ -6,7 +6,7 @@
 
 **Appleシリコンで、最大8 CPUのPC-9821を動かす実験版です。** [NP2A](https://github.com/shunnag/NP2A/tree/main)のPC-9821用に、独自のx86コア「RS-CPU」とArm64 JIT、Metalを使う「RS-GPU」を開発しています。PC-9801は従来のV30／80286コアで動きます。
 
-[NP2A 0.86.104.260905.21](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.21) をベースにしています。標準版と別のアプリとしてビルドでき、設定とステートも分かれます。[ビルド20での検証結果](Docs/RS/build20.md)
+[NP2A 0.86.104.260905.21](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.21) をベースにしています。標準版と別のアプリとしてビルドでき、設定とステートも分かれます。[ビルド21での検証結果](Docs/RS/build21.md)
 
 ## PC-9800版のWindowsを動かす
 

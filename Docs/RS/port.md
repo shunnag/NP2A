@@ -1,6 +1,6 @@
 # RSから本流へ移す
 
-[操作](README.md) · [ビルド20の結果](build20.md) · [コア](core.md) · [測定結果](results.md) · [試験](tests.md) · [上流へのパッチ一覧](../../Patches/NP2kai/README.md)
+[操作](README.md) · [ビルド21の結果](build21.md) · [コア](core.md) · [測定結果](results.md) · [試験](tests.md) · [上流へのパッチ一覧](../../Patches/NP2kai/README.md)
 
 基点は[NP2A 0.86.104.260905.21](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.21) の `46106cd47340a25793c366710e1148c8266ef48b` です。統合コミットの第1親がこのリリース、第2親が移行前のRS `ea464645` です。双方の履歴を保ち、リリースとの差分だけを取り出せます。
 

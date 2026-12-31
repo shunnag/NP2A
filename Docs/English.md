@@ -4,7 +4,7 @@
 
 **An experimental PC-9821 for Apple silicon, with one, two, four or eight processors.** RS implements an x86 execution engine and an Arm64 JIT. It shares the [NP2kai](https://github.com/AZO234/NP2kai) machine, peripherals, architectural state and selected instruction services. The PC-9801 keeps its V30 and 80286 cores.
 
-This branch builds on [NP2A 0.86.104.260905.21](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.21). The experimental app keeps its own preferences and save states. [Build 20 verification (Japanese)](RS/build20.md)
+This branch builds on [NP2A 0.86.104.260905.21](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.21). The experimental app keeps its own preferences and save states. [Build 21 verification (Japanese)](RS/build21.md)
 
 ## Windows on the PC-9821
 
