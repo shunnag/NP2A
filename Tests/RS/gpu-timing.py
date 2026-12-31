@@ -477,8 +477,27 @@ with TemporaryDirectory() as tmp:
     assert dark[-1]["longest_ms"] == 0.0005
     part = json.loads(subprocess.check_output([*cmd, "--first", "3", "--last", "4"]))
     assert part["black_pages"] == dark[0]
+    assert "interior_black_pages" not in part and "interior_black_pages" not in combined
+    # The second page changes only the outer row. The whole-frame
+    # history must remain identical while the interior run continues.
+    extra = [line + (" interior=0" if "seq=4 " in line else " interior=1")
+             if line.startswith("RS-Frame ") else line for line in lines]
+    plain.write_text("\n".join(extra)+"\n", encoding="utf-8")
+    both = json.loads(subprocess.check_output([*cmd, "--suite-2001"]))
+    assert both["black_pages"] == combined["black_pages"]
+    assert [test["black_pages"] for test in both["tests"]] == dark
+    assert both["interior_black_pages"] == dict(intervals=2, total_ms=1016.0005, longest_ms=1016,
+                                                 longest_start_ns=10_000_000, longest_end_ns=1_026_000_000)
+    inset = json.loads(subprocess.check_output([*cmd, "--first", "3", "--last", "4"]))
+    assert inset["interior_black_pages"] == both["tests"][0]["interior_black_pages"]
+    assert inset["interior_black_pages"]["longest_ms"] == 6
+    invalid_flags = [extra[0].replace("interior=1", bad) for bad in
+                     ("interior=0", "interior=2", "interior=11", "interior=1 value")]
     for invalid in (fixture, lines[1:], [page(1, 10_000_001, 1), *fixture],
-                    [*lines, page(7, data[-1]["ns"], 0)], [*lines, "RS-Frame invalid"]):
+                    [*lines, page(7, data[-1]["ns"], 0)], [*lines, "RS-Frame invalid"],
+                    [extra[0], *lines[1:]], [lines[0], *extra[1:]],
+                    [extra[0].replace("width=640", "width=2").replace("black=1", "black=0"), *extra[1:]],
+                    *([bad, *extra[1:]] for bad in invalid_flags)):
         plain.write_text("\n".join(invalid)+"\n", encoding="utf-8")
         problem = subprocess.run(cmd, capture_output=True)
         assert problem.returncode == 2 and not problem.stdout

@@ -118,33 +118,40 @@ struct FramePublisher {
 /// invisible pixels. The caller validates the row spans before publishing.
 /// No pixel values or window content are written to the timing stream.
 enum FrameBlackness {
-    static func isBlack(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer) -> Bool {
-        for y in 0..<height {
-            var i = y * bytesPerRow
-            for _ in 0..<(width / 2) {
+    // A multisampled quad starting at (0,0) can leave colour on the
+    // outer row or column. Diagnose that separately from a black frame.
+    // If no interior exists, keep the exact whole-frame result.
+    static func isBlack(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer,
+                        interior: Bool = false) -> Bool {
+        let edge = interior && width > 2 && height > 2 ? 1 : 0
+        let columns = width - 2 * edge
+        for y in edge..<(height - edge) {
+            var i = y * bytesPerRow + 4 * edge
+            for _ in 0..<(columns / 2) {
                 if pixels.loadUnaligned(fromByteOffset: i, as: UInt64.self) & 0x00ff_ffff_00ff_ffff != 0 { return false }
                 i += 8
             }
-            if !width.isMultiple(of: 2) && pixels.loadUnaligned(fromByteOffset: i, as: UInt32.self) & 0x00ff_ffff != 0 {
+            if !columns.isMultiple(of: 2) && pixels.loadUnaligned(fromByteOffset: i, as: UInt32.self) & 0x00ff_ffff != 0 {
                 return false
             }
         }
         return true
     }
 
-    static func isBlack(width: Int, height: Int, native: RGB565Planes) -> Bool {
-        for y in 0..<height {
+    static func isBlack(width: Int, height: Int, native: RGB565Planes, interior: Bool = false) -> Bool {
+        let edge = interior && width > 2 && height > 2 ? 1 : 0
+        for y in edge..<(height - edge) {
             let page = y.isMultiple(of: 2) ? native.primary : native.odd ?? native.primary
             let row = page + (native.odd == nil ? y : y / 2) * native.pitch
-            for x in 0..<width where row[x] != 0 { return false }
+            for x in edge..<(width - edge) where row[x] != 0 { return false }
         }
         return true
     }
 
     static func record(_ sequence: UInt64, time: UInt64, width: Int, height: Int,
-                       flip: Bool, renderID: UInt64, black: Bool) {
+                       flip: Bool, renderID: UInt64, black: Bool, interior: Bool) {
         let event = "RS-Frame seq=\(sequence) ns=\(time) width=\(width) height=\(height) " +
-            "flip=\(flip ? 1 : 0) render=\(renderID) black=\(black ? 1 : 0)\n"
+            "flip=\(flip ? 1 : 0) render=\(renderID) black=\(black ? 1 : 0) interior=\(interior ? 1 : 0)\n"
         FileHandle.standardError.write(Data(event.utf8))
     }
 }
@@ -377,9 +384,11 @@ public final class FrameStore: Sendable {
             let time = DispatchTime.now().uptimeNanoseconds
             let black = countedBlack ?? FrameBlackness.isBlack(
                 width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
+            let interior = black || FrameBlackness.isBlack(
+                width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels, interior: true)
             trace?.times.scanned = DispatchTime.now().uptimeNanoseconds
             FrameBlackness.record(published, time: time, width: width, height: height,
-                                  flip: flip, renderID: flip ? renderID : 0, black: black)
+                                  flip: flip, renderID: flip ? renderID : 0, black: black, interior: interior)
             trace?.times.logged = DispatchTime.now().uptimeNanoseconds
         }
     }
@@ -414,9 +423,11 @@ public final class FrameStore: Sendable {
             let time = DispatchTime.now().uptimeNanoseconds
             let black = countedBlack ?? FrameBlackness.isBlack(
                 width: width, height: height, native: native)
+            let interior = black || FrameBlackness.isBlack(
+                width: width, height: height, native: native, interior: true)
             trace?.times.scanned = DispatchTime.now().uptimeNanoseconds
             FrameBlackness.record(published, time: time, width: width, height: height,
-                                  flip: false, renderID: 0, black: black)
+                                  flip: false, renderID: 0, black: black, interior: interior)
             trace?.times.logged = DispatchTime.now().uptimeNanoseconds
         }
     }

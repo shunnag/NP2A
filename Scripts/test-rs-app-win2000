@@ -2311,6 +2311,9 @@ def playback(args, binary, path, cpu_profile=None):
                                      required_pages=r["renderer"]["framesPublished"])
         print(f"Frame store: {stats['black_pages']} black of {stats['pages']} publications, "
               f"{len(stats['intervals'])} black intervals")
+        if "interior_black_pages" in stats:
+            print(f"Black inside the 1-pixel border on {stats['interior_black_pages']} publications, "
+                  f"including {stats['black_pages']} fully black")
     if args.gpu_log:
         count = save_timing(path / "log", args.gpu_log, include_pages=bool(args.black_log),
                             cpu_only=args.probe_frame is None and args.rsdx8_renderer == "cpu")

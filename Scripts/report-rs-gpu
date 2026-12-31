@@ -424,13 +424,38 @@ def quality_2001(data, modes):
             "boundaries": "display_modes" if modes else "scene_ends"}
 
 
+class BlackIntervals:
+    """Track consecutive publications and close a run at the next visible page."""
+
+    def __init__(self):
+        self.intervals = []
+        self.pages = 0
+
+    def observe(self, black, seq, now, w, h, flip, render, last_render):
+        active = self.intervals[-1] if self.intervals and self.intervals[-1]["end_ns"] is None else None
+        if black:
+            if active is None:
+                active = dict(first=seq, start_ns=now, start_size=[w, h], previous_render=last_render,
+                              first_render=0, last_render=0, pages=0, flips=0, end_ns=None,
+                              duration_ms=None, next_render=None)
+                self.intervals.append(active)
+            self.pages += 1
+            active["pages"] += 1
+            active["flips"] += flip
+            if render:
+                active["first_render"] = active["first_render"] or render
+                active["last_render"] = render
+        elif active is not None:
+            active.update(end_ns=now, next_render=render, duration_ms=(now - active["start_ns"]) / 1e6)
+
+
 def observe_pages(lines, history, *, timed=True):
     """Keep GDI pages as well as flips. Never carry unvalidated log text."""
     pattern = re.compile(r"RS-Frame seq=(\d{1,20}) ns=(\d{1,20}) width=(\d{1,5}) height=(\d{1,5}) "
-                         r"flip=([01]) render=(\d{1,20}) black=([01])\n", re.ASCII)
-    intervals = []
-    active = None
-    first = last = count = flips = pages = last_render = 0
+                         r"flip=([01]) render=(\d{1,20}) black=([01])(?: interior=([01]))?\n", re.ASCII)
+    whole = BlackIntervals()
+    interior = None
+    first = last = count = flips = last_render = 0
     source = None
     for line in lines:
         if line.startswith("RS-GPU frame="):
@@ -441,7 +466,14 @@ def observe_pages(lines, history, *, timed=True):
         match = pattern.fullmatch(line)
         if not match:
             raise ValueError("invalid frame publication record")
-        seq, now, w, h, flip, render, black = map(int, match.groups())
+        seq, now, w, h, flip, render, black = map(int, match.groups()[:7])
+        centre = int(match[8]) if match[8] is not None else None
+        if not count and centre is not None:
+            interior = BlackIntervals()
+        if (centre is None) != (interior is None):
+            raise ValueError("inconsistent frame publication format")
+        if centre is not None and (centre < black or (min(w, h) < 3 and centre != black)):
+            raise ValueError("invalid interior black flag")
         if not (seq == count + 1 and last <= now and 0 < now < 1 << 64 and
                 0 < w <= 32768 and 0 < h <= 32768 and render < 1 << 64 and (flip or not render)):
             raise ValueError("invalid frame publication sequence")
@@ -460,36 +492,25 @@ def observe_pages(lines, history, *, timed=True):
         first = first or now
         last, count = now, seq
         flips += flip
-        if black:
-            if active is None:
-                active = dict(first=seq, start_ns=now, start_size=[w, h], previous_render=last_render,
-                              first_render=0, last_render=0, pages=0, flips=0, end_ns=None,
-                              duration_ms=None, next_render=None)
-                intervals.append(active)
-            pages += 1
-            active["pages"] += 1
-            active["flips"] += flip
-            if render:
-                active["first_render"] = active["first_render"] or render
-                active["last_render"] = render
-        elif active is not None:
-            active.update(end_ns=now, next_render=render,
-                          duration_ms=(now - active["start_ns"]) / 1e6)
-            active = None
+        whole.observe(black, seq, now, w, h, flip, render, last_render)
+        if interior is not None:
+            interior.observe(centre, seq, now, w, h, flip, render, last_render)
         last_render = render or last_render
     if not count:
         raise ValueError("no frame publication records, capture with --black-log and --gpu-log")
     history.update(first_ns=first, last_ns=last, pages=count, flips=flips,
-                   black_pages=pages, intervals=intervals)
+                   black_pages=whole.pages, intervals=whole.intervals)
+    if interior is not None:
+        history.update(interior_black_pages=interior.pages, interior_intervals=interior.intervals)
 
 
-def black_pages(history, start, stop):
+def black_pages(history, start, stop, key="intervals"):
     """Intersect time ranges, not frame IDs. Black can start or end between flips."""
     if start < history["first_ns"]:
         raise ValueError("no frame store observation at start of range")
     count = total = longest = 0
     begin = end = None
-    for entry in history["intervals"]:
+    for entry in history[key]:
         left = max(start, entry["start_ns"])
         right = min(stop, entry["end_ns"] or stop)
         if left < right:
@@ -622,7 +643,7 @@ def main():
     parser.add_argument("--late-breakdown", action="store_true",
                         help="group missed 60 fps deadlines by thread time and normal pacing floor")
     parser.add_argument("--black-pages", action="store_true",
-                        help="measure full black intervals in the frame store, including GDI between flips")
+                        help="measure black intervals for the whole image and, when recorded, inside its 1-pixel border")
     parser.add_argument("--delivery", action="store_true",
                         help="compare timed flips to Mac submissions, completions and window presentation")
     parser.add_argument("--require-display-60", action="store_true",
@@ -661,11 +682,14 @@ def main():
             raise ValueError("requested range was not recorded in full")
         sections = result.get("tests", [result])
         if args.black_pages:
-            result["black_pages"] = black_pages(history, data[0]["ns"], data[-1]["ns"])
-            if scenes:
-                times = {event["frame"]: event["ns"] for event in data}
-                for section in sections:
-                    section["black_pages"] = black_pages(history, times[section["first"]], times[section["last"]])
+            times = {event["frame"]: event["ns"] for event in data} if scenes else None
+            for key, field in (("intervals", "black_pages"), ("interior_intervals", "interior_black_pages")):
+                if key not in history:
+                    continue
+                result[field] = black_pages(history, data[0]["ns"], data[-1]["ns"], key)
+                if scenes:
+                    for section in sections:
+                        section[field] = black_pages(history, times[section["first"]], times[section["last"]], key)
         if args.late_breakdown:
             add_late_breakdown(result, data)
         if args.delivery:

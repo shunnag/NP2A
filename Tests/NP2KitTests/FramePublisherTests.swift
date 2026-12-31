@@ -15,10 +15,10 @@ struct FramePublisherTests {
                     for c in 0..<3 { frame[1 + y*stride + x*4 + c] = 0 }
                 }
             }
-            func black(_ data: [UInt8]) -> Bool {
+            func black(_ data: [UInt8], interior: Bool = false) -> Bool {
                 data.withUnsafeBytes {
                     FrameBlackness.isBlack(width: width, height: 3, bytesPerRow: stride,
-                                           pixels: UnsafeRawBufferPointer(rebasing: $0[1...]))
+                                           pixels: UnsafeRawBufferPointer(rebasing: $0[1...]), interior: interior)
                 }
             }
             #expect(black(frame))
@@ -28,6 +28,8 @@ struct FramePublisherTests {
                         let index = 1 + y*stride + x*4 + c
                         frame[index] = 1
                         #expect(!black(frame))
+                        let edge = width > 2 && (x == 0 || x == width - 1 || y != 1)
+                        #expect(black(frame, interior: true) == edge)
                         frame[index] = 0
                     }
                 }
@@ -52,6 +54,26 @@ struct FramePublisherTests {
             #expect(!black(false))
             #expect(!black(true))
             data[y*3+1] = 0
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func blackInteriorKeepsOriginalRowParity(_ split: Bool) {
+        let width = 5, height = 5, pitch = 7
+        var words = [UInt16](repeating: 0, count: height * pitch)
+        for y in 0..<height {
+            let row = split ? (y / 2 + (y % 2) * 3) : y
+            for x in 0..<pitch {
+                words[row * pitch + x] = 1
+                words.withUnsafeBufferPointer { pixels in
+                    let start = pixels.baseAddress!
+                    let planes = RGB565Planes(primary: start, odd: split ? start + 3 * pitch : nil, pitch: pitch)
+                    let border = y == 0 || y == height - 1 || x == 0 || x >= width - 1
+                    #expect(FrameBlackness.isBlack(width: width, height: height, native: planes) == (x >= width))
+                    #expect(FrameBlackness.isBlack(width: width, height: height, native: planes, interior: true) == border)
+                }
+                words[row * pitch + x] = 0
+            }
         }
     }
 

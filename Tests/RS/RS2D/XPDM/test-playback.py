@@ -1235,8 +1235,21 @@ with TemporaryDirectory() as folder:
     b = page(2, 6000, 1)
     c = page(3, 30000, 1, 1, 8)
     e = page(4, 1006000, 0, 1, 9)
+    # The first flip is black everywhere except the border. An exact
+    # black interval begins on the following GDI update.
+    edge_log = log.with_suffix(".interior.json")
+    tagged = b"".join(row[:-1] + b" interior=%d\n" % flag
+                      for row, flag in ((a,1), (b,1), (c,1), (e,0)))
+    log.write_bytes(tagged)
+    both = track(log, edge_log, 3)
+    assert both["black_pages"] == 2 and both["interior_black_pages"] == 3
+    assert both["intervals"][0]["start_ns"] == 6000
+    assert both["interior_intervals"] == [dict(first=1, start_ns=5000, start_size=[640,480],
+                                               previous_render=0, first_render=7, last_render=8,
+                                               pages=3, flips=2, end_ns=1006000, duration_ms=1.001, next_render=9)]
     for data in [b"", a, a+c, b+a, a+page(2,4000,1), a+page(2,6000,1,0,2),
-                 a+b+c+e[:-1], a+b+c+e+b"RS-Frame secret\n", a+b+c+c]:
+                 a+b+c+e[:-1], a+b+c+e+b"RS-Frame secret\n", a+b+c+c, tagged + b"RS-Frame private\n",
+                 tagged.replace(b"black=1 interior=1", b"black=1 interior=0", 1), tagged.replace(b" interior=1", b"", 1)]:
         log.write_bytes(data)
         try:
             track(log, black, 2)
