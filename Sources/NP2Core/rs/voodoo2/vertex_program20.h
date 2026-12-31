@@ -68,20 +68,18 @@ static inline bool rs8_vs20_cond(const RS8VS20 *vs, unsigned selector)
     return ((vs->control.booleans >> (selector & 15)) & 1) != (selector >> 4);
 }
 
-// D3D9 software vertex processing decodes CxV8U8 per texel. Two
-// horizontal normals can cancel completely. The pixel sampler follows
-// the older HILO convention and reconstructs Z after filtering instead.
+// Match Windows D3D9 software VP. TEXLDL uses five-bit spatial weights
+// at the selected mip, independently of the pixel raster profile. Decode
+// CxV8U8 per texel so opposite horizontal normals still give zero Z.
 static inline RS8Color rs8_vs_filter(const uint8_t *ram, const RS8PSMap *m, unsigned face,
                                       RS8UV uv, float z, float lod)
 {
     const RS8Image *im = &m->face[face];
-    if (im->format != RS8_CXV8U8)
-        return rs8_ps_filter(ram, m, face, uv, z, lod, (RS8Color)0, 0.f);
-    // Vertex samplers use explicit LOD and accept only point or linear.
+    if (!im->levels) return (RS8Color)0;
     const RS8Stage *s = &m->stage;
     RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, im->levels - 1, lod);
     return m->depth ? rs8_volume_mip(ram, m, uv, z, p, 1)
-                    : rs8_filter_levels(ram, im, s, uv, p, false, true);
+                    : rs8_filter_levels(ram, im, s, uv, p, true, im->format == RS8_CXV8U8);
 }
 
 static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,

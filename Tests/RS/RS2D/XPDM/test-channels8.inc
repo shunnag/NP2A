@@ -102,6 +102,43 @@ static double signed_reference(unsigned value, unsigned mask)
 
 // CxV8U8 stores the first two components only. Project after all
 // filtering, including the last pair of slices and anisotropic taps.
+// Vertex textures on Windows 2000 use five-bit linear weights on each
+// spatial axis. The ordinary pixel path keeps its own filter precision.
+static void check_vertex_filter_grid(void)
+{
+    uint32_t texels[9];
+    for (unsigned i = 0; i < 8; ++i)
+        texels[i] = 0xff000000 | (i & 1 ? 0xff0000 : 0) |
+                    (i & 2 ? 0xff00 : 0) | (i & 4 ? 0xff : 0);
+    texels[8] = 0xff000000;
+    const uint8_t *ram = (const uint8_t *)texels;
+    RS8Image im = {.width=2, .height=2, .format=RS8_8888, .levels=2, .pitch={8,4}, .offset={0,32}};
+    RS8Stage stage = {.u=1, .v=1, .min=2, .mag=2, .mip=3};
+    RS8PSMap plane = {.face={im, [5]=im}, .stage=stage};
+    RS8PSMap volume = {.face={im}, .stage=stage, .depth=2, .address_w=1};
+    for (unsigned i = 0; i <= 128; ++i) {
+        // 1/128 increments exercise both sides of each tie. At exactly
+        // half a step, prefer the even neighbour. Carry into the next tap.
+        unsigned j = (i + 1 + ((i >> 2) & 1)) >> 2;
+        float f = i / 128.f, w = j / 32.f;
+        RS8UV uv = {.25f + .5f*f - 2.f, .75f - .5f*f};
+        RS8Color a = rs8_vs_filter(ram, &plane, 0, uv, 0, 0);
+        RS8Color b = rs8_vs_filter(ram, &plane, 5, uv, 0, 0);
+        RS8Color c = rs8_vs_filter(ram, &volume, 0, uv, uv.x, 0);
+        assert(a.x == w && a.y == 1.f-w && !a.z && a.w == 1.f);
+        assert(b.x == a.x && b.y == a.y && c.x == a.x && c.y == a.y && c.z == w);
+        RS8Color mix = rs8_vs_filter(ram, &volume, 0, uv, uv.x, .25f);
+        assert(mix.x == .75f*w && mix.y == .75f*(1.f-w) && mix.z == .75f*w);
+        RS8Color pixel = rs8_ps_filter(ram, &volume, 0, uv, uv.x, 0, (RS8Color)0, 0);
+        assert(pixel.x == f && pixel.y == 1.f-f && pixel.z == f);
+    }
+    // Point samples on opposite sides of a texel boundary must not merge.
+    plane.stage.mag = plane.stage.min = 1;
+    RS8Color point = rs8_vs_filter(ram, &plane, 0, (RS8UV){.499f,.501f}, 0, 0);
+    assert(!point.x && point.y == 1.f);
+    puts("RS-GPU: vertex filter weights, plane, cube, volume, mip and pixel isolation OK");
+}
+
 static void check_cxv8u8(void)
 {
     const unsigned fmt = RS8_CXV8U8;
@@ -426,6 +463,7 @@ static void check_channel_textures(void)
     }
     assert(!rs8_channel_bytes(RS8_CHANNEL_END) && !rs8_matches_image(2, UINT32_MAX));
     check_wide_normalized();
+    check_vertex_filter_grid();
     check_cxv8u8();
     check_indexed_textures();
     check_422_textures();

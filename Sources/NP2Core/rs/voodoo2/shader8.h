@@ -365,7 +365,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         filteredGrad(ram, (m)->face[i], (m)->stage, uv, lod, g, b, ((m)->sampling & RS8_FILTER_5) != 0)
 #define PS_FILTER_MIP(ram, m, uv, p) filterMip(ram, (m)->face[0], (m)->stage, uv, p)
 // The GPU runs pixel shaders. Vertex texture lookups run on the host.
-#define PS_SLICE(ram, m, uv, level, linear, normal) fetchMip(ram, (m)->face[0], (m)->stage, uv, level, (linear) != 0)
+#define PS_SLICE(ram, m, uv, level, linear, vs_sample) fetchMip(ram, (m)->face[0], (m)->stage, uv, level, (linear) != 0)
 #define PS_RGBA rgba
 #define PS_FLOOR floor
 #define RS8_H5_CODE(...) MSL8(__VA_ARGS__)

@@ -33,7 +33,7 @@ static inline float rs8_ps_lod(PS_SHARED const RS8PSMap *m, RS8Color step, RS8Co
 }
 
 static inline RS8Color rs8_volume_level(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
-                                         RS8UV uv, float z, unsigned level, int linear, int vertex_normal)
+                                         RS8UV uv, float z, unsigned level, int linear, int vs_sample)
 {
     PS_MATH
     unsigned height = m->face[0].height >> level, depth = m->depth >> level;
@@ -42,25 +42,26 @@ static inline RS8Color rs8_volume_level(PS_SHARED const unsigned char *ram, PS_S
     unsigned rows = rs8_rows(m->face[0].format, height ? height : 1);
     unsigned slice = m->face[0].pitch[level] * rows;
     float p = z * (float)depth - (linear ? .5f : 0.f);
+    if (vs_sample && linear) p = rs8_five_bit_position(p);
     int index = (int)PS_FLOOR(p);
     int lo = rs8_wrap(index, (int)depth, m->address_w);
-    RS8Color a = lo < 0 ? PS_RGBA(m->border) : PS_SLICE(ram + (unsigned)lo * slice, m, uv, level, linear, vertex_normal);
+    RS8Color a = lo < 0 ? PS_RGBA(m->border) : PS_SLICE(ram + (unsigned)lo * slice, m, uv, level, linear, vs_sample);
     if (!linear) return a;
     int hi = rs8_wrap(index + 1, (int)depth, m->address_w);
     if (lo == hi) return a;
-    RS8Color b = hi < 0 ? PS_RGBA(m->border) : PS_SLICE(ram + (unsigned)hi * slice, m, uv, level, linear, vertex_normal);
+    RS8Color b = hi < 0 ? PS_RGBA(m->border) : PS_SLICE(ram + (unsigned)hi * slice, m, uv, level, linear, vs_sample);
     return a + (b - a) * (p - (float)index);
 }
 
 static inline RS8Color rs8_volume_mip(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
-                                       RS8UV uv, float z, RS8Mip p, int vertex_normal)
+                                       RS8UV uv, float z, RS8Mip p, int vs_sample)
 {
     PS_MATH
     if (PS_ABS(uv.x) >= 4096.f) uv.x = rs8_reduce(uv.x, m->stage.u);
     if (PS_ABS(uv.y) >= 4096.f) uv.y = rs8_reduce(uv.y, m->stage.v);
     if (PS_ABS(z) >= 4096.f) z = rs8_reduce(z, m->address_w);
-    RS8Color a = rs8_volume_level(ram, m, uv, z, p.level, p.linear, vertex_normal);
-    if (p.fraction) a += (rs8_volume_level(ram, m, uv, z, p.level + 1, p.linear, vertex_normal) - a) * p.fraction;
+    RS8Color a = rs8_volume_level(ram, m, uv, z, p.level, p.linear, vs_sample);
+    if (p.fraction) a += (rs8_volume_level(ram, m, uv, z, p.level + 1, p.linear, vs_sample) - a) * p.fraction;
     return a;
 }
 
