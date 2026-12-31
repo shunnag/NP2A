@@ -178,6 +178,16 @@ for summary, detail in zip(pacing, publication):
             (any((wait, acquired, released)) and not done <= ready <= wait <= acquired <= released <= offered)):
         raise SystemExit(f"Inconsistent pacing sample {summary} {detail}")
 print("Pacing and frame transfer trace OK")
+audio = r["audio"]
+tail = audio["partialInterval"]
+if tail["endFrame"] != r["framesRun"] or not 0 <= tail["audioPeak"] <= 1:
+    raise SystemExit(f"Unexpected final audio interval {tail}")
+for total, key in (("underruns", "audioUnderruns"), ("underrunFrames", "audioUnderrunFrames"),
+                   ("droppedFrames", "audioDroppedFrames")):
+    measured = sum(row[key] for row in r["intervals"]) + tail[key]
+    if measured != audio[total]:
+        raise SystemExit(f"Audio {total}: measured {measured}, expected {audio[total]}")
+print("Audio intervals including the final partial second OK")
 counts = r.get("publications", {})
 if not (counts.get("total") == r.get("renderer", {}).get("framesPublished") and
         0 <= counts.get("black", -1) <= counts.get("total", -1)):

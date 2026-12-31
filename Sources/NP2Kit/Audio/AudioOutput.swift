@@ -45,6 +45,8 @@ public final class AudioOutput {
         public var pulledFrames: UInt64
         public var droppedFrames: UInt64
         public var underruns: UInt64
+        /// Frames padded with silence in counted underruns, at the source sample rate.
+        public var underrunFrames: UInt64 = 0
         /// Level of the emulator audio at the callback's output, before the
         /// volume and mute of the mixer: largest absolute sample (0...32768),
         /// sum of squared samples and sample count (both channels).
@@ -115,7 +117,7 @@ public final class AudioOutput {
     public var statistics: Statistics {
         let s = NP2AAudioRenderGetStats()
         return Statistics(renderedFrames: s.renderedFrames, pulledFrames: s.pulledFrames,
-                          droppedFrames: s.droppedFrames, underruns: s.underruns,
+                          droppedFrames: s.droppedFrames, underruns: s.underruns, underrunFrames: s.underrunFrames,
                           peak: s.peak, sumSquares: s.sumSquares, sampleCount: s.sampleCount)
     }
 

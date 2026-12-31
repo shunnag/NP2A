@@ -49,8 +49,7 @@ public final class MetalScreenRenderer: NSObject {
     public struct Statistics: Sendable, Codable, Equatable {
         /// Display refreshes the renderer was asked to draw for.
         public var ticks = 0
-        /// Refreshes with nothing new: no newer frame and no size, filter or
-        /// aspect change.
+        /// Refreshes needing no new picture, redraw or retry.
         public var idleTicks = 0
         /// New frames acquired for presentation, including shared frames.
         public var uploads = 0
@@ -64,6 +63,8 @@ public final class MetalScreenRenderer: NSObject {
         /// First nonzero presentation time on the current window surface.
         /// Clears, offscreen rendering and detached layers do not count.
         public var firstWindowPresentationTime: CFTimeInterval?
+        /// Same-picture submissions following a skipped window drawable.
+        public var windowRetries = 0
         /// Refreshes with something new that could not draw because three
         /// earlier draws were still on the GPU.
         public var droppedBusy = 0
@@ -92,8 +93,7 @@ public final class MetalScreenRenderer: NSObject {
     private var currentTexture: (any MTLTexture)? { currentFrame?.texture }
     private var lastSequence: UInt64 = 0
     private var needsRedraw = true
-    private var windowGeneration: UInt64 = 0
-    private var retriedWindowFrame = false
+    private var windowPresentation = WindowPresentation()
     private var lastDrawableSize = CGSize.zero
     private let inFlight = DispatchSemaphore(value: 3)
 
@@ -152,8 +152,7 @@ public final class MetalScreenRenderer: NSObject {
     public static let preferredFramesPerSecond = 120
 
     func resetWindowPresentation() {
-        windowGeneration &+= 1
-        retriedWindowFrame = false
+        windowPresentation.reset()
         statistics.firstWindowPresentationTime = nil
         needsRedraw = true
     }
@@ -405,23 +404,62 @@ extension MetalScreenRenderer {
         for _ in 0..<3 { inFlight.signal() }
     }
 
-    // A new layer can skip its first drawable even in a visible window.
-    // Retry a static picture once. A newer submission already replaces it,
-    // and an old window's notifications must not affect its replacement.
-    private func observeFirstPicture(_ drawable: any MTLDrawable) {
-        let generation = windowGeneration
-        let draw = statistics.draws + 1
+    // An animation can end on a skipped drawable, even after a successful
+    // presentation. Only the most recent submission can need another try.
+    // Use display refreshes for backoff, so a paused view does no work.
+    struct WindowPresentation {
+        struct Submission: Sendable {
+            fileprivate let generation: UInt64
+            fileprivate let number: UInt64
+            let awaitingFirstTime: Bool
+        }
+
+        private var generation: UInt64 = 0
+        private var number: UInt64 = 0
+        private var retries = 0
+        private var retryTick: Int?
+        private(set) var firstTime: CFTimeInterval?
+
+        mutating func reset() {
+            generation &+= 1
+            retries = 0
+            retryTick = nil
+            firstTime = nil
+        }
+
+        func retryDue(at tick: Int) -> Bool {
+            guard let retryTick else { return false }
+            return tick >= retryTick
+        }
+
+        mutating func submit(retry: Bool) -> Submission {
+            number &+= 1
+            retries = retry ? retries + 1 : 0
+            retryTick = nil
+            return Submission(generation: generation, number: number, awaitingFirstTime: firstTime == nil)
+        }
+
+        mutating func presented(_ submission: Submission, time: CFTimeInterval, at tick: Int) {
+            guard submission.generation == generation else { return }
+            if time > 0 {
+                if firstTime == nil { firstTime = time }
+            } else if submission.number == number && retries < 7 {
+                // Wait 1, 2, 4, ... 64 ticks. Limit the work on a permanently
+                // obscured surface. A visibility change starts a new series.
+                retryTick = tick + (1 << retries)
+            }
+        }
+    }
+
+    private func observePicture(_ drawable: any MTLDrawable, submission: WindowPresentation.Submission) {
         drawable.addPresentedHandler { [weak self] shown in
             let time = shown.presentedTime
+            // After the first presentation, successful frames need no task.
+            guard submission.awaitingFirstTime || time == 0 else { return }
             Task { @MainActor [weak self] in
-                guard let self, self.windowGeneration == generation,
-                      self.statistics.firstWindowPresentationTime == nil else { return }
-                if time > 0 {
-                    self.statistics.firstWindowPresentationTime = time
-                } else if self.statistics.draws == draw && !self.retriedWindowFrame {
-                    self.retriedWindowFrame = true
-                    self.needsRedraw = true
-                }
+                guard let self else { return }
+                self.windowPresentation.presented(submission, time: time, at: self.statistics.ticks)
+                self.statistics.firstWindowPresentationTime = self.windowPresentation.firstTime
             }
         }
     }
@@ -435,7 +473,8 @@ extension MetalScreenRenderer {
             lastDrawableSize = drawableSize
             needsRedraw = true
         }
-        guard needsRedraw || frameStore.sequence != lastSequence else {
+        let retry = window && windowPresentation.retryDue(at: statistics.ticks)
+        guard needsRedraw || retry || frameStore.sequence != lastSequence else {
             statistics.idleTicks += 1
             return
         }
@@ -456,8 +495,14 @@ extension MetalScreenRenderer {
             withExtendedLifetime(currentFrame) { _ = semaphore.signal() }
         }
         let drew = encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
-        if drew && window && statistics.firstWindowPresentationTime == nil {
-            observeFirstPicture(drawable)
+        if window {
+            // An upload, a resize or an explicit redraw supersedes a retry.
+            let repeating = retry && !needsRedraw
+            let submission = windowPresentation.submit(retry: repeating)
+            if drew {
+                if repeating { statistics.windowRetries += 1 }
+                observePicture(drawable, submission: submission)
+            }
         }
         commandBuffer.present(drawable)
         commandBuffer.commit()

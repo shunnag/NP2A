@@ -60,7 +60,7 @@ extension BootTests {
             let stats = NP2AAudioRenderGetStats()
             #expect(EmulatorCore.audioAvailable == ready % 256)
             #expect(stats.pulledFrames == UInt64(ready / 256 * 256))
-            #expect(stats.underruns == 0 && stats.droppedFrames == 0)
+            #expect(stats.underruns == 0 && stats.underrunFrames == 0 && stats.droppedFrames == 0)
 
             // Reconfigure the running callback. A disabled maximum leaves
             // the queue intact even when the target exceeds its capacity.
@@ -89,6 +89,25 @@ extension BootTests {
             #expect(EmulatorCore.audioAvailable == 128)
             #expect(NP2AAudioRenderGetStats().droppedFrames == skipped + 128)
             #expect(NP2AAudioRenderGetStats().underruns == 0)
+            // With half a callback queued, pad 128 frames and then 256.
+            try render()
+            #expect(NP2AAudioRenderGetStats().underrunFrames == 128)
+            try render()
+            let starved = NP2AAudioRenderGetStats()
+            #expect(starved.underruns == 2 && starved.underrunFrames == 384)
+            #expect(starved.droppedFrames == skipped + 128)
+
+            // Neither intentional silence nor priming after a speed change
+            // is missing audio, even though the earlier stream was playing.
+            do {
+                core.setAudioFastForward(true)
+                defer { core.setAudioFastForward(false) }
+                try render()
+            }
+            try render()
+            #expect(NP2AAudioRenderGetStats().underrunFrames == 384)
+            NP2AAudioRenderResetStats()
+            #expect(NP2AAudioRenderGetStats().underrunFrames == 0)
         }
 
         /// A test tone and the frequency it should have.
