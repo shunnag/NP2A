@@ -47,6 +47,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
 
 0.8.120 では、デバイスのリセット後に水面などの形状が消える問題を修正しました。
 [水面デモ Tide](#水面デモ-tide) で頂点テクスチャ、反射、リセットを試せます。
+[浮き彫りデモ Relief](#浮き彫りデモ-relief) では同じ絵を Shader Model 2.0 と 3.0 で描き比べます。
 
 0.8.119 では、RGB565、ARGB1555、ARGB8888 の各形式で
 [Glide 3 の 4 点描画](glide-windows.md#glide-3-の-4-点描画)を選べます。
@@ -132,6 +133,62 @@ Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
 再生中も含めて Metal に送った 63 組を CPU で再描画したところ、計 19,353,600 画素の
 色と深度が一致しました。ハードウェア頂点処理と Windows のソフトウェア頂点処理の
 間では、反射の縁などに差があります。
+
+### 浮き彫りデモ Relief
+
+[Tide](#水面デモ-tide) と同じ Windows 2000 環境で使います。
+[Relief](../../Guest/Windows2000/Voodoo2/d3d9/relief.c) が起動時に
+[富士山と青海波の色、高さ、法線](../../Guest/Windows2000/Voodoo2/d3d9/lacquer.inc)
+を作り、Windows の `d3dx9_42.dll` が [エフェクト](../../Guest/Windows2000/Voodoo2/d3d9/relief.fx)
+をコンパイルします。FD に含めるのは `RELIEF.EXE` だけです。
+
+```sh
+Scripts/build-rs-voodoo2 --llvm-mingw "$llvm" --relief --output "$WORK/relief.hdm"
+```
+
+`A:\RELIEF.EXE` で再生し、Home で最初の位置に止めます。4、3、2、1 の順に押して
+太陽の縁と手前の波を見比べます。どのモードでも描く形状は三角形 2 枚です。
+
+| キー | 表示 | 確認する箇所 |
+| --- | --- | --- |
+| 4 | Normal・SM 2.0 | 面の傾きで光沢が変わる。絵柄は移動しない |
+| 3 | Offset・SM 2.0 | 高さを 1 回読んで絵柄をずらす。斜めから見ると縁が伸びる |
+| 2 | Relief・SM 3.0 | 視線に沿って高さを調べ、最初にぶつかった面を描く |
+| 1 | Shadow・SM 3.0 | その面から光源方向の高さを調べ、光が遮られる部分を暗くする |
+
+左右キーで 512 ミリ秒ずつ動かせます。Space、R、Esc と `/sw`、`/still`、`/stillsw`
+の使い方は Tide と共通です。デバイスのリセットをはさんで視点、照明、表示方法が戻るか、
+その後も操作できるかを確認します。CPU 描画で 1 や 2 を試すときは 1 枚に数秒かかることがあります。
+
+```sh
+Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
+    --display rs-gpu --pci --memory-mb 256 --cpu-multiplier 96 --audio 86 \
+    --issue --slice 4 --mode turbo --frames 47200 --fast-until 12900 \
+    --llvm-mingw "$llvm" --rsdx9-fd 37900 --rsdx9-relief --renderer metal
+```
+
+11 枚の各 16,000 画素を調べます。影の有無だけを変えると明るさが変わる範囲、
+視差を切り替えたときに動く範囲、リセット 2 回と前後の往復での再現性、描画回数を検査します。
+
+0.8.121 で頂点処理 2 通り、Mac の描画 2 通りを組み合わせ、開発用に 640×480 全体も
+比較しました。各描画経路で Windows の頂点処理を変更しても 11 枚が一致しました。
+CPU と Metal の差は Normal の 1 画素、1 階調でした。初期の 4 表示で
+倍精度の別計算との差は各色 1 階調以内です。右に 1 回動かすと窓内 (291, 373) で
+両経路とも倍精度の結果から最大 192 階調ずれました。ここでは視線が波の縁をかすめ、
+単精度の横座標を 1 ULP 増やすと別計算でも同じ手前の面を拾います。
+
+#### シェーダーの条件と影を切り分ける
+
+[Microsoft の SDK サンプル](https://github.com/microsoft/DirectX-SDK-Samples/blob/07e3eaa10e7dd026ec9d95fe326db2d5c4227e1b/C%2B%2B/Direct3D/ParallaxOcclusionMapping/ParallaxOcclusionMapping.fx)
+のエフェクトを別の試験で使いました。コンパイラ 9.27.952.3022 の既定設定では、
+`SetBool` と `GetBool` が成功しても `IsParameterUsed` が影の指定に対して偽を返し、
+描画直前の `b0` はあらかじめ入れた値のままでした。影がオンとオフで同じ絵になります。
+
+この条件で真偽値の `== true` を外すか、
+[`D3DXSHADER_NO_PRESHADER`](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dxshader-flags)
+を指定すると、影の切り替えが効きました。どちらでも 256×192 の 6 枚で CPU と Metal が
+一致し、倍精度の別計算との差は各色 1 階調以内でした。Relief は後者の設定で
+独自のエフェクトを作ります。ほかのアプリのコンパイル設定やシェーダーには手を加えません。
 
 ### テクスチャ用メモリの拡張
 

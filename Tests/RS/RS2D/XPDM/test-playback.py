@@ -1383,7 +1383,7 @@ with TemporaryDirectory() as folder:
     assert check(log.parent, images, 100, 100, (1024, 768), [19, 7]) == (1024, 768)
     capture = app["check_captures"]
     early, last = log.parent / "early.png", log.parent / "last.png"
-    opts = Mock(compare_app=None, expect_size=None, frames=100, final_png=last, rsdx9_tide=False,
+    opts = Mock(compare_app=None, expect_size=None, frames=100, final_png=last, rsdx9_tide=False, rsdx9_relief=False,
                 shot_at={7: early, 19: log.parent / "middle.png"})
     try:
         capture(opts, log.parent, images[:2] + [images[1]], 100)
@@ -1639,15 +1639,16 @@ with TemporaryDirectory() as folder:
     window_args = ["--disk", str(dummy), "--display", "rs-gpu"]
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
     for sw in (False, True):
-        tide = app["options"]([*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
-                               "--rsdx9-tide", *(["--rsdx9-sw"] if sw else [])])
-        assert tide.rsdx9_tide and tide.rsdx9_sw == sw and tide.rsdx9_mode == "tide"
-        schedule = list(app["tide_frames"](tide.frames))
-        assert len(schedule) == 11 and schedule[-1] == tide.frames
-        assert app["captures_at"](tide) == schedule[:-1]
-        keys = app["tide_keys"](13000, tide.frames, sw)
-        assert keys.startswith(app["launch"](13000, "a", "tide.exe /stillsw" if sw else "tide.exe /still"))
-        assert keys.endswith(f"{schedule[-2]+30}:left+5")
+        for mode in ("tide", "relief"):
+            demo = app["options"]([*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
+                                   f"--rsdx9-{mode}", *(["--rsdx9-sw"] if sw else [])])
+            assert demo.rsdx9_sw == sw and demo.rsdx9_mode == mode
+            schedule = list(app["demo_frames"](demo.frames))
+            assert len(schedule) == 11 and schedule[-1] == demo.frames
+            assert app["captures_at"](demo) == schedule[:-1]
+            keys = app["demo_keys"](13000, demo.frames, sw, mode)
+            assert keys.startswith(app["launch"](13000, "a", mode+".exe /still"+("sw" if sw else "")))
+            assert keys.endswith(f"{schedule[-2]+30}:left+5")
     iq = log.parent / "iq"
     assert app["options"]([*base_args, "--quality-images", str(iq)]).quality_images == iq
     for renderer in ("cpu", "metal"):
@@ -2492,6 +2493,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-aawin", "--flips"], b"Windowed AA uses blits"),
         (["--rsdx9-tide"], b"Tide uses windowed blits"),
         (["--rsdx9-tide", "--rsdx9-normvs"], b"without other Direct3D 9 scenes"),
+        (["--rsdx9-relief"], b"Relief uses windowed blits"),
+        (["--rsdx9-tide", "--rsdx9-relief"], b"without other Direct3D 9 scenes"),
         (["--fast-until", "14000"], b"end fast forward"),
     ]:
         bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *base_args,
@@ -2515,4 +2518,33 @@ for i, broken in enumerate(views):
         pass
     else:
         raise AssertionError(f"bad Tide frame {i} accepted")
+# The lit image becomes brighter only on the occluded edges. Ensure
+# that a missing pass, a stale phase or an inverted shadow is rejected.
+def medal(v):
+    return [(170, 136, 42+v)]*1200 + [(27, 135, 160+v)]*800
+
+
+shadow = medal(0)
+open_lit = [(200, 166, 72)]*80 + shadow[80:]
+offset = medal(3)[:1000] + open_lit[1000:]
+normal = medal(6)
+step = medal(9)
+views = [shadow, open_lit, offset, normal, shadow, step, shadow, shadow, shadow, step, shadow]
+app["check_relief_views"](views)
+for i, broken in enumerate(views):
+    changed = views.copy()
+    changed[i] = step if broken == shadow else shadow
+    try:
+        app["check_relief_views"](changed)
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError(f"bad Relief frame {i} accepted")
+for other in ([(10, 20, 0)]*80 + shadow[80:], medal(30), normal, []):
+    try:
+        app["check_relief_views"]([shadow, other, *views[2:]])
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("bad self-shadow accepted")
 print("signed-app RS-GPU layouts and private timing exports OK")

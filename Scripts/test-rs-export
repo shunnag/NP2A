@@ -420,6 +420,8 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/lineaa.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/ps30.inc", "Guest/Windows2000/Voodoo2/d3d9/hlsl.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/tide.c", "Guest/Windows2000/Voodoo2/d3d9/tide.hlsl",
+                         "Guest/Windows2000/Voodoo2/d3d9/relief.c", "Guest/Windows2000/Voodoo2/d3d9/relief.fx",
+                         "Guest/Windows2000/Voodoo2/d3d9/lacquer.inc", "Guest/Windows2000/Voodoo2/d3d9/viewer.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/coast.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-ps30.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-fprt.inc",
