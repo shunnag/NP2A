@@ -571,8 +571,12 @@ def delivery(first, last, journal):
     window = events[0]["window"] if events else None
     shown = [i for i in submitted if journal[i].get("presented")]
     times = [journal[b]["presented"] - journal[a]["presented"] for a, b in zip(shown, shown[1:])]
-    if any(t <= 0 for t in times):
-        raise ValueError("unordered or repeated Metal display time")
+    for i, delta in enumerate(times):
+        if delta <= 0:
+            count = sum(t <= 0 for t in times)
+            raise ValueError(
+                f"unordered or repeated Metal display time: count={count}, "
+                f"first at frames {shown[i]} to {shown[i+1]} (delta={delta} ns)")
     peak = times.index(max(times)) if times else None
     ordered = sorted(times)
     # Submission and completion both use DispatchTime. presentedTime

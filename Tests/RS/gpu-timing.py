@@ -432,6 +432,14 @@ assert skipped["display_pending"] == 0 and skipped["display_worst_ms"] == 20
 # trace cannot report one display rate, even with a later --core-range.
 for lines, reason in (
         ([a, q1[:-1]+"0", b, q2], "--presentation-start before the first RS-GPU flip"),
+        ([a, q1, b, q2, s2, "RS-Metal presented=1 ns=20000003"],
+         "count=1, first at frames 1 to 2 (delta=0 ns)"),
+        ([a, q1, b, q2, "RS-Metal presented=2 ns=0", c, q3,
+          "RS-Metal presented=3 ns=2", "RS-Metal presented=1 ns=11"],
+         "count=1, first at frames 1 to 3 (delta=-9 ns)"),
+        ([a, q1, b, q2, c, q3, "RS-Metal presented=3 ns=4",
+          "RS-Metal presented=1 ns=9", "RS-Metal presented=2 ns=7"],
+         "count=2, first at frames 1 to 2 (delta=-2 ns)"),
         ([a, q1, b, q2[:-1]+"0"], "surface changed at submission 2"),
         ([a, q2], "submission 2 has no earlier flip"),
         ([a, q1, q1], "duplicate or unordered Metal submission 1"),
@@ -443,7 +451,6 @@ for lines, reason in (
     else:
         raise AssertionError(reason)
 for bad in ([a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
-            [a, q1, b, q2, s2, "RS-Metal presented=1 ns=20000003"],
             [a, q1, "RS-Metal complete=1 ns=1"], [a, q1+" path=private"], [record(2, 1), q2]):
     try:
         deliveries(bad)
