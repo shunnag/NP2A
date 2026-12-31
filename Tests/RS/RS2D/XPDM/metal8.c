@@ -1935,13 +1935,14 @@ int main(void)
             for (unsigned mode=0; mode<3; ++mode)
                 texture_samples8(patterns[p], mode, i&1, i&2, i&4, MS8);
     puts("RS-GPU MSAA texture cuts: fixed, ps_1_1 and ps_1_4 at pixel centres, Z per sample OK");
-    for (unsigned i=0; i<8; ++i)
-        for (unsigned mode=0; mode<3; ++mode) {
-            texture_samples8(2, mode, i&1, i&2, i&4, SS8_565);
-            texture_samples8(2, mode, i&1, i&2, i&4, SS8_1555);
-            texture_samples8(2, mode, i&1, i&2, i&4, SS8_8888);
-        }
-    puts("RS-GPU Glide 2x RGB565, ARGB1555 and ARGB8888: fixed, ps_1_1 and ps_1_4 texture, alpha test and Z per sample OK");
+    for (unsigned n=2; n<=4; n+=2)
+        for (unsigned i=0; i<8; ++i)
+            for (unsigned mode=0; mode<3; ++mode) {
+                texture_samples8(n, mode, i&1, i&2, i&4, SS8_565);
+                texture_samples8(n, mode, i&1, i&2, i&4, SS8_1555);
+                texture_samples8(n, mode, i&1, i&2, i&4, SS8_8888);
+            }
+    puts("RS-GPU Glide 2x/4x RGB565, ARGB1555 and ARGB8888: fixed, ps_1_1 and ps_1_4 texture, alpha test and Z per sample OK");
 
     for (unsigned mode=0; mode<3; ++mode) {
         color_samples8(2,3,mode,false,false);

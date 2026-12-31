@@ -410,31 +410,42 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
             }
             if (!f->recording) f->glide_aux = 0;
         }
-        // The context must own a 16-bit display chain. A state block
-        // or a texture render target cannot change the scanout layout.
-        if (value == RS8_GLIDE_SS2_TAG && f->glide_chain2 && f->target.rgb565 &&
-            !f->sampling.type && !f->fp_target && !f->packed_depth) {
-            if (!f->recording && !f->glide_1555 && !f->glide_ss2)
-                f->glide_ss2 = f->reload_target = TRUE;
+        // Sampling is a property of the owning display chain. Do not
+        // capture the opt-in as a state block or enable it on a texture.
+        BOOL quad = value == RS8_GLIDE_SS4_TAG || value == RS8_GLIDE_SS4A1_TAG ||
+                    value == RS8_GLIDE_SS4A8_TAG;
+        if (quad && !f->glide_chain4) return TRUE;
+        if ((value == RS8_GLIDE_SS2_TAG || value == RS8_GLIDE_SS4_TAG) &&
+            f->glide_chain2 && f->target.rgb565 && !f->sampling.type && !f->fp_target && !f->packed_depth) {
+            if (!f->recording && !f->glide_1555 && !f->glide_samples) {
+                f->glide_samples = quad ? 4 : 2;
+                f->reload_target = TRUE;
+            }
             return TRUE;
         }
         if (((value == RS8_GLIDE_1555_TAG && f->glide_chain15) ||
-             (value == RS8_GLIDE_SS2A1_TAG && f->glide_chain2a1)) && f->target.rgb565 &&
-            !f->sampling.type && !f->fp_target && !f->packed_depth) {
-            if (!f->recording && !f->glide_ss2 && !f->glide_1555 && activate_1555()) {
+             ((value == RS8_GLIDE_SS2A1_TAG || value == RS8_GLIDE_SS4A1_TAG) && f->glide_chain2a1)) &&
+            f->target.rgb565 && !f->sampling.type && !f->fp_target && !f->packed_depth) {
+            if (!f->recording && !f->glide_samples && !f->glide_1555 && activate_1555()) {
                 f->glide_1555 = TRUE;
                 f->glide_alpha = FALSE;
                 f->glide_control = RS8_GLIDE_1555 | (4 << 2);
-                if (value == RS8_GLIDE_SS2A1_TAG) f->glide_ss2 = f->reload_target = TRUE;
+                if (value != RS8_GLIDE_1555_TAG) {
+                    f->glide_samples = quad ? 4 : 2;
+                    f->reload_target = TRUE;
+                }
             }
             return TRUE;
         }
         if (((value == RS8_GLIDE_8888_TAG && f->glide_chain32) ||
-             (value == RS8_GLIDE_SS2A8_TAG && f->glide_chain2a8)) && !f->target.rgb565 &&
-            !f->sampling.type && !f->fp_target && f->argb) {
-            if (!f->recording && !f->glide_rgba && !f->glide_ss2 && !f->glide_1555) {
+             ((value == RS8_GLIDE_SS2A8_TAG || value == RS8_GLIDE_SS4A8_TAG) && f->glide_chain2a8)) &&
+            !f->target.rgb565 && !f->sampling.type && !f->fp_target && f->argb) {
+            if (!f->recording && !f->glide_rgba && !f->glide_samples && !f->glide_1555) {
                 f->glide_rgba = f->glide_timing = f->glide_pages = TRUE;
-                if (value == RS8_GLIDE_SS2A8_TAG) f->glide_ss2 = f->reload_target = TRUE;
+                if (value != RS8_GLIDE_8888_TAG) {
+                    f->glide_samples = quad ? 4 : 2;
+                    f->reload_target = TRUE;
+                }
             }
             return TRUE;
         }

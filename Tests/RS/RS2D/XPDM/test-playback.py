@@ -642,6 +642,8 @@ with TemporaryDirectory() as folder:
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
                         ("glide_argb1555", (18, 48, 99)), ("glide_ss2", (17, 14, 50)),
                         ("glide_ss2a1", (17, 14, 50)), ("glide_ss2a8", (17, 14, 50)),
+                        ("glide_ss4", (23, 17, 106)), ("glide_ss4a1", (23, 17, 106)),
+                        ("glide_ss4a8", (23, 17, 106)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
@@ -657,15 +659,16 @@ with TemporaryDirectory() as folder:
             else:
                 assert (ends, draws, faces) == valid
 
-    for faces in (24, 25, 26, 50):
-        (path / "log").write_text("RS8 ends=17 draws=14 batches=0 metal=0 "
-                                  f"direct={faces} replays=0 replayed=0 refused=0\n")
-        try:
-            app["check_raster"](path, 0, "cpu", glide=True, glide_ss2=True)
-        except SystemExit:
-            assert faces != 25
-        else:
-            assert faces == 25
+    for mode, ends, draws, expected in (("glide_ss2", 17, 14, 25), ("glide_ss4", 23, 17, 31)):
+        for faces in (expected - 1, expected, expected + 1, 50, 106):
+            (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=0 metal=0 "
+                                      f"direct={faces} replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "cpu", glide=True, **{mode: True})
+            except SystemExit:
+                assert faces != expected
+            else:
+                assert faces == expected
 
     # Only the H5 test reads RS8888.3DF. A truncated H5 run may
     # otherwise resemble a successful run of the Glide 2 test.
@@ -745,34 +748,33 @@ with TemporaryDirectory() as folder:
         else:
             raise AssertionError("single-channel stencil chart error went undetected")
 
-    diagonal = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex("840084") +
-                bytes.fromhex("ff0000") * (256+y) for y in range(768)]
-    app["check_glide_ss2"](diagonal)
-    a1 = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex("842184") +
-          bytes.fromhex("ff4200") * (256+y) for y in range(768)]
-    app["check_glide_ss2"](a1, True)
-    a8 = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex("801080") +
-          bytes.fromhex("ff2000") * (256+y) for y in range(768)]
-    app["check_glide_ss2"](a8, a8=True)
-    for rows, five, wide in ((a1, False, False), (diagonal, True, False),
-                             (a8, True, False), (a1, False, True)):
-        try:
-            app["check_glide_ss2"](rows, five, wide)
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("two-sample Glide surface format was ignored")
-    for y in (0, 384, 767):
-        damaged = list(diagonal)
-        row = bytearray(diagonal[y])
-        row[3*(767-y)] ^= 1
-        damaged[y] = row
-        try:
-            app["check_glide_ss2"](damaged)
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("single-channel diagonal error went undetected")
+    for five, wide, right, half, quarter in (
+        (False, False, "ff0000", "840084", "bd0042"),
+        (True, False, "ff4200", "842184", "bd3142"),
+        (False, True, "ff2000", "801080", "bf1840"),
+    ):
+        for quad, edge in ((False, half), (True, quarter)):
+            diagonal = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex(edge) +
+                        bytes.fromhex(right) * (256+y) for y in range(768)]
+            app["check_glide_ssaa"](diagonal, five, wide, quad)
+            for a1, a8, four in ((not five and not wide, five, quad), (five, wide, not quad)):
+                try:
+                    app["check_glide_ssaa"](diagonal, a1, a8, four)
+                except SystemExit:
+                    pass
+                else:
+                    raise AssertionError("wrong Glide surface or sample count accepted")
+            for y in (0, 384, 767):
+                damaged = list(diagonal)
+                row = bytearray(diagonal[y])
+                row[3*(767-y)] ^= 1
+                damaged[y] = row
+                try:
+                    app["check_glide_ssaa"](damaged, five, wide, quad)
+                except SystemExit:
+                    pass
+                else:
+                    raise AssertionError("single-channel diagonal error went undetected")
 
     fifteen = [b"".join(bytes.fromhex(c) * 256 for c in ("214aff", "94d639", "ff8439", "42bdff"))] * 768
     app["check_glide_argb1555"](fifteen)
@@ -1990,15 +1992,10 @@ with TemporaryDirectory() as folder:
     fifteen = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-argb1555"])
     assert fifteen.glide_mode == "argb1555" and not fifteen.glide_rgba
-    pair565 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
-                              "--glide-api", "3", "--glide-ss2"])
-    assert pair565.glide_mode == "ss2" and not pair565.glide_argb1555
-    pair1555 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
-                               "--glide-api", "3", "--glide-ss2a1"])
-    assert pair1555.glide_mode == "ss2a1" and not pair1555.glide_ss2
-    pair8888 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
-                               "--glide-api", "3", "--glide-ss2a8"])
-    assert pair8888.glide_mode == "ss2a8" and not pair8888.glide_ss2
+    for probe in ("ss2", "ss2a1", "ss2a8", "ss4", "ss4a1", "ss4a8"):
+        ssaa = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                               "--glide-api", "3", "--glide-" + probe])
+        assert ssaa.glide_mode == probe and not ssaa.glide_argb1555
     pixel = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "3", "--glide-pixel"])
     assert pixel.glide_mode == "pixel" and not pixel.glide_rgba
@@ -2187,6 +2184,9 @@ with TemporaryDirectory() as folder:
                            ("--mouse", "18000:@12/34"), ("--mouse", "18000:-4/3")):
         bad = subprocess.run([*cmd[:2], *base_args, option, events], capture_output=True)
         assert bad.returncode == 2 and b"ends outside frames" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-api", "3", "--glide-fd", "13900", "--llvm-mingw", folder,
+                          "--glide-ss2", "--glide-ss4"], capture_output=True)
+    assert bad.returncode == 2 and b"--glide-ss4 requires" in bad.stderr, bad.stderr
     for extra, key in [
         (["--presentation-start", "1"], b"requires --presentation-window"),
         (["--playback-timeout", "0"], b"--playback-timeout requires"),
@@ -2313,6 +2313,9 @@ with TemporaryDirectory() as folder:
         (["--glide-ss2"], b"--glide-ss2 requires"),
         (["--glide-ss2a1"], b"--glide-ss2a1 requires"),
         (["--glide-ss2a8"], b"--glide-ss2a8 requires"),
+        (["--glide-ss4"], b"--glide-ss4 requires"),
+        (["--glide-ss4a1"], b"--glide-ss4a1 requires"),
+        (["--glide-ss4a8"], b"--glide-ss4a8 requires"),
         (["--glide-rgba"], b"--glide-rgba requires"),
         (["--glide-pixel"], b"--glide-pixel requires"),
         (["--glide-prefog"], b"--glide-prefog requires"),

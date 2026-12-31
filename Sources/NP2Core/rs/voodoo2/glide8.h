@@ -50,6 +50,11 @@ enum {
     // D3D8 only exposes XRGB for the chain. A Glide 3 context may
     // opt in to alpha storage after checking the display driver.
     RS8_GLIDE_8888_QUERY = 0x52534738, RS8_GLIDE_8888_REPLY = 0x47380001,
+    // A 4x chain additionally requires the corresponding 2x format.
+    // ACTIVE returns the exact tag accepted on the owning context.
+    RS8_GLIDE_SS4_QUERY = 0x52533451, RS8_GLIDE_SS4_ACTIVE = 0x52533441,
+    RS8_GLIDE_SS4_TAG = 0x47345334, RS8_GLIDE_SS4_REPLY = 0x52533452,
+    RS8_GLIDE_SS4A1_TAG = 0x47344131, RS8_GLIDE_SS4A8_TAG = 0x47344138,
     RS8_GLIDE_SS2A8_QUERY = 0x52533851, RS8_GLIDE_SS2A8_ACTIVE = 0x52533841,
     RS8_GLIDE_SS2A8_TAG = 0x47324138, RS8_GLIDE_SS2A8_REPLY = 0x52533852,
     RS8_GLIDE_SS2A1_QUERY = 0x52534151, RS8_GLIDE_SS2A1_ACTIVE = 0x52534141,

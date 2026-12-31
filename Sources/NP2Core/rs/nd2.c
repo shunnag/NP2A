@@ -94,6 +94,7 @@ void nd2_destroy(ND2 *d)
         fprintf(stderr, "RS8 YUV yuy2=%u uyvy=%u linear=%u\n", d->yuy2_blits, d->uyvy_blits, d->yuv_linear);
     free(d->gpu);
     free(d->banks9);
+    free(d->banks4);
     free(d->scratch);
     free(d->pixels);
     free(d->vram);
@@ -109,6 +110,15 @@ bool nd2_valid(const ND2State *s)
     return ((s->active <= 1 && s->mode < DESKTOP_COUNT) ||
             (nd2_paged(s->active) && paged_mode(s->mode))) && s->status <= UNSUPPORTED &&
            modes[s->mode].width * modes[s->mode].height <= ND2_SIZE / 4;
+}
+
+// Keep the extra virtual address range out of ordinary desktops,
+// D3D MSAA and two-sample Glide. Only written pages need backing.
+bool nd2_reserve_samples4(ND2 *d)
+{
+    if (!d->gpu || !d->banks9 || d->gpu_capacity < 9) return false;
+    if (!d->banks4) d->banks4 = calloc(1, sizeof *d->banks4);
+    return d->banks4 != NULL;
 }
 
 // The primary page below the DirectDraw heap is always at byte zero.
@@ -1319,7 +1329,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
                         (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |
                         (d->gpu && d->banks9 && d->gpu_capacity >= 9 ?
-                            ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | ND2_GLIDE_SS2A8 |
+                            ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | ND2_GLIDE_SS2A8 | ND2_GLIDE_SS4 |
                             (d->output ? ND2_GLIDE_SS2A1 : 0) : 0) |
                         (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;

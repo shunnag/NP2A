@@ -158,8 +158,7 @@ void WINAPI grAlphaTestReferenceValue(BYTE value)
 void WINAPI grTBufferWriteMaskExt(unsigned mask)
 {
     // H5 ignores the mask below four samples, even when it is zero.
-    // This includes GR_PIXFMT_AA_2_RGB_565.
-    (void)mask;
+    if (g.samples == 4) set_state(&g.state.tbuffer, mask & 15u);
 }
 
 void WINAPI grStencilFuncExt(unsigned func, BYTE ref, BYTE mask)

@@ -99,6 +99,7 @@ typedef struct {
     GlideH5 h5;
     Pixel3 pixel;
     BYTE lfb_stencil;
+    unsigned tbuffer;
 #else
     unsigned delta_rgb;
 #endif
@@ -118,7 +119,8 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
-    BOOL h5_active, ss2, argb1555, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
+    unsigned samples;
+    BOOL h5_active, argb1555, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
     struct {
         BOOL supported, color_on, depth_on;
         TextureBuffer3 image, aux;
@@ -467,8 +469,10 @@ static BOOL triple_supported(void)
 static BOOL enable_special_page(void)
 {
     DWORD tag = g.rgba ? RS8_GLIDE_8888_TAG : g.argb1555 ? RS8_GLIDE_1555_TAG : RS8_GLIDE_SS2_TAG;
-    if (g.ss2 && g.rgba) tag = RS8_GLIDE_SS2A8_TAG;
-    if (g.ss2 && g.argb1555) tag = RS8_GLIDE_SS2A1_TAG;
+    if (g.samples == 4)
+        tag = g.rgba ? RS8_GLIDE_SS4A8_TAG : g.argb1555 ? RS8_GLIDE_SS4A1_TAG : RS8_GLIDE_SS4_TAG;
+    else if (g.samples == 2 && g.rgba) tag = RS8_GLIDE_SS2A8_TAG;
+    else if (g.samples == 2 && g.argb1555) tag = RS8_GLIDE_SS2A1_TAG;
     if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, tag)) ||
         !success(IDirect3DDevice8_Clear(g.dev, 0, NULL, D3DCLEAR_TARGET, 0, 1.f, 0))) return FALSE;
     IDirect3DSurface8 *back = NULL;
@@ -477,9 +481,10 @@ static BOOL enable_special_page(void)
     BOOL ok = success(IDirect3DSurface8_LockRect(back, &view, NULL, D3DLOCK_READONLY));
     if (ok) ok = success(IDirect3DSurface8_UnlockRect(back));
     IDirect3DSurface8_Release(back);
-    if (g.ss2 && g.rgba) return ok && display_query(RS8_GLIDE_SS2A8_ACTIVE) == RS8_GLIDE_SS2A8_REPLY;
-    if (g.ss2 && g.argb1555) return ok && display_query(RS8_GLIDE_SS2A1_ACTIVE) == RS8_GLIDE_SS2A1_REPLY;
-    if (g.ss2) return ok && display_query(RS8_GLIDE_SS2_ACTIVE) == RS8_GLIDE_SS2_REPLY;
+    if (g.samples == 4) return ok && display_query(RS8_GLIDE_SS4_ACTIVE) == tag;
+    if (g.samples && g.rgba) return ok && display_query(RS8_GLIDE_SS2A8_ACTIVE) == RS8_GLIDE_SS2A8_REPLY;
+    if (g.samples && g.argb1555) return ok && display_query(RS8_GLIDE_SS2A1_ACTIVE) == RS8_GLIDE_SS2A1_REPLY;
+    if (g.samples) return ok && display_query(RS8_GLIDE_SS2_ACTIVE) == RS8_GLIDE_SS2_REPLY;
     if (g.argb1555) return ok && display_query(RS8_GLIDE_1555_ACTIVE) == ND2_LFB_1555;
     return ok && display_query(RS8_GLIDE_8888_ACTIVE) == RS8_GLIDE_8888_REPLY;
 }
@@ -497,13 +502,15 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     if (g.state.selected || order > 3 || origin > 1 || colors < 1 || colors > 3 ||
         aux < 0 || aux > 1 || !resolution(mode, &w, &h)) return FALSE;
 #ifdef RS_GLIDE3
-    BOOL rgba = format == 5 || format == 8; // ARGB_8888, AA_2_ARGB_8888
-    BOOL five = format == 4 || format == 7; // ARGB_1555, AA_2_ARGB_1555
-    BOOL two = format >= 6 && format <= 8;
-    if (format != 3 && !five && !rgba && !two) return FALSE;
-    if (two && five && display_query(RS8_GLIDE_SS2A1_QUERY) != RS8_GLIDE_SS2A1_REPLY) return FALSE;
-    if (two && rgba && display_query(RS8_GLIDE_SS2A8_QUERY) != RS8_GLIDE_SS2A8_REPLY) return FALSE;
-    if (two && !rgba && display_query(RS8_GLIDE_SS2_QUERY) != RS8_GLIDE_SS2_REPLY) return FALSE;
+    // RGB565, ARGB1555 and ARGB8888 are consecutive within each
+    // H5 sample count. Check both capabilities before changing modes.
+    if (format < 3 || format > 11) return FALSE;
+    unsigned samples = format >= 9 ? 4 : format >= 6 ? 2 : 0;
+    BOOL rgba = format % 3 == 2, five = format % 3 == 1;
+    if (samples == 4 && display_query(RS8_GLIDE_SS4_QUERY) != RS8_GLIDE_SS4_REPLY) return FALSE;
+    if (samples && five && display_query(RS8_GLIDE_SS2A1_QUERY) != RS8_GLIDE_SS2A1_REPLY) return FALSE;
+    if (samples && rgba && display_query(RS8_GLIDE_SS2A8_QUERY) != RS8_GLIDE_SS2A8_REPLY) return FALSE;
+    if (samples && !rgba && display_query(RS8_GLIDE_SS2_QUERY) != RS8_GLIDE_SS2_REPLY) return FALSE;
     if (five && display_query(ND2_1555_QUERY) != ND2_LFB_1555) return FALSE;
     BOOL wide = rgba && display_query(RS8_GLIDE_Z24_QUERY) == RS8_GLIDE_Z24_REPLY;
     if (rgba && ((aux && !wide) || display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY)) return FALSE;
@@ -534,7 +541,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         .Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
     };
 #ifdef RS_GLIDE3
-    if ((rgba || five || two) && (!pages || (colors == 3 && !triple) || (!rgba && aux && !lockable))) {
+    if ((rgba || five || samples) && (!pages || (colors == 3 && !triple) || (!rgba && aux && !lockable))) {
         close_device();
         return FALSE;
     }
@@ -556,11 +563,11 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
 #ifdef RS_GLIDE3
     g.rgba = rgba;
     g.argb1555 = five;
-    g.ss2 = two;
-    g.tb.supported = !five && !two && rs && has_texture_buffers3();
+    g.samples = samples;
+    g.tb.supported = !five && !samples && rs && has_texture_buffers3();
     g.wide_pixel = wide;
     g.prefog = wide && display_query(RS8_GLIDE_PREFOG_QUERY) == RS8_GLIDE_PREFOG_REPLY;
-    if ((rgba || five || two) && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
+    if ((rgba || five || samples) && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
                            !enable_special_page())) {
         close_device();
         return FALSE;
@@ -600,6 +607,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.dirty = TRUE;
     GLIDE_EVENT("opened %u x %u, per-pixel depth %d", w, h, g.glide_depth);
 #ifdef RS_GLIDE3
+    g.state.tbuffer = 15;
     if (rgba || five) {
         if (!g.pages || (five && (!g.glide_dither || !linear_supported()))) { close_device(); return FALSE; }
         g.glide_alpha = FALSE;
@@ -664,7 +672,7 @@ static BOOL available(void)
         if (SUCCEEDED(hr)) {
 #ifdef RS_GLIDE3
             g.aux_detached = FALSE;
-            if ((g.rgba || g.argb1555 || g.ss2) && !enable_special_page()) { g.lost = TRUE; return FALSE; }
+            if ((g.rgba || g.argb1555 || g.samples) && !enable_special_page()) { g.lost = TRUE; return FALSE; }
 #endif
             g.page = g.swap_phase = 0;
             g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
@@ -705,6 +713,12 @@ BOOL WINAPI grSstControl(unsigned code)
 #include "scanout.inc"
 
 #ifdef RS_GLIDE3
+static BOOL select_tbuffer(void)
+{
+    return g.samples != 4 || success(IDirect3DDevice8_SetRenderState(
+        g.dev, D3DRS_MULTISAMPLEMASK, g.state.tbuffer));
+}
+
 static void clear_rgba(DWORD color, BYTE alpha, unsigned depth, unsigned stencil, BOOL extended)
 {
     State *s = &g.state;
@@ -729,6 +743,7 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
     if (!end_scene() || !available() || !select_page(g.state.front)) return;
     State *s = &g.state;
 #ifdef RS_GLIDE3
+    if (!select_tbuffer()) return;
     if (g.rgba) {
         clear_rgba(color, alpha, depth, 0, FALSE);
         return;
@@ -758,7 +773,7 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 void WINAPI grBufferClearExt(DWORD color, BYTE alpha, unsigned depth, BYTE stencil)
 {
     if (!g.wide_pixel) { grBufferClear(color, alpha, depth); return; }
-    if (end_scene() && available() && select_page(g.state.front))
+    if (end_scene() && available() && select_page(g.state.front) && select_tbuffer())
         clear_rgba(color, alpha, depth, stencil, TRUE);
 }
 #endif

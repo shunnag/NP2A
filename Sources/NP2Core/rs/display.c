@@ -185,6 +185,9 @@ _Static_assert(sizeof(ND2Stipple) == 8, "review Glide stipple record");
 // A Glide RGB565 flip chain can also store samples for the primary.
 // The private pages may remain after returning to a different mode.
 #define GPU_PRIMARY_BANKS_MODE 0x00040000u
+// Additional H5 samples can cover a subset of the original pair.
+// They may outlive a flip or a switch to a different sample count.
+#define GPU_QUAD_BANKS_MODE 0x00020000u
 _Static_assert(sizeof(ND2PixelStats) == 20, "review pixel statistics record");
 
 // The extended NPDISP aperture and the private 9x banks each have
@@ -194,6 +197,14 @@ static bool any_banks9(const uint64_t *bits)
     for (unsigned i = 0; i < ND2_BANK_WORDS; ++i)
         if (bits[i]) return true;
     return false;
+}
+
+static bool valid_quad_pages(const uint64_t *pair, const uint64_t *quad)
+{
+    if (!any_banks9(quad) || !nd2_primary_banks_valid(quad, (quad[0] & 1) != 0)) return false;
+    for (unsigned i = 0; i < ND2_BANK_WORDS; ++i)
+        if (quad[i] & ~pair[i]) return false;
+    return true;
 }
 
 static bool save_pages(STFLAGH file, uint32_t *sum, const uint64_t *bits, unsigned words,
@@ -212,19 +223,24 @@ static bool save_pages(STFLAGH file, uint32_t *sum, const uint64_t *bits, unsign
     return true;
 }
 
-static bool load_pages(STFLAGH file, uint32_t *sum, unsigned *bytes, bool restore,
-                       uint64_t *bits, unsigned words, uint8_t *data, unsigned copies, bool primary)
+static bool load_map(STFLAGH file, uint32_t *sum, unsigned *bytes, uint64_t *map, unsigned words)
 {
-    uint64_t map[ND2_EXTRA_PAGES / 64];
-    unsigned size = words * sizeof *bits;
-    if (size > sizeof map || *bytes < size || statflag_read(file, map, size)) return false;
+    unsigned size = words * sizeof *map;
+    if (*bytes < size || statflag_read(file, map, size)) return false;
     *bytes -= size;
     *sum = update_crc(*sum, map, size);
-    if (copies == 2 && (!any_banks9(map) || !nd2_primary_banks_valid(map, primary))) return false;
+    return true;
+}
+
+static bool load_pages(STFLAGH file, uint32_t *sum, unsigned *bytes, bool restore,
+                       uint64_t *bits, unsigned words, uint8_t *data, unsigned copies,
+                       const uint64_t *map)
+{
+    // Validation does not allocate storage or clear the current image.
     uint8_t scratch[ND2_PAGE];
     for (unsigned i = 0; i < words * 64; ++i) {
         uint64_t bit = UINT64_C(1) << (i % 64);
-        if (!((map[i / 64] | bits[i / 64]) & bit)) continue;
+        if (!((map[i / 64] | (restore ? bits[i / 64] : 0)) & bit)) continue;
         for (unsigned k = 0; k < copies; ++k) {
             uint8_t *page = restore ? data + k * ND2_SIZE + i * ND2_PAGE : scratch;
             if (map[i / 64] & bit) {
@@ -234,7 +250,7 @@ static bool load_pages(STFLAGH file, uint32_t *sum, unsigned *bytes, bool restor
             } else if (restore) memset(page, 0, ND2_PAGE);
         }
     }
-    if (restore) memcpy(bits, map, size);
+    if (restore) memcpy(bits, map, words * sizeof *bits);
     return true;
 }
 
@@ -312,6 +328,12 @@ bool rs_nd2_save(STFLAGH file)
         if (!nd2_primary_banks_valid(banks->bits, primary)) return false;
         header.state.mode |= GPU_BANKS_MODE | (primary ? GPU_PRIMARY_BANKS_MODE : 0);
     }
+    ND2Banks9 *quad = rs_nd2.banks4;
+    bool extra_pair = quad && any_banks9(quad->bits);
+    if (extra_pair) {
+        if (!banked || !valid_quad_pages(banks->bits, quad->bits)) return false;
+        header.state.mode |= GPU_QUAD_BANKS_MODE;
+    }
     if (rs_nd2.submit) {
         if (rs_nd2.submit_status > ND2_UNSUPPORTED) return false;
         header.state.mode |= SUBMIT_MODE | (uint32_t)rs_nd2.submit_status << 28;
@@ -329,11 +351,13 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE);
     if (rs_nd2.vram && !save_pages(file, &crc, rs_nd2.vram->bits, ND2_EXTRA_PAGES / 64,
                                    (const uint8_t *)rs_nd2.pixels + ND2_SIZE, 1)) return false;
     if (banked && !save_pages(file, &crc, banks->bits, ND2_BANK_WORDS,
                               (const uint8_t *)banks->data, 2)) return false;
+    if (extra_pair && !save_pages(file, &crc, quad->bits, ND2_BANK_WORDS,
+                                  (const uint8_t *)quad->data, 2)) return false;
     if (nd2_paged(header.state.active)) {
         if (pointer_bytes) {
             if (statflag_write(file, &pointer_bytes, sizeof pointer_bytes)) return false;
@@ -392,7 +416,8 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     bool nine = !!(header.state.mode & GPU_AA9_MODE);
     bool banked = !!(header.state.mode & GPU_BANKS_MODE);
     bool primary = !!(header.state.mode & GPU_PRIMARY_BANKS_MODE);
-    if (primary && !banked) return false;
+    bool extra_pair = !!(header.state.mode & GPU_QUAD_BANKS_MODE);
+    if ((primary || extra_pair) && !banked) return false;
     ND2Banks9 *banks = rs_nd2.banks9;
     if ((nine || banked) && (!banks || !rs_nd2.gpu || rs_nd2.gpu_capacity < 9)) return false;
     bool paged_pointer = !!(header.state.mode & POINTER_MODE);
@@ -411,7 +436,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
@@ -454,10 +479,23 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (statflag_read(file, &saved, sizeof saved) || !rs_mix_valid(&saved)) return false;
         sum = update_crc(sum, &saved, sizeof saved);
     }
-    if (expanded && !load_pages(file, &sum, &extra, restore, rs_nd2.vram->bits, ND2_EXTRA_PAGES / 64,
-                                 (uint8_t *)rs_nd2.pixels + ND2_SIZE, 1, false)) return false;
-    if (banked && !load_pages(file, &sum, &extra, restore, banks->bits, ND2_BANK_WORDS,
-                               (uint8_t *)banks->data, 2, primary)) return false;
+    uint64_t map[ND2_EXTRA_PAGES / 64];
+    _Static_assert(ND2_EXTRA_PAGES / 64 >= ND2_BANK_WORDS, "page map capacity");
+    if (expanded && (!load_map(file, &sum, &extra, map, ND2_EXTRA_PAGES / 64) ||
+        !load_pages(file, &sum, &extra, restore, rs_nd2.vram->bits, ND2_EXTRA_PAGES / 64,
+                    (uint8_t *)rs_nd2.pixels + ND2_SIZE, 1, map))) return false;
+    if (banked && (!load_map(file, &sum, &extra, map, ND2_BANK_WORDS) ||
+        !any_banks9(map) || !nd2_primary_banks_valid(map, primary) ||
+        !load_pages(file, &sum, &extra, restore, banks->bits, ND2_BANK_WORDS,
+                    (uint8_t *)banks->data, 2, map))) return false;
+    if (extra_pair) {
+        uint64_t second[ND2_BANK_WORDS];
+        if (!load_map(file, &sum, &extra, second, ND2_BANK_WORDS) ||
+            !valid_quad_pages(map, second) || (restore && !nd2_reserve_samples4(&rs_nd2))) return false;
+        ND2Banks9 *quad = rs_nd2.banks4;
+        if (!load_pages(file, &sum, &extra, restore, quad ? quad->bits : NULL, ND2_BANK_WORDS,
+                        quad ? (uint8_t *)quad->data : NULL, 2, second)) return false;
+    }
     uint32_t pointer_bytes = 0;
     if (paged_pointer) {
         if (extra < sizeof pointer_bytes || statflag_read(file, &pointer_bytes, sizeof pointer_bytes) ||
@@ -569,6 +607,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
             if (bytes_gpu < old) memset((uint8_t *)rs_nd2.gpu + bytes_gpu, 0, old - bytes_gpu);
         }
         if (banks && !banked && any_banks9(banks->bits)) clear_banks9(banks);
+        if (!extra_pair && rs_nd2.banks4) {
+            free(rs_nd2.banks4);
+            rs_nd2.banks4 = NULL;
+        }
         rs_nd2.gpu_samples = samples;
         // A query spanning a restore must report a discontinuity.
         if (rs_nd2.gpu_clock) rs_nd2.gpu_epoch = rs_nd2.gpu_clock();

@@ -246,7 +246,7 @@ int main(int argc, char **argv)
         int linear = strstr(argv[2], "-lfb") != NULL;
         int paired = strstr(argv[2], "-read") != NULL;
         int tall = strstr(argv[2], "-tall") != NULL;
-        int banks = strstr(argv[2], "-primary32") ? 3 :
+        int banks = strstr(argv[2], "-quad") ? 4 : strstr(argv[2], "-primary32") ? 3 :
                     strstr(argv[2], "-primary") ? 2 : strstr(argv[2], "-banks") != NULL;
         unsigned planes = strstr(argv[2], "-gpu9") ? 9 : strstr(argv[2], "-gpu4") ? 4 :
                           strstr(argv[2], "-gpu2") ? 2 :
@@ -288,7 +288,7 @@ int main(int argc, char **argv)
             REQUIRE(api->setting_set("rs_nd2", "false") == NP2A_OK);
             if (planes) {
                 REQUIRE(nd2_planes_test(9, 0, 0));
-                REQUIRE(nd2_banks_test(0, 0));
+                if (banks != 4 || planes == 4) REQUIRE(nd2_banks_test(0, 0));
                 REQUIRE(nd2_planes_test(1, !tall, 0));
             }
             REQUIRE(api->state_load(argv[3]) == NP2A_OK);

@@ -1221,7 +1221,7 @@ static void rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState
         r->view[0] = rs8_sample_view(base, i);
         r->pass = rs8_position(r->aa, i);
         r->offset = rs8_offset(r->pass);
-        if (r->aa & RS8_GLIDE_SS2) r->pass = 0;
+        if (r->aa & RS8_GLIDE_SS) r->pass = 0;
         rs8_raster_sample(r, vertices, ps, face);
     }
     r->view[0] = base;
@@ -1276,8 +1276,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     RS8OutputFP9 state9;
     RS8Multiple9 attachments;
     if (!nd2_request(d, &q, sizeof q)) return ND2_INVALID;
-    bool super = (q.cards & RS8_GLIDE_SS2) != 0;
-    if (super) q.cards &= ~RS8_GLIDE_SS2;
+    bool super = (q.cards & RS8_GLIDE_SS) != 0;
+    if (super) q.cards &= ~RS8_GLIDE_SS;
     unsigned mask9 = 0;
     if (q.op & RS8_AA9) {
         if (q.op & (RS8_AA2 | RS8_AA4 | RS8_AA_MASK)) return ND2_INVALID;
@@ -1327,8 +1327,12 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (!d->gpu || pair) return ND2_INVALID;
         q.style.bias = 0;
     }
+    bool tbuffer = super && samples == 4;
     if (super) {
-        unsigned flags = RS8_AA2 | (drawing ? 3u << RS8_AA_SHIFT : 0u);
+        // Four-sample H5 draws and clears carry an explicit buffer mask.
+        // The two-sample ABI keeps all draws enabled and clears unmasked.
+        unsigned flags = tbuffer ? RS8_AA4 | (r.aa & RS8_AA_MASK) :
+                                   RS8_AA2 | (drawing ? 3u << RS8_AA_SHIFT : 0u);
         bool wide = q.version == RS8_VERSION_XRGB;
         if (r.aa != flags || alpha != wide || (!wide && packed) || srgb ||
             !d->banks9 || d->gpu_capacity < 9 || tall ||
@@ -1338,7 +1342,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
              (q.op != RS8_DRAW && q.op != RS8_DUAL && q.op != RS8_TRIPLE && q.op != RS8_ENV &&
               q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW && q.op != RS8_PS_CASCADE))))
             return ND2_INVALID;
-        r.aa |= RS8_GLIDE_SS2;
+        r.aa |= RS8_GLIDE_SS;
     }
     if (r.aa) {
         unsigned mask = rs8_sample_mask(r.aa);
@@ -1347,7 +1351,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565) ||
             (samples == 2 && (r.aa & RS8_AA4)) || (mask >> samples) ||
             (drawing ? (!super && q.style.z > 1) || d->gpu_samples != samples :
-                       q.op != RS8_CLEAR || mask || (r.aa & RS8_AA_CENTER))) return ND2_INVALID;
+                       q.op != RS8_CLEAR || (mask && !tbuffer) || (r.aa & RS8_AA_CENTER))) return ND2_INVALID;
     } else if (drawing && d->gpu_samples) return ND2_INVALID;
     if (r.counting && (!drawing || pair || !d->gpu)) return ND2_INVALID;
     if (r.clip_tl && (pair || !d->gpu || !drawing || (q.fvf & 14) != 4 ||
@@ -1544,11 +1548,14 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         // partial first clear would expose pixels from an older target.
         if (((samples && samples != d->gpu_samples) || tall != d->gpu_tall) &&
             (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != 7) || q.left || q.top ||
-             q.right != q.width || q.bottom != q.height)) return ND2_INVALID;
+             q.right != q.width || q.bottom != q.height ||
+             (tbuffer && rs8_sample_mask(r.aa) != 15))) return ND2_INVALID;
         uint32_t linear = q.background;
         if (srgb && (q.clear & 1)) q.background = rs8_pack(rs8_srgb_output(rs8_rgba(q.background)));
-        rs8_clear(&r);
+        unsigned selected = tbuffer ? rs8_sample_mask(r.aa) : ~0u;
+        if (selected & 1) rs8_clear(&r);
         for (unsigned i = 1; i < samples; ++i) {
+            if (!(selected & (1u << i))) continue;
             RS8Target next = r;
             next.view[0] = rs8_sample_view(r.view[0], i);
             rs8_clear(&next);

@@ -171,7 +171,7 @@ static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool c
     }
     RS8Target cpu,gpu;
     assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
-    cpu.aa = gpu.aa = sample_bits8(n, mask) | (super ? RS8_GLIDE_SS2 : 0);
+    cpu.aa = gpu.aa = sample_bits8(n, mask) | (super ? RS8_GLIDE_SS : 0);
     RS8Vertex v[6];
     RS8PSFace face = {0};
     quad(v,6,6,64,64,1);
@@ -210,7 +210,8 @@ static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool c
     assert(failed==replay && submissions==before+n && !rs8_pending());
     for (unsigned i=0; i<n; ++i) {
         RS8View c=rs8_sample_view(cpu.view[0],i), g=rs8_sample_view(gpu.view[0],i);
-        int dx=dx8[origin8(n)+i], dy=dy8[origin8(n)+i];
+        unsigned j=origin8(n)+(super && n==4 ? 3-i : i);
+        int dx=dx8[j], dy=dy8[j];
         for (int y=5; y<72; ++y) for (int x=5; x<72; ++x) {
             int a256=(x-6)*256+dx, b256=(y-6)*256+dy;
             bool inside=a256>=0 && b256>=0 && a256+b256<64*256;

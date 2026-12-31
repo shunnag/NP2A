@@ -121,6 +121,9 @@ static inline unsigned rs8_sample_mask(unsigned aa)
 static inline unsigned rs8_position(unsigned aa, unsigned sample)
 {
     if (aa & RS8_AA_CENTER) return 0;
+    // H5 numbers its rotated grid in the opposite order to D3D.
+    // The first sample is observable through the auxiliary buffer.
+    if ((aa & (RS8_GLIDE_SS | RS8_AA4)) == (RS8_GLIDE_SS | RS8_AA4)) sample = 3 - sample;
     unsigned first = aa & RS8_AA9 ? 7 : aa & RS8_AA2 ? 1 : 3;
     return (sample + first) | (rs8_sample_mask(aa) << 4);
 }

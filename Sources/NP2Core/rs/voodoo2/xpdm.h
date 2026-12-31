@@ -18,6 +18,8 @@ enum {
     // Full-size 16-bit colour with optional D16, or ARGB8888 with optional
     // D24S8. COLOR and AUX refer to earlier stores by this context.
     XPDM_VERSION_SS2 = 0x10010, XPDM_VERSION_SS2A1 = 0x10018, XPDM_VERSION_SS2A8 = 0x10020,
+    XPDM_VERSION_SS4 = 0x10030, XPDM_VERSION_SS4A1 = 0x10038, XPDM_VERSION_SS4A8 = 0x10040,
+    // Low bits are common to all the lockable Glide layouts.
     XPDM_SS2_FRONT = 1, XPDM_SS2_COLOR = 2, XPDM_SS2_AUX = 4
 };
 typedef struct {

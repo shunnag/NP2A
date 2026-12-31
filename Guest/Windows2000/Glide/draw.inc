@@ -258,6 +258,9 @@ static BOOL apply_state(void)
     unsigned fog = g.glide_fog ? s->fog : 0;
     if (fog) coords |= D3DFVF_PSIZE;
     CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | coords));
+#ifdef RS_GLIDE3
+    if (g.samples == 4) R(MULTISAMPLEMASK, s->tbuffer);
+#endif
     R(LIGHTING, FALSE);
     R(CULLMODE, D3DCULL_NONE);
     // Even with ZERO/ONE blending, re-quantizing a protected pixel

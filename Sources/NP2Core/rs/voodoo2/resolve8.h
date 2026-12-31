@@ -71,8 +71,8 @@ static bool rs8_may_defer_samples(const ND2 *, uint32_t);
 static void rs8_defer_samples(ND2 *, XpdmSamples, unsigned);
 #endif
 
-// A Glide 3 display chain remains lockable. The two H5 samples have
-// private backing at the same offsets in the two existing side banks.
+// A Glide 3 display chain remains lockable. Each pair of H5 samples
+// has private backing at the same byte offsets as the guest page.
 // A page flip rotates colour addresses but leaves the auxiliary address
 // in place. Keep their restore decisions independent.
 static inline uint16_t rs8_pair16(unsigned a, unsigned b, bool five)
@@ -87,8 +87,30 @@ static inline uint32_t rs8_pair32(uint32_t a, uint32_t b)
     return (a | b) - (((a ^ b) & 0xfefefefeu) >> 1);
 }
 
+// Resolve all four samples at once. Averaging two rounded pairs
+// can be one level too bright, especially for the one-bit alpha.
+static inline unsigned rs8_average4(unsigned a, unsigned b, unsigned c, unsigned d,
+                                    unsigned mask, unsigned units)
+{
+    return (((a & mask) + (b & mask) + (c & mask) + (d & mask) + 2 * units) >> 2) & mask;
+}
+
+static inline uint16_t rs8_quad16(unsigned a, unsigned b, unsigned c, unsigned d, bool five)
+{
+    unsigned rb = rs8_average4(a, b, c, d, five ? 0x7c1fu : 0xf81fu, five ? 0x401u : 0x801u);
+    unsigned ga = rs8_average4(a, b, c, d, five ? 0x83e0u : 0x7e0u, five ? 0x8020u : 0x20u);
+    return (uint16_t)(rb | ga);
+}
+
+static inline uint32_t rs8_quad32(unsigned a, unsigned b, unsigned c, unsigned d)
+{
+    unsigned rb = rs8_average4(a, b, c, d, 0xff00ffu, 0x10001u);
+    unsigned ga = rs8_average4(a >> 8, b >> 8, c >> 8, d >> 8, 0xff00ffu, 0x10001u);
+    return rb | (ga << 8);
+}
+
 // Guest reads see the first D24S8 sample. An LFB write to Z must
-// leave the stencil of the second sample intact, and vice versa.
+// retain each sample's stencil, and vice versa.
 static inline uint32_t rs8_reload_zs(uint32_t pixel, uint32_t first, uint32_t second)
 {
     uint32_t changed = pixel ^ first;
@@ -96,7 +118,7 @@ static inline uint32_t rs8_reload_zs(uint32_t pixel, uint32_t first, uint32_t se
     return (pixel & mask) | (second & ~mask);
 }
 
-static void rs8_exchange_pair(ND2 *d, const XpdmTarget *t, bool depth)
+static void rs8_exchange_glide(ND2 *d, const XpdmTarget *t, unsigned n, bool depth)
 {
     unsigned base = depth ? t->depth : t->base;
     unsigned pitch = depth ? t->z_pitch : t->pitch;
@@ -110,44 +132,71 @@ static void rs8_exchange_pair(ND2 *d, const XpdmTarget *t, bool depth)
         unsigned at = base + y * pitch;
         void *row = (uint8_t *)d->pixels + at;
         uint8_t *plane = samples + y * ND2_GPU_PITCH * bytes;
-        void *a = plane, *b = plane + ND2_GPU_BYTES;
-        void *first = d->banks9->data[0] + at, *second = d->banks9->data[1] + at;
+        void *saved[4] = {d->banks9->data[0] + at, d->banks9->data[1] + at};
+        if (n == 4) {
+            saved[2] = d->banks4->data[0] + at;
+            saved[3] = d->banks4->data[1] + at;
+        }
         if (store) {
-            memcpy(first, a, length);
-            memcpy(second, b, length);
-            if (depth) memcpy(row, a, length);
-            else if (wide) rs8_resolve_row(row, a, t->width, 4, 2);
+            for (unsigned i = 0; i < n; ++i) memcpy(saved[i], plane + i * ND2_GPU_BYTES, length);
+            if (depth) memcpy(row, plane, length);
+            else if (wide || !d->argb1555) rs8_resolve_row(row, plane, t->width, bytes, n);
             else {
-                uint16_t *out = row, *src0 = a, *src1 = b;
+                uint16_t *out = row, *src = (uint16_t *)plane;
+                const unsigned step = ND2_GPU_BYTES / 2;
                 for (unsigned x = 0; x < t->width; ++x)
-                    out[x] = rs8_pair16(src0[x], src1[x], d->argb1555);
+                    out[x] = n == 2 ? rs8_pair16(src[x], src[x+step], true) :
+                        rs8_quad16(src[x], src[x+step], src[x+2*step], src[x+3*step], true);
             }
         } else if (!(t->version & restore)) {
-            memcpy(a, row, length);
-            memcpy(b, row, length);
+            for (unsigned i = 0; i < n; ++i) memcpy(plane + i * ND2_GPU_BYTES, row, length);
         } else if (wide) {
-            uint32_t *dst0 = a, *dst1 = b;
-            const uint32_t *in = row, *saved0 = first, *saved1 = second;
+            uint32_t *out = (uint32_t *)plane;
+            const unsigned step = ND2_GPU_BYTES / 4;
+            const uint32_t *in = row, *a = saved[0], *b = saved[1], *c = saved[2], *e = saved[3];
             for (unsigned x = 0; x < t->width; ++x) {
-                uint32_t pixel = in[x], s0 = saved0[x], s1 = saved1[x];
-                bool keep = !depth && pixel == rs8_pair32(s0, s1);
-                dst0[x] = keep ? s0 : pixel;
-                dst1[x] = depth ? rs8_reload_zs(pixel, s0, s1) : keep ? s1 : pixel;
+                uint32_t pixel = in[x];
+                if (depth) {
+                    out[x] = pixel;
+                    out[x+step] = rs8_reload_zs(pixel, a[x], b[x]);
+                    if (n == 4) {
+                        out[x+2*step] = rs8_reload_zs(pixel, a[x], c[x]);
+                        out[x+3*step] = rs8_reload_zs(pixel, a[x], e[x]);
+                    }
+                    continue;
+                }
+                bool keep = pixel == (n == 2 ? rs8_pair32(a[x], b[x]) :
+                                               rs8_quad32(a[x], b[x], c[x], e[x]));
+                out[x] = keep ? a[x] : pixel;
+                out[x+step] = keep ? b[x] : pixel;
+                if (n == 4) {
+                    out[x+2*step] = keep ? c[x] : pixel;
+                    out[x+3*step] = keep ? e[x] : pixel;
+                }
             }
         } else {
             // A lock or a blit can change part of the visible surface
             // between scenes. Broadcast edits, retain untouched edges.
-            uint16_t *dst0 = a, *dst1 = b;
-            const uint16_t *in = row, *saved0 = first, *saved1 = second;
+            uint16_t *out = (uint16_t *)plane;
+            const unsigned step = ND2_GPU_BYTES / 2;
+            const uint16_t *in = row, *a = saved[0], *b = saved[1], *c = saved[2], *e = saved[3];
             for (unsigned x = 0; x < t->width; ++x) {
-                uint16_t pixel = in[x], s0 = saved0[x], s1 = saved1[x];
-                bool keep = pixel == (depth ? s0 : rs8_pair16(s0, s1, d->argb1555));
-                dst0[x] = keep ? s0 : pixel;
-                dst1[x] = keep ? s1 : pixel;
+                uint16_t pixel = in[x];
+                bool keep = pixel == (depth ? a[x] : n == 2 ? rs8_pair16(a[x], b[x], d->argb1555) :
+                                         rs8_quad16(a[x], b[x], c[x], e[x], d->argb1555));
+                out[x] = keep ? a[x] : pixel;
+                out[x+step] = keep ? b[x] : pixel;
+                if (n == 4) {
+                    out[x+2*step] = keep ? c[x] : pixel;
+                    out[x+3*step] = keep ? e[x] : pixel;
+                }
             }
         }
     }
-    if (store) nd2_mark_banks9(d->banks9, base, base + t->height * pitch);
+    if (store) {
+        nd2_mark_banks9(d->banks9, base, base + t->height * pitch);
+        if (n == 4) nd2_mark_banks9(d->banks4, base, base + t->height * pitch);
+    }
 }
 
 // All addresses and strides have been checked as one transaction.

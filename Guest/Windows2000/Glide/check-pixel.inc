@@ -735,9 +735,9 @@ static BOOL pixel_screens(HWND window)
     return TRUE;
 }
 
-// In H5 two-sample mode the diagonal points are a quarter pixel to
-// each side of centre. Use both geometry and texture boundaries.
-static void ss2_quad(float right, DWORD rgb, float z, float q)
+// A vertical edge at the pixel centre splits both H5 grids in half.
+// Use both geometry and texture boundaries.
+static void ss_quad(float right, DWORD rgb, float z, float q)
 {
     static Vertex2 p[4];
     for (unsigned i = 0; i < 4; ++i) {
@@ -755,14 +755,48 @@ static void ss2_quad(float right, DWORD rgb, float z, float q)
     grDrawTriangle(p+2, p+1, p+3);
 }
 
-static BOOL ss2_edges16(BOOL aux)
+// Exercise the T-buffer mask on clears and draws, including a zero
+// mask, a state save/restore and one pixel covering only sample 0 of
+// the two right-hand taps. The normal 2x path ignores this extension.
+static BOOL ss4_masks(SampleMask3 mask)
+{
+    BYTE state[512];
+    grDitherMode(0);
+    grColorMask(TRUE, ss_a8_test);
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grAlphaBlendFunction(4, 0, 4, 0);
+    grDepthMask(FALSE);
+    grDepthBufferMode(0);
+    mask(15);
+    grBufferClear(0xff, 0, 0);
+    mask(0);
+    grBufferClear(0xffffff, 255, 0);
+    mask(2);
+    grBufferClear(0x00ff00, 255, 0);
+    step = "SS4 clear mask";
+    if (ss_a8_test ? !rgba_pixel(BACK, 32, 24, 0x400040bf) :
+        !page_word3(BACK, 32, 24, ss_a1_test ? 0x0117 : 0x0217)) return FALSE;
+    mask(1);
+    grGlideGetState(state);
+    mask(0);
+    grGlideSetState(state);
+    ss_quad(32.75f, 0xff0000, 0, 1);
+    mask(15);
+    step = "SS4 draw mask";
+    if (ss_a8_test) return rgba_pixel(BACK, 32, 24, 0x80404080) && rgba_pixel(BACK, 33, 24, 0x400040bf);
+    return page_word3(BACK, 32, 24, ss_a1_test ? 0xa110 : 0x4210) &&
+           page_word3(BACK, 33, 24, ss_a1_test ? 0x0117 : 0x0217);
+}
+
+static BOOL ss_edges16(BOOL aux)
 {
     int bits[4] = {0};
-    BOOL five = ss2a1_test;
+    BOOL five = ss_a1_test;
     WORD red = five ? 0xfc00 : 0xf800;
     WORD rb = five ? 0xc010 : 0x8010;
     WORD rg = five ? 0xc200 : 0x8400;
-    step = "SS2 format";
+    step = "SSAA format";
     if (grGet(2, 16, bits) != 16 || bits[0] != 5 || bits[1] != (five ? 5 : 6) ||
         bits[2] != 5 || bits[3] != five || grGet(1, 4, bits) != 4 || bits[0] != (aux ? 16 : 0)) return FALSE;
     grDitherMode(0);
@@ -774,12 +808,12 @@ static BOOL ss2_edges16(BOOL aux)
     grDepthBufferMode(aux);
     grDepthBufferFunction(1);
     grBufferClear(0x0000ff, 0, 65535);
-    ss2_quad(32.5f, 0xff0000, 16384, 1);
-    step = "SS2 edge";
+    ss_quad(32.5f, 0xff0000, 16384, 1);
+    step = "SSAA edge";
     if (!page_word3(BACK, 31, 24, red) || !page_word3(BACK, 32, 24, rb) ||
         !page_word3(BACK, 33, 24, 0x001f)) return FALSE;
     if (aux) {
-        step = "SS2 depth";
+        step = "SSAA depth";
         if (!page_word3(AUX_BUFFER, 31, 24, 16384) || !page_word3(AUX_BUFFER, 33, 24, 65535)) return FALSE;
         Mapping2 view = {.size = sizeof view};
         if (!grLfbLock(WRITE_BUFFER, BACK, 0xff, 0, FALSE, &view) ||
@@ -788,8 +822,8 @@ static BOOL ss2_edges16(BOOL aux)
         if (!grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
         // Only the blue half can pass LESS. Flattening either
         // colour or Z on readback gives a different result.
-        ss2_quad(65.f, 0x00ff00, 32768, 1);
-        step = "SS2 reload";
+        ss_quad(65.f, 0x00ff00, 32768, 1);
+        step = "SSAA reload";
         if (!page_word3(BACK, 31, 24, 0xffff) || !page_word3(BACK, 32, 24, rg) ||
             !page_word3(BACK, 33, 24, five ? 0x83e0 : 0x07e0)) return FALSE;
         grDepthMask(FALSE);
@@ -797,9 +831,9 @@ static BOOL ss2_edges16(BOOL aux)
     }
     grBufferSwap(0);
     ++frames;
-    step = "SS2 swap";
+    step = "SSAA swap";
     if (!page_word3(FRONT, 32, 24, aux ? rg : rb)) return FALSE;
-    step = "SS2 front";
+    step = "SSAA front";
     // After rotating the chain the right tap is still green or blue.
     // Only the left tap takes the white foreground and logarithmic W.
     grRenderBuffer(FRONT);
@@ -807,7 +841,7 @@ static BOOL ss2_edges16(BOOL aux)
         grDepthBufferMode(2);
         grDepthMask(TRUE);
     }
-    ss2_quad(32.5f, 0xffffff, 49152, .25f);
+    ss_quad(32.5f, 0xffffff, 49152, .25f);
     grRenderBuffer(BACK);
     WORD edge = five ? (aux ? 0xc3f0 : 0xc21f) : (aux ? 0x87f0 : 0x841f);
     if (!page_word3(FRONT, 32, 24, edge)) return FALSE;
@@ -819,13 +853,13 @@ static BOOL ss2_edges16(BOOL aux)
     return TRUE;
 }
 
-static BOOL ss2_edges32(BOOL aux)
+static BOOL ss_edges32(BOOL aux)
 {
     FillExt3 clear = (FillExt3)grGetProcAddress("grBufferClearExt");
     FuncExt3 func = (FuncExt3)grGetProcAddress("grStencilFuncExt");
     WriteExt3 write = (WriteExt3)grGetProcAddress("grStencilMaskExt");
     OpExt3 op = (OpExt3)grGetProcAddress("grStencilOpExt");
-    step = "SS2 ARGB format";
+    step = "SSAA ARGB format";
     int bits[4] = {0};
     if (!clear || !func || !write || !op || grGet(2, 16, bits) != 16 ||
         bits[0] != 8 || bits[1] != 8 || bits[2] != 8 || bits[3] != 8 ||
@@ -844,13 +878,13 @@ static BOOL ss2_edges32(BOOL aux)
         op(0, 0, 2);
         clear(0xff, 0, 0x445566, 0x18);
     } else grBufferClear(0xff, 0, 0);
-    ss2_quad(32.5f, 0xff0000, 0x123456, 1);
-    step = "SS2 ARGB edge";
+    ss_quad(32.5f, 0xff0000, 0x123456, 1);
+    step = "SSAA ARGB edge";
     if (!rgba_pixel(BACK, 31, 24, 0xffff0000) || !rgba_pixel(BACK, 32, 24, 0x80800080) ||
         !rgba_pixel(BACK, 33, 24, 0x000000ff)) return FALSE;
     if (aux) {
-        step = "SS2 D24S8";
-        // The first sample is at (+1/4, +1/4), to the right of the edge.
+        step = "SSAA D24S8";
+        // Sample 0 is to the right of the edge on both grids.
         if (!rgba_pixel(AUX_BUFFER, 31, 24, 0xa5123456) ||
             !rgba_pixel(AUX_BUFFER, 32, 24, 0x18445566) ||
             !rgba_pixel(AUX_BUFFER, 33, 24, 0x18445566)) return FALSE;
@@ -859,16 +893,16 @@ static BOOL ss2_edges32(BOOL aux)
             view.format != 5 || view.stride < 4*width) return FALSE;
         ((DWORD *)((BYTE *)view.pixels + 24*view.stride))[31] = 0x4f765432;
         if (!grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
-        // A Z32 write changes both depths without copying stencil
-        // between samples. Only the blue sample should pass EQUAL.
+        // A Z32 write updates every depth without copying stencil
+        // between samples. Only the blue taps should pass EQUAL.
         DWORD z = 0x33445599;
-        step = "SS2 Z32";
+        step = "SSAA Z32";
         if (!grLfbWriteRegion(AUX_BUFFER, 32, 24, 8, 1, 1, FALSE, 4, &z) ||
             !rgba_pixel(AUX_BUFFER, 32, 24, 0x18334455)) return FALSE;
         func(2, 0x18, 255);
         op(0, 0, 0);
-        ss2_quad(65.f, 0x00ff00, 0x102030, 1);
-        step = "SS2 stencil reload";
+        ss_quad(65.f, 0x00ff00, 0x102030, 1);
+        step = "SSAA stencil reload";
         if (!rgba_pixel(BACK, 31, 24, 0x4f765432) || !rgba_pixel(BACK, 32, 24, 0xff808000) ||
             !rgba_pixel(BACK, 33, 24, 0xff00ff00)) return FALSE;
         grDisable(7);
@@ -877,23 +911,23 @@ static BOOL ss2_edges32(BOOL aux)
     }
     grBufferSwap(0);
     ++frames;
-    step = "SS2 ARGB swap";
+    step = "SSAA ARGB swap";
     if (!rgba_pixel(FRONT, 32, 24, aux ? 0xff808000 : 0x80800080)) return FALSE;
     grRenderBuffer(FRONT);
-    ss2_quad(32.5f, 0xffffff, 0, 1);
+    ss_quad(32.5f, 0xffffff, 0, 1);
     grRenderBuffer(BACK);
-    step = "SS2 ARGB front";
+    step = "SSAA ARGB front";
     return rgba_pixel(FRONT, 32, 24, aux ? 0xff80ff80 : 0x808080ff);
 }
 
-static BOOL ss2_chart(BOOL aux)
+static BOOL ss_chart(BOOL aux)
 {
     unsigned h = width * 3/4;
-    BOOL five = ss2a1_test;
+    BOOL five = ss_a1_test;
     WORD red = five ? 0xfc00 : 0xf800;
     WORD rb = five ? 0xc010 : 0x8010;
-    if (!(ss2a8_test ? ss2_edges32(aux) : ss2_edges16(aux))) return FALSE;
-    step = "SS2 texture";
+    if (!(ss_a8_test ? ss_edges32(aux) : ss_edges16(aux))) return FALSE;
+    step = "SSAA texture";
     WORD texels[4] = {0xfc00, 0x801f, 0xfc00, 0x801f};
     Texture2 map = {LOD_2, LOD_2, SQUARE, ARGB1555, texels};
     grTexDownloadMipMap(0, 0, 3, &map);
@@ -902,22 +936,25 @@ static BOOL ss2_chart(BOOL aux)
     grAlphaCombine(3, 8, 1, 1, FALSE);
     grTexFilterMode(0, 0, 0);
     grBufferClear(0, 0, 0);
-    ss2_quad(65.f, 0xffffff, 0, 1);
-    if (ss2a8_test) {
+    ss_quad(65.f, 0xffffff, 0, 1);
+    if (ss_a8_test) {
         if (!rgba_pixel(BACK, 31, 24, 0xffff0000) || !rgba_pixel(BACK, 32, 24, 0xff800080) ||
             !rgba_pixel(BACK, 33, 24, 0xff0000ff)) return FALSE;
     } else if (!page_word3(BACK, 31, 24, red) || !page_word3(BACK, 32, 24, rb) ||
                !page_word3(BACK, 33, 24, five ? 0x801f : 0x001f)) return FALSE;
     grBufferSwap(0);
     ++frames;
-    step = "SS2 diagonal";
+    step = "SSAA diagonal";
     grColorCombine(1, 0, 0, 0, FALSE);
     grAlphaCombine(1, 0, 0, 0, FALSE);
-    grBufferClear(ss2a8_test ? 0x0020ff : five ? 0x0040ff : 0x0000ff, 0, 0);
+    grBufferClear(ss_a8_test ? 0x0020ff : five ? 0x0040ff : 0x0000ff, 0, 0);
     static Vertex2 p[3];
+    // Cover one of the four taps along the diagonal, rather than
+    // reproducing the two-sample image with duplicate points.
+    float extent = (float)h - (ss4_test ? .375f : 0.f);
     for (unsigned i = 0; i < 3; ++i) {
-        p[i].x = i == 1 ? (float)h : 0;
-        p[i].y = i == 2 ? (float)h : 0;
+        p[i].x = i == 1 ? extent : 0;
+        p[i].y = i == 2 ? extent : 0;
         p[i].r = p[i].a = 255;
         p[i].oow = 1;
     }
@@ -927,35 +964,45 @@ static BOOL ss2_chart(BOOL aux)
     grDrawTriangle(p, p+1, p+2);
     grBufferSwap(0);
     ++frames;
-    if (ss2a8_test)
-        return rgba_pixel(FRONT, h-18, 16, 0xffff0000) && rgba_pixel(FRONT, h-17, 16, 0x80801080) &&
+    if (ss_a8_test)
+        return rgba_pixel(FRONT, h-18, 16, 0xffff0000) && rgba_pixel(FRONT, h-17, 16, ss4_test ? 0x404018bf : 0x80801080) &&
                rgba_pixel(FRONT, h-16, 16, 0x000020ff);
-    return page_word3(FRONT, h-18, 16, red) && page_word3(FRONT, h-17, 16, five ? 0xc090 : rb) &&
+    WORD edge = ss4_test ? (five ? 0x20d7 : 0x4017) : (five ? 0xc090 : rb);
+    return page_word3(FRONT, h-18, 16, red) && page_word3(FRONT, h-17, 16, edge) &&
            page_word3(FRONT, h-16, 16, five ? 0x011f : 0x001f);
 }
 
-static BOOL ss2_screens(HWND window)
+static BOOL ss_screens(HWND window)
 {
     static const unsigned modes[] = {7, 8, 12}, widths[] = {640, 800, 1024};
     OpenExt3 open = (OpenExt3)grGetProcAddress("grSstWinOpenExt");
     SampleMask3 mask = (SampleMask3)grGetProcAddress("grTBufferWriteMaskExt");
     int bits;
-    unsigned format = ss2a8_test ? 8 : ss2a1_test ? 7 : 6;
-    unsigned query = ss2a8_test ? RS8_GLIDE_SS2A8_QUERY :
-                     ss2a1_test ? RS8_GLIDE_SS2A1_QUERY : RS8_GLIDE_SS2_QUERY;
-    int reply = ss2a8_test ? RS8_GLIDE_SS2A8_REPLY :
-                ss2a1_test ? RS8_GLIDE_SS2A1_REPLY : RS8_GLIDE_SS2_REPLY;
+    unsigned format = ss_a8_test ? 8 : ss_a1_test ? 7 : 6;
+    unsigned query = ss_a8_test ? RS8_GLIDE_SS2A8_QUERY :
+                     ss_a1_test ? RS8_GLIDE_SS2A1_QUERY : RS8_GLIDE_SS2_QUERY;
+    int reply = ss_a8_test ? RS8_GLIDE_SS2A8_REPLY :
+                ss_a1_test ? RS8_GLIDE_SS2A1_REPLY : RS8_GLIDE_SS2_REPLY;
+    if (ss4_test) {
+        format += 3;
+        if (grGet(RS8_GLIDE_SS4_QUERY, 4, &bits) != 4 || bits != RS8_GLIDE_SS4_REPLY) {
+            missing_extension = "4x SSAA";
+            return FALSE;
+        }
+    }
     if (!open || !mask || grGet(query, 4, &bits) != 4 || bits != reply) {
-        missing_extension = ss2a8_test ? "2x ARGB8888" : ss2a1_test ? "2x ARGB1555" : "2x RGB565";
+        missing_extension = ss_a8_test ? "2x ARGB8888" : ss_a1_test ? "2x ARGB1555" : "2x RGB565";
         return FALSE;
     }
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
-        step = "SS2 open";
+        step = "SSAA open";
         unsigned context = open(window, modes[i], 0, 0, 0, format, i == 1 ? 3 : 2, i != 0);
         if (!context || !setup3(context) || open(window, modes[i], 0, 0, 0, 0xff, 2, 0)) return FALSE;
-        mask(0); // H5 ignores the mask with fewer than four samples.
-        if (!ss2_chart(i != 0)) return FALSE;
+        if (ss4_test) {
+            if (!ss4_masks(mask)) return FALSE;
+        } else mask(0); // H5 ignores the mask with fewer than four samples.
+        if (!ss_chart(i != 0)) return FALSE;
         if (i == 2) hold_screen();
         if (!grSstWinClose(context)) return FALSE;
     }

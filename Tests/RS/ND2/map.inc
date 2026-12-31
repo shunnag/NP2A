@@ -226,7 +226,29 @@ __attribute__((visibility("default"))) int nd2_banks_test(int present, int resum
 {
     ND2Banks9 *b = rs_nd2.banks9;
     VERIFY(b && rs_nd2.gpu_capacity == 9);
-    const unsigned rgb = present == 3 ? 1024 * 768 * 4 : 640 * 480 * 2;
+    const unsigned rgb = present >= 3 ? 1024 * 768 * 4 : 640 * 480 * 2;
+    // A smaller quad primary can coexist with a larger paired one.
+    // Exercise both a fresh restore and a stale page in the extra pair.
+    if (present == 4) {
+        unsigned bytes = 640 * 480 * 2;
+        if (!resume) VERIFY(nd2_reserve_samples4(&rs_nd2));
+        ND2Banks9 *q = rs_nd2.banks4;
+        VERIFY(q);
+        if (resume) {
+            VERIFY(q->data[0][bytes-1] == 91 && q->data[1][ND2_SIZE-1] == 157);
+            VERIFY(q->data[0][32u << 20] == 0 && !q->bits[(32u << 20)/ND2_PAGE/64]);
+        } else {
+            nd2_mark_banks9(q, 0, bytes);
+            nd2_mark_banks9(q, ND2_SIZE - 1, ND2_SIZE);
+            q->data[0][bytes-1] = 91;
+            q->data[1][ND2_SIZE-1] = 157;
+        }
+    } else if (resume) VERIFY(!rs_nd2.banks4);
+    else if (!present) {
+        VERIFY(!rs_nd2.banks4 && nd2_reserve_samples4(&rs_nd2));
+        nd2_mark_banks9(rs_nd2.banks4, 32u << 20, (32u << 20)+1);
+        rs_nd2.banks4->data[0][32u << 20] = 255;
+    }
     const unsigned at[] = {present >= 2 ? 0 : 3u << 20, ND2_SIZE - 1, 32u << 20};
     if (present >= 2) {
         if (resume) {

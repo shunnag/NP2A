@@ -330,6 +330,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
 #ifdef RS_XPDM_DDI9
+                escape != RS8_GLIDE_SS4_QUERY && escape != RS8_GLIDE_SS4_ACTIVE &&
                 escape != RS8_GLIDE_SS2_QUERY && escape != RS8_GLIDE_SS2_ACTIVE &&
                 escape != RS8_GLIDE_SS2A1_QUERY && escape != RS8_GLIDE_SS2A1_ACTIVE &&
                 escape != RS8_GLIDE_SS2A8_QUERY && escape != RS8_GLIDE_SS2A8_ACTIVE &&
@@ -353,6 +354,17 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
+    if (escape == RS8_GLIDE_SS4_QUERY || escape == RS8_GLIDE_SS4_ACTIVE) {
+        BOOL ok = enabled && nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS4);
+        ULONG tag = RS8_GLIDE_SS4_REPLY;
+        if (escape == RS8_GLIDE_SS4_ACTIVE) {
+            ok = ok && owner && !owner->failed && owner->glide_samples == 4;
+            if (ok) tag = owner->glide_rgba ? RS8_GLIDE_SS4A8_TAG :
+                          owner->glide_1555 ? RS8_GLIDE_SS4A1_TAG : RS8_GLIDE_SS4_TAG;
+        }
+        EngReleaseSemaphore(lock);
+        return ok ? tag : 0;
+    }
     BOOL a1 = escape == RS8_GLIDE_SS2A1_QUERY || escape == RS8_GLIDE_SS2A1_ACTIVE;
     BOOL ss2 = a1 || escape == RS8_GLIDE_SS2_QUERY || escape == RS8_GLIDE_SS2_ACTIVE;
     if (ss2 || escape == ND2_1555_QUERY || escape == RS8_GLIDE_1555_ACTIVE) {
@@ -361,10 +373,10 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                   queue_supported(primary) && rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]) &&
                   nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], features);
         if (escape == RS8_GLIDE_SS2_ACTIVE || escape == RS8_GLIDE_SS2A1_ACTIVE)
-            ok = ok && owner && !owner->failed && owner->glide_ss2 &&
+            ok = ok && owner && !owner->failed && owner->glide_samples == 2 &&
                  !owner->glide_rgba && !!owner->glide_1555 == !!a1;
         if (escape == RS8_GLIDE_1555_ACTIVE)
-            ok = ok && owner && !owner->failed && owner->glide_1555 && !owner->glide_ss2;
+            ok = ok && owner && !owner->failed && owner->glide_1555 && !owner->glide_samples;
         EngReleaseSemaphore(lock);
         return ok ? (a1 ? RS8_GLIDE_SS2A1_REPLY : ss2 ? RS8_GLIDE_SS2_REPLY : ND2_LFB_1555) : 0;
     }
@@ -377,7 +389,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
                   rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         if (escape == RS8_GLIDE_8888_ACTIVE || escape == RS8_GLIDE_SS2A8_ACTIVE)
-            ok = ok && owner && !owner->failed && owner->glide_rgba && !!owner->glide_ss2 == !!a8;
+            ok = ok && owner && !owner->failed && owner->glide_rgba && owner->glide_samples == (a8 ? 2u : 0u);
         ULONG reply = RS8_GLIDE_8888_REPLY;
         if (a8) {
             ok = ok && primary->glide_z24 &&

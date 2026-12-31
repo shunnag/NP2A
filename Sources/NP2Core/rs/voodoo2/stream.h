@@ -4,9 +4,10 @@
 #pragma once
 #include "channels8.h"
 
-// Bit 31 of cards selects two independent shading passes
-// for transformed Glide draws. Keep it outside the op word.
-#define RS8_GLIDE_SS2 (1u << 31)
+// Bit 31 of cards requests independent shading for each Glide
+// sample. The sample count and full mask stay in the op word.
+#define RS8_GLIDE_SS (1u << 31)
+#define RS8_GLIDE_SS2 RS8_GLIDE_SS
 
 enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,

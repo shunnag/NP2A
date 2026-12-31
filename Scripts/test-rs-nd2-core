@@ -385,11 +385,15 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     for count, flags, tall, pages in ((1, 0, False, 0), (2, 0x08000000, False, 0),
                                       (4, 0x10000000, False, 0), (9, 0x18000000, False, 1),
                                       (1, 0, True, 0), (1, 0, False, 1),
-                                      (2, 0x08000000, False, 150), (2, 0x08000000, False, 768)):
+                                      (2, 0x08000000, False, 150), (2, 0x08000000, False, 768),
+                                      (4, 0x10000000, False, 768), (1, 0, False, 768)):
+        quad = pages == 768 and count in (1, 4)
         banks, primary = pages > 0, pages > 1
         mode = f"xrgb-gpu{count}" + ("-tall" if tall else "") + ("-banks" if banks else "")
         if primary:
             mode += "-primary32" if pages == 768 else "-primary"
+        if quad:
+            mode += "-quad"
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
@@ -398,13 +402,30 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         length = 0x800000 if tall else count * 0x600000
         tail = start + 36 + 0x300004 + length
         bank_size = 2048 + 2*(pages+1)*4096 if banks else 0
-        if (size != tail - start + bank_size + 8 or tag != (0x80300004 | flags) or
+        extra_size = 2048 + 2*151*4096 if quad else 0
+        if (size != tail - start + bank_size + extra_size + 8 or tag != (0x80300004 | flags) or
+                bool(data[start+6] & 2) != quad or
                 bool(data[start+6] & 0x40) != tall or bool(data[start+6] & 0x10) != (count == 9) or
                 bool(data[start+6] & 8) != banks or bool(data[start+6] & 4) != primary):
             raise SystemExit(f"Unexpected {mode} layout")
         bad = []
         invalid(mode + "-rows", data[:start+6] + bytes([data[start+6] ^ 0x40]) + data[start+7:])
         invalid(mode + "-bank-tag", data[:start+6] + bytes([data[start+6] ^ 8]) + data[start+7:])
+        invalid(mode + "-quad-tag", data[:start+6] + bytes([data[start+6] ^ 2]) + data[start+7:])
+        if quad:
+            offset = tail + bank_size
+            extra = int.from_bytes(data[offset:offset+2048], "little")
+            if extra != ((1 << 150) - 1 | (1 << 16383)):
+                raise SystemExit("Unexpected quad sample bank map")
+            # Recompute the checksum. Neither a hole in the primary
+            # nor a fourth sample without its first pair is legal.
+            for label, bit, replacement in (("hole", 2, 767), ("orphan", 16383, 16382)):
+                b = bytearray(data)
+                b[offset + bit//8] ^= 1 << (bit%8)
+                b[offset + replacement//8] |= 1 << (replacement%8)
+                checksum = start + size - 4
+                struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+                invalid(mode + "-quad-" + label, b)
         if banks:
             bitmap = data[tail:tail+2048]
             low = (1 << pages) - 1 if primary else 1 << 768
@@ -423,7 +444,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                     checksum = start + size - 4
                     struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
                     invalid(mode + "-primary-" + label, b)
-            if count == 1:
+            if count == 1 and not quad:
                 # A valid CRC must not make guest scanout memory a sample bank.
                 b = bytearray(data)
                 b[tail], b[tail+96] = 1, 0

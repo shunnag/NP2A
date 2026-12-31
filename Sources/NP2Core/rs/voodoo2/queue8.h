@@ -349,7 +349,7 @@ static void rs8_select_pass(RS8Queue *a, RS8Passes *p)
         p->previous = offset;
         // Supersampling shades the translated geometry at the current
         // point. Only MSAA needs a return to the pixel centre.
-        if (a->aa & RS8_GLIDE_SS2) return;
+        if (a->aa & RS8_GLIDE_SS) return;
         a->region.features |= position << RS8_POSITION_SHIFT;
         if (rs8_legacy_profile) a->region.features |= RS8_LEGACY_MSAA;
     }
