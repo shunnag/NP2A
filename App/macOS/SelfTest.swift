@@ -824,6 +824,7 @@ enum SelfTest {
                     sample["audioRMS"] = rms
                     sample["audioDroppedFrames"] = stats.droppedFrames &- (lastStats?.droppedFrames ?? 0)
                     sample["audioUnderruns"] = stats.underruns &- (lastStats?.underruns ?? 0)
+                    sample["audioUnderrunFrames"] = stats.underrunFrames &- (lastStats?.underrunFrames ?? 0)
                     lastStats = stats
                 }
                 sampler.intervals.append(sample)
@@ -1054,6 +1055,7 @@ enum SelfTest {
             audio["pulledFrames"] = stats.pulledFrames
             audio["droppedFrames"] = stats.droppedFrames
             audio["underruns"] = stats.underruns
+            audio["underrunFrames"] = stats.underrunFrames
             audio["peak"] = stats.peakLevel
             audio["rms"] = stats.rmsLevel
             audio["peakDBFS"] = decibels(stats.peakLevel)
@@ -3532,7 +3534,8 @@ enum SelfTest {
         if let output {
             let stats = output.statistics
             report["statisticsBefore"] = ["renderedFrames": stats.renderedFrames, "pulledFrames": stats.pulledFrames,
-                                          "droppedFrames": stats.droppedFrames, "underruns": stats.underruns]
+                                          "droppedFrames": stats.droppedFrames, "underruns": stats.underruns,
+                                          "underrunFrames": stats.underrunFrames]
         }
         do {
             let values = try await session.settings(CoreCatalog(session.kind).machineSettingsKeys)

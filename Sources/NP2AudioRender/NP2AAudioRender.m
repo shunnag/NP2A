@@ -29,6 +29,7 @@ static _Atomic uint64_t s_rendered;
 static _Atomic uint64_t s_pulled;
 static _Atomic uint64_t s_dropped;
 static _Atomic uint64_t s_underruns;
+static _Atomic uint64_t s_underrun_frames;
 static _Atomic uint32_t s_peak;
 static _Atomic uint32_t s_interval_peak;
 static _Atomic uint64_t s_sum_squares;
@@ -184,6 +185,7 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames, Playback *pla
 	if (api != NULL && got_total < frames && api->audio_output_epoch() == playback->epoch) {
 		if (atomic_load_explicit(&s_pulled, memory_order_relaxed) > 0) {
 			atomic_fetch_add_explicit(&s_underruns, 1, memory_order_relaxed);
+			atomic_fetch_add_explicit(&s_underrun_frames, frames - got_total, memory_order_relaxed);
 		}
 	}
 	atomic_fetch_add_explicit(&s_pulled, got_total, memory_order_relaxed);
@@ -233,6 +235,7 @@ NP2AAudioRenderStats NP2AAudioRenderGetStats(void)
 	stats.pulledFrames = atomic_load_explicit(&s_pulled, memory_order_relaxed);
 	stats.droppedFrames = atomic_load_explicit(&s_dropped, memory_order_relaxed);
 	stats.underruns = atomic_load_explicit(&s_underruns, memory_order_relaxed);
+	stats.underrunFrames = atomic_load_explicit(&s_underrun_frames, memory_order_relaxed);
 	stats.peak = atomic_load_explicit(&s_peak, memory_order_relaxed);
 	stats.sumSquares = atomic_load_explicit(&s_sum_squares, memory_order_relaxed);
 	stats.sampleCount = atomic_load_explicit(&s_sample_count, memory_order_relaxed);
@@ -245,6 +248,7 @@ void NP2AAudioRenderResetStats(void)
 	atomic_store_explicit(&s_pulled, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_dropped, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_underruns, 0, memory_order_relaxed);
+	atomic_store_explicit(&s_underrun_frames, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_peak, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_interval_peak, 0, memory_order_relaxed);
 	atomic_store_explicit(&s_sum_squares, 0, memory_order_relaxed);

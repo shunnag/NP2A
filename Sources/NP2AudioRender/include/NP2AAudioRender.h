@@ -67,6 +67,9 @@ typedef struct NP2AAudioRenderStats {
 	/** Render calls that ran out of emulator audio and padded with silence
 	    while frames had been pulled before (counted after the first sample). */
 	uint64_t underruns;
+	/** Stereo frames padded in counted underruns. A partial pull contributes
+	    only its shortfall. Priming and silent fast forward contribute none. */
+	uint64_t underrunFrames;
 	/** Level of the emulator audio the callback outputs, measured before the
 	    mixer's volume and mute: the largest absolute sample (0...32768), the
 	    sum of the squared samples and the number of samples (both channels). */
