@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Match installed Windows 2000 display files to the actual driver disks.
+Read a powered-off PC-98 HDI. This does not identify a running driver.
+Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from hashlib import sha256
+from pathlib import Path, PurePosixPath
+import runpy
+import shutil
+import struct
+import subprocess
+import tempfile
+
+RS = Path(__file__).resolve().parents[1] / "Tests/RS"
+volume = runpy.run_path(str(RS / "Win2000/hal.py"))["volume"]
+media = runpy.run_path(str(RS / "Win32/media.py"))
+PAIRS = (("RS2D.DLL", "RS2D.SYS"), ("NPDISP.DLL", "NPDISPM.SYS"))
+GLIDE = ("GLIDE2X.DLL", "RSGTA2.EXE")
+
+
+def image(path):
+    with path.open("rb") as f:
+        return media["read_disk"](f.read(media["SIZE"] + 1))
+
+
+def references(driver, gta2):
+    files = image(driver)
+    pairs = [(dll, sys) for dll, sys in PAIRS if dll in files and sys in files]
+    if len(pairs) != 1:
+        raise ValueError("Expected exactly one RS2D or NPDISP driver pair on the disk")
+    dll, sys = pairs[0]
+    expected = {f"WINNT/system32/{dll}": files[dll],
+                f"WINNT/system32/drivers/{sys}": files[sys]}
+    if gta2:
+        game = image(gta2)
+        expected.update((name, game.get(name)) for name in GLIDE)
+    for name, data in expected.items():
+        if not isinstance(data, bytes) or not data:
+            raise ValueError(f"Missing reference file {name}")
+    return expected
+
+
+def installed(expected, paths):
+    def unique(candidates, label):
+        if len(candidates) != 1:
+            raise ValueError(f"Expected one installed {label}, found {len(candidates)}")
+        return candidates[0]
+
+    if "GLIDE2X.DLL" in expected:
+        exe = unique([s for s in paths if s.rsplit("/", 1)[-1].casefold() == "gta2.exe"], "GTA2.EXE")
+        folder = PurePosixPath(exe).parent
+        if folder.is_absolute() or ".." in folder.parts:
+            raise ValueError("Unexpected GTA2 path")
+    for key, data in expected.items():
+        target = str(folder / key) if key in GLIDE else key
+        yield unique([s for s in paths if s.casefold() == target.casefold()], target), data
+
+
+def check(part, seven, expected):
+    names = [name.rsplit("/", 1)[-1] for name in expected]
+    if "GLIDE2X.DLL" in expected:
+        names.append("GTA2.EXE")
+    args = ["-tntfs", "-ssc-", "-spd", "--", part]
+    listing = subprocess.check_output([seven, "l", "-ba", "-slt", "-r", *args, *names],
+                                      stdin=subprocess.DEVNULL, timeout=90)
+    paths = [row[7:] for row in listing.decode("utf-8").splitlines()
+             if row.startswith("Path = ") and not row.startswith("Path = [")]
+    for path, data in installed(expected, paths):
+        # Only stream the named files. A longer file, even with the same
+        # prefix, is a mismatch. Never extract guest paths on the host.
+        with subprocess.Popen([seven, "x", "-so", *args, path], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE) as proc:
+            actual = proc.stdout.read(len(data) + 1)
+            if len(actual) > len(data):
+                proc.kill()
+            if proc.wait() or actual != data:
+                raise ValueError(f"File does not match the driver disk: {path}")
+        print(sha256(actual).hexdigest(), len(actual), path)
+
+
+def verify(disk, expected):
+    seven = shutil.which("7zz") or shutil.which("7z")
+    if not seven:
+        raise ValueError("Install 7-Zip (7zz or 7z)")
+    before = disk.stat()
+    with tempfile.TemporaryDirectory(prefix="np2a-driver-") as tmp:
+        if shutil.disk_usage(tmp).free < before.st_size + (1 << 30):
+            raise ValueError("Allow one HDI plus 1 GiB free in TMPDIR")
+        part = Path(tmp) / "volume.ntfs"
+        volume(disk, part)
+        check(part, seven, expected)
+    after = disk.stat()
+    if (before.st_ino != after.st_ino or before.st_dev != after.st_dev or
+            before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns):
+        raise ValueError("HDI changed during verification")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--disk", required=True, type=Path, help="shut down HDI, WINNT on first NTFS partition")
+    parser.add_argument("--driver", required=True, type=Path, help="RS2D or NPDISP driver HDM")
+    parser.add_argument("--gta2-fd", type=Path, help="also compare GTA2's local Glide 2 DLL and launcher")
+    args = parser.parse_args()
+    try:
+        verify(args.disk, references(args.driver, args.gta2_fd))
+    except (ValueError, OSError, subprocess.SubprocessError, struct.error) as exc:
+        parser.exit(1, f"{exc}\n")
+    print("Installed files match. Check the active display device separately in Windows.")
+
+
+if __name__ == "__main__":
+    main()

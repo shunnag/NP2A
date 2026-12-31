@@ -357,6 +357,7 @@ def main():
                 require({"Scripts/test-rs-at-glide", "Tests/RS/Voodoo2/AT/media.py",
                          "Scripts/build-rs-glide", "Scripts/test-rs-glide", "Tests/RS/Voodoo2/Glide/layout.c",
                          "Scripts/build-rs-mesafx", "Scripts/check-rs-wgl",
+                         "Scripts/check-rs-win2000-drivers", "Tests/RS/RS2D/XPDM/test-drivers.py",
                          "Guest/Windows2000/OpenGL/application.c", "Guest/Windows2000/OpenGL/probe.c",
                          "Guest/Windows2000/OpenGL/check-large.inc", "Guest/Windows2000/OpenGL/texuma.inc",
                          "Tests/RS/Voodoo2/Glide/texuma.c",
@@ -624,6 +625,7 @@ def main():
                          "Tests/RS/Work/win32-draw.h"} <= paths, label + " lost Windows device hooks or tests")
                 require("Scripts/test-rs-helpers" in paths and
                         not ({"Scripts/test-rs-app", "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000",
+                              "Scripts/check-rs-win2000-drivers", "Tests/RS/RS2D/XPDM/test-drivers.py",
                               "Scripts/check-rs-wgl", "Tests/RS/Display/pixels.c"} & paths),
                         label + " must keep helper counts and exclude RS bundle-specific playback")
                 require(("App/macOS/QuickStartView.swift" in paths) == (label == "settings"),
