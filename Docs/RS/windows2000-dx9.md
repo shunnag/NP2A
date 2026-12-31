@@ -388,6 +388,15 @@ PC-9821版Windows 2000で、RS側とWindows側の頂点処理をそれぞれ通�
 
 Windows 2000から [`ps_2_0` の命令](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-instructions-ps-2-0)を受け取ります。[Windows側](../../Tests/RS/RS2D/XPDM/pixels20.inc)と[Mac側](../../Sources/NP2Core/rs/voodoo2/pixel_program20.h)で、演算64枠、テクスチャ32枠、一時レジスタ12本、定数32本などの範囲を検査します。テクスチャ座標8組とサンプラー16個は独立です。当初は2Dとキューブマップ、カラー出力1枚、深度出力に対応しました。後に複数のカラー出力と立体テクスチャを追加しました。2.x の分岐は[0.8.48](#0848-のピクセルシェーダーの静的な分岐)と[0.8.49](#0849-の画素ごとの分岐)で追加しました。
 
+ピクセルシェーダー 2.x と 3.0 の定数は、使っていないレジスタも含めてまとめて届きます。
+[Mac 側で読み込むとき](../../Sources/NP2Core/rs/voodoo2/pixel_draw8.h)は、
+有限値をビット単位で保ち、非有限値が混ざっていても描画を続けます。
+RS では CPU と Metal の描画用コピーで NaN を 0 に、正負の無限大を同じ符号の
+`FLT_MAX` に置き換えます。Windows 側の定数は書き換えません。
+[2.0 の試験](../../Tests/RS/RS2D/XPDM/test-pixel20.inc)は未使用の定数に NaN があっても
+`texkill` の判定が働くことを、[3.0 の試験](../../Tests/RS/RS2D/XPDM/test-pixel30.inc)は
+ページをまたぐ `c32` と最後の `c223` で同じ扱いになることを確かめます。
+
 [演算と画像の参照](../../Sources/NP2Core/rs/voodoo2/pixel_math20.h)はCPUとMetalで共通です。ある命令の結果を次のテクスチャの座標に使うとき、縮小段の選択やフィルタの切り替えに必要な場合は、隣の画素での演算も追跡します。座標を読み込んだレジスタに色を書き戻しても、現在の画素と隣の画素の座標が混ざらないようにします。[描画試験](../../Tests/RS/RS2D/XPDM/test-metal-ps20.inc)では、手元の座標、画像、プログラムをすべて上書きした後にMetal側で失敗を起こし、CPUで描き直した結果もRGB565とXRGBの両方で照合します。
 
 `A:\RSDX9.EXE /ps20` と `/ps20sw` の[試験](../../Guest/Windows2000/Voodoo2/d3d9/ps20.inc)は、`/npot` の90画面に各モード3画面ずつ追加します。

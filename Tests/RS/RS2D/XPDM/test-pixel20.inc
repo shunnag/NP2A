@@ -155,8 +155,12 @@ static void pixel_draw20(ND2 *d)
         d->gpu[pos] = 0x1f;
         d->gpu[ND2_GPU_WORDS + pos] = 32768;
     }
+    // TEXKILL still needs the sign of c31.w. Ignore the unused c0 NaN
+    // and keep the other lanes of c31 when one component is exceptional.
+    code.constants[0][1] = 0x7fc00001;
+    code.constants[31][2] = 0x7f800000;
     for (unsigned i = 0; i < 2; ++i) {
-        code.constants[31][3] = i ? 0 : 0xbf800000u;
+        code.constants[31][3] = i ? 0x7fc00000u : 0xbf800000u;
         memcpy(ram + addr, &code, sizeof code);
         assert(pixel_issue(d, &call) == ND2_OK);
         for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {

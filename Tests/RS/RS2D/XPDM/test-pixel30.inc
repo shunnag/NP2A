@@ -141,6 +141,13 @@ static void ps_math30(ND2 *d)
     RS8PSBinding bind = {.program = 0x4001};
     h.base.program.words = n;
     h.high = 0x6ffe;
+    // c32 starts two bytes before a page boundary. The host must leave
+    // the source page, finite siblings and signed zero unchanged.
+    const unsigned raw[] = {0xff800000u, 0x7f800000u, 0x7f800001u, 0x80000000u};
+    memcpy(s.high, raw, sizeof raw);
+    s.high[191].y = NAN;
+    wire.constants[15][1] = 0xffc00001;
+    wire.constants[15][2] = 0x7f7fffff;
     memcpy(high+0xffe,s.high,sizeof s.high);
     for (unsigned i = 0; i < 5; ++i) {
         unsigned a = 0xe000 - i*ND2_PAGE;
@@ -160,6 +167,10 @@ static void ps_math30(ND2 *d)
         memset(&s,0,sizeof s);
         assert(rs8_ps20_open(d,&bind,&s) == (j==7));
     }
+    assert(!memcmp(high+0xffe,raw,sizeof raw));
+    assert(s.high[0].x == -FLT_MAX && s.high[0].y == FLT_MAX);
+    assert(!s.high[0].z && !s.high[0].w && signbit(s.high[0].w));
+    assert(!s.high[191].y && !s.constants[15].y && s.constants[15].z == FLT_MAX);
     m->vertex_pages = m->shader_pages = NULL;
     memset(pages,0,sizeof pages);
     memset(high,0,sizeof high);
