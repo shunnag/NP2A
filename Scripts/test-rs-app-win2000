@@ -411,7 +411,7 @@ GDI_PROBES = {
     "scale": (0x52535343, 1024, 8, "SCALE", "clipped and overlapping stretches"),
     "lines": (0x52534c4e, 2048, 18, "EFFECTS", "integer lines in eight directions and split clips"),
     "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
-    "oval": (0x52534f56, 768, 96, "EFFECTS", "GDI ellipses, pen widths and split clips"),
+    "oval": (0x52534f56, 1536, 192, "EFFECTS", "GDI ellipses, pen widths and split clips"),
     "box": (0x52534258, 1152, 96, "EFFECTS", "GDI rectangles, polygons and split clips"),
 }
 

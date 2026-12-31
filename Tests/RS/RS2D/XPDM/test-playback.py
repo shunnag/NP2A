@@ -93,7 +93,7 @@ check_gdi("fx", 0x52534658, 1024, 8)
 check_gdi("scale", 0x52535343, 1024, 8)
 check_gdi("lines", 0x52534c4e, 2048, 18)
 check_gdi("index", 0x52534958, 512, 121)
-check_gdi("oval", 0x52534f56, 768, 96)
+check_gdi("oval", 0x52534f56, 1536, 192)
 check_gdi("box", 0x52534258, 1152, 96)
 
 limits = {}
