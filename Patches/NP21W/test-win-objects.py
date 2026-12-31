@@ -17,12 +17,12 @@ HERE = Path(__file__).resolve().parent
 ARCHIVE = "c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482"
 REVISIONS = {ARCHIVE: 7, "59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1": 8}
 PROJECT = "win9x/np21vs2019.vcxproj"
-SOURCES = ("statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2k/npdisp_w2k_blt.cpp",
+SOURCES = ("cbus/gpibio.c", "statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2k/npdisp_w2k_blt.cpp",
            "bios/bios1a.c", "io/pcidev.c", "wab/npdisp2k/npdisp_w2k.cpp",
            "wab/npdisp2k/npdisp_w2k_gdi.cpp", "wab/npdisp2k/npdisp_w2k_stretch.cpp",
            "i386c/ia32/instructions/sse/sse.c", "i386c/ia32/instructions/sse2/sse2.c",
            "i386c/ia32/instructions/mmx/mmx.c", "i386c/ia32/instructions/system_inst.c", "pccore.c")
-PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-npdisp-row.patch",
+PATCHES = ("rev108b7-gpib-reset.patch", "rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-npdisp-row.patch",
            "rev108b7-cirrus-packed.patch", "rev108b7-pci-find.patch", "rev108b7-pci-header.patch",
            "rev108b7-pci-function.patch", "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch", "rev108b7-npdisp-regions.patch",
            "rev108b7-sse-alias.patch", "rev108b7-movss.patch", "rev108b7-packed-shift.patch",
@@ -52,11 +52,14 @@ def stage(archive, root, patched, patches=PATCHES):
             target.parent.mkdir(exist_ok=True, parents=True)
             target.write_bytes(z.read(entry))
     if patched:
+        # TMPDIR may be inside the caller's working tree. git apply skips
+        # paths outside its current subdirectory there, even on success.
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         for patch in patches:
             subprocess.run(["git", "apply", "--whitespace=nowarn", HERE / patch], cwd=root, check=True)
     # Clang reads source in UTF-8. Convert both trees identically.
     for file in root.rglob("*"):
-        if file.is_file():
+        if ".git" not in file.relative_to(root).parts and file.is_file():
             data = file.read_bytes()
             try:
                 data.decode("utf-8")
