@@ -243,6 +243,60 @@ static bool snapshot(ND2 *d, const Gdi *q, unsigned w, unsigned h,
     return true;
 }
 
+// A 32-bit XLATEOBJ with XO_TABLE maps each packed index directly to
+// one destination pixel. Copy the complete table before sampling rows.
+typedef struct {
+    uint32_t unique, flags;
+    uint16_t source, destination;
+    uint32_t entries, table;
+} ColourTable;
+_Static_assert(sizeof(ColourTable) == 20, "review 32-bit XLATEOBJ layout");
+
+enum { MAX_SCALE_EDGE = 8192 };
+
+static bool indexed_snapshot(ND2 *d, const Gdi *q, Rect src, unsigned width, unsigned height)
+{
+    Bitmap b;
+    ColourTable t;
+    if (!fetch(d, q->arg[1], &b, sizeof b) || b.type || b.format < 1 || b.format > 3 ||
+        !b.scan0 || !b.stride || src.left < 0 || src.top < 0 ||
+        src.right > b.width || src.bottom > b.height ||
+        !fetch(d, q->arg[3], &t, sizeof t) || t.flags != 2) return false;
+    unsigned bits = b.format == 1 ? 1 : b.format == 2 ? 4 : 8;
+    unsigned per_byte = 8 / bits, mask = (1u << bits) - 1;
+    int64_t pitch = b.stride < 0 ? -(int64_t)b.stride : b.stride;
+    uint32_t palette[256];
+    if (pitch * per_byte < b.width || t.entries != mask + 1 ||
+        !fetch(d, t.table, palette, t.entries * sizeof(*palette)) ||
+        !reserve(d, width * height)) return false;
+
+    // DIB scanlines start at pvScan0 even for a negative lDelta. Keep
+    // the left sub-byte offset and ignore padding past the last index.
+    unsigned start = src.left / per_byte, skip = src.left % per_byte;
+    unsigned bytes = (skip + width + per_byte - 1) / per_byte;
+    uint8_t row[MAX_SCALE_EDGE];
+    for (unsigned y = 0; y < height; ++y) {
+        int64_t p = (int64_t)b.scan0 + ((int64_t)src.top + y) * b.stride + start;
+        if (p <= 0 || p > UINT32_MAX - (bytes - 1)) return false;
+        for (unsigned offset = 0; offset < bytes; offset += ND2_PAGE) {
+            unsigned n = bytes - offset;
+            if (n > ND2_PAGE) n = ND2_PAGE;
+            if (!fetch(d, (uint32_t)p + offset, row + offset, n)) return false;
+        }
+        uint32_t *out = d->scratch + y * width;
+        if (bits == 8) {
+            for (unsigned x = 0; x < width; ++x) out[x] = palette[row[x]];
+        } else {
+            for (unsigned x = 0; x < width; ++x) {
+                unsigned i = skip + x;
+                unsigned shift = 8 - bits - (i * bits % 8);
+                out[x] = palette[(row[i / per_byte] >> shift) & mask];
+            }
+        }
+    }
+    return true;
+}
+
 // Windows 2000 COLORONCOLOR samples floor((2*i+1)*src / (2*dst)).
 // Round a 32.32 step *up* to preserve exact ties. For dst <= 32768
 // the total error is < dst/2^32, smaller than 1/(2*dst). Starting
@@ -276,10 +330,12 @@ static void scale_limits(ND2 *d, const Gdi *q)
 static unsigned stretch(ND2 *d, const Gdi *q, unsigned w, unsigned h,
                         const Rect *clip, unsigned count)
 {
-    // Unmasked, trivial colour translation, no colour adjustment,
-    // positive extents and SRCCOPY only. Windows handles other ROPs.
-    if ((q->surfaces != 9 && q->surfaces != 11) || !q->arg[1] || q->arg[2] || q->arg[4] ||
-        q->value[0] != 3 || (q->operation == STRETCH_ROP && q->value[1] != 0xcccc)) {
+    // Either identity translation or an indexed bitmap with its own table.
+    bool indexed = q->surfaces == DST_SCREEN && q->arg[3];
+    unsigned mode = q->value[0];
+    if ((!indexed && q->surfaces != 9 && q->surfaces != 11) ||
+        !q->arg[1] || q->arg[2] || q->arg[4] || mode < 1 || mode > 3 ||
+        (q->operation == STRETCH_ROP && q->value[1] != 0xcccc)) {
         if (d->track_gdi) scale_limits(d, q);
         return UNSUPPORTED;
     }
@@ -289,13 +345,20 @@ static unsigned stretch(ND2 *d, const Gdi *q, unsigned w, unsigned h,
     int64_t dw = (int64_t)dst.right - dst.left, dh = (int64_t)dst.bottom - dst.top;
     int64_t sw = (int64_t)src.right - src.left, sh = (int64_t)src.bottom - src.top;
     if (dw <= 0 || dh <= 0 || dw > 32768 || dh > 32768 ||
-        sw <= 0 || sh <= 0 || sw > 8192 || sh > 8192 || sw*sh > ND2_SIZE / 4) {
+        sw <= 0 || sh <= 0 || sw > MAX_SCALE_EDGE || sh > MAX_SCALE_EDGE || sw*sh > ND2_SIZE / 4) {
         if (d->track_gdi) ++d->scale_limits.extent;
+        return UNSUPPORTED;
+    }
+    // BLACKONWHITE and WHITEONBLACK replicate on expansion. Leave
+    // reductions, including mixed-axis stretches, to Windows' AND/OR.
+    if (mode != 3 && (sw > dw || sh > dh)) {
+        if (d->track_gdi) scale_limits(d, q);
         return UNSUPPORTED;
     }
     Rect bounds = visible(dst, q->dst_origin, w, h);
     if (bounds.left >= bounds.right || bounds.top >= bounds.bottom) return OK;
-    if (!snapshot(d, q, w, h, src, sw, sh)) {
+    bool ready = indexed ? indexed_snapshot(d, q, src, sw, sh) : snapshot(d, q, w, h, src, sw, sh);
+    if (!ready) {
         if (d->track_gdi) ++d->scale_limits.snapshot;
         return UNSUPPORTED;
     }

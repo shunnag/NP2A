@@ -1032,7 +1032,7 @@ static void scaling(void)
     assert(command(0x12) == 3 && pixels[0] == BG && !device.dirty);
     blocked = UINT32_MAX;
     static const unsigned bad[][2] = {
-        {4,1}, {4,13}, {16,0}, {17,0}, {18,1}, {20,1}, {28,4}, {28,1}, {28,2}, {28,0}
+        {4,1}, {4,13}, {16,0}, {17,0}, {18,1}, {20,1}, {28,4}, {28,0}
     };
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
         unsigned off = bad[i][0];
@@ -1040,6 +1040,13 @@ static void scaling(void)
         assert(command(0x12) == 3 && !device.dirty);
         store(PACKET+off*4, q[off]);
     }
+    // Positive mixed extents still require Windows for both reductions.
+    store(RECT+8,(uint32_t)-14800);
+    for (unsigned mode = 1; mode <= 2; ++mode) {
+        store(PACKET+112,mode);
+        assert(command(0x12) == 3 && !device.dirty);
+    }
+    store(RECT+8,17768); store(PACKET+112,3);
     store(PACKET+12, 3); store(PACKET+116, 0x6666);
     assert(command(0x12) == 3 && !device.dirty);
     store(PACKET+116, 0xcccc);
@@ -1055,7 +1062,8 @@ static void scaling(void)
     assert(device.scale_limits.blackonwhite == 1 && device.scale_limits.whiteonblack == 1);
     assert(device.scale_limits.halftone == 1 && device.scale_limits.other == 1);
     device.track_gdi = false;
-    store(PACKET+28*4, 1);
+    store(PACKET+92,RECT+16);
+    store(RECT,0); store(RECT+8,127); store(PACKET+28*4, 1);
     assert(command(0x12) == 3 && !device.dirty && device.scale_limits.blackonwhite == 1);
     device.track_gdi = tracking;
 
@@ -1071,6 +1079,89 @@ static void scaling(void)
         assert(pixels[(3+y)*W+1+x] == sy*W + sx);
     }
     printf("GDI scale: %u samples, 32K clipping, negative pitch, overlap and fallback OK\n", comparisons);
+}
+
+static void indexed_scaling(void)
+{
+    enum { W = 640, BG = 0x123456, PAL = 14*ND2_PAGE-97, XLATE = 12*ND2_PAGE-9 };
+    uint32_t q[39] = {0x10000,156,0x12,2,1};
+    q[16] = q[17] = SURFACE; q[19] = XLATE; q[22] = RECT; q[23] = RECT+16;
+    q[29] = 0xcccc;
+    uint32_t b[13] = {0,0,0,0,237,7,0,IMAGE,IMAGE,0,1,0,0};
+    uint32_t t[5] = {0,2,0,0,PAL};
+    unsigned samples = 0;
+    for (unsigned fmt = 1; fmt <= 3; ++fmt) {
+        unsigned bits = fmt == 1 ? 1 : fmt == 2 ? 4 : 8;
+        unsigned pitch = ((237*bits + 31)/32)*4;
+        b[6] = pitch*7; b[11] = fmt;
+        t[3] = 1u << bits;
+        memcpy(ram+XLATE, t, sizeof t);
+        for (unsigned i = 0; i < t[3]; ++i) store(PAL+4*i, i*0x1b275d+0x935);
+        // Construct independently, setting one MSB-first bit at a time.
+        for (unsigned y = 0; y < 7; ++y) {
+            memset(ram+IMAGE+pitch*y, 0, pitch);
+            for (unsigned x = 0; x < 237; ++x) {
+                unsigned value = x*97+y*171+31;
+                for (unsigned i = 0; i < bits; ++i) {
+                    unsigned off = (x+1)*bits-1-i;
+                    if ((value >> i)&1) ram[IMAGE+pitch*y+off/8] |= 0x80 >> (off%8);
+                }
+            }
+        }
+        for (unsigned back = 0; back < 2; ++back) {
+            b[8] = IMAGE+back*pitch*6; b[9] = back ? -pitch : pitch;
+            memcpy(ram+SURFACE,b,sizeof b);
+            for (unsigned left = 0; left < 8; ++left)
+                for (unsigned mode = 1; mode <= 3; ++mode) {
+                    unsigned dw = mode == 3 ? 109 : 274;
+                    q[3] = back ? 3 : 2; q[28] = mode;
+                    memcpy(ram+PACKET,q,sizeof q);
+                    memcpy(ram+RECT,(int[]){-5,0,(int)dw-5,11,(int)left,1,237,6},32);
+                    pixels[dw-5] = BG;
+                    assert(command(0x12) == 1 && pixels[dw-5] == BG);
+                    for (unsigned y = 0; y < 11; ++y) for (unsigned x = 0; x < dw-5; ++x) {
+                        unsigned sx = left + (2*x+11)*(237-left)/(2*dw);
+                        unsigned sy = 1 + (2*y+1)*5/22;
+                        unsigned index = (sx*97+(back ? 6-sy : sy)*171+31) & (t[3]-1);
+                        assert(pixels[W*y+x] == index*0x1b275d+0x935);
+                        ++samples;
+                    }
+                }
+        }
+    }
+    // Check the two-page row limit, partial final row, and full table.
+    // The last row of a bottom-up source is read from the lowest page.
+    b[4] = 8192; b[5] = 2; b[6] = 16384; b[8] = IMAGE+8192; b[9] = (uint32_t)-8192;
+    memcpy(ram+SURFACE,b,sizeof b);
+    memcpy(ram+RECT,(int[]){0,0,64,2,0,0,8192,2},32);
+    for (unsigned i = 0; i < b[6]; ++i) ram[IMAGE+i] = i/64;
+    assert(command(0x12) == 1);
+    for (unsigned x = 0; x < 64; ++x) {
+        assert(pixels[x] == (2*x+129)*0x1b275d+0x935);
+        assert(pixels[x+W] == (2*x+1)*0x1b275d+0x935);
+    }
+    device.dirty = false;
+    pixels[0] = pixels[W+63] = BG;
+    const unsigned pages[] = {14*ND2_PAGE, 12*ND2_PAGE, IMAGE, IMAGE+ND2_PAGE};
+    for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i) {
+        blocked = pages[i];
+        assert(command(0x12) == 3 && !device.dirty && pixels[0] == BG && pixels[W+63] == BG);
+    }
+    blocked = UINT32_MAX;
+    const unsigned invalid[][2] = {
+        {XLATE+4,0}, {XLATE+4,3}, {XLATE+4,6}, {XLATE+12,255}, {XLATE+12,257},
+        {XLATE+16,0}, {XLATE+16,UINT32_MAX-64}, {SURFACE+36,8191}, {SURFACE+44,4},
+        {SURFACE+48,1}, {SURFACE+32,UINT32_MAX}, {RECT+16,UINT32_MAX}, {RECT+28,3},
+        {PACKET+16,3}, {PACKET+112,1}, {PACKET+112,2}, {PACKET+116,0x6666}
+    };
+    for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        unsigned a = invalid[i][0], saved;
+        memcpy(&saved,ram+a,4);
+        store(a,invalid[i][1]);
+        assert(command(0x12) == 3 && !device.dirty && pixels[0] == BG && pixels[W+63] == BG);
+        store(a,saved);
+    }
+    printf("GDI indexed: %u packed samples, tables, both pitches and atomic fallback OK\n",samples+128);
 }
 
 static void forward_copy(void)
@@ -3323,6 +3414,7 @@ int main(void)
     clipped_lines();
     effects();
     scaling();
+    indexed_scaling();
     forward_copy();
     rgb565();
     dd_rectangles(32);

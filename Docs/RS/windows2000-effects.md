@@ -8,13 +8,13 @@ RS-GPU 0.8.129で、32ビットのデスクトップ用に次の6つの処理を
 
 | Windows側の入口 | Macで描く条件の例 |
 | --- | --- |
-| `DrvStretchBlt`、`DrvStretchBltROP` | COLORONCOLOR、マスク・色補正なし。ROP指定時はSRCCOPY |
+| `DrvStretchBlt`、`DrvStretchBltROP` | COLORONCOLOR と、縮小しない BLACKONWHITE・WHITEONBLACK。マスク・色補正なし。ROP指定時はSRCCOPY |
 | `DrvTransparentBlt` | 1色を透過する等倍コピー |
 | `DrvAlphaBlend` | 同じ寸法の矩形の合成。定数アルファと画素ごとのアルファを区別 |
 | `DrvGradientFill` | 頂点2つで指定する水平・垂直方向の矩形1個 |
 | `DrvLineTo` | 幅1画素の単色の線。任意の傾きに対応し、終点を含めない |
 
-[ゲストの転送処理](../../Tests/RS/RS2D/effects.h)は、転送先が現在の画面か、色の変換が不要かを確認します。クリップ矩形は[共通のパケット](../../Tests/RS/RS2D/gdi.h)にまとめます。部分的に描いてから同じ画素をWindowsでもう一度合成すると、半透明の色が変わります。このため、処理できない要求は描画前に戻し、セマフォを解放してから対応する `Eng*` 関数に元の引数を渡します。Mac側は[合成と直線](../../Sources/NP2Core/rs/nd2_effects.h)で、同じ画面内で転送元と転送先が重なる場合に元の色を退避します。
+[ゲストの転送処理](../../Tests/RS/RS2D/effects.h)は、転送先が現在の画面か、転送元の形式と色変換に対応できるかを確認します。クリップ矩形は[共通のパケット](../../Tests/RS/RS2D/gdi.h)にまとめます。部分的に描いてから同じ画素をWindowsでもう一度合成すると、半透明の色が変わります。このため、処理できない要求は描画前に戻し、セマフォを解放してから対応する `Eng*` 関数に元の引数を渡します。Mac側は[合成と直線](../../Sources/NP2Core/rs/nd2_effects.h)で、同じ画面内で転送元と転送先が重なる場合に元の色を退避します。
 
 ## 実行手順
 
@@ -23,16 +23,39 @@ RS-GPU 0.8.129で、32ビットのデスクトップ用に次の6つの処理を
 ```sh
 Scripts/test-rs-xpdm --check --verify-metal
 Scripts/test-rs-nd2 --sanitize
-for probe in fx scale text lines
+for probe in fx scale text lines index
 do
     Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
         --display rs-gpu --pci --memory-mb 256 --cpus 2 --cpu-multiplier 96 --mode auto \
-        --audio 86 --audio-buffer-ms 100 --fast-until 13600 --frames 20100 \
+        --audio 86 --audio-buffer-ms 100 --fast-until 13600 --frames 22500 \
         --timeout 1200 --playback-timeout 1150 --gdi-counts "--rs${probe}-fd" 16000
 done
 ```
 
-それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成と直線は同じ機能スイッチを使います。無効時に試験が終わらなければフレーム数を延ばしてください。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成と直線、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。無効時に試験が終わらなければフレーム数を延ばしてください。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+
+## パレット画像の拡大
+
+Windows 2000 の 32 ビット画面で、1・4・8 ビットのビットマップから色を引いて描画します。RS-GPU 0.8.131 の DDI 9 版と純正 NPDISP 0.4 が対象です。既存の GDI 要求を使うため、旧ホストが拒否した場合はドライバが Windows の描画に戻します。
+
+- [XLATEOBJ](https://learn.microsoft.com/en-us/windows/win32/api/winddi/ns-winddi-xlateobj) のフラグが `XO_TABLE` で、配列が 2・16・256 色すべてを収録する場合だけ使います。先頭画素がバイトの途中にある場合も上位側から読み、行の末尾の詰め物は無視します。
+- 転送元の行は `pvScan0` と符号付きの `lDelta` で求めます。表と必要な行を全て退避した後で画面に書くので、最終行で読み込みに失敗しても転送先は変わりません。
+- [DrvStretchBlt](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvstretchblt) の `BLACKONWHITE` と `WHITEONBLACK` は両軸とも等倍以上なら画素を複製します。片方でも縮小するときは Windows に任せます。`COLORONCOLOR` では拡大と縮小の双方を処理します。切り抜き後も元の転送先を基準に画素を選びます。
+
+[RSINDEX](../../Tests/RS/Work/win32-index.c) は色数 4 通り、行の向き 2 通り、転送モード 3 通り、矩形 5 通りを組み合わせます。最後に下から上に格納した 8 ビット画像を 512 回拡大し、もう一度画面とメモリ上の DIB を比べます。計 121 回で RGB 4,100,811 画素、さらに Mac 側で最終画像 33,891 画素を照合します。
+
+Windows 2000 SP4、PCI オン、2 CPU、倍率 96、256 MiB、1024×768、32 ビット、通常の署名済み RS で測定しました。
+
+| 表示ドライバ | 拡大縮小の転送 | 512 回のゲスト時間 | 全比較の値 | 最終画像 |
+| --- | --- | ---: | --- | --- |
+| RS-GPU 0.8.131 | オフ | 3,875 ms | `e615f5c4` | `6d455bdb` |
+| RS-GPU 0.8.131 | オン | 31 ms | `e615f5c4` | `6d455bdb` |
+| 純正 NPDISP 0.4 | オフ | 3,875 ms | `e615f5c4` | `6d455bdb` |
+| 純正 NPDISP 0.4 | オン | 16 ms | `e615f5c4` | `6d455bdb` |
+
+時間は `GetTickCount` で最後の 512 回と `GdiFlush` だけを測った各 1 回の参考値です。タイマーの分解能や仮想時計の進み方の影響を受けます。RS-GPU のオンでは起動全体で `DrvStretchBltROP` が 1,328 件受理され、ホストが拒否したものは 0 件でした。ゲスト側で Windows に任せた要求はこの数に含まれません。 純正 NPDISP では同じ RS ホストが ROP 付き 1,320 件を処理しました。白黒の縮小規則を伴う要求は ROP 付き 16 件、通常 16 件を Windows に戻しました。
+
+[ホスト試験](../../Tests/RS/nd2.c) は 339,104 画素を別の計算で照合し、境界をまたぐ表、読み取れない最終行、不正な転送要求での差し戻しも検査します。[ドライバ試験](../../Tests/RS/RS2D/XPDM/effects.c) は通常の 32 ビット転送と 8 ビット画像の転送を交互に送り、変換表の有無や切り抜きが前の要求から持ち越されないことを確認します。
 
 ## Windows 2000の直線を1画素ずつ照合する
 

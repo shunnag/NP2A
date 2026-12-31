@@ -92,6 +92,7 @@ check_gdi("text", 0x52535458, 8192, 7)
 check_gdi("fx", 0x52534658, 1024, 8)
 check_gdi("scale", 0x52535343, 1024, 8)
 check_gdi("lines", 0x52534c4e, 2048, 18)
+check_gdi("index", 0x52534958, 512, 121)
 
 limits = {}
 assert app["gdi_traffic"]([
@@ -1905,7 +1906,7 @@ with TemporaryDirectory() as folder:
     key = app["options"]([*window_args, "--rskey-fd", "14000", "--llvm-mingw", folder])
     assert key.probe_frame == 14000 and key.expect_size == (1024, 768)
     for display in ("rs-gpu", "npdisp"):
-        for name in ("text", "fx", "scale", "lines"):
+        for name in ("text", "fx", "scale", "lines", "index"):
             gdi = app["options"](["--disk", str(dummy), "--display", display, "--pci",
                                   f"--rs{name}-fd", "14000", f"--rs{name}-no-host"])
             assert gdi.probe_frame == 14000 and gdi.gdi_probe == name
@@ -1913,6 +1914,7 @@ with TemporaryDirectory() as folder:
     for extras in (["--rstext-no-host"], ["--rstext-fd", "14000", "--keys", "100:0+3"],
                    ["--rskey-fd", "14000"], ["--rskey-fd", "14000", "--display", "npdisp", "--llvm-mingw", folder],
                    ["--rsscale-fd", "14000", "--rsfx-no-host"],
+                   ["--rsindex-fd", "14000", "--rsscale-no-host"],
                    ["--rsfx-fd", "14000", "--rsscale-fd", "14100"],
                    ["--rsfx-fd", "0"], ["--rsscale-no-host"], ["--display", "native", "--gdi-counts"],
                    ["--display", "native", "--rstext-fd", "14000"]):

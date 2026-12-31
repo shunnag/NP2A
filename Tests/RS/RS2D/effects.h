@@ -19,19 +19,21 @@ typedef struct {
 /* Text packets have different reserved fields. Keep their storage separate. */
 static GdiPacket effectRun;
 
-static BOOL submit_effect(SURFOBJ *dst, SURFOBJ *src, CLIPOBJ *clip, const Effect *fx)
+static BOOL submit_effect(SURFOBJ *dst, SURFOBJ *src, CLIPOBJ *clip, const Effect *fx, XLATEOBJ *table)
 {
     Display *display = primary;
     if (!display || !dst || dst->dhpdev != (DHPDEV)display ||
         dst->hsurf != display->surface || dst->pvScan0 != display->bits ||
         (display->registers[10] & fx->required) != fx->required) return FALSE;
     GdiPacket *q = &effectRun;
-    q->surfaces = 1 | 8;
+    q->surfaces = table ? 1 : (1 | 8);
     if (src) {
         if (src->hsurf == dst->hsurf) {
-            if (src->pvScan0 != dst->pvScan0) return FALSE;
+            if (table || src->pvScan0 != dst->pvScan0) return FALSE;
             q->surfaces |= 2;
-        } else if (src->iType != STYPE_BITMAP || src->iBitmapFormat != BMF_32BPP ||
+        } else if (src->iType != STYPE_BITMAP ||
+                   (table ? (src->iBitmapFormat < BMF_1BPP || src->iBitmapFormat > BMF_8BPP)
+                          : (src->iBitmapFormat != BMF_32BPP)) ||
                    !src->pvScan0) return FALSE;
     }
     if (!collect_clips(clip, &q->type, &q->count, &q->bounds, q->rectangles)) return FALSE;
@@ -43,17 +45,35 @@ static BOOL submit_effect(SURFOBJ *dst, SURFOBJ *src, CLIPOBJ *clip, const Effec
     q->operation = fx->operation;
     q->arg[0] = (ULONG)(ULONG_PTR)dst;
     for (ULONG i = 1; i < 8; i++) q->arg[i] = (ULONG)(ULONG_PTR)fx->arg[i];
+    if (table) q->arg[3] = (ULONG)(ULONG_PTR)table;
     for (ULONG i = 0; i < 6; i++) q->value[i] = fx->value[i];
     return send_gdi(display, q, q->command);
 }
 
 static BOOL forward_effect(SURFOBJ *dst, SURFOBJ *src, CLIPOBJ *clip, XLATEOBJ *xlate, const Effect *fx)
 {
-    if (xlate && !(xlate->flXlate & XO_TRIVIAL)) return FALSE;
+    XLATEOBJ *table = NULL;
+    if (xlate && !(xlate->flXlate & XO_TRIVIAL)) {
+        if ((fx->operation != FX_STRETCH && fx->operation != FX_STRETCH_ROP) ||
+            xlate->flXlate != XO_TABLE || !xlate->pulXlate || !src) return FALSE;
+        table = xlate;
+    }
     EngAcquireSemaphore(lock);
-    BOOL done = submit_effect(dst, src, clip, fx);
+    BOOL done = submit_effect(dst, src, clip, fx, table);
     EngReleaseSemaphore(lock);
     return done;
+}
+
+/* Modes 1 and 2 combine pixels on reduction. Compare unsigned extents
+ * only after checking the signed endpoint order. */
+static BOOL replicate(RECTL *dst, RECTL *src, ULONG mode)
+{
+    if (mode == COLORONCOLOR) return TRUE;
+    return (mode == BLACKONWHITE || mode == WHITEONBLACK) &&
+           dst->right > dst->left && dst->bottom > dst->top &&
+           src->right > src->left && src->bottom > src->top &&
+           (ULONG)dst->right - (ULONG)dst->left >= (ULONG)src->right - (ULONG)src->left &&
+           (ULONG)dst->bottom - (ULONG)dst->top >= (ULONG)src->bottom - (ULONG)src->top;
 }
 
 BOOL APIENTRY DrvStretchBlt(SURFOBJ *dst, SURFOBJ *src, SURFOBJ *mask, CLIPOBJ *clip,
@@ -61,7 +81,7 @@ BOOL APIENTRY DrvStretchBlt(SURFOBJ *dst, SURFOBJ *src, SURFOBJ *mask, CLIPOBJ *
                             RECTL *target, RECTL *source, POINTL *maskPos, ULONG mode)
 {
     Effect fx = {FX_STRETCH, 0x86, {[1]=src, [6]=target, [7]=source}, {mode}};
-    return (src && target && source && !mask && !adjust && mode == COLORONCOLOR &&
+    return (src && target && source && !mask && !adjust && replicate(target, source, mode) &&
             forward_effect(dst, src, clip, xlate, &fx)) ||
            EngStretchBlt(dst, src, mask, clip, xlate, adjust, origin, target, source, maskPos, mode);
 }
@@ -72,7 +92,7 @@ BOOL APIENTRY DrvStretchBltROP(SURFOBJ *dst, SURFOBJ *src, SURFOBJ *mask, CLIPOB
                                BRUSHOBJ *brush, DWORD op)
 {
     Effect fx = {FX_STRETCH_ROP, 0x86, {[1]=src, [6]=target, [7]=source}, {mode, op}};
-    return (src && target && source && !mask && !adjust && mode == COLORONCOLOR && op == 0xcccc &&
+    return (src && target && source && !mask && !adjust && replicate(target, source, mode) && op == 0xcccc &&
             forward_effect(dst, src, clip, xlate, &fx)) ||
            EngStretchBltROP(dst, src, mask, clip, xlate, adjust, origin, target, source, maskPos, mode, brush, op);
 }

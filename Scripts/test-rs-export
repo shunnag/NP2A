@@ -543,6 +543,7 @@ def main():
                          "Tests/RS/Mouse/trial.h", "Tests/RS/Work/win32-text.c",
                          "Tests/RS/Work/win32-fx.c", "Tests/RS/Work/win32-scale.c",
                          "Tests/RS/Work/win32-lines.c",
+                         "Tests/RS/Work/win32-index.c",
                          "Tests/RS/Work/win32-copy.c"} <= paths,
                         label + " lost NPDISP setup or live Windows checks")
                 require({"Patches/NP2kai/0126-rs-voodoo2.patch", "Sources/NP2Core/rs/voodoo2.c",

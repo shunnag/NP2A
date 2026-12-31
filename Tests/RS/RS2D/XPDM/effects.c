@@ -17,7 +17,7 @@ typedef void *DHPDEV;
 typedef struct { LONG x,y; } POINTL;
 typedef struct { LONG left,top,right,bottom; } RECTL;
 typedef struct { ULONG iSolidColor; } BRUSHOBJ;
-typedef struct { ULONG flXlate; } XLATEOBJ;
+typedef struct { ULONG flXlate; ULONG *pulXlate; } XLATEOBJ;
 typedef struct { uint8_t op,flags,opacity,alpha; } BLENDFUNCTION;
 typedef struct { BLENDFUNCTION BlendFunction; } BLENDOBJ;
 typedef struct { LONG x, y; uint16_t r,g,b,a; } TRIVERTEX;
@@ -27,7 +27,8 @@ typedef struct { ULONG *registers; void *surface, *bits; } Display;
 typedef struct { ULONG iDComplexity; RECTL rclBounds; } CLIPOBJ;
 #define APIENTRY
 enum { FALSE, TRUE, DC_TRIVIAL = 0, DC_RECT, DC_COMPLEX = 3, CT_RECTANGLES = 0, CD_ANY = 4,
-       STYPE_BITMAP = 0, BMF_32BPP = 6, XO_TRIVIAL = 1, COLORONCOLOR = 3, GRADIENT_FILL_RECT_V = 1 };
+       STYPE_BITMAP = 0, BMF_1BPP = 1, BMF_8BPP = 3, BMF_32BPP = 6, XO_TRIVIAL = 1, XO_TABLE = 2,
+       BLACKONWHITE = 1, WHITEONBLACK = 2, COLORONCOLOR = 3, GRADIENT_FILL_RECT_V = 1 };
 enum { W=640, H=480, SW=32, SH=24, GUEST=ND2_PAGE-5, IMAGE=3*ND2_PAGE-11, DATA=4*ND2_PAGE-33 };
 static ND2 device;
 static ULONG regs[64], before[W*H], dib[SH][SW];
@@ -41,6 +42,8 @@ static BLENDOBJ blend;
 static TRIVERTEX vertices[2];
 static GRADIENT_RECT mesh;
 static BRUSHOBJ pen;
+static ULONG colours[256];
+static XLATEOBJ table = {XO_TABLE, colours};
 
 #define EngAcquireSemaphore(x) assert((x)++ == 0)
 #define EngReleaseSemaphore(x) assert(--(x) == 0)
@@ -109,14 +112,27 @@ static BOOL send_gdi(Display *d, const void *packet, ULONG command)
             assert(q.arg[1] == ID(&screen));
         } else {
             assert(q.arg[1] == ID(&memory));
-            /* A bottom-up 32-bit SURFOBJ, independent of native pointer size. */
+            /* Bottom-up SURFOBJ and palette, independent of native pointer size. */
             ULONG surface[13] = {[4]=SW,[5]=SH,[8]=DATA+4*SW*(SH-1),[9]=(ULONG)(-4*SW),[11]=6};
             if (bad_source) {
                 surface[8] = sizeof ram - 5*4*SW;
                 surface[9] = 4*SW;
             }
+            if (memory.iBitmapFormat == BMF_8BPP) {
+                assert(q.surfaces == 1 && q.arg[3] == ID(&table));
+                ULONG xlate[5] = {0,XO_TABLE,0,256,1081};
+                q.arg[3] = 241;
+                memcpy(ram+241,xlate,sizeof xlate);
+                memcpy(ram+1081,colours,sizeof colours);
+                surface[11] = BMF_8BPP;
+                for (int y=0; y<SH; ++y) for (int x=0; x<SW; ++x)
+                    ram[DATA+4*SW*(SH-y-1)+x] = (uint8_t)(y*SW+x);
+            } else {
+                assert(q.surfaces == 9);
+                if (q.operation == 2 || q.operation == 3) assert(!q.arg[3]);
+                for (int i=0; i<SH; i++) memcpy(ram+DATA+4*SW*(SH-i-1),dib[i],4*SW);
+            }
             memcpy(ram+IMAGE,surface,sizeof surface);
-            for (int i=0; i<SH; i++) memcpy(ram+DATA+4*SW*(SH-i-1),dib[i],4*SW);
             q.arg[1] = IMAGE;
         }
         int i = q.operation <= 3 ? 6 : 3;
@@ -175,6 +191,7 @@ static void verify(int op, BOOL same)
             int u = (2*a+1)*32/(2*(target.right-target.left));
             int v = (2*b+1)*16/(2*(target.bottom-target.top));
             ULONG c = same ? before[v*W+u] : dib[v][u];
+            if (memory.iBitmapFormat == BMF_8BPP) c = colours[(v*SW+u)&255];
             switch (op) {
             case FX_STRETCH: case FX_STRETCH_ROP: want = c; break;
             case FX_ALPHA: want = mixed(c,want); break;
@@ -195,7 +212,18 @@ static void verify(int op, BOOL same)
 
 static void paint(ULONG complexity)
 {
-    XLATEOBJ identity = {XO_TRIVIAL};
+    XLATEOBJ identity = {XO_TRIVIAL,NULL};
+    memory.iBitmapFormat = BMF_8BPP;
+    reset(complexity);
+    target = (RECTL){-4,-3,38,24};
+    assert(DrvStretchBlt(&screen,&memory,NULL,&clip,&table,NULL,NULL,&target,&source,NULL,BLACKONWHITE));
+    verify(FX_STRETCH,FALSE);
+    reset(complexity);
+    target = (RECTL){0,0,63,16};
+    assert(DrvStretchBltROP(&screen,&memory,NULL,&clip,&table,NULL,NULL,&target,&source,NULL,
+                            WHITEONBLACK,NULL,0xcccc));
+    verify(FX_STRETCH_ROP,FALSE);
+    memory.iBitmapFormat = BMF_32BPP;
     for (int same = 0; same <= 1; same++) {
         SURFOBJ *src = same ? &screen : &memory;
         reset(complexity);
@@ -239,6 +267,18 @@ static void declined(void)
     COLORADJUSTMENT adjust = {0};
     reset(DC_TRIVIAL);
     EXPECT_GDI(2,0,STRETCH(&memory,NULL,&convert,NULL,3));
+    EXPECT_GDI(2,0,STRETCH(&screen,NULL,&table,NULL,3));
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,&table,NULL,3));
+    memory.iBitmapFormat = BMF_8BPP;
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,NULL,3));
+    EXPECT_GDI(6,0,DrvTransparentBlt(&screen,&memory,&clip,&table,&target,&source,0,0));
+    target.right--;
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,&table,NULL,1));
+    target.bottom--;
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,&table,NULL,2));
+    target.left = INT32_MAX; target.right = INT32_MIN;
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,&table,NULL,1));
+    memory.iBitmapFormat = BMF_32BPP;
     EXPECT_GDI(2,0,STRETCH(&memory,&memory,NULL,NULL,3));
     EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,&adjust,3));
     EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,NULL,4));
@@ -286,12 +326,13 @@ int main(void)
         before[i] = i%7 ? 0xd0000000u|((i*1234567u)&0x7f7f7f) : 0x80030507u;
     for (int y=0; y<SH; y++) for (int x=0; x<SW; x++)
         dib[y][x] = (3*x+y)%5 ? 0x80000000u|(x<<16)|(y<<8)|(x+y) : 0x80030507u;
+    for (unsigned i=0; i<256; ++i) colours[i] = (i*0x196857u+113)&0xffffffu;
     paint(DC_TRIVIAL);
     paint(DC_RECT);
     paint(DC_COMPLEX);
     declined();
     // An Eng* fallback with no command must not count as a host decline.
-    static const unsigned accepted[] = {0,0,6,6,3,0,6,12,6};
+    static const unsigned accepted[] = {0,0,9,9,3,0,6,12,6};
     static const unsigned rejected[] = {0,0,2,0,1,0,0,2,1};
     for (unsigned i = 0; i < 9; ++i) {
         assert(device.gdi_calls[i].accepted == accepted[i]);
