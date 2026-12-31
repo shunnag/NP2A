@@ -48,7 +48,8 @@ static BOOL exchange_target8(Frame *f, const XpdmTarget *t, Samples8 s, BOOL pre
         if (s.type || t->format != XPDM_565 ||
             (t->version != XPDM_VERSION && t->version != XPDM_VERSION_FRONT565)) return FALSE;
         XpdmTarget pair = *t;
-        pair.version = XPDM_VERSION_SS2 | (t->version == XPDM_VERSION_FRONT565 ? XPDM_SS2_FRONT : 0);
+        pair.version = f->glide_1555 ? XPDM_VERSION_SS2A1 : XPDM_VERSION_SS2;
+        if (t->version == XPDM_VERSION_FRONT565) pair.version |= XPDM_SS2_FRONT;
         // Page roles rotate. Track the physical byte addresses and
         // never trust side planes left by a previous device or Reset.
         DWORD key = t->base + 1, i = 0;

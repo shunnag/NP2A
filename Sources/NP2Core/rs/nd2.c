@@ -1317,8 +1317,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0) |
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
                         (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |
-                        (d->gpu && d->banks9 && d->gpu_capacity >= 9 ? ND2_MULTISAMPLE9 : 0) |
-                        (d->gpu && d->banks9 && d->gpu_capacity >= 9 ? ND2_GLIDE_SS2 : 0) |
+                        (d->gpu && d->banks9 && d->gpu_capacity >= 9 ?
+                            ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | (d->output ? ND2_GLIDE_SS2A1 : 0) : 0) |
                         (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }

@@ -93,6 +93,11 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         if (bytes != sizeof(int)) return 0;
         data[0] = grSstIsBusy();
         break;
+    case RS8_GLIDE_SS2A1_QUERY:
+        if (bytes != sizeof(int) ||
+            display_query(RS8_GLIDE_SS2A1_QUERY) != RS8_GLIDE_SS2A1_REPLY) return 0;
+        data[0] = RS8_GLIDE_SS2A1_REPLY;
+        break;
     case RS8_GLIDE_SS2_QUERY:
         if (bytes != sizeof(int) ||
             display_query(RS8_GLIDE_SS2_QUERY) != RS8_GLIDE_SS2_REPLY) return 0;

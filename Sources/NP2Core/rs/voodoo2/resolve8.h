@@ -71,14 +71,15 @@ static bool rs8_may_defer_samples(const ND2 *, uint32_t);
 static void rs8_defer_samples(ND2 *, XpdmSamples, unsigned);
 #endif
 
-// A Glide 3 RGB565 chain remains lockable. The two H5 samples have
+// A Glide 3 16-bit chain remains lockable. The two H5 samples have
 // private backing at the same offsets in the two existing side banks.
 // A page flip rotates colour addresses but leaves the auxiliary address
 // in place. Keep their restore decisions independent.
-static inline uint16_t rs8_pair565(unsigned a, unsigned b)
+static inline uint16_t rs8_pair16(unsigned a, unsigned b, bool five)
 {
-    // Rounded average with no carries between the packed components.
-    return (uint16_t)((a | b) - (((a ^ b) & 0xf7deu) >> 1));
+    // Clear the bottom bit in each field of the difference before
+    // shifting. Each component rounds up, including the one-bit alpha.
+    return (uint16_t)((a | b) - (((a ^ b) & (five ? 0x7bdeu : 0xf7deu)) >> 1));
 }
 
 static void rs8_exchange_pair(ND2 *d, const XpdmTarget *t, bool depth)
@@ -99,7 +100,7 @@ static void rs8_exchange_pair(ND2 *d, const XpdmTarget *t, bool depth)
             memcpy(first, a, t->width * 2);
             memcpy(second, b, t->width * 2);
             if (depth) memcpy(row, a, t->width * 2);
-            else for (unsigned x = 0; x < t->width; ++x) row[x] = rs8_pair565(a[x], b[x]);
+            else for (unsigned x = 0; x < t->width; ++x) row[x] = rs8_pair16(a[x], b[x], d->argb1555);
         } else if (!(t->version & restore)) {
             memcpy(a, row, t->width * 2);
             memcpy(b, row, t->width * 2);
@@ -107,7 +108,7 @@ static void rs8_exchange_pair(ND2 *d, const XpdmTarget *t, bool depth)
             // A lock or a blit can change part of the visible surface
             // between scenes. Broadcast edits, retain untouched edges.
             for (unsigned x = 0; x < t->width; ++x) {
-                uint16_t old = depth ? first[x] : rs8_pair565(first[x],second[x]);
+                uint16_t old = depth ? first[x] : rs8_pair16(first[x], second[x], d->argb1555);
                 a[x] = old == row[x] ? first[x] : row[x];
                 b[x] = old == row[x] ? second[x] : row[x];
             }

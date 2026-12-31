@@ -1330,7 +1330,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if (super) {
         unsigned flags = RS8_AA2 | (drawing ? 3u << RS8_AA_SHIFT : 0u);
         if (r.aa != flags || q.version != RS8_VERSION || !d->banks9 || d->gpu_capacity < 9 || tall ||
-            d->argb1555 || packed || alpha || r.counting || r.clip_tl || planes || fill || line ||
+            (d->argb1555 && !d->output) || (drawing && d->argb1555 != !!rs8_is_1555(q.style.dither)) ||
+            packed || alpha || r.counting || r.clip_tl || planes || fill || line ||
             (drawing && ((q.fvf & 14) != 4 || q.primitive == RS8_POINTS ||
              (q.op != RS8_DRAW && q.op != RS8_DUAL && q.op != RS8_TRIPLE && q.op != RS8_ENV &&
               q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW && q.op != RS8_PS_CASCADE))))

@@ -641,6 +641,7 @@ with TemporaryDirectory() as folder:
 
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
                         ("glide_argb1555", (18, 48, 99)), ("glide_ss2", (17, 14, 50)),
+                        ("glide_ss2a1", (17, 14, 50)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
@@ -747,6 +748,16 @@ with TemporaryDirectory() as folder:
     diagonal = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex("840084") +
                 bytes.fromhex("ff0000") * (256+y) for y in range(768)]
     app["check_glide_ss2"](diagonal)
+    a1 = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex("842184") +
+          bytes.fromhex("ff4200") * (256+y) for y in range(768)]
+    app["check_glide_ss2"](a1, True)
+    for rows, five in ((a1, False), (diagonal, True)):
+        try:
+            app["check_glide_ss2"](rows, five)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("two-sample Glide surface format was ignored")
     for y in (0, 384, 767):
         damaged = list(diagonal)
         row = bytearray(diagonal[y])
@@ -1965,6 +1976,9 @@ with TemporaryDirectory() as folder:
     pair565 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-ss2"])
     assert pair565.glide_mode == "ss2" and not pair565.glide_argb1555
+    pair1555 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                               "--glide-api", "3", "--glide-ss2a1"])
+    assert pair1555.glide_mode == "ss2a1" and not pair1555.glide_ss2
     pixel = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "3", "--glide-pixel"])
     assert pixel.glide_mode == "pixel" and not pixel.glide_rgba
@@ -2277,6 +2291,7 @@ with TemporaryDirectory() as folder:
         (["--glide-video"], b"--glide-video requires"),
         (["--glide-argb1555"], b"--glide-argb1555 requires"),
         (["--glide-ss2"], b"--glide-ss2 requires"),
+        (["--glide-ss2a1"], b"--glide-ss2a1 requires"),
         (["--glide-rgba"], b"--glide-rgba requires"),
         (["--glide-pixel"], b"--glide-pixel requires"),
         (["--glide-prefog"], b"--glide-prefog requires"),

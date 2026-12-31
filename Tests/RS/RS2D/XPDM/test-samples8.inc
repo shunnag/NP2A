@@ -55,7 +55,7 @@ static void check_resolve9(uint16_t *data)
 
 // The single lockable RGB565 page is the average of two shaded
 // samples. Its separate D16 surface reads back the first sample.
-static void check_glide_pair(ND2 *d, RS8Packet q)
+static void check_glide_pair(ND2 *d, RS8Packet q, bool five)
 {
     Machine *vm = d->context;
     unsigned draw = RS8_DRAW | RS8_AA2 | (3u << RS8_AA_SHIFT);
@@ -66,6 +66,13 @@ static void check_glide_pair(ND2 *d, RS8Packet q)
     q.height = q.bottom = 480;
     q.clear = 3;
     q.background = 0;
+    uint32_t *old_output=d->output;
+    unsigned layout = five ? XPDM_VERSION_SS2A1 : XPDM_VERSION_SS2;
+    d->output = NULL;
+    assert(!nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_GLIDE_SS2A1));
+    d->output = d->pixels;
+    assert(nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_GLIDE_SS2A1));
+    d->argb1555 = five;
     assert(nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_GLIDE_SS2));
     unsigned capacity = d->gpu_capacity;
     d->gpu_capacity = 4;
@@ -82,6 +89,9 @@ static void check_glide_pair(ND2 *d, RS8Packet q)
     memcpy(vm->pages[1]+0x201,v,sizeof v);
     assert(issue8(d, &q, draw | RS8_CLIP_TL) == ND2_INVALID);
     assert(issue8(d, &q, draw | RS8_COUNT_SAMPLES) == ND2_INVALID);
+    q.style.dither = five ? 0 : RS8_GLIDE_1555 | (4 << 2);
+    assert(issue8(d, &q, draw) == ND2_INVALID);
+    q.style.dither = five ? RS8_GLIDE_1555 | (4 << 2) : 0;
     assert(issue8(d, &q, draw | RS8_AA_CENTER) == ND2_INVALID);
     assert(issue8(d, &q, draw ^ (1u << RS8_AA_SHIFT)) == ND2_INVALID);
     assert(issue8(d, &q, draw) == ND2_OK);
@@ -91,7 +101,7 @@ static void check_glide_pair(ND2 *d, RS8Packet q)
     assert(a[i] != b[i] && za[i] > zb[i]);
     assert(a[0] && !b[0]);
     uint16_t first=a[i], second=b[i], high=za[i], low=zb[i];
-    XpdmSamples m = {.target={XPDM_VERSION_SS2, sizeof(XpdmTarget), 0, XPDM_565,
+    XpdmSamples m = {.target={layout, sizeof(XpdmTarget), 0, XPDM_565,
                      XPDM_HEAP, 1280, XPDM_HEAP+0x100000, 1280, 640, 480}};
     uint16_t *front = (uint16_t *)d->pixels;
     uint16_t *color = front + m.target.base/2, *z = front + m.target.depth/2;
@@ -111,13 +121,13 @@ static void check_glide_pair(ND2 *d, RS8Packet q)
         assert(samples_request(d, XPDM_STORE, bad)==ND2_INVALID);
     }
     assert(samples_request(d, XPDM_STORE, m)==ND2_OK && front[0]==0x3141);
-    assert(color[641]==rs8_pair565(first,second) && z[641]==high);
+    assert(color[641]==rs8_pair16(first, second, five) && z[641]==high);
     {
         XpdmSamples bad=m;
         bad.target.version |= XPDM_SS2_AUX;
         bad.target.depth = bad.target.z_pitch = 0;
         assert(samples_request(d, XPDM_BIND, bad)==ND2_INVALID);
-        bad.target.version = XPDM_VERSION_SS2 | 8;
+        bad.target.version = five ? XPDM_VERSION_SS2 : XPDM_VERSION_SS2A1;
         assert(samples_request(d, XPDM_BIND, bad)==ND2_INVALID);
     }
     color[640]=0x1234;
@@ -127,22 +137,31 @@ static void check_glide_pair(ND2 *d, RS8Packet q)
     assert(samples_request(d, XPDM_BIND, m)==ND2_OK);
     assert(a[i]==first && b[i]==second && za[i]==high && zb[i]==low);
     assert(a[i-1]==0x1234 && b[i-1]==0x1234 && za[i-1]==0x9876 && zb[i-1]==0x9876);
-    m.target.version=XPDM_VERSION_SS2|XPDM_SS2_FRONT|XPDM_SS2_AUX;
+    m.target.version=layout|XPDM_SS2_FRONT|XPDM_SS2_AUX;
     m.target.base=0;
     front[641]=0x9020;
     assert(samples_request(d, XPDM_BIND, m)==ND2_OK);
     assert(a[i]==0x9020 && b[i]==0x9020 && za[i]==high && zb[i]==low);
-    m.target.version=XPDM_VERSION_SS2|XPDM_SS2_FRONT;
-    a[i]=0xf81f; b[i]=0x07e0;
-    assert(samples_request(d, XPDM_STORE, m)==ND2_OK && front[641]==0x8410);
-    assert(color[641]==rs8_pair565(first,second));
+    m.target.version=layout|XPDM_SS2_FRONT;
+    a[i]=five ? 0xfc1f : 0xf81f;
+    b[i]=five ? 0x03e0 : 0x07e0;
+    assert(samples_request(d, XPDM_STORE, m)==ND2_OK && front[641]==(five ? 0xc210 : 0x8410));
+    assert(color[641]==rs8_pair16(first, second, five));
     for (unsigned r=0; r<64; ++r) for (unsigned s=0; s<64; ++s) {
         unsigned u = (r&31)*0x800+r*32+((r+7)&31);
         unsigned v = (s&31)*0x800+s*32+((s+9)&31);
         unsigned want = (((r&31)+(s&31)+1)/2)*0x800+((r+s+1)/2)*32+(((r+7)&31)+((s+9)&31)+1)/2;
-        assert(rs8_pair565(u,v)==want);
+        assert(rs8_pair16(u,v,false)==want);
+        u = ((r&32)<<10) | ((r&31)<<10) | (((r+7)&31)<<5) | ((r+18)&31);
+        v = ((s&32)<<10) | ((s&31)<<10) | (((s+9)&31)<<5) | ((s+11)&31);
+        want = ((r|s)&32)<<10 | (((r&31)+(s&31)+1)/2)<<10 |
+               ((((r+7)&31)+((s+9)&31)+1)/2)<<5 | (((r+18)&31)+((s+11)&31)+1)/2;
+        assert(rs8_pair16(u,v,true)==want);
     }
-    puts("Glide RGB565: two independent colours, D16, front page and partial updates OK");
+    d->argb1555 = false;
+    d->output = old_output;
+    printf("Glide %s: two independent colours, D16, front page and partial updates OK\n",
+           five ? "ARGB1555" : "RGB565");
 }
 
 static void check_samples8(ND2 *d)
@@ -301,7 +320,8 @@ static void check_samples8(ND2 *d)
                (n == 2 ? 0x80808080 : n == 4 ? 0x40404040 : 0x1c1c1c1c) :
                (n == 2 ? 0x84108410 : n == 4 ? 0x42084208 : 0x18e318e3)));
     }
-    check_glide_pair(d,q);
+    check_glide_pair(d,q,false);
+    check_glide_pair(d,q,true);
     check_resolve9(d->gpu);
     free(d->banks9);
     d->banks9 = NULL;

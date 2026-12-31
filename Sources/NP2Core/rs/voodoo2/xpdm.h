@@ -15,9 +15,10 @@ enum {
     XPDM_VERSION_AA = 0x10003, XPDM_VERSION_AA_D24S8 = 0x10004,
     // Whole 32-bit scan page, optionally with a separate depth plane.
     XPDM_VERSION_FRONT8888 = 0x10005, XPDM_VERSION_FRONT8888_D24S8 = 0x10006,
-    // Full-size RGB565 and D16 only. COLOR and AUX are bind-only
+    // Full-size RGB565 or ARGB1555 with optional D16. COLOR and AUX are bind-only
     // hints that this context already stored the indicated planes.
-    XPDM_VERSION_SS2 = 0x10010, XPDM_SS2_FRONT = 1, XPDM_SS2_COLOR = 2, XPDM_SS2_AUX = 4
+    XPDM_VERSION_SS2 = 0x10010, XPDM_VERSION_SS2A1 = 0x10018,
+    XPDM_SS2_FRONT = 1, XPDM_SS2_COLOR = 2, XPDM_SS2_AUX = 4
 };
 typedef struct {
     unsigned version, size, code, cards, base, pitch, width, height;

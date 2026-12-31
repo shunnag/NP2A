@@ -104,8 +104,10 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &t, sizeof t) || t.code != op) return ND2_INVALID;
     if (t.version == XPDM_VERSION_AA || t.version == XPDM_VERSION_AA_D24S8)
         return rs8_exchange_samples(d, op, &t, w, h);
-    bool super = (t.version & ~(XPDM_SS2_FRONT | XPDM_SS2_COLOR | XPDM_SS2_AUX)) == XPDM_VERSION_SS2;
-    if (super && (d->state.active != ND2_RGB565 || d->argb1555 || !d->banks9 ||
+    unsigned layout = t.version & ~(XPDM_SS2_FRONT | XPDM_SS2_COLOR | XPDM_SS2_AUX);
+    bool super = layout == XPDM_VERSION_SS2 || layout == XPDM_VERSION_SS2A1;
+    if (super && (d->state.active != ND2_RGB565 || d->argb1555 != (layout == XPDM_VERSION_SS2A1) ||
+        (d->argb1555 && !d->output) || !d->banks9 ||
         d->gpu_capacity < 9 || t.format != XPDM_565 || t.height > ND2_GPU_ROWS ||
         t.width != w || t.height != h || d->fence || d->swap.request ||
         ((t.version & XPDM_SS2_AUX) && !t.depth) ||

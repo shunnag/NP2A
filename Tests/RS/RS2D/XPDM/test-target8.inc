@@ -11,7 +11,7 @@ static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
         assert(t->size == sizeof sampled && t->code == op);
         memcpy(&sampled, t, sizeof sampled);
 #ifdef RS_XPDM_GLIDE_8888
-    } else if ((t->version & ~7u) == XPDM_VERSION_SS2) {
+    } else if ((t->version & ~7u) == (f->glide_1555 ? XPDM_VERSION_SS2A1 : XPDM_VERSION_SS2)) {
         assert(f->glide_ss2 && f->target.rgb565 && t->format == XPDM_565 &&
                t->size == sizeof *t && t->code == op);
     } else if (t->version == XPDM_VERSION_FRONT8888_D24S8) {
@@ -66,6 +66,10 @@ static void test_lfb9(void)
         t.base = FB_SIZE;
         assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
         assert(last_bind_version == (XPDM_VERSION_SS2 | XPDM_SS2_FRONT | XPDM_SS2_COLOR | XPDM_SS2_AUX));
+        pair.glide_1555 = TRUE;
+        assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
+        assert(last_bind_version == (XPDM_VERSION_SS2A1 | XPDM_SS2_FRONT | XPDM_SS2_COLOR | XPDM_SS2_AUX));
+        pair.glide_1555 = FALSE;
         t.version = XPDM_VERSION_D24S8;
         assert(!exchange_target8(&pair, &t, pair.sampling, FALSE));
         stores = binds = last_store_version = last_bind_version = 0;
