@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Check the documented NP2kai review sequences without changing either checkout.
+
+Each row starts at the pinned revision. Check the forward delta and
+undo the sequence in reverse order, comparing bytes including line endings.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VENDOR = ROOT / "Vendor/NP2kai"
+SERIES = ROOT / "Patches/NP2kai"
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def git(cwd, *args, check=True):
+    return subprocess.run(["git", "-C", cwd, *args], check=check, stdout=subprocess.PIPE)
+
+
+def read_order(files):
+    guide = (SERIES / "review.md").read_text(encoding="utf-8")
+    base = git(VENDOR, "rev-parse", "HEAD").stdout.decode().strip()
+    require(f"`{base}`" in guide, "Check the NP2kai revision in review.md")
+    pairs = re.findall(r"^\| \[(\d{4})\]\(([^)]+)\) \| ([0-9 ]+|—) \| ([^|\n]+) \|$", guide, re.M)
+    rows = {}
+    for number, name, first, note in pairs:
+        require(number in files and files[number].name == name, f"Check link for {number}")
+        require(number not in rows and note.strip(), f"Duplicate or incomplete {number}")
+        before = first.split() if first != "—" else []
+        require(before == sorted(set(before)) and all(p in files and p < number for p in before),
+                f"Check predecessors of {number}")
+        if "-rs-" not in name:
+            require(all("-rs-" not in files[p].name for p in before), f"RS dependency for {number}")
+        rows[number] = before
+    missing = sorted(files.keys() - rows.keys())
+    require(not missing, f"Missing patch review rows: {missing}")
+    return rows
+
+
+def targets(path):
+    data = path.read_bytes()
+    old = re.findall(rb"^--- a/([a-zA-Z0-9_./-]+)$", data, re.M)
+    new = re.findall(rb"^\+\+\+ b/([a-zA-Z0-9_./-]+)$", data, re.M)
+    require(old and old == new and len(old) == data.count(b"\n--- "), f"Review paths in {path.name}")
+    names = {Path(p.decode("ascii")) for p in old}
+    require(all(not p.is_absolute() and ".." not in p.parts for p in names), path.name)
+    return names
+
+
+def check(work, files, paths, original, keys, *, row=False):
+    selected = [files[k] for k in keys]
+    names = set.union(*(paths[k] for k in keys))
+    for p in names:
+        (work / p).parent.mkdir(parents=True, exist_ok=True)
+        (work / p).write_bytes(original[p])
+    if row and len(keys) > 1:
+        probe = subprocess.run(["git", "-C", work, "-c", "core.whitespace=cr-at-eol",
+                                "apply", "--check", "--whitespace=error-all", selected[-1]], capture_output=True)
+        require(probe.returncode != 0, f"{keys[-1]} now applies alone, update review.md")
+    git(work, "-c", "core.whitespace=cr-at-eol", "apply", "--whitespace=error-all", *selected)
+    require(all((work / p).read_bytes() != original[p] for p in paths[keys[-1]]),
+            f"No change in a target of {keys[-1]}")
+    git(work, "apply", "-R", "--whitespace=nowarn", *reversed(selected))
+    for p in names:
+        require((work / p).read_bytes() == original[p], f"{keys}: failed to restore {p}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("numbers", metavar="NNNN", nargs="*", help="test specific rows, e.g. 0146 0148")
+    args = parser.parse_args()
+    for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        os.environ.pop(name, None)
+    ordered = sorted(SERIES.glob("*.patch"))
+    files = {p.name[:4]: p for p in ordered}
+    require(files and len(files) == len(ordered), "Missing or duplicate NP2kai patch numbers")
+    rows = read_order(files)
+    wanted = args.numbers or list(files)
+    require(set(wanted) <= files.keys(), "Expected active four-digit patch numbers")
+    paths = {k: targets(p) for k, p in files.items()}
+    names = set.union(*paths.values())
+    # The path list comes from repository patches. Read immutable Git objects,
+    # so local changes and autocrlf cannot affect the initial byte stream.
+    original = {p: git(VENDOR, "cat-file", "blob", f"HEAD:{p.as_posix()}").stdout for p in sorted(names)}
+    with tempfile.TemporaryDirectory(prefix="np2a-order-") as temp:
+        work = Path(temp)
+        git(work, "init", "-q")
+        if not args.numbers:
+            common = [k for k, p in files.items() if "-rs-" not in p.name]
+            check(work, files, paths, original, common)
+            if len(common) != len(files):
+                check(work, files, paths, original, list(files))
+            print(f"{len(common)} common, {len(files) - len(common)} RS-specific, {len(names)} files")
+        for number in wanted:
+            seq = rows[number] + [number]
+            if args.numbers:
+                print(" ".join(seq), flush=True)
+            check(work, files, paths, original, seq, row=True)
+    alone = sum(not rows[k] for k in wanted)
+    print(f"NP2kai: {len(wanted)} sequences, {alone} stand-alone, all restored byte for byte")
+
+
+if __name__ == "__main__":
+    main()

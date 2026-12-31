@@ -4,6 +4,8 @@
 
 `Vendor/NP2kai`は固定した上流のソースのままにします。移植層で対処できない不具合の修正とコアの高速化をパッチに分けて管理します。通常のビルドは[パッチ適用済みのコピー](../../Sources/NP2Core/patched/)をそのまま使います。
 
+[個別の適用順と確認する動作](review.md)には、未変更のNP2kaiから各差分を試す手順を載せています。たとえば `Scripts/test-patch-order 0148` でフォント変更の適用と取り消しを、`Scripts/test-font-transfer` で文字データの一致を確認できます。
+
 ## パッチ一覧
 
 | Patch | 変更内容 | Change |
@@ -237,7 +239,7 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 1. 移植固有の機能は[移植層](../../Sources/NP2Core/port/)に実装します。不具合の修正や高速化は目的ごとに分け、原則としてコアが直接コンパイルするソースを対象にします。ヘッダーの変更は、参照元と検索順を `Scripts/patch-upstream` が個別に検査するものに限ります。`sound/fmgen`で許可するパッチは、[変更表記](../../Notices/fmgen/NP2A.txt)のある0028と0032に限定しています。
 2. 元ファイルを作業用にコピーし、既存のパッチが同じファイルを変更している場合は先に適用します。この状態と修正後の差分を上流と同じ改行で作ります。ファイル名順に適用できるよう`NNNN-what.patch`とし、[下記の共通書式](#format)で英語のヘッダーを付けます。
 3. [Package.swift](../../Package.swift)の`NP2A-PATCHED-SOURCES`に上流ルートからの相対パスを1回だけ追加します。
-4. リポジトリのルートで[下記の検査](#checks)を実行します。パッチ、適用済みコピー、ソース一覧と生成ファイルの差分を一緒に確認します。
+4. [適用順と確認する動作](review.md)を追記し、リポジトリのルートで[下記の検査](#checks)を実行します。パッチ、適用済みコピー、ソース一覧と生成ファイルの差分を一緒に確認します。
 
 [Scripts/patch-upstream](../../Scripts/patch-upstream)は名前順にパッチを適用し、コピーの置き場所に合わせて相対インクルードを調整します。`--check`は書き込まずに、パッチの適用可否、コピーの全バイト、ソース一覧を照合します。コピーの直接編集は再生成時に上書きされます。
 
@@ -256,6 +258,8 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 
 ## English
 
+The [review table](review.md) gives a tested application order for each patch and lists the behaviour to exercise. Run `Scripts/test-patch-order 0148` to apply and reverse the font change in a temporary directory. Run `Scripts/test-font-transfer` to compare the character data with NP2kai.
+
 The [patch index above](#パッチ一覧) lists local fixes and optimisations for the pinned NP2kai sources. Keep `Vendor/NP2kai` pristine. Both cores compile the [checked-in copies](../../Sources/NP2Core/patched/). Patches and copies retain the [original file licences](../../THIRD-PARTY-NOTICES.md).
 
 Name independent performance patches `NNNN-perf-what.patch`. The upstream export excludes all `-rs-` hooks. The [comparison suite](../../Docs/en/performance.md) omits the independent optimisations and all RS-specific code when building its original reference in a temporary directory. Both builds include the V30 reset and repeated single-step fixes.
@@ -263,7 +267,7 @@ Name independent performance patches `NNNN-perf-what.patch`. The upstream export
 1. Put port-specific features in the [port layer](../../Sources/NP2Core/port/). Use one patch per fix or optimisation. Target directly compiled sources. A header requires explicit checks of all includers and search paths in `Scripts/patch-upstream`. The only accepted changes in `sound/fmgen` are 0028 and 0032, accompanied by their [change notice](../../Notices/fmgen/NP2A.txt).
 2. Work on a scratch copy. Apply earlier patches touching the file first. Diff that baseline against your fix, preserving upstream line endings. Choose a `NNNN-what.patch` filename in application order and prepend the English header below.
 3. List each affected path once in `NP2A-PATCHED-SOURCES` in [Package.swift](../../Package.swift), relative to the upstream root.
-4. Run the [checks](#checks) from the repository root. Review the patch, copies, source list and generated files together.
+4. Add a row to the [review table](review.md) and run the [checks](#checks) from the repository root. Review the patch, copies, source list and generated files together.
 
 [Scripts/patch-upstream](../../Scripts/patch-upstream) applies patches in filename order and adjusts relative includes in the copies. Direct edits to the copies are overwritten. With `--check` it verifies applicability, every byte of each copy and the manifest without rewriting anything.
 
@@ -291,6 +295,8 @@ diff -u -L "a/$path" -L "b/$path" "$before" "$after"
 ```sh
 Scripts/patch-upstream
 Scripts/patch-upstream --check
+Scripts/test-patch-order
+Scripts/test-font-transfer
 Scripts/benchmark-core --repeat 0
 Scripts/port-contract
 swift build

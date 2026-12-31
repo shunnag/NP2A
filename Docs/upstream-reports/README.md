@@ -1,6 +1,6 @@
 # NP2kai向け報告の草稿 · Draft upstream reports
 
-[ドキュメント一覧 / Documentation](../README.md) · [パッチ一覧 / Local patches](../../Patches/NP2kai/README.md)
+[ドキュメント一覧 / Documentation](../README.md) · [パッチ一覧 / Local patches](../../Patches/NP2kai/README.md) · [個別の適用順 / Application order](../../Patches/NP2kai/review.md)
 
 上流への報告用にまとめた英語の技術メモです。番号は草稿の整理用です。パッチの適用状況は各パッチの`Upstream-Status`を参照してください。
 
@@ -18,3 +18,5 @@ These are working notes for upstream. Draft numbers are independent of patch num
 | [8](8-vram-access.md) | Planar VRAM dword reads and alignment of display buffers | [0016](../../Patches/NP2kai/0016-perf-planar.patch), [0019](../../Patches/NP2kai/0019-perf-extended-video.patch), [0023](../../Patches/NP2kai/0023-perf-vram-dword.patch) |
 | [9](9-i286-single-step.md) | Early INT 1 after rearming single-step mode | [0025](../../Patches/NP2kai/0025-i286-single-step.patch) |
 | [10](10-gpib-reset.md) | GP-IB ROM handles left open on reset | [0146](../../Patches/NP2kai/0146-gpib-reset-open.patch) |
+| [11](11-select-roms.md) | Select external ROMs per device while sharing a directory | [0147](../../Patches/NP2kai/0147-optional-external-roms.patch) |
+| [12](12-font-transfer.md) | Compare generated glyphs in memory with the original file loader | [0148](../../Patches/NP2kai/0148-memory-font.patch) |

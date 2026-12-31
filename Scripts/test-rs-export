@@ -111,6 +111,8 @@ def test_build(tree, label):
                 verify("Scripts/test-rs-" + script, *options.get(script, []))
         return
     verify("Scripts/patch-upstream", "--check")
+    verify("Scripts/test-patch-order")
+    verify("Scripts/test-font-transfer")
     verify("Scripts/port-contract", "--check", "ia32")
     verify("Scripts/test-core-x87")
     if label in ("core", "settings"):

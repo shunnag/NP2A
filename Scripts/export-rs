@@ -130,6 +130,7 @@ def export(parts, work):
     elif parts & {"core", "settings"}:
         paths = {p for p in changed if p.startswith((
             "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs",
+            "Scripts/test-patch-order", "Scripts/test-font-transfer", "Docs/upstream-reports/",
             "Guest/Windows2000/Mouse/", "Scripts/build-rs-mouse", "Scripts/prepare-rs-win2000-pci",
             "Guest/Windows2000/Mix/", "Scripts/build-rs-mix",
             "Scripts/prepare-rs-win2000-display"
