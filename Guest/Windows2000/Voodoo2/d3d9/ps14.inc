@@ -44,6 +44,7 @@ static BOOL draw_shader14(void)
     DWORD fvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX6;
     for (unsigned i = 0; i < 6; ++i) fvf |= D3DFVF_TEXCOORDSIZE3(i);
     TRY("ps_1_4 FVF", IDirect3DDevice9_SetFVF(dev, fvf));
+    if (!set_unused_c7()) return FALSE;
     for (unsigned layer = 0; layer < 2; ++layer) {
         Vertex v[4];
         for (unsigned i = 0; i < 4; ++i) {

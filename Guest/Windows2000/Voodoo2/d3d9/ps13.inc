@@ -40,6 +40,7 @@ static BOOL draw_shader13(void)
                 D3DFVF_TEXCOORDSIZE3(2) | D3DFVF_TEXCOORDSIZE3(3);
     TRY("ps_1_3 FVF", IDirect3DDevice9_SetFVF(dev, fvf));
     TRY("ps_1_2 c0/c1", IDirect3DDevice9_SetPixelShaderConstantF(dev, 0, c, 2));
+    if (!set_unused_c7()) return FALSE;
     for (unsigned layer = 0; layer < 2; ++layer) {
         Vertex v[4];
         for (unsigned i = 0; i < 4; ++i) {

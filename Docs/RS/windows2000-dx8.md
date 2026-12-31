@@ -154,6 +154,10 @@ Scripts/test-rs-app-win2000 --app out/NP2A-RS.app \
 
 `--rsdx8-renderer metal` を付けると、三角形をすべてMetalで処理した場合だけ合格します。`--rsdx8-renderer cpu` では仮想カードのMetal処理を切り、同じ試験をCPUで行います。2枚の場合は6,912個、1枚の場合は4,608個です。`--rsdx8-png` には実行ごとに別の出力名を指定してください。
 
+RS-GPU のピクセルシェーダー 1.1 では `--rsdx8-ps --rsdx-unused-c7` で
+[未使用の定数に非有限値があっても同じ色になること](windows2000-dx9.md#未使用のピクセルシェーダー定数)
+を確認できます。`--rsdx8-sw` を加えると Windows が頂点を処理します。
+
 ### アルファテストとマルチサンプル
 
 RS-GPU の `A:\RSDX8 /aatex` と `/swaatex` は、2 倍と 4 倍の描画で透明部分の切り抜きを確認します。

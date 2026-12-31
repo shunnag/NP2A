@@ -27,6 +27,7 @@ A:\RSDX8.EXE /texblend 色と透明度の合成9種類を検査（ソフトウ�
 A:\RSDX8.EXE /tween    2 組の位置と法線の補間を検査（対応本体が必要）
 A:\RSDX8.EXE /swtween  ソフトウェア頂点処理の位置補間と第 1 法線での照明を検査
 A:\RSDX8.EXE /ps       頂点とピクセルのシェーダー
+A:\RSDX8.EXE /psc7     /ps で使わない定数に非有限値を設定（対応する Mac 版が必要、ソフトウェア頂点処理は /swpsc7）
 A:\RSDX8.EXE /state    描画状態の記録、再取得と復元
 A:\RSDX8.EXE /wrap     U と V の継ぎ目をまたぐ補間とミップ選択（ソフトウェア頂点処理は /swwrap）
 A:\RSDX8.EXE /project  3、4 成分目を使う投影とミップ選択（ソフトウェア頂点処理は /swproject）

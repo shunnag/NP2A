@@ -824,7 +824,7 @@ void start(void)
                !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor") || !lstrcmpiA(name, "swbuffer");
     software = software || !lstrcmpiA(name, "swrtt") || !lstrcmpiA(name, "swproject") || !lstrcmpiA(name, "swwrap");
     software = software || !lstrcmpiA(name, "swxrgb") || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
-    software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
+    software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsc7") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubeaniso") || !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
     software = software || !lstrcmpiA(name, "swpolygon") || !lstrcmpiA(name, "swlines") || !lstrcmpiA(name, "swfog") || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
@@ -836,6 +836,8 @@ void start(void)
     compressed |= dxt_tail;
 #endif
     mode = software ? name + 2 : name;
+    unused_c7 = !lstrcmpiA(mode, "psc7");
+    if (unused_c7) mode = "ps";
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
     aniso_test = !lstrcmpiA(mode, "aniso");

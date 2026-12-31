@@ -1811,6 +1811,12 @@ with TemporaryDirectory() as folder:
     probe14 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                               "--rsdx9-ps14", "--rsdx9-sw"])
     assert probe14.rsdx9_ps14 and probe14.rsdx9_ps13 and probe14.rsdx9_surfaces and probe14.rsdx9_ddi9
+    assert not probe14.rsdx_unused_c7
+    for api, scene in (("rsdx8", "ps"), ("rsdx9", "ps14")):
+        for suffix in ([], [f"--{api}-sw"]):
+            stale = app["options"]([*base_args, f"--{api}-fd", "13900", "--llvm-mingw", folder,
+                                    f"--{api}-{scene}", "--rsdx-unused-c7", *suffix])
+            assert stale.rsdx_unused_c7 and getattr(stale, api + "_mode") == scene
     assert probe14.rsdx9_sw
     assert not probe14.rsdx9_vs20 and not probe14.rsdx9_npot
     odd = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
@@ -2318,6 +2324,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-surfaces"], b"--rsdx9-surfaces requires"),
         (["--rsdx9-ps13"], b"--rsdx9-ps13 requires"),
         (["--rsdx9-ps14"], b"--rsdx9-ps14 requires"),
+        (["--rsdx-unused-c7"], b"--rsdx-unused-c7 requires"),
         (["--rsdx9-vs20"], b"--rsdx9-vs20 requires"),
         (["--rsdx9-npot"], b"--rsdx9-npot requires"),
         (["--rsdx9-ps20"], b"--rsdx9-ps20 requires"),

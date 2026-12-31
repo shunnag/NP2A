@@ -1,7 +1,7 @@
 // Compare programmed, fixed and dependent reads using known colors.
 // Each test runs through the public Direct3D 8 interfaces without D3DX.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static BOOL pixel_program, cube_test, quad_test, dependent, view_reflection;
+static BOOL pixel_program, cube_test, quad_test, dependent, view_reflection, unused_c7;
 static DWORD ps_handle;
 static IDirect3DCubeTexture8 *cube;
 
@@ -128,6 +128,11 @@ static BOOL pixel_lamp(unsigned level)
 {
     float tint[4] = {1, level == 1 ? 0 : 1, 1, 1};
     TRY("PS constant", IDirect3DDevice8_SetPixelShaderConstant(dev, 0, tint, 1));
+    if (unused_c7) {
+        // No instruction reads c7. Its contents must not cancel a draw.
+        static const DWORD bits[] = {0x7fc00000, 0x7f800000, 0xff800000, 0x3f000000};
+        TRY("Unused c7", IDirect3DDevice8_SetPixelShaderConstant(dev, 7, bits, 1));
+    }
     return TRUE;
 }
 

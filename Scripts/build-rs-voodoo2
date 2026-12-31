@@ -162,6 +162,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /ps13sw   同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /ps14     1.4 の2段階の計算、深度と6枚のテクスチャも検査\n"
                          "A:\\RSDX9.EXE /ps14sw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ps14c7   /ps14 で使わない定数に非有限値を設定（対応する Mac 版が必要、ソフトウェア頂点処理は /ps14c7sw）\n"
                          "A:\\RSDX9.EXE /vs20     頂点シェーダー 2.0、8本の入力、霧と反射色も検査\n"
                          "A:\\RSDX9.EXE /vs20sw   同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /npot     11x7 と 8x4 の管理テクスチャ、縮小段と継ぎ目も検査\n"

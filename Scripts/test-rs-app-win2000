@@ -2373,6 +2373,8 @@ def playback(args, binary, path, cpu_profile=None):
         mode = args.rsdx8_mode
         if mode == "aa9" and args.raster_profile == "legacy":
             mode = "aa9legacy"
+        if args.rsdx_unused_c7:
+            mode += "c7"
         if args.rsdx8_sw:
             mode = "sw" + mode
         mode += "800" if args.voodoo2 == 1 else ""
@@ -2382,6 +2384,8 @@ def playback(args, binary, path, cpu_profile=None):
         cmd += ["--keys", demo_keys(frame, args.frames, args.rsdx9_sw, args.rsdx9_mode)]
     elif args.rsdx9_fd:
         mode = "aa9legacy" if args.rsdx9_aa9 and args.raster_profile == "legacy" else args.rsdx9_mode
+        if args.rsdx_unused_c7:
+            mode += "c7"
         mode += "sw" if args.rsdx9_sw else ""
         option = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx9.exe" + option)]
@@ -2835,6 +2839,8 @@ def options(argv=None, *, training=False):
     probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
     probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
     probe.add_argument("--rsdx9-fd", type=int, metavar="FRAME", help="test the system Direct3D 9 HAL on RS-GPU")
+    p.add_argument("--rsdx-unused-c7", action="store_true",
+                   help="set unused ps_1_x c7 to non-finite values in --rsdx8-ps or --rsdx9-ps14")
     p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
     p.add_argument("--rsdx9-fprt", action="store_true", help="test FP16/32 targets, readback and sampling (0.8.59)")
     p.add_argument("--rsdx9-fpmrt", action="store_true", help="test independent MRT bit depths and masks (0.8.60)")
@@ -3257,6 +3263,8 @@ def options(argv=None, *, training=False):
         p.error("--gpu-log requires an unused .log path and --display rs-gpu or npdisp")
     if not args.rsdx8_mode:
         args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
+    if args.rsdx_unused_c7 and args.rsdx8_mode != "ps" and args.rsdx9_mode != "ps14":
+        p.error("--rsdx-unused-c7 requires --rsdx8-ps or --rsdx9-ps14")
     args.game_modes = args.glide_modes or args.rsdx9_modes or args.rsdx8_mode == "modes"
     if args.rsdx8_sw and args.rsdx8_mode not in ("project", "buffer", "bump", "triple", "wide", "color",
                                                 "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "cubeaniso", "wrap", "vspec", "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod",

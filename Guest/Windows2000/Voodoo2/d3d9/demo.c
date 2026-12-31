@@ -110,6 +110,20 @@ static BOOL draw_sprites(BOOL vertex_size)
     return TRUE;
 }
 
+static BOOL unused_c7;
+
+static BOOL set_unused_c7(void)
+{
+    if (!unused_c7) return TRUE;
+    // The legacy programs never read c7. Send NaN, both infinities
+    // and one finite component without evaluating them on the guest.
+    static const DWORD bits[] = {0x7fc00000, 0x7f800000, 0xff800000, 0x3f000000};
+    float value[4];
+    __builtin_memcpy(value, bits, sizeof value);
+    TRY("Unused c7", IDirect3DDevice9_SetPixelShaderConstantF(dev, 7, value, 1));
+    return TRUE;
+}
+
 static BOOL shaders(void)
 {
     static const DWORD vertex[] = {
@@ -137,6 +151,7 @@ static BOOL shaders(void)
     TRY("SetPixelShader", IDirect3DDevice9_SetPixelShader(dev, ps));
     TRY("Vertex c0", IDirect3DDevice9_SetVertexShaderConstantF(dev, 0, yellow, 1));
     TRY("Pixel c0", IDirect3DDevice9_SetPixelShaderConstantF(dev, 0, software ? red : blue, 1));
+    if (!set_unused_c7()) return FALSE;
     return TRUE;
 }
 
@@ -1165,9 +1180,13 @@ void start(void)
         }
         for (unsigned i = 0; i < sizeof probes / sizeof probes[0]; ++i) {
             BOOL sw = !lstrcmpiA(p+1, probes[i].sw);
-            // D24X4S4 runs the two-sided sequence with narrower stencil arithmetic.
-            if (probes[i].enabled == &two_sided &&
+            if (probes[i].enabled == &ps14 &&
+                (!lstrcmpiA(p+1, "/ps14c7") || !lstrcmpiA(p+1, "/ps14c7sw"))) {
+                unused_c7 = TRUE;
+                sw = !lstrcmpiA(p+1, "/ps14c7sw");
+            } else if (probes[i].enabled == &two_sided &&
                 (!lstrcmpiA(p+1, "/d24x4s4") || !lstrcmpiA(p+1, "/d24x4s4sw"))) {
+                // Run the two-sided sequence with narrower stencil arithmetic.
                 stencil4 = TRUE;
                 sw = !lstrcmpiA(p+1, "/d24x4s4sw");
             } else if (!sw && lstrcmpiA(p+1, probes[i].hw)) continue;
