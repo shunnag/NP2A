@@ -158,6 +158,8 @@ struct MachinePane: View {
                     .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
                     Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
                         .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
+                } footer: {
+                    Text("Turning on the PCI bus after installing Windows 2000 can prevent startup. Keep the setting used during setup.")
                 }
             } else {
                 Section { LockedSetting("PCI bus", mode: .pc9821) }

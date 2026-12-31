@@ -40,6 +40,8 @@ Press ⌘N for **New Disk Image…**. New images contain no operating system.
 
 ### Prepare for Windows 2000 for PC-9800
 
+**Keep the PCI bus setting used during Windows setup.** Turning it on in **Machine** after installing with PCI off can leave Windows unable to reach the boot disk and cause `STOP 0x0000007B`. If the disk booted before this change, restore the previous bus setting and boot from disk. The PCI BIOS switch in **General** only controls use of the external image. It leaves the bus and Windows drivers unchanged.
+
 1. In PC-9821 mode, enable **Settings → Machine → Start-up → Always use 16-bit I/O port addressing** and reset. This prevents unintended resets during device detection. Restore the previous setting if older software needs it.
 2. Create a new HDI or NHD with **Leave the boot sector empty** selected. Disconnect other hard disks to avoid selecting one by mistake.
 3. Attach the new disk and CD-ROM to IDE. Use copies of `CDBOOT1.IMG` through `CDBOOT4.IMG` from `BOOTDISK/NEC98` on the PC-9800 CD in FDD1 in order.
