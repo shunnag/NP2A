@@ -5,7 +5,12 @@
 API int StretchBlt(void *, int, int, int, int, void *, int, int, int, int, unsigned);
 API int SetStretchBltMode(void *, int);
 
-enum { stages = 7, calls = 128, coloroncolor = 3 };
+#ifdef RS_GDI_DISPLAY
+enum { calls = 1024 };
+#else
+enum { calls = 128 };
+#endif
+enum { stages = 7, coloroncolor = 3 };
 
 static void scale(void *dc, void *src, unsigned kind)
 {
@@ -57,7 +62,7 @@ static unsigned check(void *dc, Canvas actual, Canvas expected, unsigned sum, un
 void mainCRTStartup(void)
 {
     processor_masks();
-    void *window = CreateWindowExA(8, "STATIC", "", 0x90000000u, 16, 16, width, height, 0, 0, 0, 0);
+    void *window = CreateWindowExA(8, "STATIC", "", 0x90000000u, 16, 16, width, height+gdi_strip, 0, 0, 0, 0);
     if (!window) fail(0xb00);
     UpdateWindow(window);
     void *dc = GetDC(window);
@@ -85,6 +90,9 @@ void mainCRTStartup(void)
     unsigned elapsed = GetTickCount() - now;
     for (int i = 0; i < calls; ++i) scale(expected.dc, src.dc, i % 4);
     sum = check(dc, actual, expected, sum, stages);
+#ifdef RS_GDI_DISPLAY
+    report_gdi(dc, actual, 0x52535343, calls, width*height*(stages+1), elapsed, sum);
+#endif
     release(src);
     release(actual);
     release(expected);

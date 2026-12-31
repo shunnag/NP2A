@@ -194,7 +194,7 @@ static void declined(RECTL *extra, MIX mix, int submitted)
 
 /* Keep the optional layout separate from the unextended NPDISP ABI.
  * Replay the real request with just one field changed at a time. */
-static void replay(TextRun *q, ULONG expected)
+static void replay(GdiPacket *q, ULONG expected)
 {
     clear();
     memcpy(ram+BASE,q,q->size);
@@ -211,8 +211,8 @@ static void replay(TextRun *q, ULONG expected)
 
 static void check_layout(void)
 {
-    TextRun q = {0};
-    memcpy(&q,ram+BASE,offsetof(TextRun,rectangles));
+    GdiPacket q = {0};
+    memcpy(&q,ram+BASE,offsetof(GdiPacket,rectangles));
     assert(!q.count && q.value[4] == ND2_TEXT_POSITIONED && q.glyphs == 256);
     replay(&q,ND2_OK);
     q.value[5] |= 0x80000000;

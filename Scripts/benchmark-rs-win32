@@ -126,7 +126,7 @@ def imports(tmp, apis):
     return libs + aliases
 
 
-def desktop_tools(tmp, *, timing=False, text_display=False):
+def desktop_tools(tmp, *, timing=False, display_probe=None):
     api = imports(tmp, DESKTOP_APIS)
     flags = ["-DRS_TEST_TIMING"] if timing else []
     files = {}
@@ -135,11 +135,11 @@ def desktop_tools(tmp, *, timing=False, text_display=False):
     for case, exe in (("info", "RSINFO.EXE"), ("desktop", "RSDESK.EXE"), ("gdi", "RSGDI.EXE"),
                       ("text", "RSTEXT.EXE"), ("fx", "RSFX.EXE"),
                       ("scale", "RSSCALE.EXE"), ("copy", "RSCOPY.EXE"), ("pcm", "RSPCM.EXE")):
-        if text_display and case != "text":
+        if display_probe and case != display_probe:
             continue
         header = ["-include", "pcm-values.h"] if case == "pcm" else []
-        if text_display:
-            header = ["-DRS_TEXT_DISPLAY"]
+        if display_probe in ("text", "fx", "scale"):
+            header = ["-DRS_GDI_DISPLAY"]
         subprocess.run(["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-march=i386",
                         "-ffreestanding", "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-function", *flags, *header, "-c", TOOLS / f"win32-{case}.c", "-o", "desktop.obj"],

@@ -328,6 +328,9 @@ typedef struct ND2 {
     ND2Stipple stipple;
     uint32_t stats_starts, stats_reads; // diagnostic totals, independent of guest resets
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
+    // Host diagnostics only. Never part of the saved state or guest counters.
+    bool track_gdi;
+    struct { uint64_t accepted, declined; } gdi_calls[9];
 } ND2;
 
 static inline unsigned nd2_texture_end(const ND2 *d)

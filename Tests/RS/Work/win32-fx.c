@@ -11,7 +11,12 @@ API void *CreatePen(int, int, unsigned);
 API int MoveToEx(void *, int, int, void *);
 API int LineTo(void *, int, int);
 
-enum { stages = 7, calls = 128 };
+#ifdef RS_GDI_DISPLAY
+enum { calls = 1024 };
+#else
+enum { calls = 128 };
+#endif
+enum { stages = 7 };
 
 static void effect(void *dc, void *src, unsigned kind)
 {
@@ -69,7 +74,7 @@ static void paint(void *dc, void *src, unsigned kind)
 void mainCRTStartup(void)
 {
     processor_masks();
-    void *window = CreateWindowExA(8, "STATIC", "", 0x90000000u, 16, 16, width, height, 0, 0, 0, 0);
+    void *window = CreateWindowExA(8, "STATIC", "", 0x90000000u, 16, 16, width, height+gdi_strip, 0, 0, 0, 0);
     if (!window) fail(0xa00);
     UpdateWindow(window);
     void *dc = GetDC(window);
@@ -114,6 +119,9 @@ void mainCRTStartup(void)
         if ((e[p] ^ a[p]) & 0xffffff) fail(0xa0b);
         fingerprint = (fingerprint * 33) ^ (a[p] & 0xffffff);
     }
+#ifdef RS_GDI_DISPLAY
+    report_gdi(dc, actual, 0x52534658, calls, width*height*(stages+1), elapsed, fingerprint);
+#endif
     if (!SelectObject(dc, old) || !SelectObject(expected.dc, memory) || !DeleteObject(pen)) fail(0xa0c);
     release(src);
     release(actual);

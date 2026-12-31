@@ -328,14 +328,23 @@ def check_demo(result, total, mode):
     print(f"Direct3D 9 {mode.title()}, 4 views, forward/back and repeated Reset matched")
 
 
-def probe_floppy(path, *, text=False):
+# Each guest writes its own tag, operation count and number of DIB comparisons.
+# Require an exact match before accepting a capture from the requested test.
+GDI_PROBES = {
+    "text": (0x52535458, 8192, 7, "TEXT", "Japanese and Latin text"),
+    "fx": (0x52534658, 1024, 8, "EFFECTS", "gradients, alpha, colour keys and lines"),
+    "scale": (0x52535343, 1024, 8, "SCALE", "clipped and overlapping stretches"),
+}
+
+
+def probe_floppy(path, *, probe=None):
     # Build the probe from this checkout. Never run a program from a user-supplied FD.
     win = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
     work = path / "build"
     work.mkdir()
-    name = "RSTEXT" if text else "RSINFO"
+    name = "RS" + (probe or "info").upper()
     exe = name + ".EXE"
-    data = win["desktop_tools"](work, text_display=text)[exe]
+    data = win["desktop_tools"](work, display_probe=probe)[exe]
     image = path / (name + ".HDM")
     image.write_bytes(win["floppy"]({exe: data}))
     image.chmod(0o400)
@@ -405,28 +414,31 @@ def screen_rows(image, w, h):
         yield bgr
 
 
-def text_result(rows):
+def gdi_result(rows, probe):
+    tag, calls, checks, _, _ = GDI_PROBES[probe]
+    name = "RS" + probe.upper()
     # Check the private window only. The rest of the desktop can change.
     x, y, width, height = 16, 16, 237, 143
     parts = [row[3*x:3*(x+width)] for i, row in enumerate(rows) if y <= i < y+height+2]
     require(len(parts) == height+2 and all(len(row) == 3*width for row in parts),
-            "Incomplete text window")
+            f"Incomplete {name} window")
     words = [0]*6
     for bit in range(len(words)*32):
         k = bit*3
         ink = parts[-2][k:k+3]
         require(ink in (bytes(3), b"\xff"*3) and parts[-1][k:k+3] == bytes([255-ink[0]])*3,
-                "Missing or incomplete RSTEXT result strip")
+                f"Missing or incomplete {name} result strip")
         words[bit//32] |= (ink[0] & 1) << (bit%32)
-    magic, lines, checked, elapsed, fingerprint, checksum = words
-    require((magic, lines, checked) == (0x52535458, 8192, width*height*7), "Unexpected RSTEXT record")
+    magic, operations, checked, elapsed, fingerprint, checksum = words
+    require((magic, operations, checked) == (tag, calls, width*height*checks),
+            f"Unexpected {name} record")
     value = 2166136261
     for row in parts[:height]:
         for i in range(0, len(row), 3):
             pixel = int.from_bytes(row[i:i+3], "little")
             value = ((value ^ pixel)*16777619) & 0xffffffff
-    require(value == checksum, "Visible text differs from the guest readback")
-    return lines, checked, elapsed, fingerprint, checksum
+    require(value == checksum, f"Visible {name} image differs from the guest readback")
+    return operations, checked, elapsed, fingerprint, checksum
 
 
 def check_mesafx_rows(rows, rgba, window):
@@ -2428,6 +2440,23 @@ def playback_log(log, timed, capacity=32 * 1024 * 1024):
                     drain.result()
 
 
+def gdi_traffic(stream):
+    # A mode change or reset can close a device. Aggregate the numeric
+    # diagnostics across all devices without copying arbitrary log lines.
+    names = {1: "text", 2: "stretch", 3: "stretch-rop", 4: "line", 6: "colour-key",
+             7: "alpha", 8: "gradient"}
+    totals = {}
+    pattern = re.compile(rb"RS-GDI op=([1234678]) accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
+    for line in stream:
+        match = pattern.fullmatch(line)
+        if match:
+            op, accepted, declined = map(int, match.groups())
+            key = names[op]
+            a, d = totals.get(key, (0, 0))
+            totals[key] = a + accepted, d + declined
+    return totals
+
+
 def check_gpu_option(log, key, value, label):
     # An older app can accept the environment but ignore the option.
     prefix = f"RS-GPU {key}=".encode("ascii")
@@ -2514,8 +2543,8 @@ def playback(args, binary, path, cpu_profile=None):
     if args.fast_until:
         cmd += ["--fast-until", str(args.fast_until)]
     if frame and args.rsinfo is None:
-        if args.rsinfo_fd or args.rstext_fd:
-            image = probe_floppy(path, text=bool(args.rstext_fd))
+        if args.rsinfo_fd or args.gdi_probe:
+            image = probe_floppy(path, probe=args.gdi_probe)
         else:
             image = tiles_floppy(
                 path, args.llvm_mingw, bool(args.rsdx8_fd), bool(args.desktop_16_fd),
@@ -2568,16 +2597,17 @@ def playback(args, binary, path, cpu_profile=None):
         program = {2: "rsgltest.exe", 3: "rsgl3tst.exe", 21: "rsgl21.exe"}[args.glide_api]
         option = " /" + args.glide_mode if args.glide_mode else ""
         cmd += ["--keys", launch(frame, "a", program + option)]
-    elif args.rstext_fd:
-        cmd += ["--keys", launch(frame, "a", "rstext.exe")]
+    elif args.gdi_probe:
+        cmd += ["--keys", launch(frame, "a", f"rs{args.gdi_probe}.exe")]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
     elif frame:
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
     env["NP2A_RS_STATS"] = "1"
-    if args.rstext_no_host:
-        env["NP2A_RS_NPDISP_TEXT"] = "0"
+    if args.gdi_probe and getattr(args, f"rs{args.gdi_probe}_no_host"):
+        feature = GDI_PROBES[args.gdi_probe][3]
+        env[f"NP2A_RS_NPDISP_{feature}"] = "0"
     if cpu_profile is not None:
         env["LLVM_PROFILE_FILE"] = str(path / "cpu.profraw")
     if args.black_log:
@@ -2633,6 +2663,13 @@ def playback(args, binary, path, cpu_profile=None):
         raise SystemExit(playback_failure(path / "log", proc.returncode, time_at_exit))
     r = json.loads(report.read_bytes())
     check_raster_options(path / "log", args)
+    if args.gdi_counts or args.gdi_probe:
+        with (path / "log").open("rb") as stream:
+            totals = gdi_traffic(stream)
+        if args.gdi_counts:
+            require(totals, "No GDI packet counters found in the app log")
+        for name, (accepted, declined) in totals.items():
+            print(f"GDI packets (whole boot): {name} accepted={accepted} declined={declined}")
     if args.texture_heap:
         check_gpu_option(path / "log", "texture_end_mb", 192, "texture heap")
         print("RS-GPU host: 64 MiB general and 128 MiB texture memory")
@@ -2961,11 +2998,13 @@ def playback(args, binary, path, cpu_profile=None):
                      glide_fog=args.glide_fog, glide_dither=args.glide_dither, glide_clip=args.glide_clip,
                      glide_alpha=args.glide_alpha, glide_mp=args.glide_mp,
                      glide_aa_api=args.glide_api if args.glide_aa else 0)
-    elif args.rstext_fd:
+    elif args.gdi_probe:
         capture = result / f"frame-{args.frames:06d}.png"
-        lines, count, elapsed, fingerprint, screen = text_result(screen_rows(capture, *args.expect_size))
-        print(f"RSTEXT: {lines} lines, {count:,} guest and 33,891 visible pixels match, "
-              f"guest {elapsed} ms, text={fingerprint:08x} screen={screen:08x}")
+        name = args.gdi_probe
+        calls, count, elapsed, fingerprint, screen = gdi_result(screen_rows(capture, *args.expect_size), name)
+        unit = "lines" if name == "text" else "calls"
+        print(f"RS{name.upper()}: {calls} {unit}, {count:,} guest and 33,891 visible pixels match, "
+              f"guest {elapsed} ms, {name}={fingerprint:08x} screen={screen:08x}")
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -3027,11 +3066,14 @@ def options(argv=None, *, training=False):
     p.add_argument("--pci", action="store_true", help="only for Windows installed with PCI")
     p.add_argument("--voodoo2", type=int, choices=(0, 1, 2), default=0,
                    help="number of optional 12 MiB boards, requires --pci")
+    p.add_argument("--gdi-counts", action="store_true",
+                   help="require GDI host packet counts for this boot, including desktop startup")
     probe = p.add_mutually_exclusive_group()
-    probe.add_argument("--rstext-fd", type=int, metavar="FRAME",
-                       help="compare guest text against a DIB and the displayed image on a 32-bit desktop")
-    p.add_argument("--rstext-no-host", action="store_true",
-                   help="disable NPDISP text forwarding for this RSTEXT boot")
+    for name, (_, _, _, _, description) in GDI_PROBES.items():
+        probe.add_argument(f"--rs{name}-fd", type=int, metavar="FRAME",
+                           help=f"compare {description} against a DIB and the displayed image on a 32-bit desktop")
+        p.add_argument(f"--rs{name}-no-host", action="store_true",
+                       help=f"disable NPDISP {name} forwarding for this RS{name.upper()} boot")
     probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
     probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
     probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
@@ -3454,8 +3496,10 @@ def options(argv=None, *, training=False):
         args.rsdx9_aa = True
         args.rsdx9_mode = "centroid" if args.rsdx9_centroid else "resolvealpha" if args.rsdx9_resolve_alpha else "resolve"
     # The probes are mutually exclusive. Preserve zero to diagnose it below.
+    args.gdi_probe = next((name for name in GDI_PROBES if getattr(args, f"rs{name}_fd") is not None), None)
+    gdi_frame = getattr(args, f"rs{args.gdi_probe}_fd") if args.gdi_probe else None
     frame = args.probe_frame = next((f for f in (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd,
-                                                 args.rsdx9_fd, args.glide_fd, args.desktop_16_fd, args.rstext_fd)
+                                                 args.rsdx9_fd, args.glide_fd, args.desktop_16_fd, gdi_frame)
                                      if f is not None), None)
     if args.keys is not None and (not args.keys.strip() or frame is not None):
         p.error("--keys requires a script and no other probe")
@@ -3517,12 +3561,15 @@ def options(argv=None, *, training=False):
         p.error("--subpixel-bits requires --display rs-gpu")
     if args.display == "rs-gpu" and args.voodoo2:
         p.error("--display rs-gpu uses the integrated GPU and requires --voodoo2 0")
-    if args.rstext_fd is not None:
+    if args.gdi_counts and args.display not in ("npdisp", "rs-gpu"):
+        p.error("--gdi-counts requires --display npdisp or rs-gpu")
+    for name in GDI_PROBES:
+        if getattr(args, f"rs{name}_no_host") and args.gdi_probe != name:
+            p.error(f"--rs{name}-no-host requires --rs{name}-fd")
+    if args.gdi_probe:
         if args.display not in ("npdisp", "rs-gpu"):
-            p.error("--rstext-fd requires --display npdisp or rs-gpu")
+            p.error(f"--rs{args.gdi_probe}-fd requires --display npdisp or rs-gpu")
         args.expect_size = args.expect_size or (1024, 768)
-    elif args.rstext_no_host:
-        p.error("--rstext-no-host requires --rstext-fd")
     if args.rshal_light:
         args.rshal_modes = True
     if args.rshal_modes:

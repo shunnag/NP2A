@@ -2,21 +2,13 @@
  * text command. The active Windows font supplies all glyphs.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #define MAX_TEXT_GLYPHS 256
-typedef struct {
-    ULONG version, size, command, operation, surfaces;
-    POINTL dstOrigin, srcOrigin;
-    ULONG type, count, offset;
-    RECTL bounds;
-    ULONG arg[12], value[8], extra, glyphs, stride;
-    RECTL rectangles[MAX_RECTS];
-} TextRun;
+#include "gdi.h"
 
-_Static_assert(offsetof(TextRun, rectangles) == 156 && offsetof(TextRun, arg[4]) == 80 &&
-               offsetof(TextRun, value) == 112 && sizeof(GLYPHPOS) == 16 &&
+_Static_assert(sizeof(GLYPHPOS) == 16 &&
                offsetof(GLYPHPOS, ptl) == 8 && offsetof(GLYPHBITS, aj) == 16,
                "NT5 x86 text layout");
 
-static TextRun textRun;
+static GdiPacket textRun;
 
 _Static_assert(SO_HORIZONTAL == ND2_TEXT_HORIZONTAL && SO_VERTICAL == ND2_TEXT_VERTICAL &&
                SO_REVERSED == ND2_TEXT_REVERSED, "NT5 text flags");
@@ -28,7 +20,7 @@ static BOOL submit_text(SURFOBJ *dst, STROBJ *s, CLIPOBJ *clip, RECTL *opaque,
     if (!display || !dst || dst->dhpdev != (DHPDEV)display ||
         dst->hsurf != display->surface || dst->pvScan0 != display->bits ||
         (display->registers[10] & 0x46) != 0x46) return FALSE;
-    TextRun *q = &textRun;
+    GdiPacket *q = &textRun;
     if (!collect_clips(clip, &q->type, &q->count, &q->bounds, q->rectangles)) return FALSE;
     if (q->type == 2 && !q->count) return TRUE;
     GLYPHPOS *batch = s->pgp;
@@ -40,11 +32,11 @@ static BOOL submit_text(SURFOBJ *dst, STROBJ *s, CLIPOBJ *clip, RECTL *opaque,
         if (STROBJ_bEnum(s, &count, &batch) || count != s->cGlyphs || !batch) return FALSE;
     }
     q->version = 0x10000;
-    q->size = offsetof(TextRun, rectangles) + q->count * sizeof(RECTL);
+    q->size = offsetof(GdiPacket, rectangles) + q->count * sizeof(RECTL);
     q->command = 0x12;
     q->operation = 1;
     q->surfaces = 1;
-    q->offset = offsetof(TextRun, rectangles);
+    q->offset = offsetof(GdiPacket, rectangles);
     q->arg[4] = (ULONG)(ULONG_PTR)opaque;
     q->value[0] = mix;
     q->value[1] = s->cGlyphs;

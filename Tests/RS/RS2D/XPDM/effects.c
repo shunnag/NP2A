@@ -1,0 +1,303 @@
+/* Pass the six NT5 GDI callbacks through the 32-bit NPDISP protocol.
+ * Test fallback separately from the pixel oracle. This needs no guest OS.
+ * Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
+#include "nd2.h"
+#include "nd2_modes.h"
+#include "nd2_rect.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int BOOL, COLORADJUSTMENT;
+typedef uint32_t DWORD, ULONG, MIX;
+typedef uintptr_t ULONG_PTR;
+typedef int32_t LONG;
+typedef void *DHPDEV;
+typedef struct { LONG x,y; } POINTL;
+typedef struct { LONG left,top,right,bottom; } RECTL;
+typedef struct { ULONG iSolidColor; } BRUSHOBJ;
+typedef struct { ULONG flXlate; } XLATEOBJ;
+typedef struct { uint8_t op,flags,opacity,alpha; } BLENDFUNCTION;
+typedef struct { BLENDFUNCTION BlendFunction; } BLENDOBJ;
+typedef struct { LONG x, y; uint16_t r,g,b,a; } TRIVERTEX;
+typedef struct { ULONG first, last; } GRADIENT_RECT;
+typedef struct { void *dhpdev, *hsurf, *pvScan0; ULONG iType,iBitmapFormat; } SURFOBJ;
+typedef struct { ULONG *registers; void *surface, *bits; } Display;
+typedef struct { ULONG iDComplexity; RECTL rclBounds; } CLIPOBJ;
+#define APIENTRY
+enum { FALSE, TRUE, DC_TRIVIAL = 0, DC_RECT, DC_COMPLEX = 3, CT_RECTANGLES = 0, CD_ANY = 4,
+       STYPE_BITMAP = 0, BMF_32BPP = 6, XO_TRIVIAL = 1, COLORONCOLOR = 3, GRADIENT_FILL_RECT_V = 1 };
+enum { W=640, H=480, SW=32, SH=24, GUEST=ND2_PAGE-5, IMAGE=3*ND2_PAGE-11, DATA=4*ND2_PAGE-33 };
+static ND2 device;
+static ULONG regs[64], before[W*H], dib[SH][SW];
+static Display display, *primary;
+static int lock, cursor, clips, fallback, requests, bad_source;
+static uint8_t ram[6*ND2_PAGE];
+static SURFOBJ screen, memory;
+static RECTL target, source;
+static CLIPOBJ clip;
+static BLENDOBJ blend;
+static TRIVERTEX vertices[2];
+static GRADIENT_RECT mesh;
+static BRUSHOBJ pen;
+
+#define EngAcquireSemaphore(x) assert((x)++ == 0)
+#define EngReleaseSemaphore(x) assert(--(x) == 0)
+static BOOL punt(int op, SURFOBJ *dst, CLIPOBJ *c)
+{
+    assert(!lock && !fallback && dst == &screen && c == &clip);
+    assert(!memcmp(before,device.pixels,sizeof(before)));
+    fallback = op;
+    return FALSE;
+}
+#define EngStretchBlt(d,s,m,c,x,a,h,t,b,p,i) ((void)(h),(void)(p),punt(2,d,c))
+#define EngStretchBltROP(d,s,m,c,x,a,h,t,b,p,i,r,o) ((void)(h),(void)(p),(void)(r),punt(3,d,c))
+#define EngLineTo(d,c,b,x,y,u,v,r,m) ((void)(r),punt(4,d,c))
+#define EngTransparentBlt(d,s,c,x,t,r,k,u) punt(6,d,c)
+#define EngAlphaBlend(d,s,c,x,t,r,b) punt(7,d,c)
+#define EngGradientFill(d,c,x,v,n,m,k,b,o,t) ((void)(b),(void)(o),punt(8,d,c))
+
+static void CLIPOBJ_cEnumStart(CLIPOBJ *c, BOOL all, ULONG type, ULONG dir, ULONG max)
+{
+    assert(lock && c == &clip && !all && !type && dir == CD_ANY && !max);
+    cursor = -1;
+}
+static BOOL CLIPOBJ_bEnum(CLIPOBJ *c, ULONG length, ULONG *data)
+{
+    assert(c == &clip && length >= 4+sizeof(RECTL));
+    if (cursor < 0) { cursor = 0; *data = 0; return TRUE; }
+    *data = cursor < clips;
+    if (*data) {
+        RECTL box = {cursor*7,2,cursor*7+5,21};
+        memcpy(data+1,&box,sizeof box);
+        cursor++;
+    }
+    return cursor < clips;
+}
+#include "../cliplist.h"
+#include "../gdi.h"
+
+static uint8_t *page(void *ctx, uint32_t address, bool write)
+{
+    assert(ctx == ram && !(address % ND2_PAGE) && !write);
+    return address < sizeof ram ? ram+address : NULL;
+}
+static void put(unsigned offset, ULONG value)
+{
+    nd2_write(&device,ND2_CONTROL+offset,4,value);
+}
+
+/* Substitute guest addresses only after identifying each actual argument.
+ * Cross a page in the command prefix, SURFOBJ, rectangle and bitmap data. */
+#define ID(p) ((ULONG)(uintptr_t)(p))
+static BOOL send_gdi(Display *d, const void *packet, ULONG command)
+{
+    assert(lock && d == primary && command == 0x12);
+    GdiPacket q = *(const GdiPacket *)packet;
+    assert(q.arg[0] == ID(&screen) && q.count <= MAX_RECTS);
+    assert(q.size == 156+16*q.count && q.offset == 156);
+    if (q.operation == 4) {
+        assert(q.arg[1] == ID(&pen));
+    } else if (q.operation == 8) {
+        assert(q.arg[2] == ID(vertices) && q.arg[3] == ID(&mesh));
+        memcpy(ram+160,&vertices,sizeof vertices);
+        memcpy(ram+240,&mesh,sizeof mesh);
+        q.arg[2] = 160; q.arg[3] = 240;
+    } else {
+        if (q.surfaces & 2) {
+            assert(q.arg[1] == ID(&screen));
+        } else {
+            assert(q.arg[1] == ID(&memory));
+            /* A bottom-up 32-bit SURFOBJ, independent of native pointer size. */
+            ULONG surface[13] = {[4]=SW,[5]=SH,[8]=DATA+4*SW*(SH-1),[9]=(ULONG)(-4*SW),[11]=6};
+            if (bad_source) {
+                surface[8] = sizeof ram - 5*4*SW;
+                surface[9] = 4*SW;
+            }
+            memcpy(ram+IMAGE,surface,sizeof surface);
+            for (int i=0; i<SH; i++) memcpy(ram+DATA+4*SW*(SH-i-1),dib[i],4*SW);
+            q.arg[1] = IMAGE;
+        }
+        int i = q.operation <= 3 ? 6 : 3;
+        assert(q.arg[i] == ID(&target) && q.arg[i+1] == ID(&source));
+        q.arg[i] = 2*ND2_PAGE-7; q.arg[i+1] = 40;
+        memcpy(ram+q.arg[i],&target,sizeof target);
+        memcpy(ram+40,&source,sizeof source);
+        if (q.operation == 7) {
+            assert(q.arg[5] == ID(&blend));
+            memcpy(ram+100,&blend,4);
+            q.arg[5] = 100;
+        }
+    }
+    memcpy(ram+GUEST,&q,q.size);
+    requests++;
+    put(0x34,GUEST);
+    put(0x38,command);
+    return nd2_read(&device,ND2_CONTROL+0x3c,4) == ND2_OK;
+}
+#include "../effects.h"
+static unsigned long checked;
+static void reset(ULONG complexity)
+{
+    fallback = requests = bad_source = 0;
+    memcpy(device.pixels,before,sizeof before);
+    source = (RECTL){0,0,32,16};
+    target = (RECTL){3,4,35,20};
+    clip = (CLIPOBJ){complexity,{8,7,31,16}};
+    clips = 5;
+    blend = (BLENDOBJ){{0,0,119,0}};
+    mesh = (GRADIENT_RECT){0,1};
+    vertices[0] = (TRIVERTEX){3,4,0,0xf000,0,0};
+    vertices[1] = (TRIVERTEX){35,20,0x8000,0,0x4000,0};
+    pen.iSolidColor = 0x112233;
+}
+static unsigned mixed(ULONG src, ULONG dest)
+{
+    unsigned result = 0;
+    for (int n=0; n<32; n+=8) {
+        unsigned s = src>>n & 255, d = dest>>n & 255;
+        unsigned t = blend.BlendFunction.alpha ? 255 - (src>>24) : 255 - blend.BlendFunction.opacity;
+        unsigned v = (unsigned)((s*blend.BlendFunction.opacity+d*t)/255.0 + 0.5);
+        result |= (v>255 ? 255 : v)<<n;
+    }
+    return result;
+}
+static void verify(int op, BOOL same)
+{
+    assert(!lock && !fallback && requests == 1);
+    for (int y=0; y<H; y++) for (int x=0; x<W; x++) {
+        int i = y*W+x, a = x-target.left, b = y-target.top;
+        ULONG want = before[i];
+        BOOL visible = !clip.iDComplexity || (clip.iDComplexity==DC_RECT ?
+            (x>=8 && x<31 && y>=7 && y<16) : (x<7*clips && x%7<5 && y>=2 && y<21));
+        if (visible && a>=0 && b>=0 && x<target.right && y<target.bottom) {
+            int u = (2*a+1)*32/(2*(target.right-target.left));
+            int v = (2*b+1)*16/(2*(target.bottom-target.top));
+            ULONG c = same ? before[v*W+u] : dib[v][u];
+            switch (op) {
+            case FX_STRETCH: case FX_STRETCH_ROP: want = c; break;
+            case FX_ALPHA: want = mixed(c,want); break;
+            case FX_TRANSPARENT: if ((c&0xffffff)!=0x30507) want=c&0xffffff; break;
+            case FX_LINE: if (b==4) want = pen.iSolidColor; break;
+            case FX_GRADIENT: {
+                int u8 = same ? 2*b : a;
+                want = (4*u8<<16) | (((7680-240*u8)/32)<<8) | (2*u8);
+                break;
+            }
+            default: abort();
+            }
+        }
+        assert(device.pixels[i]==want);
+        checked++;
+    }
+}
+
+static void paint(ULONG complexity)
+{
+    XLATEOBJ identity = {XO_TRIVIAL};
+    for (int same = 0; same <= 1; same++) {
+        SURFOBJ *src = same ? &screen : &memory;
+        reset(complexity);
+        target = (RECTL){-4,-3,38,24};
+        assert(DrvStretchBlt(&screen,src,NULL,&clip,&identity,NULL,NULL,&target,&source,NULL,3));
+        verify(FX_STRETCH,same);
+        reset(complexity);
+        target = (RECTL){2,2,18,10};
+        assert(DrvStretchBltROP(&screen,src,NULL,&clip,NULL,NULL,NULL,&target,&source,NULL,3,NULL,0xcccc));
+        verify(FX_STRETCH_ROP,same);
+        reset(complexity);
+        assert(DrvAlphaBlend(&screen,src,&clip,NULL,&target,&source,&blend));
+        verify(FX_ALPHA,same);
+        reset(complexity);
+        blend = (BLENDOBJ){{0,0,255,1}};
+        assert(DrvAlphaBlend(&screen,src,&clip,NULL,&target,&source,&blend));
+        verify(FX_ALPHA,same);
+        reset(complexity);
+        assert(DrvTransparentBlt(&screen,src,&clip,NULL,&target,&source,0x30507,0));
+        verify(FX_TRANSPARENT,same);
+        reset(complexity);
+        assert(DrvGradientFill(&screen,&clip,NULL,vertices,2,&mesh,1,&target,NULL,same));
+        verify(FX_GRADIENT,same);
+    }
+    reset(complexity);
+    assert(DrvLineTo(&screen,&clip,&pen,3,8,35,8,&target,0x0d0d));
+    verify(FX_LINE,0);
+}
+
+#define EXPECT_GDI(op,sent,call) do { \
+    assert(!(call)); \
+    assert(!lock && requests==(sent) && fallback==(op)); \
+    reset(DC_TRIVIAL); \
+} while (0)
+#define STRETCH(src,mask,xlate,adjust,mode) \
+    DrvStretchBlt(&screen,src,mask,&clip,xlate,adjust,NULL,&target,&source,NULL,mode)
+#define ALPHA() DrvAlphaBlend(&screen,&memory,&clip,NULL,&target,&source,&blend)
+static void declined(void)
+{
+    XLATEOBJ convert = {0};
+    COLORADJUSTMENT adjust = {0};
+    reset(DC_TRIVIAL);
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,&convert,NULL,3));
+    EXPECT_GDI(2,0,STRETCH(&memory,&memory,NULL,NULL,3));
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,&adjust,3));
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,NULL,4));
+    memory.iBitmapFormat = 5;
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,NULL,3));
+    memory.iBitmapFormat = 6;
+    source.right = -8;
+    EXPECT_GDI(2,1,STRETCH(&memory,NULL,NULL,NULL,3));
+    bad_source = 1;
+    EXPECT_GDI(2,1,STRETCH(&memory,NULL,NULL,NULL,3));
+    EXPECT_GDI(3,0,DrvStretchBltROP(&screen,&memory,NULL,&clip,NULL,NULL,NULL,&target,&source,NULL,3,NULL,0x6666));
+    EXPECT_GDI(4,1,DrvLineTo(&screen,&clip,&pen,0,0,10,31,NULL,0x0d0d));
+    EXPECT_GDI(4,0,DrvLineTo(&screen,&clip,&pen,0,0,10,0,NULL,0x0707));
+    EXPECT_GDI(6,0,DrvTransparentBlt(&screen,&memory,&clip,NULL,&target,&source,0,1));
+    blend.BlendFunction.alpha = 1;
+    EXPECT_GDI(7,1,ALPHA());
+    source.right++;
+    EXPECT_GDI(7,1,ALPHA());
+    EXPECT_GDI(8,0,DrvGradientFill(&screen,&clip,NULL,vertices,2,&mesh,1,&target,NULL,2));
+    mesh.last = 2;
+    EXPECT_GDI(8,1,DrvGradientFill(&screen,&clip,NULL,vertices,2,&mesh,1,&target,NULL,0));
+    clip.iDComplexity = DC_COMPLEX; clips = MAX_RECTS+1;
+    EXPECT_GDI(7,0,ALPHA());
+    clip.iDComplexity = DC_COMPLEX; clips = 0;
+    assert(ALPHA() && !requests && !fallback && !lock);
+    assert(!memcmp(before,device.pixels,sizeof before));
+    regs[10] &= ~0x100u;
+    reset(DC_TRIVIAL);
+    EXPECT_GDI(7,0,ALPHA());
+    regs[10] = 0;
+    EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,NULL,3));
+}
+
+int main(void)
+{
+    assert(nd2_create(&device,page,ram));
+    device.track_gdi = true;
+    put(8,W); put(12,H); put(16,32); put(20,W*4); put(24,1);
+    regs[10] = nd2_read(&device,ND2_CONTROL+0x28,4);
+    display = (Display){regs,&device,device.pixels};
+    primary = &display;
+    screen = (SURFOBJ){primary,&device,device.pixels,0,6};
+    memory = (SURFOBJ){NULL,dib,dib,0,6};
+    for (int i=0; i<W*H; i++)
+        before[i] = i%7 ? 0xd0000000u|((i*1234567u)&0x7f7f7f) : 0x80030507u;
+    for (int y=0; y<SH; y++) for (int x=0; x<SW; x++)
+        dib[y][x] = (3*x+y)%5 ? 0x80000000u|(x<<16)|(y<<8)|(x+y) : 0x80030507u;
+    paint(DC_TRIVIAL);
+    paint(DC_RECT);
+    paint(DC_COMPLEX);
+    declined();
+    // An Eng* fallback with no command must not count as a host decline.
+    static const unsigned accepted[] = {0,0,6,6,3,0,6,12,6};
+    static const unsigned rejected[] = {0,0,2,0,1,0,0,2,1};
+    for (unsigned i = 0; i < 9; ++i) {
+        assert(device.gdi_calls[i].accepted == accepted[i]);
+        assert(device.gdi_calls[i].declined == rejected[i]);
+    }
+    nd2_destroy(&device);
+    assert(!device.gdi_calls[FX_ALPHA].accepted && !device.gdi_calls[FX_STRETCH].declined);
+    printf("NT5 GDI: %lu pixels, six callbacks, overlapping and bottom-up sources, fallback OK\n", checked);
+}

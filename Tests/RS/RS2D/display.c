@@ -290,6 +290,12 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
     if (p->bpp == 32 && p->pitch == p->width * 4 && (p->registers[10] & 0x46) == 0x46 &&
         nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_TEXT_ADVANCE))
         hooks |= HOOK_TEXTOUT;
+    if (p->bpp == 32 && p->pitch == p->width * 4) {
+        ULONG flags = p->registers[10];
+        if ((flags & 0x86) == 0x86) hooks |= HOOK_STRETCHBLT | HOOK_STRETCHBLTROP;
+        if ((flags & 0x106) == 0x106) hooks |= HOOK_ALPHABLEND | HOOK_TRANSPARENTBLT | HOOK_GRADIENTFILL;
+        if ((flags & 0x306) == 0x306) hooks |= HOOK_LINETO;
+    }
 #endif
     p->surface = (HSURF)EngCreateBitmap(size, p->pitch, format, BMF_TOPDOWN, p->bits);
     if (!p->surface || !EngAssociateSurface(p->surface, p->device, hooks)) goto fail;
@@ -321,6 +327,7 @@ void APIENTRY DrvDisableDriver(void)
 #include "blt.h"
 #ifdef RS_XPDM_DDI9
 #include "text.h"
+#include "effects.h"
 #endif
 #ifdef RS_XPDM_LAB
 #include "XPDM/ddraw.inc"
@@ -637,7 +644,8 @@ BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
         DRIVER(DrvEscape),
         DRIVER(DrvIcmSetDeviceGammaRamp),
 #ifdef RS_XPDM_DDI9
-        DRIVER(DrvTextOut),
+        DRIVER(DrvTextOut), DRIVER(DrvLineTo), DRIVER(DrvGradientFill),
+        DRIVER(DrvStretchBlt), DRIVER(DrvStretchBltROP), DRIVER(DrvAlphaBlend), DRIVER(DrvTransparentBlt),
 #endif
 #endif
         DRIVER(DrvDisableDriver), DRIVER(DrvGetModes), DRIVER(DrvBitBlt), DRIVER(DrvCopyBits)

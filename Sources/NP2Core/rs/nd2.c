@@ -49,6 +49,7 @@ bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
                .accelerate = true, .movsd = true, .regions = true, .text = true, .effects = true, .scale = true,
                .state = {.width = 640, .height = 480, .depth = 32, .stride = 2560}};
     if (!d->pixels) return false;
+    d->track_gdi = getenv("NP2A_RS_STATS") != NULL;
     // No pages of the composite display need to be touched until
     // the guest actually requests its first pointer.
     unsigned largest = 0;
@@ -81,6 +82,14 @@ bool nd2_expand_vram(ND2 *d)
 void nd2_destroy(ND2 *d)
 {
     if (d->gpu_finish) d->gpu_finish();
+    if (d->track_gdi) {
+        for (unsigned i = 1; i < sizeof d->gdi_calls / sizeof d->gdi_calls[0]; ++i) {
+            if (d->gdi_calls[i].accepted || d->gdi_calls[i].declined)
+                fprintf(stderr, "RS-GDI op=%u accepted=%llu declined=%llu\n", i,
+                        (unsigned long long)d->gdi_calls[i].accepted,
+                        (unsigned long long)d->gdi_calls[i].declined);
+        }
+    }
     if (d->stats_starts && getenv("NP2A_RS_STATS"))
         fprintf(stderr, "RS8 Glide counters starts=%u reads=%u\n", d->stats_starts, d->stats_reads);
     if ((d->yuy2_blits || d->uyvy_blits) && getenv("NP2A_RS_STATS"))
@@ -715,7 +724,7 @@ static bool text_positions(GlyphPos *pos, unsigned count, unsigned flags, uint32
     return true;
 }
 
-static unsigned gdi(ND2 *d)
+static unsigned gdi(ND2 *d, unsigned *operation)
 {
     enum { MAX_GLYPHS = 256, COPY_PEN = 13 };
     unsigned w, h;
@@ -724,6 +733,7 @@ static unsigned gdi(ND2 *d)
     Gdi q;
     if (!fetch(d, address, &q, sizeof(q)) || q.version != COMMAND_VERSION || q.command != GDI ||
         q.size < sizeof(q) || q.size > 0x1000000 || q.size - 1 > UINT32_MAX - address) return INVALID;
+    *operation = q.operation;
     if (!(q.surfaces & 1) || q.clip_type > 2) return UNSUPPORTED;
     if (q.operation == 1) {
         // Solid COPY_PEN on the screen, with an optional opaque background.
@@ -1225,7 +1235,17 @@ static unsigned command(ND2 *d, unsigned op)
         ((op == BLIT || op == GDI) && (d->state.active == ND2_RGB565 || d->scan_base))))
         return UNSUPPORTED;
     if (op == BLIT) return blit(d);
-    if (op == GDI) return gdi(d);
+    if (op == GDI) {
+        // Count complete packets at the host boundary. A Windows call can
+        // issue several packets or fall back without sending one at all.
+        unsigned operation = 0;
+        unsigned result = gdi(d, &operation);
+        if (d->track_gdi && operation && operation < sizeof d->gdi_calls / sizeof d->gdi_calls[0]) {
+            if (result == OK) ++d->gdi_calls[operation].accepted;
+            else ++d->gdi_calls[operation].declined;
+        }
+        return result;
+    }
     if (op == OUTPUT) return output_rect(d);
     if (op == POINTER) return pointer_command(d, op);
     unsigned size;
