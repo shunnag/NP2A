@@ -1,0 +1,31 @@
+diff --git a/wab/npdisp2k/npdisp_w2k_output.cpp b/wab/npdisp2k/npdisp_w2k_output.cpp
+--- a/wab/npdisp2k/npdisp_w2k_output.cpp
++++ b/wab/npdisp2k/npdisp_w2k_output.cpp
+@@ -632,4 +632,12 @@
+ }
+ 
++// Windows 2000 rasterizes a flattened path, including edge tie breaks.
++// NPDISP 0.4 forwards only the ellipse bounds. Keep its old approximation
++// available for builds that deliberately choose speed over DIB coverage.
++#ifndef NPDISP_W2K_ENABLE_HOST_ELLIPSE
++#define NPDISP_W2K_ENABLE_HOST_ELLIPSE 0
++#endif
++
++#if NPDISP_W2K_ENABLE_HOST_ELLIPSE
+ static UINT64 npdisp_w2k_outputSolidSpanFast(const NPDISP_W2K_RECT *clip, int y, int left, int right, UINT32 color)
+ {
+@@ -742,4 +750,5 @@
+     if (fastWork) npdisp_w2k_traceFastEllipse();
+     return true;
+ }
++#endif
+ 
+@@ -772,4 +781,8 @@
+ 	if (request.pathFlags & NPDISP_W2K_OUTPUT_PATH_ELLIPSE) {
++#if NPDISP_W2K_ENABLE_HOST_ELLIPSE
+ 		if (!npdisp_w2k_outputEllipse(&request, &clipRects, &strokeBrush, &fillBrush, &dirty)) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
+ 		npdisp_w2k_traceOutput(NPDISP_W2K_OUTPUT_TRACE_ELLIPSE, dirty.workPixels);
++#else
++		return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++#endif
+ 	}

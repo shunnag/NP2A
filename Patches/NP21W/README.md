@@ -2,7 +2,7 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β8 および β7 の本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
-[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。共通の21件に版ごとの修正を加え、β8には計24件、β7には計22件を使用します。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
+[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。共通の22件に版ごとの修正を加え、β8には計25件、β7には計23件を使用します。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
 
 | 版 | その版だけで使う差分 | ソースZIPのSHA-256 |
 | --- | --- | --- |
@@ -25,6 +25,7 @@
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
 | [NPDISPの複数領域](rev108b7-npdisp-regions.patch) | 離れた可視領域の間にある隙間を読み出さずに一括退避 | [test-regions.py](test-regions.py) |
 | [NPDISPの拡大縮小](rev108b7-npdisp-scale.patch) | COLORONCOLORで各出力画素の中心を転送元へ写す | [修正前と修正後の比較](test-effects.py) |
+| [NPDISPの楕円](rev108b7-npdisp-ellipse.patch) | Windows 2000 の輪郭に合わせて楕円を GDI に戻し、従来の近似描画も選択可能にする | [test-ellipse.py](test-ellipse.py) |
 | [NPDISPの太い矩形（β8）](rev108b8-npdisp-geometric.patch) | 直角と面取りの位置を補正し、丸い角の判定をWindowsへ戻す | [test-geometric.py](test-geometric.py) |
 | [NPDISPの補間（β8）](rev108b8-npdisp-gradient.patch) | 矩形の途中で1階調ずれる色をWindows 2000の結果に合わせる | [test-effects.py](test-effects.py) |
 | [NPDISPの線と色（β7）](rev108b7-npdisp-effects.patch) | 単色の線、グラデーション、透過色、半透明合成を32ビットの画面に描く | [test-effects.py](test-effects.py) |
@@ -160,7 +161,7 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 
 ## エミュレータ本体の変更対象をWindows向けにコンパイルする
 
-ホイール関係とNP2 x64の80286を除くNP21本体用の差分を対象にします。β8は19件で20ファイル、β7は17件で18ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+ホイール関係とNP2 x64の80286を除くNP21本体用の差分を対象にします。β8は20件で20ファイル、β7は18件で19ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -188,6 +189,7 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 | `wab/npdisp2k/npdisp_w2k_blt.cpp` | 0 → 0 | 1 → 1 | 9 |
 | `wab/npdisp2k/npdisp_w2k.cpp` | 0 → 0 | 1 → 1 | 31 |
 | `wab/npdisp2k/npdisp_w2k_gdi.cpp` | 0 → 0 | 1 → 1 | 1 |
+| `wab/npdisp2k/npdisp_w2k_output.cpp` | 0 → 0 | 1 → 1 | 25 |
 | `wab/npdisp2k/npdisp_w2k_stretch.cpp` | 0 → 0 | 1 → 1 | 11 → 12 |
 | `bios/bios1a.c` | 0 → 0 | 1 → 1 | 5 |
 | `io/pcidev.c` | 0 → 0 | 1 → 1 | 12 |
@@ -197,7 +199,7 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 | `i386c/ia32/instructions/system_inst.c` | 0 → 0 | 1 → 1 | 36 |
 | `pccore.c` | 4 → 4 | 5 → 5 | 15 → 16 |
 
-36組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIが呼ぶ `npdisp_w2k_hostCallEffects` と、RDTSCが呼ぶ `pccore_tsc_now` です。後者は `system_inst.c` からの参照名と `pccore.c` が定義する名前がWin32とx64の両方で一致することも検査しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+38組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIが呼ぶ `npdisp_w2k_hostCallEffects` と、RDTSCが呼ぶ `pccore_tsc_now` です。後者は `system_inst.c` からの参照名と `pccore.c` が定義する名前がWin32とx64の両方で一致することも検査しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
 
 ## 複数の可視領域をまたぐスクロール
 
@@ -273,6 +275,57 @@ C++ に渡します。修正後の確認範囲はこの関数とディスパッ�
 Windows 用の本体を再ビルドして 121 回を再実行した結果とは区別してください。
 
 `--hdi` を付けた場合は、[RSSCALE](../../Tests/RS/Work/win32-scale.c)の各要求について修正前の処理を画面の複製に、修正後を実際の出力に適用します。32ビットで受理した事前検査286件のうち280件、続く128件のすべてで出力に差がありました。修正後の画面はクリップ、重なる領域などを含め、Windowsが独立に描いたDIBと全271,128画素で一致しました。チェックサムは `cb9ac722` です。8・16・24ビットは単体試験までです。2つの処理の比較を含むため、このモードは速度評価には使えません。
+
+## 楕円を Windows 2000 の描画に合わせる
+
+[この差分](rev108b7-npdisp-ellipse.patch)は、NPDISP 0.4 の楕円の処理だけをゲストの GDI に戻します。
+β7 と β8 のホストは、楕円の外接矩形から中心と半径を求め、各画素の中心で内周と外周を計算します。
+一方、Windows 2000 の GDI は、塗りと線で同じパスを折れ線に変換して使うことがあります。
+楕円の輪郭と太い線のピクセルを、外接矩形だけから再現するのは困難です。
+クリップ矩形を処理済みでも、最初の書き込みと更新範囲の登録の前に `HOSTCALL_UNSUPPORTED` を返します。
+矩形、一般パス、線、文字、拡大縮小の処理はそのままです。
+
+**適用すると、楕円を続けて描く場合は遅くなる可能性があります。** このファイルの差分を外すか、
+`NPDISP_W2K_ENABLE_HOST_ELLIPSE=1` をコンパイラで定義すれば従来の描画に戻せます。
+β8 の `NPDSPACC` の設定を下げても、Windows 2000 の `HOST_OUTPUT` 自体は有効です。
+
+### 確認方法
+
+[独立した検査プログラム](test-ellipse-dib.c)を32ビット向けにビルドし、Windows 2000 の
+1024×768、32ビットのデスクトップで実行します。他のウインドウと重ならないようにしてください。
+画面と上から下へ走査するメモリ上の DIB に同じ操作を行い、各段階で画面を読み戻します。
+成功は終了コード0、画素不一致は1、GDIの操作失敗は2です。比較では上位8ビットを除きます。
+
+```sh
+i686-w64-mingw32-clang -march=i486 -mno-sse -mno-mmx -Oz -ffreestanding \
+  -fno-builtin -fno-stack-protector -D_WIN32_WINNT=0x0500 -c \
+  Patches/NP21W/test-ellipse-dib.c -o ellipse.obj
+lld-link /machine:x86 /nodefaultlib /osversion:5.00 /subsystem:windows,5.00 \
+  /entry:start /out:ellipse.exe ellipse.obj /libpath:/path/to/llvm-mingw/i686-w64-mingw32/lib \
+  libkernel32.a libuser32.a libgdi32.a
+python3 Patches/NP21W/test-ellipse.py --sanitize /path/to/np21w-src-rev108-scanlines-v2.zip
+```
+
+円と横長・縦長の楕円16種類を使います。先に12種類の小さい図形、次に64、80ドットの円を含む4種類です。
+各組でペンの幅1、0、ペンなし、3、8、線と塗りを同色、塗りなし、幅2の順に、
+位置やクリップを変えながら6回ずつ描きます。合計768回、96画面、3,253,536画素です。
+画面の比較値は、左上から行順に FNV-1a の初期値2166136261に対して、画素単位で排他的論理和を取り、
+16777619を掛けて下位32ビットを残したものです。グループのマスクは下位8ビットが小さい図形、
+上位8ビットが大きい図形で、1画素でもずれた項目のビットを立てます。
+
+| Windows 2000 SP4 日本語版での実行条件 | DIB | 画面 | 相違画素 | マスク |
+| --- | --- | --- | ---: | --- |
+| 本家 β8 x64、NPDISP 0.4、CrossOver 26.3、1 CPU | `90d969be` | `f6b9542e` | 42,945 | `ffff` |
+| NP2A-RS、NPDISP 0.4、ホストの楕円描画なし、1 CPU | `90d969be` | `90d969be` | 0 | `0000` |
+
+両方とも PCI 有効、256 MiB。本家の値は配布版での再現結果です。RS の対照試験では純正ドライバで
+楕円を GDI に任せた際の結果を確認しました。パッチを適用した本家実行ファイルの Windows 上での実測は残っています。
+同じ操作を行う RSOVAL でも本家の画面の値と相違画素数が一致しています。
+
+[ホスト側の試験](test-ellipse.py)は配布ソースから楕円の分岐、走査線、クリップ処理を抽出します。
+6サイズ、4種類の線幅、線・塗り・両方、1領域・分割領域の144件で、
+既定では画面も描画件数も変更せずに処理を戻し、従来の計算を有効にすると各行と描画件数が修正前と一致します。
+矩形と楕円の両方を示す矛盾した要求は従来どおり不正な要求として扱います。
 
 ## β8の太い矩形の位置をWindows 2000と比べる
 

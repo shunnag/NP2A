@@ -20,11 +20,13 @@ PROJECT = "win9x/np21vs2019.vcxproj"
 SOURCES = ("bios/bios.c", "cbus/ideio.c", "sound/soundrom.c",
            "cbus/gpibio.c", "statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2k/npdisp_w2k_blt.cpp",
            "bios/bios1a.c", "io/pcidev.c", "wab/npdisp2k/npdisp_w2k.cpp",
+           "wab/npdisp2k/npdisp_w2k_output.cpp",
            "wab/npdisp2k/npdisp_w2k_gdi.cpp", "wab/npdisp2k/npdisp_w2k_stretch.cpp",
            "i386c/ia32/instructions/sse/sse.c", "i386c/ia32/instructions/sse2/sse2.c",
            "i386c/ia32/instructions/mmx/mmx.c", "i386c/ia32/instructions/system_inst.c", "pccore.c")
 PATCHES = ("rev108b7-rom-complete.patch", "rev108b7-gpib-reset.patch",
            "rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-npdisp-row.patch",
+           "rev108b7-npdisp-ellipse.patch",
            "rev108b7-cirrus-packed.patch", "rev108b7-pci-find.patch", "rev108b7-pci-header.patch",
            "rev108b7-pci-function.patch", "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch", "rev108b7-npdisp-regions.patch",
            "rev108b7-sse-alias.patch", "rev108b7-movss.patch", "rev108b7-packed-shift.patch",
@@ -160,7 +162,7 @@ def main():
         patches = tuple(p for p in patches if p != "rev108b7-npdisp-effects.patch")
         sources = tuple(s for s in sources if Path(s).name not in {"npdisp_w2k.cpp", "npdisp_w2k_gdi.cpp"})
         patches += ("rev108b8-npdisp-gradient.patch", "rev108b8-ia32-resume.patch", "rev108b8-npdisp-geometric.patch")
-        sources += ("wab/npdisp2k/npdisp_w2k_effects.cpp", "wab/npdisp2k/npdisp_w2k_output.cpp",
+        sources += ("wab/npdisp2k/npdisp_w2k_effects.cpp",
                     "i386c/ia32/cpu.c", "i386c/ia32/exception.c")
     print(f"NP21/W rev108 beta {beta}", flush=True)
     with tempfile.TemporaryDirectory(prefix="np21w-coff-") as tmp:
