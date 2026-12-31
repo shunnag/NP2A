@@ -1329,9 +1329,11 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     }
     if (super) {
         unsigned flags = RS8_AA2 | (drawing ? 3u << RS8_AA_SHIFT : 0u);
-        if (r.aa != flags || q.version != RS8_VERSION || !d->banks9 || d->gpu_capacity < 9 || tall ||
-            (d->argb1555 && !d->output) || (drawing && d->argb1555 != !!rs8_is_1555(q.style.dither)) ||
-            packed || alpha || r.counting || r.clip_tl || planes || fill || line ||
+        bool wide = q.version == RS8_VERSION_XRGB;
+        if (r.aa != flags || alpha != wide || (!wide && packed) || srgb ||
+            !d->banks9 || d->gpu_capacity < 9 || tall ||
+            (d->argb1555 && (wide || !d->output)) || (drawing && d->argb1555 != !!rs8_is_1555(q.style.dither)) ||
+            r.counting || r.clip_tl || planes || fill || line ||
             (drawing && ((q.fvf & 14) != 4 || q.primitive == RS8_POINTS ||
              (q.op != RS8_DRAW && q.op != RS8_DUAL && q.op != RS8_TRIPLE && q.op != RS8_ENV &&
               q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW && q.op != RS8_PS_CASCADE))))
@@ -1363,8 +1365,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         } else if (!drawing || !extended || (extra && q.op != RS8_PS20_DRAW)) return ND2_INVALID;
     }
     // An H5 draw uses OUTPUT9 for stencil and independent alpha.
-    // Restrict the wider plane to a single, unsampled ARGB target.
-    bool glide_rgba = alpha && extended && !multi && !srgb && !planes && !r.aa &&
+    // Restrict the wider plane to one ARGB target. Only H5 shading
+    // has independent per-sample inputs for the Glide Z/W and fog paths.
+    bool glide_rgba = alpha && extended && !multi && !srgb && !planes && (!r.aa || super) &&
                       q.version == RS8_VERSION_XRGB && (q.fvf & 14) == 4 &&
                       (q.op == RS8_DRAW || q.op == RS8_PS_DRAW || q.op == RS8_PS14_DRAW);
     if (drawing && q.style.z > 1 &&
@@ -1532,7 +1535,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #endif
         return ND2_OK;
     case RS8_CLEAR:
-        if (q.clear > 7 && (!alpha || srgb || samples || multi || fp ||
+        if (q.clear > 7 && (!alpha || srgb || (samples && !super) || multi || fp ||
             q.clear != rs8_glide_clear(q.clear & 7, q.clear >> 4, q.clear >> 8))) return ND2_INVALID;
         if (!(q.clear & 7) || (!packed && (q.clear & 4)) || ((q.clear & 4) && q.clear_stencil > 255) ||
             q.left >= q.right || q.top >= q.bottom ||
@@ -1540,7 +1543,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         // A new sample layout needs a bind or a complete clear. A
         // partial first clear would expose pixels from an older target.
         if (((samples && samples != d->gpu_samples) || tall != d->gpu_tall) &&
-            (!(q.clear & 1) || (packed && q.clear != 7) || q.left || q.top ||
+            (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != 7) || q.left || q.top ||
              q.right != q.width || q.bottom != q.height)) return ND2_INVALID;
         uint32_t linear = q.background;
         if (srgb && (q.clear & 1)) q.background = rs8_pack(rs8_srgb_output(rs8_rgba(q.background)));

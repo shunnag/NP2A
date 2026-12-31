@@ -71,7 +71,7 @@ static bool rs8_may_defer_samples(const ND2 *, uint32_t);
 static void rs8_defer_samples(ND2 *, XpdmSamples, unsigned);
 #endif
 
-// A Glide 3 16-bit chain remains lockable. The two H5 samples have
+// A Glide 3 display chain remains lockable. The two H5 samples have
 // private backing at the same offsets in the two existing side banks.
 // A page flip rotates colour addresses but leaves the auxiliary address
 // in place. Keep their restore decisions independent.
@@ -82,35 +82,68 @@ static inline uint16_t rs8_pair16(unsigned a, unsigned b, bool five)
     return (uint16_t)((a | b) - (((a ^ b) & (five ? 0x7bdeu : 0xf7deu)) >> 1));
 }
 
+static inline uint32_t rs8_pair32(uint32_t a, uint32_t b)
+{
+    return (a | b) - (((a ^ b) & 0xfefefefeu) >> 1);
+}
+
+// Guest reads see the first D24S8 sample. An LFB write to Z must
+// leave the stencil of the second sample intact, and vice versa.
+static inline uint32_t rs8_reload_zs(uint32_t pixel, uint32_t first, uint32_t second)
+{
+    uint32_t changed = pixel ^ first;
+    uint32_t mask = (changed & 0xffffff00u ? 0xffffff00u : 0) | (changed & 255 ? 255u : 0);
+    return (pixel & mask) | (second & ~mask);
+}
+
 static void rs8_exchange_pair(ND2 *d, const XpdmTarget *t, bool depth)
 {
     unsigned base = depth ? t->depth : t->base;
     unsigned pitch = depth ? t->z_pitch : t->pitch;
-    bool store = t->code == XPDM_STORE;
+    bool store = t->code == XPDM_STORE, wide = t->format == XPDM_XRGB;
     unsigned restore = depth ? XPDM_SS2_AUX : XPDM_SS2_COLOR;
-    uint16_t *samples = d->gpu + (depth ? ND2_GPU_WORDS : 0);
+    unsigned bytes = wide ? 4 : 2, length = t->width * bytes;
+    uint8_t *samples = (uint8_t *)d->gpu;
+    if (wide) samples += depth ? 0 : 4 * ND2_GPU_WORDS;
+    else if (depth) samples += 2 * ND2_GPU_WORDS;
     for (unsigned y = 0; y < t->height; ++y) {
         unsigned at = base + y * pitch;
-        uint16_t *row = (uint16_t *)((uint8_t *)d->pixels + at);
-        uint16_t *a = samples + y * ND2_GPU_PITCH;
-        uint16_t *b = a + ND2_GPU_BYTES / sizeof *a;
-        uint16_t *first = (uint16_t *)(d->banks9->data[0] + at);
-        uint16_t *second = (uint16_t *)(d->banks9->data[1] + at);
+        void *row = (uint8_t *)d->pixels + at;
+        uint8_t *plane = samples + y * ND2_GPU_PITCH * bytes;
+        void *a = plane, *b = plane + ND2_GPU_BYTES;
+        void *first = d->banks9->data[0] + at, *second = d->banks9->data[1] + at;
         if (store) {
-            memcpy(first, a, t->width * 2);
-            memcpy(second, b, t->width * 2);
-            if (depth) memcpy(row, a, t->width * 2);
-            else for (unsigned x = 0; x < t->width; ++x) row[x] = rs8_pair16(a[x], b[x], d->argb1555);
+            memcpy(first, a, length);
+            memcpy(second, b, length);
+            if (depth) memcpy(row, a, length);
+            else if (wide) rs8_resolve_row(row, a, t->width, 4, 2);
+            else {
+                uint16_t *out = row, *src0 = a, *src1 = b;
+                for (unsigned x = 0; x < t->width; ++x)
+                    out[x] = rs8_pair16(src0[x], src1[x], d->argb1555);
+            }
         } else if (!(t->version & restore)) {
-            memcpy(a, row, t->width * 2);
-            memcpy(b, row, t->width * 2);
+            memcpy(a, row, length);
+            memcpy(b, row, length);
+        } else if (wide) {
+            uint32_t *dst0 = a, *dst1 = b;
+            const uint32_t *in = row, *saved0 = first, *saved1 = second;
+            for (unsigned x = 0; x < t->width; ++x) {
+                uint32_t pixel = in[x], s0 = saved0[x], s1 = saved1[x];
+                bool keep = !depth && pixel == rs8_pair32(s0, s1);
+                dst0[x] = keep ? s0 : pixel;
+                dst1[x] = depth ? rs8_reload_zs(pixel, s0, s1) : keep ? s1 : pixel;
+            }
         } else {
             // A lock or a blit can change part of the visible surface
             // between scenes. Broadcast edits, retain untouched edges.
+            uint16_t *dst0 = a, *dst1 = b;
+            const uint16_t *in = row, *saved0 = first, *saved1 = second;
             for (unsigned x = 0; x < t->width; ++x) {
-                uint16_t old = depth ? first[x] : rs8_pair16(first[x], second[x], d->argb1555);
-                a[x] = old == row[x] ? first[x] : row[x];
-                b[x] = old == row[x] ? second[x] : row[x];
+                uint16_t pixel = in[x], s0 = saved0[x], s1 = saved1[x];
+                bool keep = pixel == (depth ? s0 : rs8_pair16(s0, s1, d->argb1555));
+                dst0[x] = keep ? s0 : pixel;
+                dst1[x] = keep ? s1 : pixel;
             }
         }
     }

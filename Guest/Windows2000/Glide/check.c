@@ -86,7 +86,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma_test;
 #ifdef RS_GLIDE3
-static BOOL argb1555_test, ss2_test, ss2a1_test;
+static BOOL argb1555_test, ss2_test, ss2a1_test, ss2a8_test;
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, mirror_test;
 static BOOL buffer_test, no_buffer_test, tall_test, no_tall_test;
@@ -1105,6 +1105,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/argb1555")) argb1555_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss2")) ss2_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss2a1")) ss2a1_test = ss2_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss2a8")) ss2a8_test = ss2_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/rgba")) rgba_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pixel")) pixel_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/prefog")) prefog_test = TRUE;
@@ -1159,7 +1160,7 @@ void start(void)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 D24S8 + blend", frames, samples);
     else if (ok && ss2_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 2x %s", frames, samples,
-                  ss2a1_test ? "ARGB1555" : "RGB565");
+                  ss2a8_test ? "ARGB8888" : ss2a1_test ? "ARGB1555" : "RGB565");
     else if (ok && argb1555_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB1555", frames, samples);
     else if (ok && rgba_test)

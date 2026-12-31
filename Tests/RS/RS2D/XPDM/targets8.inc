@@ -45,11 +45,19 @@ static BOOL exchange_target8(Frame *f, const XpdmTarget *t, Samples8 s, BOOL pre
 {
 #ifdef RS_XPDM_GLIDE_8888
     if (f->glide_ss2) {
-        if (s.type || t->format != XPDM_565 ||
-            (t->version != XPDM_VERSION && t->version != XPDM_VERSION_FRONT565)) return FALSE;
+        if (s.type) return FALSE;
         XpdmTarget pair = *t;
-        pair.version = f->glide_1555 ? XPDM_VERSION_SS2A1 : XPDM_VERSION_SS2;
-        if (t->version == XPDM_VERSION_FRONT565) pair.version |= XPDM_SS2_FRONT;
+        if (f->glide_rgba) {
+            DWORD back = t->depth ? XPDM_VERSION_D24S8 : XPDM_VERSION;
+            DWORD front = t->depth ? XPDM_VERSION_FRONT8888_D24S8 : XPDM_VERSION_FRONT8888;
+            if (t->format != XPDM_XRGB || (t->version != back && t->version != front)) return FALSE;
+            pair.version = XPDM_VERSION_SS2A8 | (t->version == front ? XPDM_SS2_FRONT : 0);
+        } else {
+            if (t->format != XPDM_565 ||
+                (t->version != XPDM_VERSION && t->version != XPDM_VERSION_FRONT565)) return FALSE;
+            pair.version = f->glide_1555 ? XPDM_VERSION_SS2A1 : XPDM_VERSION_SS2;
+            if (t->version == XPDM_VERSION_FRONT565) pair.version |= XPDM_SS2_FRONT;
+        }
         // Page roles rotate. Track the physical byte addresses and
         // never trust side planes left by a previous device or Reset.
         DWORD key = t->base + 1, i = 0;

@@ -226,9 +226,9 @@ __attribute__((visibility("default"))) int nd2_banks_test(int present, int resum
 {
     ND2Banks9 *b = rs_nd2.banks9;
     VERIFY(b && rs_nd2.gpu_capacity == 9);
-    const unsigned rgb = 640 * 480 * 2;
-    const unsigned at[] = {present == 2 ? 0 : 3u << 20, ND2_SIZE - 1, 32u << 20};
-    if (present == 2) {
+    const unsigned rgb = present == 3 ? 1024 * 768 * 4 : 640 * 480 * 2;
+    const unsigned at[] = {present >= 2 ? 0 : 3u << 20, ND2_SIZE - 1, 32u << 20};
+    if (present >= 2) {
         if (resume) {
             VERIFY(b->data[0][rgb-1] == 76 && b->data[1][rgb-1] == 130);
         } else {

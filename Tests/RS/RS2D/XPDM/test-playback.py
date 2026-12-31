@@ -641,7 +641,7 @@ with TemporaryDirectory() as folder:
 
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
                         ("glide_argb1555", (18, 48, 99)), ("glide_ss2", (17, 14, 50)),
-                        ("glide_ss2a1", (17, 14, 50)),
+                        ("glide_ss2a1", (17, 14, 50)), ("glide_ss2a8", (17, 14, 50)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
@@ -751,9 +751,13 @@ with TemporaryDirectory() as folder:
     a1 = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex("842184") +
           bytes.fromhex("ff4200") * (256+y) for y in range(768)]
     app["check_glide_ss2"](a1, True)
-    for rows, five in ((a1, False), (diagonal, True)):
+    a8 = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex("801080") +
+          bytes.fromhex("ff2000") * (256+y) for y in range(768)]
+    app["check_glide_ss2"](a8, a8=True)
+    for rows, five, wide in ((a1, False, False), (diagonal, True, False),
+                             (a8, True, False), (a1, False, True)):
         try:
-            app["check_glide_ss2"](rows, five)
+            app["check_glide_ss2"](rows, five, wide)
         except SystemExit:
             pass
         else:
@@ -1992,6 +1996,9 @@ with TemporaryDirectory() as folder:
     pair1555 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                "--glide-api", "3", "--glide-ss2a1"])
     assert pair1555.glide_mode == "ss2a1" and not pair1555.glide_ss2
+    pair8888 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                               "--glide-api", "3", "--glide-ss2a8"])
+    assert pair8888.glide_mode == "ss2a8" and not pair8888.glide_ss2
     pixel = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "3", "--glide-pixel"])
     assert pixel.glide_mode == "pixel" and not pixel.glide_rgba
@@ -2305,6 +2312,7 @@ with TemporaryDirectory() as folder:
         (["--glide-argb1555"], b"--glide-argb1555 requires"),
         (["--glide-ss2"], b"--glide-ss2 requires"),
         (["--glide-ss2a1"], b"--glide-ss2a1 requires"),
+        (["--glide-ss2a8"], b"--glide-ss2a8 requires"),
         (["--glide-rgba"], b"--glide-rgba requires"),
         (["--glide-pixel"], b"--glide-pixel requires"),
         (["--glide-prefog"], b"--glide-prefog requires"),

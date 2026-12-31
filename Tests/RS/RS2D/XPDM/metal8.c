@@ -1939,8 +1939,9 @@ int main(void)
         for (unsigned mode=0; mode<3; ++mode) {
             texture_samples8(2, mode, i&1, i&2, i&4, SS8_565);
             texture_samples8(2, mode, i&1, i&2, i&4, SS8_1555);
+            texture_samples8(2, mode, i&1, i&2, i&4, SS8_8888);
         }
-    puts("RS-GPU Glide 2x RGB565 and ARGB1555: fixed, ps_1_1 and ps_1_4 texture, alpha test and Z per sample OK");
+    puts("RS-GPU Glide 2x RGB565, ARGB1555 and ARGB8888: fixed, ps_1_1 and ps_1_4 texture, alpha test and Z per sample OK");
 
     for (unsigned mode=0; mode<3; ++mode) {
         color_samples8(2,3,mode,false,false);

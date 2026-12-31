@@ -379,14 +379,17 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
 
     # Legacy GPU images have no sample flags. A flag requires a GPU image
     # with exactly the corresponding number of complete planes.
-    for count, flags, tall, banks in ((1, 0, False, False), (2, 0x08000000, False, False),
-                                      (4, 0x10000000, False, False), (9, 0x18000000, False, True),
-                                      (1, 0, True, False), (1, 0, False, True),
-                                      (2, 0x08000000, False, True)):
-        primary = banks and count == 2
+    # Number of pages touched in each private bank before the last test
+    # byte. A single page is in the heap, 150 and 768 cover full primary
+    # images at 640x480x16 and 1024x768x32.
+    for count, flags, tall, pages in ((1, 0, False, 0), (2, 0x08000000, False, 0),
+                                      (4, 0x10000000, False, 0), (9, 0x18000000, False, 1),
+                                      (1, 0, True, 0), (1, 0, False, 1),
+                                      (2, 0x08000000, False, 150), (2, 0x08000000, False, 768)):
+        banks, primary = pages > 0, pages > 1
         mode = f"xrgb-gpu{count}" + ("-tall" if tall else "") + ("-banks" if banks else "")
         if primary:
-            mode += "-primary"
+            mode += "-primary32" if pages == 768 else "-primary"
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
@@ -394,7 +397,6 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         tag, = struct.unpack_from("<I", data, start + 32)
         length = 0x800000 if tall else count * 0x600000
         tail = start + 36 + 0x300004 + length
-        pages = 150 if primary else 1
         bank_size = 2048 + 2*(pages+1)*4096 if banks else 0
         if (size != tail - start + bank_size + 8 or tag != (0x80300004 | flags) or
                 bool(data[start+6] & 0x40) != tall or bool(data[start+6] & 0x10) != (count == 9) or
@@ -413,11 +415,10 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                     b = bytearray(data)
                     if label == "tag":
                         b[start+6] ^= 4
-                    elif label == "hole":
-                        b[tail] ^= 2
-                        b[tail+20] = 1
                     else:
-                        b[tail+18] ^= 0x20
+                        # Keep the number of serialized pages unchanged.
+                        bit = 1 if label == "hole" else pages - 1
+                        b[tail + bit//8] ^= 1 << (bit%8)
                         b[tail+96] = 1
                     checksum = start + size - 4
                     struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)

@@ -429,9 +429,13 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
             }
             return TRUE;
         }
-        if (value == RS8_GLIDE_8888_TAG && f->glide_chain32 && !f->target.rgb565 &&
+        if (((value == RS8_GLIDE_8888_TAG && f->glide_chain32) ||
+             (value == RS8_GLIDE_SS2A8_TAG && f->glide_chain2a8)) && !f->target.rgb565 &&
             !f->sampling.type && !f->fp_target && f->argb) {
-            if (!f->recording) f->glide_rgba = f->glide_timing = f->glide_pages = TRUE;
+            if (!f->recording && !f->glide_rgba && !f->glide_ss2 && !f->glide_1555) {
+                f->glide_rgba = f->glide_timing = f->glide_pages = TRUE;
+                if (value == RS8_GLIDE_SS2A8_TAG) f->glide_ss2 = f->reload_target = TRUE;
+            }
             return TRUE;
         }
 #endif

@@ -755,9 +755,8 @@ static void ss2_quad(float right, DWORD rgb, float z, float q)
     grDrawTriangle(p+2, p+1, p+3);
 }
 
-static BOOL ss2_chart(BOOL aux)
+static BOOL ss2_edges16(BOOL aux)
 {
-    unsigned h = width * 3/4;
     int bits[4] = {0};
     BOOL five = ss2a1_test;
     WORD red = five ? 0xfc00 : 0xf800;
@@ -817,6 +816,83 @@ static BOOL ss2_chart(BOOL aux)
         grDepthMask(FALSE);
         grDepthBufferMode(0);
     }
+    return TRUE;
+}
+
+static BOOL ss2_edges32(BOOL aux)
+{
+    FillExt3 clear = (FillExt3)grGetProcAddress("grBufferClearExt");
+    FuncExt3 func = (FuncExt3)grGetProcAddress("grStencilFuncExt");
+    WriteExt3 write = (WriteExt3)grGetProcAddress("grStencilMaskExt");
+    OpExt3 op = (OpExt3)grGetProcAddress("grStencilOpExt");
+    step = "SS2 ARGB format";
+    int bits[4] = {0};
+    if (!clear || !func || !write || !op || grGet(2, 16, bits) != 16 ||
+        bits[0] != 8 || bits[1] != 8 || bits[2] != 8 || bits[3] != 8 ||
+        grGet(1, 4, bits) != 4 || bits[0] != (aux ? 32 : 0)) return FALSE;
+    grColorMask(TRUE, TRUE);
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grAlphaBlendFunction(4, 0, 4, 0);
+    grDepthMask(aux);
+    grDepthBufferMode(aux);
+    grDepthBufferFunction(1);
+    if (aux) {
+        grEnable(7);
+        write(255);
+        func(7, 0xa5, 255);
+        op(0, 0, 2);
+        clear(0xff, 0, 0x445566, 0x18);
+    } else grBufferClear(0xff, 0, 0);
+    ss2_quad(32.5f, 0xff0000, 0x123456, 1);
+    step = "SS2 ARGB edge";
+    if (!rgba_pixel(BACK, 31, 24, 0xffff0000) || !rgba_pixel(BACK, 32, 24, 0x80800080) ||
+        !rgba_pixel(BACK, 33, 24, 0x000000ff)) return FALSE;
+    if (aux) {
+        step = "SS2 D24S8";
+        // The first sample is at (+1/4, +1/4), to the right of the edge.
+        if (!rgba_pixel(AUX_BUFFER, 31, 24, 0xa5123456) ||
+            !rgba_pixel(AUX_BUFFER, 32, 24, 0x18445566) ||
+            !rgba_pixel(AUX_BUFFER, 33, 24, 0x18445566)) return FALSE;
+        Mapping2 view = {.size = sizeof view};
+        if (!grLfbLock(WRITE_BUFFER, BACK, 0xff, 0, FALSE, &view) ||
+            view.format != 5 || view.stride < 4*width) return FALSE;
+        ((DWORD *)((BYTE *)view.pixels + 24*view.stride))[31] = 0x4f765432;
+        if (!grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
+        // A Z32 write changes both depths without copying stencil
+        // between samples. Only the blue sample should pass EQUAL.
+        DWORD z = 0x33445599;
+        step = "SS2 Z32";
+        if (!grLfbWriteRegion(AUX_BUFFER, 32, 24, 8, 1, 1, FALSE, 4, &z) ||
+            !rgba_pixel(AUX_BUFFER, 32, 24, 0x18334455)) return FALSE;
+        func(2, 0x18, 255);
+        op(0, 0, 0);
+        ss2_quad(65.f, 0x00ff00, 0x102030, 1);
+        step = "SS2 stencil reload";
+        if (!rgba_pixel(BACK, 31, 24, 0x4f765432) || !rgba_pixel(BACK, 32, 24, 0xff808000) ||
+            !rgba_pixel(BACK, 33, 24, 0xff00ff00)) return FALSE;
+        grDisable(7);
+        grDepthMask(FALSE);
+        grDepthBufferMode(0);
+    }
+    grBufferSwap(0);
+    ++frames;
+    step = "SS2 ARGB swap";
+    if (!rgba_pixel(FRONT, 32, 24, aux ? 0xff808000 : 0x80800080)) return FALSE;
+    grRenderBuffer(FRONT);
+    ss2_quad(32.5f, 0xffffff, 0, 1);
+    grRenderBuffer(BACK);
+    step = "SS2 ARGB front";
+    return rgba_pixel(FRONT, 32, 24, aux ? 0xff80ff80 : 0x808080ff);
+}
+
+static BOOL ss2_chart(BOOL aux)
+{
+    unsigned h = width * 3/4;
+    BOOL five = ss2a1_test;
+    WORD red = five ? 0xfc00 : 0xf800;
+    WORD rb = five ? 0xc010 : 0x8010;
+    if (!(ss2a8_test ? ss2_edges32(aux) : ss2_edges16(aux))) return FALSE;
     step = "SS2 texture";
     WORD texels[4] = {0xfc00, 0x801f, 0xfc00, 0x801f};
     Texture2 map = {LOD_2, LOD_2, SQUARE, ARGB1555, texels};
@@ -827,14 +903,17 @@ static BOOL ss2_chart(BOOL aux)
     grTexFilterMode(0, 0, 0);
     grBufferClear(0, 0, 0);
     ss2_quad(65.f, 0xffffff, 0, 1);
-    if (!page_word3(BACK, 31, 24, red) || !page_word3(BACK, 32, 24, rb) ||
-        !page_word3(BACK, 33, 24, five ? 0x801f : 0x001f)) return FALSE;
+    if (ss2a8_test) {
+        if (!rgba_pixel(BACK, 31, 24, 0xffff0000) || !rgba_pixel(BACK, 32, 24, 0xff800080) ||
+            !rgba_pixel(BACK, 33, 24, 0xff0000ff)) return FALSE;
+    } else if (!page_word3(BACK, 31, 24, red) || !page_word3(BACK, 32, 24, rb) ||
+               !page_word3(BACK, 33, 24, five ? 0x801f : 0x001f)) return FALSE;
     grBufferSwap(0);
     ++frames;
     step = "SS2 diagonal";
     grColorCombine(1, 0, 0, 0, FALSE);
     grAlphaCombine(1, 0, 0, 0, FALSE);
-    grBufferClear(five ? 0x0040ff : 0x0000ff, 0, 0);
+    grBufferClear(ss2a8_test ? 0x0020ff : five ? 0x0040ff : 0x0000ff, 0, 0);
     static Vertex2 p[3];
     for (unsigned i = 0; i < 3; ++i) {
         p[i].x = i == 1 ? (float)h : 0;
@@ -848,6 +927,9 @@ static BOOL ss2_chart(BOOL aux)
     grDrawTriangle(p, p+1, p+2);
     grBufferSwap(0);
     ++frames;
+    if (ss2a8_test)
+        return rgba_pixel(FRONT, h-18, 16, 0xffff0000) && rgba_pixel(FRONT, h-17, 16, 0x80801080) &&
+               rgba_pixel(FRONT, h-16, 16, 0x000020ff);
     return page_word3(FRONT, h-18, 16, red) && page_word3(FRONT, h-17, 16, five ? 0xc090 : rb) &&
            page_word3(FRONT, h-16, 16, five ? 0x011f : 0x001f);
 }
@@ -858,16 +940,19 @@ static BOOL ss2_screens(HWND window)
     OpenExt3 open = (OpenExt3)grGetProcAddress("grSstWinOpenExt");
     SampleMask3 mask = (SampleMask3)grGetProcAddress("grTBufferWriteMaskExt");
     int bits;
-    unsigned query = ss2a1_test ? RS8_GLIDE_SS2A1_QUERY : RS8_GLIDE_SS2_QUERY;
-    int reply = ss2a1_test ? RS8_GLIDE_SS2A1_REPLY : RS8_GLIDE_SS2_REPLY;
+    unsigned format = ss2a8_test ? 8 : ss2a1_test ? 7 : 6;
+    unsigned query = ss2a8_test ? RS8_GLIDE_SS2A8_QUERY :
+                     ss2a1_test ? RS8_GLIDE_SS2A1_QUERY : RS8_GLIDE_SS2_QUERY;
+    int reply = ss2a8_test ? RS8_GLIDE_SS2A8_REPLY :
+                ss2a1_test ? RS8_GLIDE_SS2A1_REPLY : RS8_GLIDE_SS2_REPLY;
     if (!open || !mask || grGet(query, 4, &bits) != 4 || bits != reply) {
-        missing_extension = ss2a1_test ? "2x ARGB1555" : "2x RGB565";
+        missing_extension = ss2a8_test ? "2x ARGB8888" : ss2a1_test ? "2x ARGB1555" : "2x RGB565";
         return FALSE;
     }
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
         step = "SS2 open";
-        unsigned context = open(window, modes[i], 0, 0, 0, ss2a1_test ? 7 : 6, i == 1 ? 3 : 2, i != 0);
+        unsigned context = open(window, modes[i], 0, 0, 0, format, i == 1 ? 3 : 2, i != 0);
         if (!context || !setup3(context) || open(window, modes[i], 0, 0, 0, 0xff, 2, 0)) return FALSE;
         mask(0); // H5 ignores the mask with fewer than four samples.
         if (!ss2_chart(i != 0)) return FALSE;

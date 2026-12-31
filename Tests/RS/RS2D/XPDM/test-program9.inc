@@ -958,6 +958,16 @@ static void test_ps9(void)
         assert(PS9(0x10008, 47, RS8_GLIDE_8888_TAG));
         assert(!f.glide_rgba && !alpha_target8(&f) && f.packet.style.bias == RS8_GLIDE_8888_TAG);
         f.glide_chain32 = TRUE;
+        assert(PS9(0x10008, 47, RS8_GLIDE_SS2A8_TAG) && !f.glide_rgba && !f.glide_ss2);
+        f.glide_chain2a8 = TRUE;
+        f.sampling.type = 2;
+        assert(PS9(0x10008, 47, RS8_GLIDE_SS2A8_TAG) && !f.glide_rgba && !f.glide_ss2);
+        f.sampling.type = 0;
+        assert(PS9(0x10027, 0, 4, 0, 0x10008, 47, RS8_GLIDE_SS2A8_TAG, 0x10027, 1, 4, 0));
+        assert(PS9(0x10027, 3, 4, 0, 0x10027, 2, 4, 0) && !f.glide_rgba && !f.glide_ss2);
+        assert(PS9(0x10008, 47, RS8_GLIDE_SS2A8_TAG) && f.glide_rgba && f.glide_ss2 &&
+               f.reload_target && alpha_target8(&f));
+        f.glide_rgba = f.glide_ss2 = f.reload_target = FALSE;
         f.sampling.type = 2;
         assert(PS9(0x10008, 47, RS8_GLIDE_8888_TAG));
         assert(!f.glide_rgba && !alpha_target8(&f));
@@ -968,6 +978,8 @@ static void test_ps9(void)
         assert(!f.glide_rgba);
         assert(PS9(0x10008, 47, token, 0x10008, 47, RS8_GLIDE_8888_TAG));
         assert(f.glide_rgba && f.packet.style.bias == token && alpha_target8(&f));
+        assert(PS9(0x10008, 47, RS8_GLIDE_SS2A8_TAG) && f.glide_rgba && !f.glide_ss2);
+        f.glide_chain2a8 = FALSE;
         assert(!f.alpha_target && target_version8(&f) == XPDM_VERSION);
         f.glide_front_base = f.target.base;
         f.glide_front = TRUE;

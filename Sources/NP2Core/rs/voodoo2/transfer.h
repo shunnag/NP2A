@@ -105,18 +105,21 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (t.version == XPDM_VERSION_AA || t.version == XPDM_VERSION_AA_D24S8)
         return rs8_exchange_samples(d, op, &t, w, h);
     unsigned layout = t.version & ~(XPDM_SS2_FRONT | XPDM_SS2_COLOR | XPDM_SS2_AUX);
-    bool super = layout == XPDM_VERSION_SS2 || layout == XPDM_VERSION_SS2A1;
-    if (super && (d->state.active != ND2_RGB565 || d->argb1555 != (layout == XPDM_VERSION_SS2A1) ||
-        (d->argb1555 && !d->output) || !d->banks9 ||
-        d->gpu_capacity < 9 || t.format != XPDM_565 || t.height > ND2_GPU_ROWS ||
+    bool wide_pair = layout == XPDM_VERSION_SS2A8;
+    bool super = wide_pair || layout == XPDM_VERSION_SS2 || layout == XPDM_VERSION_SS2A1;
+    if (super && (d->state.active != (wide_pair ? ND2_XRGB : ND2_RGB565) ||
+        t.format != (wide_pair ? XPDM_XRGB : XPDM_565) || d->argb1555 != (layout == XPDM_VERSION_SS2A1) ||
+        (d->argb1555 && !d->output) || !d->banks9 || d->gpu_capacity < 9 || t.height > ND2_GPU_ROWS ||
         t.width != w || t.height != h || d->fence || d->swap.request ||
         ((t.version & XPDM_SS2_AUX) && !t.depth) ||
         (op == XPDM_STORE && (t.version & (XPDM_SS2_COLOR | XPDM_SS2_AUX))))) return ND2_INVALID;
     bool tall = t.height > ND2_GPU_ROWS;
     if (t.size != sizeof t || (tall && !rs8_tall_surface(d, t.base)) ||
         (op == XPDM_STORE && (d->gpu_samples != (super ? 2u : 0u) || d->gpu_tall != tall))) return ND2_INVALID;
-    bool packed = t.version == XPDM_VERSION_D24S8 || t.version == XPDM_VERSION_FRONT8888_D24S8;
-    bool front32 = t.version == XPDM_VERSION_FRONT8888 || t.version == XPDM_VERSION_FRONT8888_D24S8;
+    bool packed = t.version == XPDM_VERSION_D24S8 || t.version == XPDM_VERSION_FRONT8888_D24S8 ||
+                  (wide_pair && t.depth);
+    bool front32 = t.version == XPDM_VERSION_FRONT8888 || t.version == XPDM_VERSION_FRONT8888_D24S8 ||
+                   (wide_pair && (t.version & XPDM_SS2_FRONT));
     bool front = front32 || t.version == XPDM_VERSION_FRONT565 || (super && (t.version & XPDM_SS2_FRONT));
     if (front && tall) return ND2_INVALID;
     if (packed ? !t.depth : !super && !front && t.version != XPDM_VERSION) return ND2_INVALID;

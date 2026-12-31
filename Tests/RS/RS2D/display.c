@@ -332,6 +332,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
                 escape != RS8_GLIDE_SS2_QUERY && escape != RS8_GLIDE_SS2_ACTIVE &&
                 escape != RS8_GLIDE_SS2A1_QUERY && escape != RS8_GLIDE_SS2A1_ACTIVE &&
+                escape != RS8_GLIDE_SS2A8_QUERY && escape != RS8_GLIDE_SS2A8_ACTIVE &&
                 escape != ND2_1555_QUERY && escape != RS8_GLIDE_1555_ACTIVE &&
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
@@ -360,23 +361,29 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                   queue_supported(primary) && rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]) &&
                   nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], features);
         if (escape == RS8_GLIDE_SS2_ACTIVE || escape == RS8_GLIDE_SS2A1_ACTIVE)
-            ok = ok && owner && !owner->failed && owner->glide_ss2 && !!owner->glide_1555 == !!a1;
+            ok = ok && owner && !owner->failed && owner->glide_ss2 &&
+                 !owner->glide_rgba && !!owner->glide_1555 == !!a1;
         if (escape == RS8_GLIDE_1555_ACTIVE)
             ok = ok && owner && !owner->failed && owner->glide_1555 && !owner->glide_ss2;
         EngReleaseSemaphore(lock);
         return ok ? (a1 ? RS8_GLIDE_SS2A1_REPLY : ss2 ? RS8_GLIDE_SS2_REPLY : ND2_LFB_1555) : 0;
     }
-    if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
+    BOOL a8 = escape == RS8_GLIDE_SS2A8_QUERY || escape == RS8_GLIDE_SS2A8_ACTIVE;
+    if (a8 || escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
         escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
         escape == RS8_GLIDE_AUX_QUERY || escape == ND2_LFB_ARGB_QUERY ||
         escape == RS8_GLIDE_S8Z24_QUERY || escape == RS8_GLIDE_BUFFER_QUERY ||
         escape == RS8_GLIDE_TALL_QUERY) {
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
                   rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
-        if (escape == RS8_GLIDE_8888_ACTIVE)
-            ok = ok && owner && !owner->failed && owner->glide_rgba;
+        if (escape == RS8_GLIDE_8888_ACTIVE || escape == RS8_GLIDE_SS2A8_ACTIVE)
+            ok = ok && owner && !owner->failed && owner->glide_rgba && !!owner->glide_ss2 == !!a8;
         ULONG reply = RS8_GLIDE_8888_REPLY;
-        if (escape == RS8_GLIDE_BUFFER_QUERY || escape == RS8_GLIDE_TALL_QUERY) {
+        if (a8) {
+            ok = ok && primary->glide_z24 &&
+                 nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS2A8);
+            reply = RS8_GLIDE_SS2A8_REPLY;
+        } else if (escape == RS8_GLIDE_BUFFER_QUERY || escape == RS8_GLIDE_TALL_QUERY) {
             ok = ok && primary->front565 && primary->glide_z24 && primary->glide_tmu;
             if (escape == RS8_GLIDE_TALL_QUERY) ok = ok && primary->tall_targets;
             reply = escape == RS8_GLIDE_TALL_QUERY ? RS8_GLIDE_TALL_REPLY : RS8_GLIDE_BUFFER_REPLY;

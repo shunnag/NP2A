@@ -112,7 +112,7 @@ bool nd2_valid(const ND2State *s)
 }
 
 // The primary page below the DirectDraw heap is always at byte zero.
-// Only a full-size RGB565 chain can use this part of the two banks.
+// A paired Glide chain stores complete 16-bit or 32-bit primary pages.
 // After mode changes the largest written page survives until reset.
 bool nd2_primary_banks_valid(const uint64_t *bits, bool primary)
 {
@@ -125,8 +125,9 @@ bool nd2_primary_banks_valid(const uint64_t *bits, bool primary)
     if (!primary) return !pages;
     for (unsigned i = 0; i < MODE_COUNT; ++i) {
         unsigned w = modes[i].width, h = modes[i].height;
-        if (paged_mode(i) && w <= ND2_GPU_PITCH && h <= ND2_GPU_ROWS &&
-            pages == (w * h * 2 + ND2_PAGE - 1) / ND2_PAGE) return true;
+        if (!paged_mode(i) || w > ND2_GPU_PITCH || h > ND2_GPU_ROWS) continue;
+        for (unsigned bytes = 2; bytes <= 4; bytes += 2)
+            if (pages == (w * h * bytes + ND2_PAGE - 1) / ND2_PAGE) return true;
     }
     return false;
 }
@@ -1318,7 +1319,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
                         (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |
                         (d->gpu && d->banks9 && d->gpu_capacity >= 9 ?
-                            ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | (d->output ? ND2_GLIDE_SS2A1 : 0) : 0) |
+                            ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | ND2_GLIDE_SS2A8 |
+                            (d->output ? ND2_GLIDE_SS2A1 : 0) : 0) |
                         (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }

@@ -466,8 +466,9 @@ static BOOL triple_supported(void)
 // Reset creates a new DDI context and needs its own opt-in.
 static BOOL enable_special_page(void)
 {
-    DWORD tag = g.ss2 ? (g.argb1555 ? RS8_GLIDE_SS2A1_TAG : RS8_GLIDE_SS2_TAG) :
-                g.argb1555 ? RS8_GLIDE_1555_TAG : RS8_GLIDE_8888_TAG;
+    DWORD tag = g.rgba ? RS8_GLIDE_8888_TAG : g.argb1555 ? RS8_GLIDE_1555_TAG : RS8_GLIDE_SS2_TAG;
+    if (g.ss2 && g.rgba) tag = RS8_GLIDE_SS2A8_TAG;
+    if (g.ss2 && g.argb1555) tag = RS8_GLIDE_SS2A1_TAG;
     if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, tag)) ||
         !success(IDirect3DDevice8_Clear(g.dev, 0, NULL, D3DCLEAR_TARGET, 0, 1.f, 0))) return FALSE;
     IDirect3DSurface8 *back = NULL;
@@ -476,6 +477,7 @@ static BOOL enable_special_page(void)
     BOOL ok = success(IDirect3DSurface8_LockRect(back, &view, NULL, D3DLOCK_READONLY));
     if (ok) ok = success(IDirect3DSurface8_UnlockRect(back));
     IDirect3DSurface8_Release(back);
+    if (g.ss2 && g.rgba) return ok && display_query(RS8_GLIDE_SS2A8_ACTIVE) == RS8_GLIDE_SS2A8_REPLY;
     if (g.ss2 && g.argb1555) return ok && display_query(RS8_GLIDE_SS2A1_ACTIVE) == RS8_GLIDE_SS2A1_REPLY;
     if (g.ss2) return ok && display_query(RS8_GLIDE_SS2_ACTIVE) == RS8_GLIDE_SS2_REPLY;
     if (g.argb1555) return ok && display_query(RS8_GLIDE_1555_ACTIVE) == ND2_LFB_1555;
@@ -495,12 +497,13 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     if (g.state.selected || order > 3 || origin > 1 || colors < 1 || colors > 3 ||
         aux < 0 || aux > 1 || !resolution(mode, &w, &h)) return FALSE;
 #ifdef RS_GLIDE3
-    BOOL rgba = format == 5; // GR_PIXFMT_ARGB_8888
+    BOOL rgba = format == 5 || format == 8; // ARGB_8888, AA_2_ARGB_8888
     BOOL five = format == 4 || format == 7; // ARGB_1555, AA_2_ARGB_1555
-    BOOL two = format == 6 || format == 7; // AA_2_RGB_565, AA_2_ARGB_1555
+    BOOL two = format >= 6 && format <= 8;
     if (format != 3 && !five && !rgba && !two) return FALSE;
     if (two && five && display_query(RS8_GLIDE_SS2A1_QUERY) != RS8_GLIDE_SS2A1_REPLY) return FALSE;
-    if (two && display_query(RS8_GLIDE_SS2_QUERY) != RS8_GLIDE_SS2_REPLY) return FALSE;
+    if (two && rgba && display_query(RS8_GLIDE_SS2A8_QUERY) != RS8_GLIDE_SS2A8_REPLY) return FALSE;
+    if (two && !rgba && display_query(RS8_GLIDE_SS2_QUERY) != RS8_GLIDE_SS2_REPLY) return FALSE;
     if (five && display_query(ND2_1555_QUERY) != ND2_LFB_1555) return FALSE;
     BOOL wide = rgba && display_query(RS8_GLIDE_Z24_QUERY) == RS8_GLIDE_Z24_REPLY;
     if (rgba && ((aux && !wide) || display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY)) return FALSE;
