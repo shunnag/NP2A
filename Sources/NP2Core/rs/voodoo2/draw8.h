@@ -59,6 +59,7 @@ typedef struct {
 
 static unsigned rs8_sample_count(unsigned aa)
 {
+    if ((aa & RS8_H5_AA8) == RS8_H5_AA8) return 8;
     return aa & RS8_AA9 ? 9 : aa & RS8_AA2 ? 2 : aa & RS8_AA4 ? 4 : 0;
 }
 
@@ -1203,7 +1204,7 @@ static void rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState
         if (!(mask & (1u << i))) continue;
         r->view[0] = rs8_sample_view(base, i);
         r->pass = rs8_position(r->aa, i);
-        r->offset = rs8_offset(r->pass);
+        r->offset = rs8_shading_offset(r->pass);
         if (r->aa & RS8_GLIDE_SS) r->pass = 0;
         rs8_raster_sample(r, vertices, ps, face);
     }
@@ -1260,7 +1261,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     RS8Multiple9 attachments;
     if (!nd2_request(d, &q, sizeof q)) return ND2_INVALID;
     bool super = (q.cards & RS8_GLIDE_SS) != 0;
-    if (super) q.cards &= ~RS8_GLIDE_SS;
+    bool eight = (q.cards & RS8_GLIDE_EIGHT) != 0;
+    if (eight && (!super || (q.op & (RS8_H5_AA8 | RS8_AA9)) != RS8_AA4)) return ND2_INVALID;
+    if ((q.op & RS8_H5_AA8) == RS8_H5_AA8) return ND2_INVALID;
+    q.cards &= ~(RS8_GLIDE_SS | RS8_GLIDE_EIGHT);
     unsigned mask9 = 0;
     if (q.op & RS8_AA9) {
         if (q.op & (RS8_AA2 | RS8_AA4 | RS8_AA_MASK)) return ND2_INVALID;
@@ -1282,7 +1286,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool extra = (q.op & RS8_MRT) != 0;
     bool fp = (q.op & RS8_FLOAT_TARGETS) != 0;
     bool multi = extra || fp;
-    r.aa = (q.op & RS8_AA) | mask9;
+    r.aa = (q.op & RS8_AA) | mask9 | (eight ? RS8_AA2 : 0);
     unsigned samples = rs8_sample_count(r.aa);
     r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
     r.clip_tl = (q.op & RS8_CLIP_TL) != 0;
@@ -1310,11 +1314,12 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (!d->gpu || pair) return ND2_INVALID;
         q.style.bias = 0;
     }
-    bool tbuffer = super && samples == 4;
+    bool tbuffer = super && (samples == 4 || eight);
     if (super) {
-        // Four-sample H5 draws and clears carry an explicit buffer mask.
+        // Four- and eight-sample H5 draws and clears carry a four-bit mask.
         // The two-sample ABI keeps all draws enabled and clears unmasked.
-        unsigned flags = tbuffer ? RS8_AA4 | (r.aa & RS8_AA_MASK) :
+        unsigned kind = eight ? RS8_H5_AA8 : RS8_AA4;
+        unsigned flags = tbuffer ? kind | (r.aa & RS8_AA_MASK) :
                                    RS8_AA2 | (drawing ? 3u << RS8_AA_SHIFT : 0u);
         bool wide = q.version == RS8_VERSION_XRGB;
         if (r.aa != flags || alpha != wide || (!wide && packed) || srgb ||
@@ -1532,7 +1537,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (((samples && samples != d->gpu_samples) || layout != d->gpu_layout) &&
             (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != 7) || q.left || q.top ||
              q.right != q.width || q.bottom != q.height ||
-             (tbuffer && rs8_sample_mask(r.aa) != 15))) return ND2_INVALID;
+             (tbuffer && rs8_sample_mask(r.aa) != (1u << samples) - 1))) return ND2_INVALID;
         uint32_t linear = q.background;
         if (srgb && (q.clear & 1)) q.background = rs8_pack(rs8_srgb_output(rs8_rgba(q.background)));
         unsigned selected = tbuffer ? rs8_sample_mask(r.aa) : ~0u;

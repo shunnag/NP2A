@@ -50,8 +50,12 @@ enum {
     // D3D8 only exposes XRGB for the chain. A Glide 3 context may
     // opt in to alpha storage after checking the display driver.
     RS8_GLIDE_8888_QUERY = 0x52534738, RS8_GLIDE_8888_REPLY = 0x47380001,
-    // A 4x chain additionally requires the corresponding 2x format.
+    // A 4x or 8x chain also requires the corresponding 2x format.
     // ACTIVE returns the exact tag accepted on the owning context.
+    // RSH and GH distinguish H5 8x from the older RS8/G8 identifiers.
+    RS8_GLIDE_SS8_QUERY = 0x52534851, RS8_GLIDE_SS8_ACTIVE = 0x52534841,
+    RS8_GLIDE_SS8_TAG = 0x47485338, RS8_GLIDE_SS8_REPLY = 0x52534852,
+    RS8_GLIDE_SS8A1_TAG = 0x47484131, RS8_GLIDE_SS8A8_TAG = 0x47484138,
     RS8_GLIDE_SS4_QUERY = 0x52533451, RS8_GLIDE_SS4_ACTIVE = 0x52533441,
     RS8_GLIDE_SS4_TAG = 0x47345334, RS8_GLIDE_SS4_REPLY = 0x52533452,
     RS8_GLIDE_SS4A1_TAG = 0x47344131, RS8_GLIDE_SS4A8_TAG = 0x47344138,
@@ -79,6 +83,13 @@ enum {
     RS8_GLIDE_TALL_QUERY = 0x52534774, RS8_GLIDE_TALL_REPLY = 0x47740001,
     RS8_GLIDE_CONTROL_TAG = 0x47000000, RS8_GLIDE_PREFOG_BIT = 0x08000000
 };
+
+static inline unsigned rs8_glide_h5_tag(unsigned samples, int rgba, int five)
+{
+    if (samples == 8) return rgba ? RS8_GLIDE_SS8A8_TAG : five ? RS8_GLIDE_SS8A1_TAG : RS8_GLIDE_SS8_TAG;
+    if (samples == 4) return rgba ? RS8_GLIDE_SS4A8_TAG : five ? RS8_GLIDE_SS4A1_TAG : RS8_GLIDE_SS4_TAG;
+    return 0;
+}
 
 // D3D8 has no separate alpha states. In an opted-in 32-bit context
 // the eight stencil bits stay in place. The reserved upper bits carry

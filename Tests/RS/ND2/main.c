@@ -246,9 +246,12 @@ int main(int argc, char **argv)
         int linear = strstr(argv[2], "-lfb") != NULL;
         int paired = strstr(argv[2], "-read") != NULL;
         int layout = strstr(argv[2], "-large") ? 2 : strstr(argv[2], "-tall") != NULL;
-        int banks = strstr(argv[2], "-quad") ? 4 : strstr(argv[2], "-primary32") ? 3 :
+        int banks = strstr(argv[2], "-eight") ? 8 :
+                    strstr(argv[2], "-quad") ? 4 :
+                    strstr(argv[2], "-primary32") ? 3 :
                     strstr(argv[2], "-primary") ? 2 : strstr(argv[2], "-banks") != NULL;
-        unsigned planes = strstr(argv[2], "-gpu9") ? 9 : strstr(argv[2], "-gpu4") ? 4 :
+        unsigned planes = strstr(argv[2], "-gpu9") ? 9 : strstr(argv[2], "-gpu8") ? 8 :
+                          strstr(argv[2], "-gpu4") ? 4 :
                           strstr(argv[2], "-gpu2") ? 2 :
                           strstr(argv[2], "-gpu1") ? 1 : 0;
         const char *color = ramp ? "\x33\x55\x42" : "\x00\xff\x00";
@@ -288,7 +291,7 @@ int main(int argc, char **argv)
             REQUIRE(api->setting_set("rs_nd2", "false") == NP2A_OK);
             if (planes) {
                 REQUIRE(nd2_planes_test(9, 0, 0));
-                if (banks != 4 || planes == 4) REQUIRE(nd2_banks_test(0, 0));
+                if (banks < 4 || planes == (unsigned)banks) REQUIRE(nd2_banks_test(0, 0));
                 REQUIRE(nd2_planes_test(1, !layout, 0));
             }
             REQUIRE(api->state_load(argv[3]) == NP2A_OK);

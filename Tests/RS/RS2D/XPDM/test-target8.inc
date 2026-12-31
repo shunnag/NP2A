@@ -11,8 +11,10 @@ static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
         assert(t->size == sizeof sampled && t->code == op);
         memcpy(&sampled, t, sizeof sampled);
 #ifdef RS_XPDM_GLIDE_8888
-    } else if (f->glide_samples == 4) {
-        unsigned version = f->glide_rgba ? XPDM_VERSION_SS4A8 : f->glide_1555 ? XPDM_VERSION_SS4A1 : XPDM_VERSION_SS4;
+    } else if (f->glide_samples == 4 || f->glide_samples == 8) {
+        unsigned version = f->glide_samples == 8 ?
+            (f->glide_rgba ? XPDM_VERSION_SS8A8 : f->glide_1555 ? XPDM_VERSION_SS8A1 : XPDM_VERSION_SS8) :
+            (f->glide_rgba ? XPDM_VERSION_SS4A8 : f->glide_1555 ? XPDM_VERSION_SS4A1 : XPDM_VERSION_SS4);
         assert((t->version & ~7u) == version && t->format == (f->target.rgb565 ? XPDM_565 : XPDM_XRGB));
         assert(t->size == sizeof *t && t->code == op);
     } else if ((t->version & ~7u) == XPDM_VERSION_SS2A8) {
@@ -98,6 +100,10 @@ static void test_lfb9(void)
         pair.glide_samples = 4;
         assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
         assert(last_bind_version == (XPDM_VERSION_SS4A8 | XPDM_SS2_FRONT | XPDM_SS2_COLOR));
+        pair.glide_samples = 8;
+        assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
+        assert(last_bind_version == (XPDM_VERSION_SS8A8 | XPDM_SS2_FRONT | XPDM_SS2_COLOR));
+        pair.glide_samples = 4;
         pair.glide_rgba = FALSE;
         pair.target.rgb565 = TRUE;
         t.format = XPDM_565;
@@ -105,9 +111,17 @@ static void test_lfb9(void)
         t.version = XPDM_VERSION_FRONT565;
         assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
         assert(last_bind_version == (XPDM_VERSION_SS4 | XPDM_SS2_FRONT | XPDM_SS2_COLOR));
+        pair.glide_samples = 8;
+        assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
+        assert(last_bind_version == (XPDM_VERSION_SS8 | XPDM_SS2_FRONT | XPDM_SS2_COLOR));
+        pair.glide_samples = 4;
         pair.glide_1555 = TRUE;
         assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
         assert(last_bind_version == (XPDM_VERSION_SS4A1 | XPDM_SS2_FRONT | XPDM_SS2_COLOR));
+        pair.glide_samples = 8;
+        assert(exchange_target8(&pair, &t, pair.sampling, FALSE));
+        assert(last_bind_version == (XPDM_VERSION_SS8A1 | XPDM_SS2_FRONT | XPDM_SS2_COLOR));
+        pair.glide_samples = 4;
         stores = binds = last_store_version = last_bind_version = 0;
     }
     static Frame f;
@@ -455,6 +469,23 @@ static void test_reload8(void)
         assert(f.reload_target && !f.dirty && pushes == sent && binds == 5 && !stores);
         partial[5] = reject_exchange = 0;
         assert(prepare_target8(&f, FALSE) && binds == 6);
+#ifdef RS_XPDM_GLIDE_8888
+        // An all-channel clear with a partial T-buffer mask must
+        // fetch the new back page first. 2x ignores T-buffer masks.
+        f.glide_chain32 = f.glide_rgba = !b;
+        f.color_write = 15;
+        for (unsigned n = 2; n <= 8; n *= 2) {
+            f.glide_samples = n;
+            for (unsigned mask = 0; mask < 16; ++mask) {
+                unsigned prior = binds;
+                f.sample_mask = 0xfffffff0u | mask;
+                f.dirty = FALSE;
+                f.reload_target = TRUE;
+                assert(commands(&f, (BYTE *)partial, sizeof partial, NULL, &error));
+                assert(f.dirty && !f.reload_target && binds == prior + (n >= 4 && mask != 15));
+            }
+        }
+#endif
     }
     stores = binds = pushes = 0;
     puts("RS-GPU: preserve DirectDraw colour and depth, skip only complete clears OK");

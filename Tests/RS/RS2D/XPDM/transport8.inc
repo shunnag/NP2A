@@ -33,7 +33,10 @@ static BOOL send8(Frame *f, unsigned op)
 #ifdef RS_XPDM_DDI9
     unsigned cards = q->cards;
     q->cards = rs8_sample_cards(op, cards, f->sample_mask);
-    if (f->glide_samples && (op & (RS8_AA2 | RS8_AA4))) q->cards |= RS8_GLIDE_SS;
+    if (f->glide_samples && (op & (RS8_AA2 | RS8_AA4))) {
+        q->cards |= RS8_GLIDE_SS;
+        if (f->glide_samples == 8 && (op & RS8_AA4)) q->cards |= RS8_GLIDE_EIGHT;
+    }
 #endif
     BOOL ok = packet8(primary->registers, RS8_COMMAND, q);
 #ifdef RS_XPDM_DDI9

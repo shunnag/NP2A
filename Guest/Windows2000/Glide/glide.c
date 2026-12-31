@@ -469,8 +469,8 @@ static BOOL triple_supported(void)
 static BOOL enable_special_page(void)
 {
     DWORD tag = g.rgba ? RS8_GLIDE_8888_TAG : g.argb1555 ? RS8_GLIDE_1555_TAG : RS8_GLIDE_SS2_TAG;
-    if (g.samples == 4)
-        tag = g.rgba ? RS8_GLIDE_SS4A8_TAG : g.argb1555 ? RS8_GLIDE_SS4A1_TAG : RS8_GLIDE_SS4_TAG;
+    if (g.samples >= 4)
+        tag = rs8_glide_h5_tag(g.samples, g.rgba, g.argb1555);
     else if (g.samples == 2 && g.rgba) tag = RS8_GLIDE_SS2A8_TAG;
     else if (g.samples == 2 && g.argb1555) tag = RS8_GLIDE_SS2A1_TAG;
     if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, tag)) ||
@@ -481,6 +481,7 @@ static BOOL enable_special_page(void)
     BOOL ok = success(IDirect3DSurface8_LockRect(back, &view, NULL, D3DLOCK_READONLY));
     if (ok) ok = success(IDirect3DSurface8_UnlockRect(back));
     IDirect3DSurface8_Release(back);
+    if (g.samples == 8) return ok && display_query(RS8_GLIDE_SS8_ACTIVE) == tag;
     if (g.samples == 4) return ok && display_query(RS8_GLIDE_SS4_ACTIVE) == tag;
     if (g.samples && g.rgba) return ok && display_query(RS8_GLIDE_SS2A8_ACTIVE) == RS8_GLIDE_SS2A8_REPLY;
     if (g.samples && g.argb1555) return ok && display_query(RS8_GLIDE_SS2A1_ACTIVE) == RS8_GLIDE_SS2A1_REPLY;
@@ -504,9 +505,10 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
 #ifdef RS_GLIDE3
     // RGB565, ARGB1555 and ARGB8888 are consecutive within each
     // H5 sample count. Check both capabilities before changing modes.
-    if (format < 3 || format > 11) return FALSE;
-    unsigned samples = format >= 9 ? 4 : format >= 6 ? 2 : 0;
+    if (format < 3 || format > 14) return FALSE;
+    unsigned samples = format >= 12 ? 8 : format >= 9 ? 4 : format >= 6 ? 2 : 0;
     BOOL rgba = format % 3 == 2, five = format % 3 == 1;
+    if (samples == 8 && display_query(RS8_GLIDE_SS8_QUERY) != RS8_GLIDE_SS8_REPLY) return FALSE;
     if (samples == 4 && display_query(RS8_GLIDE_SS4_QUERY) != RS8_GLIDE_SS4_REPLY) return FALSE;
     if (samples && five && display_query(RS8_GLIDE_SS2A1_QUERY) != RS8_GLIDE_SS2A1_REPLY) return FALSE;
     if (samples && rgba && display_query(RS8_GLIDE_SS2A8_QUERY) != RS8_GLIDE_SS2A8_REPLY) return FALSE;
@@ -715,7 +717,7 @@ BOOL WINAPI grSstControl(unsigned code)
 #ifdef RS_GLIDE3
 static BOOL select_tbuffer(void)
 {
-    return g.samples != 4 || success(IDirect3DDevice8_SetRenderState(
+    return g.samples < 4 || success(IDirect3DDevice8_SetRenderState(
         g.dev, D3DRS_MULTISAMPLEMASK, g.state.tbuffer));
 }
 

@@ -258,25 +258,43 @@ static void check_glide_pair(ND2 *d, RS8Packet q, bool five)
            five ? "ARGB1555" : "RGB565");
 }
 
-static void check_glide_quad(ND2 *d, RS8Packet q, unsigned layout)
+static unsigned glide_resolves;
+
+static void glide_event(ND2 *d, unsigned kind, uint32_t base)
 {
-    bool wide = layout == XPDM_VERSION_SS4A8, five = layout == XPDM_VERSION_SS4A1;
+    assert(kind == ND2_DISPLAY_RENDER && base == XPDM_HEAP && d->scan_base != base);
+    ++glide_resolves;
+}
+
+static void check_glide_h5(ND2 *d, RS8Packet q, unsigned layout)
+{
+    bool eight = layout == XPDM_VERSION_SS8 || layout == XPDM_VERSION_SS8A1 || layout == XPDM_VERSION_SS8A8;
+    bool wide = layout == XPDM_VERSION_SS4A8 || layout == XPDM_VERSION_SS8A8;
+    bool five = layout == XPDM_VERSION_SS4A1 || layout == XPDM_VERSION_SS8A1;
+    unsigned n = eight ? 8 : 4;
     uint32_t *old_output = d->output;
     d->output = d->pixels;
     d->argb1555 = five;
     d->state.active = wide ? ND2_XRGB : ND2_RGB565;
     q.version = wide ? RS8_VERSION_XRGB : RS8_VERSION;
-    q.cards = 1 | RS8_GLIDE_SS;
+    q.cards = 1 | RS8_GLIDE_SS | (eight ? RS8_GLIDE_EIGHT : 0);
     q.width = q.right = 640;
     q.height = q.bottom = 480;
     q.clear = wide ? 7 : 3;
     q.background = 0;
     unsigned clear = RS8_CLEAR | RS8_AA4 | RS8_AA_MASK | (wide ? RS8_ARGB | RS8_D24S8 : 0);
     d->gpu_samples = 0;
+    if (eight) {
+        q.cards ^= RS8_GLIDE_SS;
+        assert(issue8(d, &q, clear) == ND2_INVALID);
+        q.cards |= RS8_GLIDE_SS;
+        assert(issue8(d, &q, clear ^ RS8_H5_AA8) == ND2_INVALID);
+        assert(issue8(d, &q, clear | RS8_AA9) == ND2_INVALID);
+    }
     assert(issue8(d, &q, clear ^ (1u << RS8_AA_SHIFT)) == ND2_INVALID);
     assert(issue8(d, &q, clear | RS8_AA2) == ND2_INVALID);
     assert(issue8(d, &q, clear | RS8_AA_CENTER) == ND2_INVALID);
-    assert(issue8(d, &q, clear) == ND2_OK && d->gpu_samples == 4);
+    assert(issue8(d, &q, clear) == ND2_OK && d->gpu_samples == n);
     unsigned pitch = wide ? 2560 : 1280;
     XpdmSamples m = {.target={layout, sizeof(XpdmTarget), 0, wide ? XPDM_XRGB : XPDM_565,
                      XPDM_HEAP, pitch, XPDM_BYTES - pitch*480, pitch, 640, 480}};
@@ -287,7 +305,7 @@ static void check_glide_quad(ND2 *d, RS8Packet q, unsigned layout)
     bad.target.version = wide ? XPDM_VERSION_SS2A8 : five ? XPDM_VERSION_SS2A1 : XPDM_VERSION_SS2;
     assert(samples_request(d, XPDM_STORE, bad) == ND2_INVALID);
     if (!wide && !five) {
-        assert(!d->banks4); // invalid descriptors cannot allocate the extra banks
+        assert(eight ? !d->banks8 : !d->banks4); // invalid descriptors cannot allocate the extra banks
         Machine *vm = d->context;
         struct { float x,y,z,w; DWORD color; } v[3] = {
             {0,0,.25f,1,0xff000000}, {2,0,.75f,1,0xffffffff}, {0,8,.25f,1,0xff000000}
@@ -299,19 +317,21 @@ static void check_glide_quad(ND2 *d, RS8Packet q, unsigned layout)
         for (unsigned mask = 0; mask < 16; ++mask) {
             assert(issue8(d, &q, clear) == ND2_OK);
             assert(sample_draw8(d, q, draw, mask) == ND2_OK);
-            for (unsigned i = 0; i < 4; ++i) {
+            for (unsigned i = 0; i < n; ++i) {
                 uint16_t *base = d->gpu + i*(ND2_GPU_BYTES/2);
                 unsigned at = ND2_GPU_PITCH + 1;
-                assert(!!base[at] == !!(mask & (1u << i)));
-                assert((base[ND2_GPU_WORDS+at] != 65535) == !!(mask & (1u << i)));
+                assert(!!base[at] == !!(mask & (1u << (i%4))));
+                assert((base[ND2_GPU_WORDS+at] != 65535) == !!(mask & (1u << (i%4))));
             }
         }
-        const int dx[4] = {1, -3, 3, -1}, dy[4] = {3, 1, -1, -3};
-        for (unsigned i = 0; i < 4; ++i) {
+        const int dx[8] = {1, -3, 3, -1}, dy[8] = {3, 1, -1, -3};
+        const int sx[8] = {1, 2, -3, -1, 3, -2, -1, 1}, sy[8] = {3, 1, 1, 2, -1, -1, -3, -2};
+        for (unsigned i = 0; i < n; ++i) {
             uint16_t *base = d->gpu + i*(ND2_GPU_BYTES/2);
             unsigned at = ND2_GPU_PITCH + 1;
-            assert(base[ND2_GPU_WORDS+at] == rs8_z(.5f + dx[i]/32.f));
-            assert(!!base[0] == (dx[i] > 0 && dy[i] > 0));
+            int x = eight ? sx[i] : dx[i], y = eight ? sy[i] : dy[i];
+            assert(base[ND2_GPU_WORDS+at] == rs8_z(.5f + x/32.f));
+            assert(!!base[0] == (x > 0 && y > 0));
         }
     }
     // Clear masks use the same sample numbers, including a no-op mask.
@@ -323,9 +343,9 @@ static void check_glide_quad(ND2 *d, RS8Packet q, unsigned layout)
         q.clear_stencil = 0xff;
         q.clear_z = 0;
         assert(sample_draw8(d, q, clear & ~RS8_AA_MASK, mask) == ND2_OK);
-        for (unsigned i = 0; i < 4; ++i) {
+        for (unsigned i = 0; i < n; ++i) {
             uint16_t *base = d->gpu + i*(ND2_GPU_BYTES/2);
-            bool written = (mask & (1u << i)) != 0;
+            bool written = (mask & (1u << (i%4))) != 0;
             if (wide) {
                 assert(((uint32_t *)base)[ND2_GPU_WORDS] == (written ? ~0u : 0));
                 assert(((uint32_t *)base)[0] == (written ? 0xff : 0xffffff00u));
@@ -335,10 +355,10 @@ static void check_glide_quad(ND2 *d, RS8Packet q, unsigned layout)
             }
         }
     }
-    // A single covered sample and three transparent ones distinguish
-    // a four-way resolve from a pair of already rounded averages.
+    // A single covered sample distinguishes a single final rounding
+    // from averaging already rounded groups.
     unsigned at = ND2_GPU_PITCH + 1;
-    for (unsigned i = 0; i < 4; ++i) {
+    for (unsigned i = 0; i < n; ++i) {
         uint16_t *base = d->gpu + i*(ND2_GPU_BYTES/2);
         for (unsigned j = 0; j < 4; ++j) {
             if (wide) {
@@ -350,25 +370,35 @@ static void check_glide_quad(ND2 *d, RS8Packet q, unsigned layout)
             }
         }
     }
-    assert(samples_request(d, XPDM_STORE, m) == ND2_OK && d->banks4);
+    assert(!d->display_event);
+    d->display_event = glide_event;
+    glide_resolves = 0;
+    XpdmSamples front = m;
+    front.target.version |= XPDM_SS2_FRONT;
+    front.target.base = d->scan_base;
+    assert(samples_request(d, XPDM_STORE, front) == ND2_OK && !glide_resolves);
+    assert(samples_request(d, XPDM_STORE, m) == ND2_OK && d->banks4 && (!eight || d->banks8));
+    assert(glide_resolves == 1);
     uint8_t *ram = (uint8_t *)d->pixels;
     if (wide) {
         uint32_t *color = (uint32_t *)(ram+m.target.base), *z = (uint32_t *)(ram+m.target.depth);
-        assert(color[641] == 0x4020013f && z[641] == 0x12345611);
+        assert(color[641] == (eight ? 0x20100020 : 0x4020013f) && z[641] == 0x12345611);
         color[642] = 0xcdef8723;
         z[642] = 0x54535211;
         z[643] = 0x123456ab;
         z[644] = 0x66554431;
     } else {
         uint16_t *color = (uint16_t *)(ram+m.target.base), *z = (uint16_t *)(ram+m.target.depth);
-        assert(color[641] == (five ? 0x2108 : 0x4208) && z[641] == 101);
+        assert(color[641] == (eight ? (five ? 0x1084 : 0x2104) : (five ? 0x2108 : 0x4208)) && z[641] == 101);
         color[642] = 0x1f;
         z[643] = 204;
     }
     m.target.version |= XPDM_SS2_COLOR | XPDM_SS2_AUX;
     assert(issue8(d, &q, clear) == ND2_OK);
-    assert(samples_request(d, XPDM_BIND, m) == ND2_OK && d->gpu_samples == 4);
-    for (unsigned i = 0; i < 4; ++i) {
+    assert(samples_request(d, XPDM_BIND, m) == ND2_OK && d->gpu_samples == n);
+    assert(glide_resolves == 1);
+    d->display_event = NULL;
+    for (unsigned i = 0; i < n; ++i) {
         uint16_t *base = d->gpu + i*(ND2_GPU_BYTES/2);
         if (wide) {
             uint32_t *z = (uint32_t *)base + at, *color = z + ND2_GPU_WORDS;
@@ -381,18 +411,28 @@ static void check_glide_quad(ND2 *d, RS8Packet q, unsigned layout)
         }
     }
     // Exercise every channel sum, including alpha and half-way ties.
-    for (unsigned sum = 0; sum <= (wide ? 1020u : five ? 124u : 252u); ++sum) {
-        unsigned taps[4] = {0}, expected = 0;
+    for (unsigned sum = 0; sum <= n * (wide ? 255u : five ? 31u : 63u); ++sum) {
+        unsigned taps[8] = {0}, expected = 0;
         for (unsigned ch = 0, shift = 0; shift < (wide ? 32u : 16u); ++ch) {
             unsigned bits = wide ? 8 : five && ch == 3 ? 1 : !five && ch == 1 ? 6 : 5;
-            unsigned v = (sum + 19*ch) % (4*((1u << bits)-1)+1);
-            expected |= ((v+2)/4) << shift;
-            for (unsigned i = 0; i < 4; ++i) taps[i] |= ((v+i)/4) << shift;
+            unsigned v = (sum + 19*ch) % (n*((1u << bits)-1)+1);
+            expected |= ((v+n/2)/n) << shift;
+            for (unsigned i = 0; i < n; ++i) taps[i] |= ((v+i)/n) << shift;
             shift += bits;
         }
-        unsigned got = wide ? rs8_quad32(taps[0], taps[1], taps[2], taps[3]) :
-                              rs8_quad16(taps[0], taps[1], taps[2], taps[3], five);
-        assert(got == expected);
+        if (eight) {
+            void *saved[8];
+            uint16_t narrow[8];
+            for (unsigned i = 0; i < 8; ++i) {
+                narrow[i] = (uint16_t)taps[i];
+                saved[i] = wide ? (void *)&taps[i] : (void *)&narrow[i];
+            }
+            assert(rs8_eight_color(saved, 0, wide, five) == expected);
+        } else {
+            unsigned got = wide ? rs8_quad32(taps[0], taps[1], taps[2], taps[3]) :
+                                  rs8_quad16(taps[0], taps[1], taps[2], taps[3], five);
+            assert(got == expected);
+        }
     }
     d->argb1555 = false;
     d->output = old_output;
@@ -557,13 +597,19 @@ static void check_samples8(ND2 *d)
     check_glide_pair(d,q,false);
     check_glide_pair(d,q,true);
     check_glide_pair32(d,q);
-    assert(nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_GLIDE_SS4));
-    check_glide_quad(d, q, XPDM_VERSION_SS4);
-    check_glide_quad(d, q, XPDM_VERSION_SS4A1);
-    check_glide_quad(d, q, XPDM_VERSION_SS4A8);
+    assert(nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_GLIDE_SS4 | ND2_GLIDE_SS8));
+    check_glide_h5(d, q, XPDM_VERSION_SS4);
+    check_glide_h5(d, q, XPDM_VERSION_SS4A1);
+    check_glide_h5(d, q, XPDM_VERSION_SS4A8);
+    puts("Glide 4x: rotated grid, all three colour formats, D16, D24S8 and partial edits OK");
+    check_glide_h5(d, q, XPDM_VERSION_SS8);
+    check_glide_h5(d, q, XPDM_VERSION_SS8A1);
+    check_glide_h5(d, q, XPDM_VERSION_SS8A8);
     free(d->banks4);
     d->banks4 = NULL;
-    puts("Glide 4x: rotated grid, all three colour formats, D16, D24S8 and partial edits OK");
+    free(d->banks8);
+    d->banks8 = NULL;
+    puts("Glide 8x: four-chip grid, paired masks, colour resolves and independent Z/S edits OK");
     check_resolve9(d->gpu, true);
     check_resolve9(d->gpu, false); // Reset also restores nearest rounding.
     free(d->banks9);

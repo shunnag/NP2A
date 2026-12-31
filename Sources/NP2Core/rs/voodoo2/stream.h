@@ -5,8 +5,10 @@
 #include "channels8.h"
 
 // Bit 31 of cards requests independent shading for each Glide
-// sample. The sample count and full mask stay in the op word.
+// sample. On an H5 chain, bit 30 selects the four-chip 8x grid
+// with the same four-bit T-buffer mask as a 4x chain.
 #define RS8_GLIDE_SS (1u << 31)
+#define RS8_GLIDE_EIGHT (1u << 30)
 #define RS8_GLIDE_SS2 RS8_GLIDE_SS
 
 enum {
@@ -35,6 +37,8 @@ enum {
     // Optional integrated target. Clear always resets every sample.
     // Draws select samples independently of the coverage toggle.
     RS8_AA2 = 0x80000, RS8_AA4 = 0x100000, RS8_AA_CENTER = 0x200000,
+    // Decoded on the host only. Never accept both count bits on the wire.
+    RS8_H5_AA8 = RS8_AA2 | RS8_AA4,
     RS8_AA_SHIFT = 22, RS8_AA_MASK = 15u << RS8_AA_SHIFT,
     // Nine samples need a wider enable mask. Only in this mode, bits
     // 16..24 of cards carry the mask (zero on clears). The integrated

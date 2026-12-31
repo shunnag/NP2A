@@ -116,17 +116,35 @@ static inline bool rs8_extended_format(unsigned format)
 // operation code. Keep the two legacy masks in their original slots.
 static inline unsigned rs8_sample_mask(unsigned aa)
 {
-    return aa & RS8_AA9 ? aa & 511u : (aa & RS8_AA_MASK) >> RS8_AA_SHIFT;
+    if (aa & RS8_AA9) return aa & 511u;
+    unsigned mask = (aa & RS8_AA_MASK) >> RS8_AA_SHIFT;
+    // H5 selects two bits by chip parity. The second pair of chips
+    // sees the same four T-buffer enables as the first.
+    return (aa & RS8_H5_AA8) == RS8_H5_AA8 ? mask * 0x11u : mask;
 }
 
 static inline unsigned rs8_position(unsigned aa, unsigned sample)
 {
     if (aa & RS8_AA_CENTER) return 0;
+    if ((aa & RS8_H5_AA8) == RS8_H5_AA8) return RS8_GLIDE_SS | sample;
     // H5 numbers its rotated grid in the opposite order to D3D.
     // The first sample is observable through the auxiliary buffer.
     if ((aa & (RS8_GLIDE_SS | RS8_AA4)) == (RS8_GLIDE_SS | RS8_AA4)) sample = 3 - sample;
     unsigned first = aa & RS8_AA9 ? 7 : aa & RS8_AA2 ? 1 : 3;
     return (sample + first) | (rs8_sample_mask(aa) << 4);
+}
+
+// H5 four-chip 8x grid, gpci.c table 9. Raster offsets translate
+// geometry, hence the sample point is (8 - offset) / 16. These
+// positions are consumed on the host before Metal interpolation.
+static inline RS8Offset rs8_shading_offset(unsigned position)
+{
+    if (!(position & RS8_GLIDE_SS)) return rs8_offset(position);
+    static const RS8Offset h5[8] = {
+        {32, 96}, {64, 32}, {-96, 32}, {-32, 64},
+        {96, -32}, {-64, -32}, {-32, -96}, {32, -64}
+    };
+    return h5[position & 7];
 }
 
 typedef struct {

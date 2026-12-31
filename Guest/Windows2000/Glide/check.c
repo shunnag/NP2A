@@ -86,7 +86,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma_test;
 #ifdef RS_GLIDE3
-static BOOL argb1555_test, ss4_test, ss_test, ss_a1_test, ss_a8_test;
+static BOOL argb1555_test, ss8_test, ss4_test, ss_test, ss_a1_test, ss_a8_test;
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, mirror_test;
 static BOOL buffer_test, no_buffer_test, tall_test, no_tall_test;
@@ -1103,6 +1103,9 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/video")) video_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/argb1555")) argb1555_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss8")) ss8_test = ss_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss8a1")) ss_a1_test = ss8_test = ss_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss8a8")) ss_a8_test = ss8_test = ss_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss4")) ss4_test = ss_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss4a1")) ss_a1_test = ss4_test = ss_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ss4a8")) ss_a8_test = ss4_test = ss_test = TRUE;
@@ -1162,7 +1165,8 @@ void start(void)
     else if (ok && pixel_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 D24S8 + blend", frames, samples);
     else if (ok && ss_test)
-        wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 %ux %s", frames, samples, ss4_test ? 4 : 2,
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 %ux %s", frames, samples,
+                  ss8_test ? 8 : ss4_test ? 4 : 2,
                   ss_a8_test ? "ARGB8888" : ss_a1_test ? "ARGB1555" : "RGB565");
     else if (ok && argb1555_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB1555", frames, samples);

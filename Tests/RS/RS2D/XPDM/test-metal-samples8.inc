@@ -212,6 +212,11 @@ static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool c
         RS8View c=rs8_sample_view(cpu.view[0],i), g=rs8_sample_view(gpu.view[0],i);
         unsigned j=origin8(n)+(super && n==4 ? 3-i : i);
         int dx=dx8[j], dy=dy8[j];
+        if (n == 8) {
+            static const int sx[] = {6,4,14,10,2,12,10,6}, sy[] = {2,6,6,4,10,10,14,12};
+            dx = (8 - sx[i]) * 16;
+            dy = (8 - sy[i]) * 16;
+        }
         for (int y=5; y<72; ++y) for (int x=5; x<72; ++x) {
             int a256=(x-6)*256+dx, b256=(y-6)*256+dy;
             bool inside=a256>=0 && b256>=0 && a256+b256<64*256;

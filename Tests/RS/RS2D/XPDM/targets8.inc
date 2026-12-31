@@ -29,7 +29,8 @@ static unsigned target_bytes9(const Frame *f, unsigned format)
 static unsigned sample_flags8(const Frame *f, BOOL clear)
 {
 #ifdef RS_XPDM_GLIDE_8888
-    if (f->glide_samples == 4) return RS8_AA4 | ((f->sample_mask & 15u) << RS8_AA_SHIFT);
+    if (f->glide_samples == 4 || f->glide_samples == 8)
+        return RS8_AA4 | ((f->sample_mask & 15u) << RS8_AA_SHIFT);
     if (f->glide_samples == 2) return RS8_AA2 | (clear ? 0 : 3u << RS8_AA_SHIFT);
 #endif
     DWORD type = f->sampling.type, n = xpdm_sample_count(type);
@@ -46,20 +47,21 @@ static BOOL exchange_target8(Frame *f, const XpdmTarget *t, Samples8 s, BOOL pre
 {
 #ifdef RS_XPDM_GLIDE_8888
     if (f->glide_samples) {
-        BOOL quad = f->glide_samples == 4;
-        if (s.type || (!quad && f->glide_samples != 2)) return FALSE;
+        BOOL quad = f->glide_samples == 4, eight = f->glide_samples == 8;
+        if (s.type || (!quad && !eight && f->glide_samples != 2)) return FALSE;
         XpdmTarget pair = *t;
         if (f->glide_rgba) {
             DWORD back = t->depth ? XPDM_VERSION_D24S8 : XPDM_VERSION;
             DWORD front = t->depth ? XPDM_VERSION_FRONT8888_D24S8 : XPDM_VERSION_FRONT8888;
             if (t->format != XPDM_XRGB || (t->version != back && t->version != front)) return FALSE;
-            pair.version = quad ? XPDM_VERSION_SS4A8 : XPDM_VERSION_SS2A8;
+            pair.version = eight ? XPDM_VERSION_SS8A8 : quad ? XPDM_VERSION_SS4A8 : XPDM_VERSION_SS2A8;
             if (t->version == front) pair.version |= XPDM_SS2_FRONT;
         } else {
             if (t->format != XPDM_565 ||
                 (t->version != XPDM_VERSION && t->version != XPDM_VERSION_FRONT565)) return FALSE;
-            pair.version = quad ? (f->glide_1555 ? XPDM_VERSION_SS4A1 : XPDM_VERSION_SS4) :
-                                  (f->glide_1555 ? XPDM_VERSION_SS2A1 : XPDM_VERSION_SS2);
+            pair.version = eight ? (f->glide_1555 ? XPDM_VERSION_SS8A1 : XPDM_VERSION_SS8) :
+                           quad  ? (f->glide_1555 ? XPDM_VERSION_SS4A1 : XPDM_VERSION_SS4) :
+                                   (f->glide_1555 ? XPDM_VERSION_SS2A1 : XPDM_VERSION_SS2);
             if (t->version == XPDM_VERSION_FRONT565) pair.version |= XPDM_SS2_FRONT;
         }
         // Page roles rotate. Track the physical byte addresses and
@@ -306,9 +308,9 @@ static BOOL prepare_target8(Frame *f, BOOL clearing)
     const RS8Packet *q = &f->packet;
     DWORD all = f->packed_depth ? 7 : r->depth ? 3 : 1;
 #ifdef RS_XPDM_GLIDE_8888
-    // A masked fast fill retains the other channels, including on
-    // the first full-screen clear after a page change.
-    if (q->clear > 7) clearing = FALSE;
+    // Either a channel mask or a T-buffer mask retains values from
+    // this page, even when a full rectangle covers all attachments.
+    if (q->clear > 7 || (f->glide_samples >= 4 && (f->sample_mask & 15u) != 15u)) clearing = FALSE;
 #endif
     if (!clearing || (q->clear & all) != all || q->left || q->top ||
         q->right != r->draw.width || q->bottom != r->draw.height) {

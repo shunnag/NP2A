@@ -88,6 +88,7 @@ void nd2_destroy(ND2 *d)
     free(d->gpu);
     free(d->banks9);
     free(d->banks4);
+    free(d->banks8);
     free(d->scratch);
     free(d->pixels);
     free(d->vram);
@@ -112,6 +113,13 @@ bool nd2_reserve_samples4(ND2 *d)
     if (!d->gpu || !d->banks9 || d->gpu_capacity < 9) return false;
     if (!d->banks4) d->banks4 = calloc(1, sizeof *d->banks4);
     return d->banks4 != NULL;
+}
+
+bool nd2_reserve_samples8(ND2 *d)
+{
+    if (!nd2_reserve_samples4(d)) return false;
+    if (!d->banks8) d->banks8 = calloc(1, sizeof *d->banks8);
+    return d->banks8 != NULL;
 }
 
 // The primary page below the DirectDraw heap is always at byte zero.
@@ -1347,7 +1355,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
                         (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |
                         (d->gpu && d->banks9 && d->gpu_capacity >= 9 ?
-                            ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | ND2_GLIDE_SS2A8 | ND2_GLIDE_SS4 |
+                            ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | ND2_GLIDE_SS2A8 | ND2_GLIDE_SS4 | ND2_GLIDE_SS8 |
                             (d->output ? ND2_GLIDE_SS2A1 : 0) : 0) |
                         (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0) |
                         (nd2_texture_end(d) > ND2_SIZE ? ND2_TEXTURE_HEAP : 0);

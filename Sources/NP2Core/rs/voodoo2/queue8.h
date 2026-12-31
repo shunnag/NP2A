@@ -344,7 +344,7 @@ static void rs8_select_pass(RS8Queue *a, RS8Passes *p)
     a->region = p->region;
     unsigned position = rs8_position(a->aa, i);
     if (position) {
-        RS8Offset offset = rs8_offset(position);
+        RS8Offset offset = rs8_shading_offset(position);
         rs8_move_faces(a, p->previous, offset);
         p->previous = offset;
         // Supersampling shades the translated geometry at the current

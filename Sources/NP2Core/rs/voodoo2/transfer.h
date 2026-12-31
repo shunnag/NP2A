@@ -106,10 +106,11 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
         return rs8_exchange_samples(d, op, &t, w, h);
     unsigned type = t.version & ~(XPDM_SS2_FRONT | XPDM_SS2_COLOR | XPDM_SS2_AUX);
     bool quad = type == XPDM_VERSION_SS4 || type == XPDM_VERSION_SS4A1 || type == XPDM_VERSION_SS4A8;
-    bool wide_page = type == XPDM_VERSION_SS2A8 || type == XPDM_VERSION_SS4A8;
-    bool five = type == XPDM_VERSION_SS2A1 || type == XPDM_VERSION_SS4A1;
-    bool super = wide_page || five || type == XPDM_VERSION_SS2 || type == XPDM_VERSION_SS4;
-    unsigned samples = quad ? 4 : super ? 2 : 0;
+    bool eight = type == XPDM_VERSION_SS8 || type == XPDM_VERSION_SS8A1 || type == XPDM_VERSION_SS8A8;
+    bool wide_page = type == XPDM_VERSION_SS2A8 || type == XPDM_VERSION_SS4A8 || type == XPDM_VERSION_SS8A8;
+    bool five = type == XPDM_VERSION_SS2A1 || type == XPDM_VERSION_SS4A1 || type == XPDM_VERSION_SS8A1;
+    bool super = wide_page || five || type == XPDM_VERSION_SS2 || quad || eight;
+    unsigned samples = eight ? 8 : quad ? 4 : super ? 2 : 0;
     if (super && (d->state.active != (wide_page ? ND2_XRGB : ND2_RGB565) ||
         t.format != (wide_page ? XPDM_XRGB : XPDM_565) || d->argb1555 != five ||
         (d->argb1555 && !d->output) || !d->banks9 || d->gpu_capacity < 9 || t.height > ND2_GPU_ROWS ||
@@ -157,7 +158,7 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
         if (bottom > end) end = bottom;
     } else if (t.z_pitch) return ND2_INVALID;
     if (super) {
-        if (quad && !nd2_reserve_samples4(d)) return ND2_UNSUPPORTED;
+        if ((quad && !nd2_reserve_samples4(d)) || (eight && !nd2_reserve_samples8(d))) return ND2_UNSUPPORTED;
         rs8_exchange_glide(d, &t, samples, false);
         if (t.depth) rs8_exchange_glide(d, &t, samples, true);
     } else {
@@ -186,6 +187,11 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
             // reuse a composited cursor/gamma image of the old pixels.
             d->composited = false;
             d->dirty = true;
+        } else if (super && t.pitch == w * bytes && d->display_event) {
+            // A Glide resolve writes the complete back page here
+            // instead of using the single-sample copy command. Timing
+            // still requires a draw, an end and a matching flip/copy.
+            d->display_event(d, ND2_DISPLAY_RENDER, t.base);
         }
     } else {
         d->gpu_used = true;

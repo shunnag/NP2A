@@ -755,10 +755,10 @@ static void ss_quad(float right, DWORD rgb, float z, float q)
     grDrawTriangle(p+2, p+1, p+3);
 }
 
-// Exercise the T-buffer mask on clears and draws, including a zero
-// mask, a state save/restore and one pixel covering only sample 0 of
-// the two right-hand taps. The normal 2x path ignores this extension.
-static BOOL ss4_masks(SampleMask3 mask)
+// At x = 32.75 the 4x grid covers tap 0. On the H5 8x grid
+// the same mask selects 0 and 4, but only tap 0 is inside. The
+// other pair was cleared to green before saving the state.
+static BOOL ss_masks(SampleMask3 mask)
 {
     BYTE state[512];
     grDitherMode(0);
@@ -770,11 +770,20 @@ static BOOL ss4_masks(SampleMask3 mask)
     grDepthBufferMode(0);
     mask(15);
     grBufferClear(0xff, 0, 0);
+    if (width == 640) {
+        // After two swaps the back page is blue and the last GPU
+        // clear was red. Even a full rectangle must reload the
+        // original page when any T-buffer taps are disabled.
+        grBufferSwap(0);
+        grBufferClear(0xff0000, 255, 0);
+        grBufferSwap(0);
+        frames += 2;
+    }
     mask(0);
     grBufferClear(0xffffff, 255, 0);
     mask(2);
     grBufferClear(0x00ff00, 255, 0);
-    step = "SS4 clear mask";
+    step = "SSAA clear mask";
     if (ss_a8_test ? !rgba_pixel(BACK, 32, 24, 0x400040bf) :
         !page_word3(BACK, 32, 24, ss_a1_test ? 0x0117 : 0x0217)) return FALSE;
     mask(1);
@@ -783,7 +792,12 @@ static BOOL ss4_masks(SampleMask3 mask)
     grGlideSetState(state);
     ss_quad(32.75f, 0xff0000, 0, 1);
     mask(15);
-    step = "SS4 draw mask";
+    step = "SSAA draw mask";
+    if (ss8_test) {
+        if (ss_a8_test) return rgba_pixel(BACK, 32, 24, 0x6020409f) && rgba_pixel(BACK, 33, 24, 0x400040bf);
+        return page_word3(BACK, 32, 24, ss_a1_test ? 0x1113 : 0x2213) &&
+               page_word3(BACK, 33, 24, ss_a1_test ? 0x0117 : 0x0217);
+    }
     if (ss_a8_test) return rgba_pixel(BACK, 32, 24, 0x80404080) && rgba_pixel(BACK, 33, 24, 0x400040bf);
     return page_word3(BACK, 32, 24, ss_a1_test ? 0xa110 : 0x4210) &&
            page_word3(BACK, 33, 24, ss_a1_test ? 0x0117 : 0x0217);
@@ -834,8 +848,8 @@ static BOOL ss_edges16(BOOL aux)
     step = "SSAA swap";
     if (!page_word3(FRONT, 32, 24, aux ? rg : rb)) return FALSE;
     step = "SSAA front";
-    // After rotating the chain the right tap is still green or blue.
-    // Only the left tap takes the white foreground and logarithmic W.
+    // After rotating the chain the right taps are still green or blue.
+    // Only the left taps take the white foreground and logarithmic W.
     grRenderBuffer(FRONT);
     if (aux) {
         grDepthBufferMode(2);
@@ -884,7 +898,7 @@ static BOOL ss_edges32(BOOL aux)
         !rgba_pixel(BACK, 33, 24, 0x000000ff)) return FALSE;
     if (aux) {
         step = "SSAA D24S8";
-        // Sample 0 is to the right of the edge on both grids.
+        // Sample 0 is to the right of the edge on all three grids.
         if (!rgba_pixel(AUX_BUFFER, 31, 24, 0xa5123456) ||
             !rgba_pixel(AUX_BUFFER, 32, 24, 0x18445566) ||
             !rgba_pixel(AUX_BUFFER, 33, 24, 0x18445566)) return FALSE;
@@ -949,9 +963,9 @@ static BOOL ss_chart(BOOL aux)
     grAlphaCombine(1, 0, 0, 0, FALSE);
     grBufferClear(ss_a8_test ? 0x0020ff : five ? 0x0040ff : 0x0000ff, 0, 0);
     static Vertex2 p[3];
-    // Cover one of the four taps along the diagonal, rather than
-    // reproducing the two-sample image with duplicate points.
-    float extent = (float)h - (ss4_test ? .375f : 0.f);
+    // Distinguish 1/2, 1/4 and 3/8 coverage. On the H5 grid the
+    // diagonal includes taps 2, 5 and 6, but excludes tap 7.
+    float extent = (float)h - (ss8_test ? .1875f : ss4_test ? .375f : 0.f);
     for (unsigned i = 0; i < 3; ++i) {
         p[i].x = i == 1 ? extent : 0;
         p[i].y = i == 2 ? extent : 0;
@@ -964,10 +978,13 @@ static BOOL ss_chart(BOOL aux)
     grDrawTriangle(p, p+1, p+2);
     grBufferSwap(0);
     ++frames;
-    if (ss_a8_test)
-        return rgba_pixel(FRONT, h-18, 16, 0xffff0000) && rgba_pixel(FRONT, h-17, 16, ss4_test ? 0x404018bf : 0x80801080) &&
+    if (ss_a8_test) {
+        DWORD edge = ss8_test ? 0x6060149f : ss4_test ? 0x404018bf : 0x80801080;
+        return rgba_pixel(FRONT, h-18, 16, 0xffff0000) && rgba_pixel(FRONT, h-17, 16, edge) &&
                rgba_pixel(FRONT, h-16, 16, 0x000020ff);
-    WORD edge = ss4_test ? (five ? 0x20d7 : 0x4017) : (five ? 0xc090 : rb);
+    }
+    WORD edge = ss8_test ? (five ? 0x30b3 : 0x6013) :
+                ss4_test ? (five ? 0x20d7 : 0x4017) : (five ? 0xc090 : rb);
     return page_word3(FRONT, h-18, 16, red) && page_word3(FRONT, h-17, 16, edge) &&
            page_word3(FRONT, h-16, 16, five ? 0x011f : 0x001f);
 }
@@ -983,7 +1000,13 @@ static BOOL ss_screens(HWND window)
                      ss_a1_test ? RS8_GLIDE_SS2A1_QUERY : RS8_GLIDE_SS2_QUERY;
     int reply = ss_a8_test ? RS8_GLIDE_SS2A8_REPLY :
                 ss_a1_test ? RS8_GLIDE_SS2A1_REPLY : RS8_GLIDE_SS2_REPLY;
-    if (ss4_test) {
+    if (ss8_test) {
+        format += 6;
+        if (grGet(RS8_GLIDE_SS8_QUERY, 4, &bits) != 4 || bits != RS8_GLIDE_SS8_REPLY) {
+            missing_extension = "8x SSAA";
+            return FALSE;
+        }
+    } else if (ss4_test) {
         format += 3;
         if (grGet(RS8_GLIDE_SS4_QUERY, 4, &bits) != 4 || bits != RS8_GLIDE_SS4_REPLY) {
             missing_extension = "4x SSAA";
@@ -999,8 +1022,8 @@ static BOOL ss_screens(HWND window)
         step = "SSAA open";
         unsigned context = open(window, modes[i], 0, 0, 0, format, i == 1 ? 3 : 2, i != 0);
         if (!context || !setup3(context) || open(window, modes[i], 0, 0, 0, 0xff, 2, 0)) return FALSE;
-        if (ss4_test) {
-            if (!ss4_masks(mask)) return FALSE;
+        if (ss4_test || ss8_test) {
+            if (!ss_masks(mask)) return FALSE;
         } else mask(0); // H5 ignores the mask with fewer than four samples.
         if (!ss_chart(i != 0)) return FALSE;
         if (i == 2) hold_screen();

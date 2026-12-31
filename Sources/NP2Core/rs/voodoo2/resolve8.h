@@ -122,6 +122,29 @@ static inline uint32_t rs8_reload_zs(uint32_t pixel, uint32_t first, uint32_t se
     return (pixel & mask) | (second & ~mask);
 }
 
+// Sum all eight H5 values before rounding, including one-bit alpha.
+// Even at eight samples the sums of the two lanes cannot overlap.
+static inline unsigned rs8_eight_color(void *const saved[8], unsigned x, bool wide, bool five)
+{
+    if (wide) {
+        unsigned rb = 4 * 0x10001u, ga = rb;
+        for (unsigned i = 0; i < 8; ++i) {
+            unsigned p = ((const uint32_t *)saved[i])[x];
+            rb += p & 0xff00ffu;
+            ga += (p >> 8) & 0xff00ffu;
+        }
+        return ((rb >> 3) & 0xff00ffu) | (((ga >> 3) & 0xff00ffu) << 8);
+    }
+    unsigned rb = 4 * (five ? 0x401u : 0x801u), ga = 4 * (five ? 0x8020u : 0x20u);
+    unsigned rb_mask = five ? 0x7c1fu : 0xf81fu, ga_mask = five ? 0x83e0u : 0x7e0u;
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned p = ((const uint16_t *)saved[i])[x];
+        rb += p & rb_mask;
+        ga += p & ga_mask;
+    }
+    return ((rb >> 3) & rb_mask) | ((ga >> 3) & ga_mask);
+}
+
 static void rs8_exchange_glide(ND2 *d, const XpdmTarget *t, unsigned n, bool depth)
 {
     unsigned base = depth ? t->depth : t->base;
@@ -136,15 +159,23 @@ static void rs8_exchange_glide(ND2 *d, const XpdmTarget *t, unsigned n, bool dep
         unsigned at = base + y * pitch;
         void *row = (uint8_t *)d->pixels + at;
         uint8_t *plane = samples + y * ND2_GPU_PITCH * bytes;
-        void *saved[4] = {d->banks9->data[0] + at, d->banks9->data[1] + at};
-        if (n == 4) {
+        void *saved[8] = {d->banks9->data[0] + at, d->banks9->data[1] + at};
+        if (n >= 4) {
             saved[2] = d->banks4->data[0] + at;
             saved[3] = d->banks4->data[1] + at;
+            if (n == 8)
+                for (unsigned i = 0; i < 4; ++i) saved[i+4] = d->banks8->data[i] + at;
         }
         if (store) {
             for (unsigned i = 0; i < n; ++i) memcpy(saved[i], plane + i * ND2_GPU_BYTES, length);
             if (depth) memcpy(row, plane, length);
-            else if (wide || !d->argb1555) rs8_resolve_row(row, plane, t->width, bytes, n);
+            else if (n == 8) {
+                for (unsigned x = 0; x < t->width; ++x) {
+                    unsigned color = rs8_eight_color(saved, x, wide, d->argb1555);
+                    if (wide) ((uint32_t *)row)[x] = color;
+                    else ((uint16_t *)row)[x] = (uint16_t)color;
+                }
+            } else if (wide || !d->argb1555) rs8_resolve_row(row, plane, t->width, bytes, n);
             else {
                 uint16_t *out = row, *src = (uint16_t *)plane;
                 const unsigned step = ND2_GPU_BYTES / 2;
@@ -154,6 +185,19 @@ static void rs8_exchange_glide(ND2 *d, const XpdmTarget *t, unsigned n, bool dep
             }
         } else if (!(t->version & restore)) {
             for (unsigned i = 0; i < n; ++i) memcpy(plane + i * ND2_GPU_BYTES, row, length);
+        } else if (n == 8) {
+            for (unsigned x = 0; x < t->width; ++x) {
+                unsigned pixel = wide ? ((const uint32_t *)row)[x] : ((const uint16_t *)row)[x];
+                unsigned first = wide ? ((const uint32_t *)saved[0])[x] : ((const uint16_t *)saved[0])[x];
+                bool keep = pixel == (depth ? first : rs8_eight_color(saved, x, wide, d->argb1555));
+                for (unsigned i = 0; i < 8; ++i) {
+                    uint8_t *dst = plane + i * ND2_GPU_BYTES;
+                    if (wide) {
+                        uint32_t value = ((const uint32_t *)saved[i])[x];
+                        ((uint32_t *)dst)[x] = keep ? value : depth ? rs8_reload_zs(pixel, first, value) : pixel;
+                    } else ((uint16_t *)dst)[x] = keep ? ((const uint16_t *)saved[i])[x] : (uint16_t)pixel;
+                }
+            }
         } else if (wide) {
             uint32_t *out = (uint32_t *)plane;
             const unsigned step = ND2_GPU_BYTES / 4;
@@ -199,7 +243,8 @@ static void rs8_exchange_glide(ND2 *d, const XpdmTarget *t, unsigned n, bool dep
     }
     if (store) {
         nd2_mark_banks9(d->banks9, base, base + t->height * pitch);
-        if (n == 4) nd2_mark_banks9(d->banks4, base, base + t->height * pitch);
+        if (n >= 4) nd2_mark_banks9(d->banks4, base, base + t->height * pitch);
+        if (n == 8) nd2_mark_pages(d->banks8->bits, base, base + t->height * pitch);
     }
 }
 

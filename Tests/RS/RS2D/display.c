@@ -341,6 +341,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
 #ifdef RS_XPDM_DDI9
+                escape != RS8_GLIDE_SS8_QUERY && escape != RS8_GLIDE_SS8_ACTIVE &&
                 escape != RS8_GLIDE_SS4_QUERY && escape != RS8_GLIDE_SS4_ACTIVE &&
                 escape != RS8_GLIDE_SS2_QUERY && escape != RS8_GLIDE_SS2_ACTIVE &&
                 escape != RS8_GLIDE_SS2A1_QUERY && escape != RS8_GLIDE_SS2A1_ACTIVE &&
@@ -365,13 +366,15 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
-    if (escape == RS8_GLIDE_SS4_QUERY || escape == RS8_GLIDE_SS4_ACTIVE) {
-        BOOL ok = enabled && nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS4);
-        ULONG tag = RS8_GLIDE_SS4_REPLY;
-        if (escape == RS8_GLIDE_SS4_ACTIVE) {
-            ok = ok && owner && !owner->failed && owner->glide_samples == 4;
-            if (ok) tag = owner->glide_rgba ? RS8_GLIDE_SS4A8_TAG :
-                          owner->glide_1555 ? RS8_GLIDE_SS4A1_TAG : RS8_GLIDE_SS4_TAG;
+    BOOL ss8 = escape == RS8_GLIDE_SS8_QUERY || escape == RS8_GLIDE_SS8_ACTIVE;
+    if (ss8 || escape == RS8_GLIDE_SS4_QUERY || escape == RS8_GLIDE_SS4_ACTIVE) {
+        DWORD bit = ss8 ? ND2_GLIDE_SS8 : ND2_GLIDE_SS4;
+        BOOL ok = enabled && nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], bit);
+        ULONG tag = ss8 ? RS8_GLIDE_SS8_REPLY : RS8_GLIDE_SS4_REPLY;
+        if (escape == RS8_GLIDE_SS4_ACTIVE || escape == RS8_GLIDE_SS8_ACTIVE) {
+            unsigned samples = ss8 ? 8 : 4;
+            ok = ok && owner && !owner->failed && owner->glide_samples == samples;
+            if (ok) tag = rs8_glide_h5_tag(samples, owner->glide_rgba, owner->glide_1555);
         }
         EngReleaseSemaphore(lock);
         return ok ? tag : 0;

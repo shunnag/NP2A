@@ -728,8 +728,10 @@ with TemporaryDirectory() as folder:
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
                         ("glide_argb1555", (18, 48, 99)), ("glide_ss2", (17, 14, 50)),
                         ("glide_ss2a1", (17, 14, 50)), ("glide_ss2a8", (17, 14, 50)),
-                        ("glide_ss4", (23, 17, 106)), ("glide_ss4a1", (23, 17, 106)),
-                        ("glide_ss4a8", (23, 17, 106)),
+                        ("glide_ss4", (25, 17, 106)), ("glide_ss4a1", (25, 17, 106)),
+                        ("glide_ss4a8", (25, 17, 106)),
+                        ("glide_ss8", (25, 17, 212)), ("glide_ss8a1", (25, 17, 212)),
+                        ("glide_ss8a8", (25, 17, 212)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
@@ -745,7 +747,8 @@ with TemporaryDirectory() as folder:
             else:
                 assert (ends, draws, faces) == valid
 
-    for mode, ends, draws, expected in (("glide_ss2", 17, 14, 25), ("glide_ss4", 23, 17, 31)):
+    for mode, ends, draws, expected in (("glide_ss2", 17, 14, 25), ("glide_ss4", 25, 17, 31),
+                                       ("glide_ss8", 25, 17, 31)):
         for faces in (expected - 1, expected, expected + 1, 50, 106):
             (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=0 metal=0 "
                                       f"direct={faces} replays=0 replayed=0 refused=0\n")
@@ -834,18 +837,18 @@ with TemporaryDirectory() as folder:
         else:
             raise AssertionError("single-channel stencil chart error went undetected")
 
-    for five, wide, right, half, quarter in (
-        (False, False, "ff0000", "840084", "bd0042"),
-        (True, False, "ff4200", "842184", "bd3142"),
-        (False, True, "ff2000", "801080", "bf1840"),
+    for five, wide, right, half, quarter, three_eighths in (
+        (False, False, "ff0000", "840084", "bd0042", "9c0063"),
+        (True, False, "ff4200", "842184", "bd3142", "9c2963"),
+        (False, True, "ff2000", "801080", "bf1840", "9f1460"),
     ):
-        for quad, edge in ((False, half), (True, quarter)):
+        for n, edge in ((2, half), (4, quarter), (8, three_eighths)):
             diagonal = [bytes.fromhex("0000ff") * (767-y) + bytes.fromhex(edge) +
                         bytes.fromhex(right) * (256+y) for y in range(768)]
-            app["check_glide_ssaa"](diagonal, five, wide, quad)
-            for a1, a8, four in ((not five and not wide, five, quad), (five, wide, not quad)):
+            app["check_glide_ssaa"](diagonal, five, wide, n)
+            for a1, a8, count in ((not five and not wide, five, n), (five, wide, 4 if n == 2 else 2)):
                 try:
-                    app["check_glide_ssaa"](diagonal, a1, a8, four)
+                    app["check_glide_ssaa"](diagonal, a1, a8, count)
                 except SystemExit:
                     pass
                 else:
@@ -856,7 +859,7 @@ with TemporaryDirectory() as folder:
                 row[3*(767-y)] ^= 1
                 damaged[y] = row
                 try:
-                    app["check_glide_ssaa"](damaged, five, wide, quad)
+                    app["check_glide_ssaa"](damaged, five, wide, n)
                 except SystemExit:
                     pass
                 else:
@@ -2110,7 +2113,7 @@ with TemporaryDirectory() as folder:
     fifteen = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-argb1555"])
     assert fifteen.glide_mode == "argb1555" and not fifteen.glide_rgba
-    for probe in ("ss2", "ss2a1", "ss2a8", "ss4", "ss4a1", "ss4a8"):
+    for probe in ("ss2", "ss2a1", "ss2a8", "ss4", "ss4a1", "ss4a8", "ss8", "ss8a1", "ss8a8"):
         ssaa = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                "--glide-api", "3", "--glide-" + probe])
         assert ssaa.glide_mode == probe and not ssaa.glide_argb1555
@@ -2308,6 +2311,9 @@ with TemporaryDirectory() as folder:
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-api", "3", "--glide-fd", "13900", "--llvm-mingw", folder,
                           "--glide-ss2", "--glide-ss4"], capture_output=True)
     assert bad.returncode == 2 and b"--glide-ss4 requires" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-api", "3", "--glide-fd", "13900", "--llvm-mingw", folder,
+                          "--glide-ss4", "--glide-ss8"], capture_output=True)
+    assert bad.returncode == 2 and b"--glide-ss8 requires" in bad.stderr, bad.stderr
     for extra, key in [
         (["--presentation-start", "1"], b"requires --presentation-window"),
         (["--playback-timeout", "0"], b"--playback-timeout requires"),
@@ -2439,6 +2445,9 @@ with TemporaryDirectory() as folder:
         (["--glide-ss4"], b"--glide-ss4 requires"),
         (["--glide-ss4a1"], b"--glide-ss4a1 requires"),
         (["--glide-ss4a8"], b"--glide-ss4a8 requires"),
+        (["--glide-ss8"], b"--glide-ss8 requires"),
+        (["--glide-ss8a1"], b"--glide-ss8a1 requires"),
+        (["--glide-ss8a8"], b"--glide-ss8a8 requires"),
         (["--glide-rgba"], b"--glide-rgba requires"),
         (["--glide-pixel"], b"--glide-pixel requires"),
         (["--glide-prefog"], b"--glide-prefog requires"),

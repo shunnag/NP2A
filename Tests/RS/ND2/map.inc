@@ -234,7 +234,7 @@ __attribute__((visibility("default"))) int nd2_banks_test(int present, int resum
     const unsigned rgb = present >= 3 ? 1024 * 768 * 4 : 640 * 480 * 2;
     // A smaller quad primary can coexist with a larger paired one.
     // Exercise both a fresh restore and a stale page in the extra pair.
-    if (present == 4) {
+    if (present >= 4) {
         unsigned bytes = 640 * 480 * 2;
         if (!resume) VERIFY(nd2_reserve_samples4(&rs_nd2));
         ND2Banks9 *q = rs_nd2.banks4;
@@ -253,6 +253,31 @@ __attribute__((visibility("default"))) int nd2_banks_test(int present, int resum
         VERIFY(!rs_nd2.banks4 && nd2_reserve_samples4(&rs_nd2));
         nd2_mark_banks9(rs_nd2.banks4, 32u << 20, (32u << 20)+1);
         rs_nd2.banks4->data[0][32u << 20] = 255;
+    }
+    if (present == 8) {
+        unsigned bytes = 640 * 480 * 2;
+        if (!resume) VERIFY(nd2_reserve_samples8(&rs_nd2));
+        ND2Banks8 *upper = rs_nd2.banks8;
+        VERIFY(upper);
+        if (!resume) {
+            nd2_mark_pages(upper->bits, 0, bytes);
+            nd2_mark_pages(upper->bits, ND2_SIZE - 1, ND2_SIZE);
+        }
+        for (unsigned k = 0; k < 4; ++k) {
+            uint8_t *plane = upper->data[k];
+            if (resume) {
+                VERIFY(plane[bytes-1] == 80+k && plane[ND2_SIZE-1] == 123+k);
+                VERIFY(!plane[32u << 20] && !upper->bits[(32u << 20)/ND2_PAGE/64]);
+            } else {
+                plane[bytes-1] = 80+k;
+                plane[ND2_SIZE-1] = 123+k;
+            }
+        }
+    } else if (resume) VERIFY(!rs_nd2.banks8);
+    else if (!present) {
+        VERIFY(!rs_nd2.banks8 && nd2_reserve_samples8(&rs_nd2));
+        nd2_mark_pages(rs_nd2.banks8->bits, 32u << 20, (32u << 20)+1);
+        for (unsigned k = 0; k < 4; ++k) rs_nd2.banks8->data[k][32u << 20] = 99;
     }
     const unsigned at[] = {present >= 2 ? 0 : 3u << 20, ND2_SIZE - 1, 32u << 20};
     if (present >= 2) {

@@ -384,6 +384,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->glide_z24 = owner->glide_chain32 && primary->glide_z24;
         owner->glide_prefog = owner->glide_z24 && primary->glide_prefog;
         owner->glide_chain4 = nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS4);
+        owner->glide_chain8 = nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS8);
         owner->glide_chain2a8 = owner->glide_z24 &&
                                 nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS2A8);
 #endif

@@ -1322,6 +1322,10 @@ static bool checked_complete(void)
 #include "test-metal-fprt.inc"
 static unsigned sample_bits8(unsigned n, unsigned mask)
 {
+    if (n == 8) {
+        assert(mask <= 255 && (mask & 15) == (mask >> 4));
+        return RS8_H5_AA8 | ((mask & 15) << RS8_AA_SHIFT);
+    }
     assert((n == 2 || n == 4 || n == 9) && !(mask >> n));
     if (n == 9) return RS8_AA9 | mask;
     return (n == 2 ? RS8_AA2 : RS8_AA4) | (mask << RS8_AA_SHIFT);
@@ -1968,14 +1972,14 @@ int main(void)
             for (unsigned mode=0; mode<3; ++mode)
                 texture_samples8(patterns[p], mode, i&1, i&2, i&4, MS8);
     puts("RS-GPU MSAA texture cuts: fixed, ps_1_1 and ps_1_4 at pixel centres, Z per sample OK");
-    for (unsigned n=2; n<=4; n+=2)
+    for (unsigned n=2; n<=8; n*=2)
         for (unsigned i=0; i<8; ++i)
             for (unsigned mode=0; mode<3; ++mode) {
                 texture_samples8(n, mode, i&1, i&2, i&4, SS8_565);
                 texture_samples8(n, mode, i&1, i&2, i&4, SS8_1555);
                 texture_samples8(n, mode, i&1, i&2, i&4, SS8_8888);
             }
-    puts("RS-GPU Glide 2x/4x RGB565, ARGB1555 and ARGB8888: fixed, ps_1_1 and ps_1_4 texture, alpha test and Z per sample OK");
+    puts("RS-GPU Glide 2x/4x/8x RGB565, ARGB1555 and ARGB8888: fixed, ps_1_1 and ps_1_4 texture, alpha test and Z per sample OK");
 
     for (unsigned mode=0; mode<3; ++mode) {
         color_samples8(2,3,mode,false,false);

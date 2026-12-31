@@ -102,7 +102,7 @@ void WINAPI grGlideGetState(void *out)
 #ifdef RS_GLIDE3
     // Earlier states zero this spare byte. Store the disabled taps
     // so a record from a single-sample context enables all four.
-    if (g.samples == 4) saved.image[1].lfb[2] = (BYTE)(s->tbuffer ^ 15u);
+    if (g.samples >= 4) saved.image[1].lfb[2] = (BYTE)(s->tbuffer ^ 15u);
 #endif
 #ifdef RS_GLIDE21
     saved.image[1].lfb[0] = (BYTE)g.lfb21.format;
@@ -153,8 +153,8 @@ void WINAPI grGlideSetState(const void *in)
     unsigned flags = saved.magic ^ STATE_MAGIC;
     State s = {0};
 #ifdef RS_GLIDE3
-    if (g.samples == 4 && saved.image[1].lfb[2] > 15) return;
-    s.tbuffer = g.samples == 4 ? saved.image[1].lfb[2] ^ 15u : 15u;
+    if (g.samples >= 4 && saved.image[1].lfb[2] > 15) return;
+    s.tbuffer = g.samples >= 4 ? saved.image[1].lfb[2] ^ 15u : 15u;
     if (!!(flags & SAVED_RGBA) != !!g.rgba) return;
     if (!!(flags & SAVED_1555) != !!g.argb1555) return;
     if (g.argb1555) s.aux_alpha = (flags >> SAVED_ALPHA_SHIFT) & 3;

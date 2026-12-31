@@ -191,6 +191,10 @@ _Static_assert(sizeof(ND2Stipple) == 8, "review Glide stipple record");
 // The 2048-pixel stride uses 32 MiB. Never combine it with the earlier
 // 1024-square layout tag or with an active multisample plane.
 #define GPU_LARGE_MODE 0x00010000u
+// An active eight-plane GPU image and retained samples 4..7 are
+// independent. Either may outlive a display-mode change.
+#define GPU_AA8_MODE 0x00008000u
+#define GPU_EIGHT_BANKS_MODE 0x00004000u
 _Static_assert(sizeof(ND2PixelStats) == 20, "review pixel statistics record");
 
 // The extended NPDISP aperture and the private 9x banks each have
@@ -202,7 +206,7 @@ static bool any_banks9(const uint64_t *bits)
     return false;
 }
 
-static bool valid_quad_pages(const uint64_t *pair, const uint64_t *quad)
+static bool valid_extra_pages(const uint64_t *pair, const uint64_t *quad)
 {
     if (!any_banks9(quad) || !nd2_primary_banks_valid(quad, (quad[0] & 1) != 0)) return false;
     for (unsigned i = 0; i < ND2_BANK_WORDS; ++i)
@@ -279,12 +283,12 @@ bool rs_nd2_save(STFLAGH file)
     ND2Layout layout = rs_nd2.gpu_layout;
     if (layout && (!rs_nd2.gpu_used || samples || !nd2_layout_supported(&rs_nd2, layout))) return false;
     if (samples && (!rs_nd2.gpu_used || samples > rs_nd2.gpu_capacity ||
-                    (samples != 2 && samples != 4 && samples != 9))) return false;
+                    (samples != 2 && samples != 4 && samples != 8 && samples != 9))) return false;
     if (rs_nd2.gpu_used) {
         if (!rs_nd2.gpu || !rs_nd2.gpu_finish) return false;
         rs_nd2.gpu_finish();
         header.size |= GPU_IMAGE;
-        if (samples == 9) header.size |= GPU_AA2_IMAGE | GPU_AA4_IMAGE;
+        if (samples >= 8) header.size |= GPU_AA2_IMAGE | GPU_AA4_IMAGE;
         else if (samples) header.size |= samples == 2 ? GPU_AA2_IMAGE : GPU_AA4_IMAGE;
     }
     if (programmed) {
@@ -299,6 +303,7 @@ bool rs_nd2_save(STFLAGH file)
     if (layout == ND2_GPU_TALL) header.state.mode |= GPU_TALL_MODE;
     if (layout == ND2_GPU_LARGE) header.state.mode |= GPU_LARGE_MODE;
     if (samples == 9) header.state.mode |= GPU_AA9_MODE;
+    if (samples == 8) header.state.mode |= GPU_AA8_MODE;
     if (rs_nd2.recording_swaps) {
         if (!rs_nd2.gpu || !rs_nd2.display_clock || header.state.active != ND2_RGB565) return false;
         header.state.mode |= HISTORY_MODE;
@@ -335,8 +340,14 @@ bool rs_nd2_save(STFLAGH file)
     ND2Banks9 *quad = rs_nd2.banks4;
     bool extra_pair = quad && any_banks9(quad->bits);
     if (extra_pair) {
-        if (!banked || !valid_quad_pages(banks->bits, quad->bits)) return false;
+        if (!banked || !valid_extra_pages(banks->bits, quad->bits)) return false;
         header.state.mode |= GPU_QUAD_BANKS_MODE;
+    }
+    ND2Banks8 *eight = rs_nd2.banks8;
+    bool extra_four = eight && any_banks9(eight->bits);
+    if (extra_four) {
+        if (!extra_pair || !valid_extra_pages(quad->bits, eight->bits)) return false;
+        header.state.mode |= GPU_EIGHT_BANKS_MODE;
     }
     if (rs_nd2.submit) {
         if (rs_nd2.submit_status > ND2_UNSUPPORTED) return false;
@@ -355,13 +366,15 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | GPU_LARGE_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | GPU_LARGE_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE | GPU_AA8_MODE | GPU_EIGHT_BANKS_MODE);
     if (rs_nd2.vram && !save_pages(file, &crc, rs_nd2.vram->bits, ND2_EXTRA_PAGES / 64,
                                    (const uint8_t *)rs_nd2.pixels + ND2_SIZE, 1)) return false;
     if (banked && !save_pages(file, &crc, banks->bits, ND2_BANK_WORDS,
                               (const uint8_t *)banks->data, 2)) return false;
     if (extra_pair && !save_pages(file, &crc, quad->bits, ND2_BANK_WORDS,
                                   (const uint8_t *)quad->data, 2)) return false;
+    if (extra_four && !save_pages(file, &crc, eight->bits, ND2_BANK_WORDS,
+                                  (const uint8_t *)eight->data, 4)) return false;
     if (nd2_paged(header.state.active)) {
         if (pointer_bytes) {
             if (statflag_write(file, &pointer_bytes, sizeof pointer_bytes)) return false;
@@ -421,12 +434,16 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (tall && large) return false;
     ND2Layout layout = large ? ND2_GPU_LARGE : tall ? ND2_GPU_TALL : ND2_GPU_STANDARD;
     bool nine = !!(header.state.mode & GPU_AA9_MODE);
+    bool eight = !!(header.state.mode & GPU_AA8_MODE);
+    if (nine && eight) return false;
     bool banked = !!(header.state.mode & GPU_BANKS_MODE);
     bool primary = !!(header.state.mode & GPU_PRIMARY_BANKS_MODE);
     bool extra_pair = !!(header.state.mode & GPU_QUAD_BANKS_MODE);
+    bool extra_four = !!(header.state.mode & GPU_EIGHT_BANKS_MODE);
     if ((primary || extra_pair) && !banked) return false;
+    if (extra_four && !extra_pair) return false;
     ND2Banks9 *banks = rs_nd2.banks9;
-    if ((nine || banked) && (!banks || !rs_nd2.gpu || rs_nd2.gpu_capacity < 9)) return false;
+    if ((nine || eight || banked) && (!banks || !rs_nd2.gpu || rs_nd2.gpu_capacity < 9)) return false;
     bool paged_pointer = !!(header.state.mode & POINTER_MODE);
     if (paged_pointer && (!nd2_paged(header.state.active) || !rs_nd2.gpu || !rs_nd2.pointer)) return false;
     bool recording = !!(header.state.mode & HISTORY_MODE);
@@ -443,13 +460,13 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | GPU_LARGE_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | GPU_LARGE_MODE | ARGB1555_MODE | GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE | GPU_AA8_MODE | GPU_EIGHT_BANKS_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
     unsigned aa = header.size & (GPU_AA2_IMAGE | GPU_AA4_IMAGE);
-    if (nine != (aa == (GPU_AA2_IMAGE | GPU_AA4_IMAGE))) return false;
-    unsigned samples = nine ? 9 : aa == GPU_AA2_IMAGE ? 2 : aa == GPU_AA4_IMAGE ? 4 : 0;
+    if ((nine || eight) != (aa == (GPU_AA2_IMAGE | GPU_AA4_IMAGE))) return false;
+    unsigned samples = nine ? 9 : eight ? 8 : aa == GPU_AA2_IMAGE ? 2 : aa == GPU_AA4_IMAGE ? 4 : 0;
     if (layout && (!gpu || aa || !nd2_layout_supported(&rs_nd2, layout))) return false;
     if (aa && (!gpu || !samples || samples > rs_nd2.gpu_capacity)) return false;
     header.size &= ~(GPU_IMAGE | MIX_IMAGE | LFB_IMAGE | aa);
@@ -498,10 +515,18 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (extra_pair) {
         uint64_t second[ND2_BANK_WORDS];
         if (!load_map(file, &sum, &extra, second, ND2_BANK_WORDS) ||
-            !valid_quad_pages(map, second) || (restore && !nd2_reserve_samples4(&rs_nd2))) return false;
+            !valid_extra_pages(map, second) || (restore && !nd2_reserve_samples4(&rs_nd2))) return false;
         ND2Banks9 *quad = rs_nd2.banks4;
         if (!load_pages(file, &sum, &extra, restore, quad ? quad->bits : NULL, ND2_BANK_WORDS,
                         quad ? (uint8_t *)quad->data : NULL, 2, second)) return false;
+        if (extra_four) {
+            // The earlier pair's page map is no longer needed.
+            if (!load_map(file, &sum, &extra, map, ND2_BANK_WORDS) ||
+                !valid_extra_pages(second, map) || (restore && !nd2_reserve_samples8(&rs_nd2))) return false;
+            ND2Banks8 *upper = rs_nd2.banks8;
+            if (!load_pages(file, &sum, &extra, restore, upper ? upper->bits : NULL, ND2_BANK_WORDS,
+                            upper ? (uint8_t *)upper->data : NULL, 4, map)) return false;
+        }
     }
     uint32_t pointer_bytes = 0;
     if (paged_pointer) {
@@ -614,6 +639,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
             if (bytes_gpu < old) memset((uint8_t *)rs_nd2.gpu + bytes_gpu, 0, old - bytes_gpu);
         }
         if (banks && !banked && any_banks9(banks->bits)) clear_banks9(banks);
+        if (!extra_four && rs_nd2.banks8) {
+            free(rs_nd2.banks8);
+            rs_nd2.banks8 = NULL;
+        }
         if (!extra_pair && rs_nd2.banks4) {
             free(rs_nd2.banks4);
             rs_nd2.banks4 = NULL;

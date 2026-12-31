@@ -144,7 +144,7 @@ enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2,
        ND2_INDEX32 = 4, ND2_OPAQUE_BLIT = 8, ND2_UNORM_TARGETS = 16, ND2_VERTEX_CXV8U8 = 32,
        ND2_GLIDE_1555 = 64, ND2_MULTISAMPLE9 = 128, ND2_GLIDE_SS2 = 256, ND2_GLIDE_SS2A1 = 512,
        ND2_GLIDE_SS2A8 = 1024, ND2_GLIDE_SS4 = 2048, ND2_TEXTURE_HEAP = 4096,
-       ND2_LARGE_TARGETS = 8192 };
+       ND2_LARGE_TARGETS = 8192, ND2_GLIDE_SS8 = 16384 };
 
 static inline bool nd2_features6(uint32_t value, uint32_t bits)
 {
@@ -247,12 +247,17 @@ enum { ND2_DISPLAY_MODE, ND2_DISPLAY_FLIP, ND2_DISPLAY_COPY, ND2_DISPLAY_RENDER,
 // offsets select two more triplets in private memory. No new guest
 // address range, PCI mapping or change to the ordinary video heap.
 // Glide stores the first two colour and auxiliary samples here.
-// Only a four-sample chain needs a second pair at the same offsets.
+// Four-sample chains add another pair. Eight-sample chains also
+// need four more planes. Allocate these sets only on first use.
 enum { ND2_BANK_WORDS = ND2_SIZE / ND2_PAGE / 64 };
 typedef struct {
     uint64_t bits[ND2_BANK_WORDS];
     uint8_t data[2][ND2_SIZE];
 } ND2Banks9;
+typedef struct {
+    uint64_t bits[ND2_BANK_WORDS];
+    uint8_t data[4][ND2_SIZE];
+} ND2Banks8;
 
 typedef struct ND2 {
     ND2State state;
@@ -262,6 +267,7 @@ typedef struct ND2 {
     // Units of ND2_GPU_BYTES. Zero for a legacy, single-sample allocation.
     unsigned gpu_capacity, gpu_samples;
     ND2Banks9 *banks9, *banks4;
+    ND2Banks8 *banks8;
     void (*gpu_warm)(void);
     void (*gpu_finish)(void);
     // The host execution timeline stays outside the saved guest.
@@ -325,12 +331,17 @@ static inline void nd2_mark_vram(ND2 *d, unsigned start, unsigned end)
         d->vram->bits[i / 64] |= UINT64_C(1) << (i % 64);
 }
 
-// Both banks are updated together. Call only for checked, non-empty
-// half-open intervals within the original 64 MiB heap.
-static inline void nd2_mark_banks9(ND2Banks9 *banks, unsigned start, unsigned end)
+// All planes in one bank group are updated together. Call only for
+// checked, non-empty half-open intervals within the 64 MiB heap.
+static inline void nd2_mark_pages(uint64_t *bits, unsigned start, unsigned end)
 {
     for (unsigned i = start / ND2_PAGE; i <= (end - 1) / ND2_PAGE; ++i)
-        banks->bits[i / 64] |= UINT64_C(1) << (i % 64);
+        bits[i / 64] |= UINT64_C(1) << (i % 64);
+}
+
+static inline void nd2_mark_banks9(ND2Banks9 *banks, unsigned start, unsigned end)
+{
+    nd2_mark_pages(banks->bits, start, end);
 }
 
 static inline bool nd2_gpu_time(const ND2 *d)
@@ -399,6 +410,7 @@ bool nd2_valid(const ND2State *);
 bool nd2_scan_valid(const ND2State *, uint32_t offset);
 bool nd2_primary_banks_valid(const uint64_t *, bool primary);
 bool nd2_reserve_samples4(ND2 *);
+bool nd2_reserve_samples8(ND2 *);
 bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
 unsigned nd2_pointer_size(const ND2Pointer *);
 const uint32_t *nd2_scanout(ND2 *);

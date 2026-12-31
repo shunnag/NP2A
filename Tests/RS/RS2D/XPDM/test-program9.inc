@@ -1020,6 +1020,13 @@ static void test_ps9(void)
         assert(PS9(0x10008, 47, RS8_GLIDE_SS4A8_TAG) && f.glide_rgba && f.glide_samples == 4);
         assert(PS9(0x10008, 47, RS8_GLIDE_SS2A8_TAG) && f.glide_samples == 4);
         f.glide_rgba = f.glide_samples = f.reload_target = f.glide_chain4 = FALSE;
+        assert(PS9(0x10008, 47, RS8_GLIDE_SS8A8_TAG) && !f.glide_rgba && !f.glide_samples);
+        f.glide_chain8 = TRUE;
+        assert(PS9(0x10027, 0, 4, 0, 0x10008, 47, RS8_GLIDE_SS8A8_TAG, 0x10027, 1, 4, 0));
+        assert(PS9(0x10027, 3, 4, 0, 0x10027, 2, 4, 0) && !f.glide_rgba && !f.glide_samples);
+        assert(PS9(0x10008, 47, RS8_GLIDE_SS8A8_TAG) && f.glide_rgba && f.glide_samples == 8);
+        assert(PS9(0x10008, 47, RS8_GLIDE_SS4A8_TAG) && f.glide_samples == 8);
+        f.glide_rgba = f.glide_samples = f.reload_target = f.glide_chain8 = FALSE;
         f.sampling.type = 2;
         assert(PS9(0x10008, 47, RS8_GLIDE_SS2A8_TAG) && !f.glide_rgba && !f.glide_samples);
         f.sampling.type = 0;
@@ -1191,19 +1198,26 @@ static void test_ps9(void)
     assert(sent_style.dither == (tag15 | 1024) && (f.packet.op & RS8_AA) == (RS8_AA2 | (3u << RS8_AA_SHIFT)));
     assert(PS9(0x10008, 26, 0));
     f.glide_samples = f.glide_1555 = FALSE;
-    assert(PS9(0x10008, 47, RS8_GLIDE_SS4_TAG) && !f.glide_samples);
-    f.glide_chain4 = TRUE;
-    f.sampling.type = 2;
-    assert(PS9(0x10008, 47, RS8_GLIDE_SS4_TAG) && !f.glide_samples);
-    f.sampling.type = 0;
-    assert(PS9(0x10008, 47, RS8_GLIDE_SS4_TAG) && f.glide_samples == 4 && f.reload_target);
-    for (unsigned i = 0; i < 16; ++i) {
-        assert(PS9(0x10008, 162, 0xfffffff0u | i));
-        unsigned flags = RS8_AA4 | (i << RS8_AA_SHIFT);
-        assert(sample_flags8(&f, TRUE) == flags && sample_flags8(&f, FALSE) == flags);
+    for (unsigned n = 4; n <= 8; n *= 2) {
+        DWORD tag = n == 8 ? RS8_GLIDE_SS8_TAG : RS8_GLIDE_SS4_TAG;
+        DWORD a1 = n == 8 ? RS8_GLIDE_SS8A1_TAG : RS8_GLIDE_SS4A1_TAG;
+        assert(PS9(0x10008, 47, tag) && !f.glide_samples);
+        if (n == 8) f.glide_chain8 = TRUE;
+        else f.glide_chain4 = TRUE;
+        f.sampling.type = 2;
+        assert(PS9(0x10008, 47, tag) && !f.glide_samples);
+        f.sampling.type = 0;
+        assert(PS9(0x10008, 47, tag) && f.glide_samples == n && f.reload_target);
+        for (unsigned i = 0; i < 16; ++i) {
+            assert(PS9(0x10008, 162, 0xfffffff0u | i));
+            unsigned flags = RS8_AA4 | (i << RS8_AA_SHIFT);
+            assert(sample_flags8(&f, TRUE) == flags && sample_flags8(&f, FALSE) == flags);
+        }
+        f.glide_samples = f.reload_target = FALSE;
+        assert(PS9(0x10008, 47, a1) && f.glide_samples == n && f.glide_1555);
+        f.glide_samples = f.glide_1555 = f.reload_target = FALSE;
     }
-    f.glide_samples = f.reload_target = FALSE;
-    assert(PS9(0x10008, 47, RS8_GLIDE_SS4A1_TAG) && f.glide_samples == 4 && f.glide_1555);
+    f.glide_chain8 = FALSE;
     f.sample_mask = ~0u;
     f.reload_target = FALSE;
     f.glide_samples = f.glide_chain2 = f.glide_chain2a1 = f.glide_chain4 = FALSE;
