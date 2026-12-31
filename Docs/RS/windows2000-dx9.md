@@ -408,11 +408,19 @@ PC-9821版Windows 2000で、RS側とWindows側の頂点処理をそれぞれ通�
 
 Windows 2000から [`ps_2_0` の命令](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-instructions-ps-2-0)を受け取ります。[Windows側](../../Tests/RS/RS2D/XPDM/pixels20.inc)と[Mac側](../../Sources/NP2Core/rs/voodoo2/pixel_program20.h)で、演算64枠、テクスチャ32枠、一時レジスタ12本、定数32本などの範囲を検査します。テクスチャ座標8組とサンプラー16個は独立です。当初は2Dとキューブマップ、カラー出力1枚、深度出力に対応しました。後に複数のカラー出力と立体テクスチャを追加しました。2.x の分岐は[0.8.48](#0848-のピクセルシェーダーの静的な分岐)と[0.8.49](#0849-の画素ごとの分岐)で追加しました。
 
-ピクセルシェーダー 2.x と 3.0 の定数は、使っていないレジスタも含めてまとめて届きます。
+ピクセルシェーダーの定数は、使っていないレジスタも含めてまとめて届きます。
 [Mac 側で読み込むとき](../../Sources/NP2Core/rs/voodoo2/pixel_draw8.h)は、
-有限値をビット単位で保ち、非有限値が混ざっていても描画を続けます。
-RS では CPU と Metal の描画用コピーで NaN を 0 に、正負の無限大を同じ符号の
-`FLT_MAX` に置き換えます。Windows 側の定数は書き換えません。
+非有限値が混ざっていても描画を続けます。RS は CPU と Metal の描画用コピーで
+NaN を 0 に、正負の無限大を同じ符号の `FLT_MAX` に置き換えます。
+2.x と 3.0 では有限値をビット単位で保ちます。Windows 側の定数は書き換えません。
+
+1.1 から 1.4 では置き換えた後に、
+[定数レジスタの範囲](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-registers-ps-1-x)
+に合わせて各成分を −1 から ＋1 に収めます。演算の中間結果の範囲とは別です。
+[1.x の試験](../../Tests/RS/RS2D/XPDM/test-pixel8.inc)では、使わない `c0` に非有限値を置き、
+`c7` を色として出力します。4 バージョンすべてで、画素の色、元の定数の保持、
+範囲外の `c8` の拒否を確認します。
+
 [2.0 の試験](../../Tests/RS/RS2D/XPDM/test-pixel20.inc)は未使用の定数に NaN があっても
 `texkill` の判定が働くことを、[3.0 の試験](../../Tests/RS/RS2D/XPDM/test-pixel30.inc)は
 ページをまたぐ `c32` と最後の `c223` で同じ扱いになることを確かめます。

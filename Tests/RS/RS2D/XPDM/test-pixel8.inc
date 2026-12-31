@@ -434,6 +434,56 @@ static unsigned pixel_issue(ND2 *d, RS8PSDraw *call)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// The pixel packet carries the whole c0..c7 bank for every version.
+// Ignore stale exceptional values, keep the good lanes and clamp only
+// the local copy before running MOV r0,c7.
+static void pixel_constants1(ND2 *d, RS8PSDraw call)
+{
+    Machine *m = d->context;
+    BYTE *ram = (BYTE *)m->pages;
+    RS8Packet *q = &call.vertex.triple.env.dual.model.packet;
+    q->style.compare_z = 8;
+    const unsigned versions[] = {0, RS8_PS12, RS8_PS13, RS8_PS14};
+    for (unsigned j = 0; j < 4; ++j) {
+        q->op = j == 3 ? RS8_PS14_DRAW : RS8_PS_DRAW;
+        RS8PS14Code code = {0};
+        if (j) code.code[code.size++] = versions[j];
+        code.code[code.size++] = 1;
+        code.code[code.size++] = 0x800f0000u;
+        code.code[code.size++] = 0xa0e40007u;
+        memcpy(ram + 0xff1, &code, sizeof code);
+        for (unsigned i = 0; i < 4; ++i) {
+            RS8PS20State state = {0};
+            const unsigned stale[] = {0x80000000,0x3e800000,0xff800000,0x7f800001};
+            const unsigned output[] = {0xff800000,0x7f800000,0x7fc00000,0x40000000};
+            const unsigned finite[] = {0,0,0x3f800000,0x3f800000};
+            memset(call.pixel.constants, 0, sizeof call.pixel.constants);
+            memcpy(call.pixel.constants[7], i & 2 ? output : finite, sizeof output);
+            if (i & 1) memcpy(call.pixel.constants[0], stale, sizeof stale);
+            RS8PSDraw original = call;
+            assert(rs8_ps_open(d, &call, &state, q->op));
+            if (i & 1) {
+                RS8Vec c = state.base.constants[0];
+                assert(!c.x && signbit(c.x) && c.y == .25f && c.z == -1 && !c.w);
+            }
+            RS8Vec c = state.base.constants[7];
+            assert(c.x == (i & 2 ? -1 : 0) && c.y == !!(i & 2) && c.z == !(i & 2) && c.w == 1);
+            assert(!memcmp(&original, &call, sizeof call));
+            for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x)
+                d->gpu[ND2_GPU_PITCH*y + x] = 0xf800;
+            assert(pixel_issue(d, &call) == ND2_OK);
+            assert(!memcmp(ram + 193, &original, sizeof original));
+            for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+                bool hit = x && y && x < 7 && y < 7;
+                assert(d->gpu[ND2_GPU_PITCH*y + x] == (hit ? (i & 2 ? 0x7e0 : 0x1f) : 0xf800));
+            }
+        }
+        code.code[code.size - 1]++; // There is no c8 in ps_1_x.
+        memcpy(ram + 0xff1, &code, sizeof code);
+        assert(pixel_issue(d, &call) == ND2_INVALID);
+    }
+}
+
 // Exercise a page-crossing ps_1_4 command on the integrated GPU. The
 // bound image is stage 4 and the live coordinate comes from set 5.
 static void pixel_draw14(ND2 *d)
@@ -460,6 +510,7 @@ static void pixel_draw14(ND2 *d)
         vertices[i][15] = 1.f;
     }
     memcpy(ram + 0x1c01, vertices, sizeof vertices);
+    pixel_constants1(d, call);
     memcpy(ram + 0x1f01, &im, sizeof im);
     memcpy((BYTE *)d->pixels + XPDM_HEAP, colors, sizeof colors);
     memcpy(ram + 0xff1, &code, sizeof code);

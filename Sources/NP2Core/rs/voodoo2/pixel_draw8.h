@@ -42,7 +42,7 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
 // The guest submits whole constant banks, including unused registers and
 // masked components. Keep valid lanes bit-exact. Use the same finite limits
 // as RCP for infinities and zero for NaNs on both CPU and Metal.
-static inline RS8Vec rs8_ps20_constant(RS8Vec v)
+static inline RS8Vec rs8_ps_constant(RS8Vec v)
 {
     if (!rs8_finite(v)) {
         for (unsigned c = 0; c < 4; ++c)
@@ -74,7 +74,7 @@ static bool rs8_ps2x_read(ND2 *request, const RS8PS20Code *code,
         request->state.address = full.high;
         if (!nd2_request(request, state->high, sizeof state->high)) return false;
         for (unsigned i = 0; i < RS8_PS30_EXTRA; ++i)
-            state->high[i] = rs8_ps20_constant(state->high[i]);
+            state->high[i] = rs8_ps_constant(state->high[i]);
         return rs8_ps_parse_mode(info, inst, words, h.words, 3, &full.base.constants, &full.loop);
     }
     if (code->size == RS8_PS2F_BLOCK || code->size == RS8_PS2D_BLOCK) {
@@ -109,7 +109,7 @@ static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
     state->helpers = info.dependent;
     state->outputs = info.outputs;
     for (unsigned j = 0; j < RS8_PS20_CONSTANTS; ++j)
-        state->constants[j] = rs8_ps20_constant(rs8_vector(code.constants[j], 16, 0));
+        state->constants[j] = rs8_ps_constant(rs8_vector(code.constants[j], 16, 0));
     memcpy(ps->transform, code.transform, sizeof ps->transform);
     memcpy(ps->texture, code.texture, sizeof ps->texture);
     memcpy(state->transform, code.transform + 2, sizeof state->transform);
@@ -196,8 +196,9 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PS20State *storage, un
             if (!nd2_request(&request, &code, sizeof code) || !rs8_ps_decode(&ps->program, &code)) return false;
         }
         for (unsigned j = 0; j < RS8_PS_CONSTANTS; ++j) {
-            RS8Vec v = rs8_vector(p->constants[j], 16, 0);
-            if (!rs8_finite(v)) return false;
+            // ps_1_x has a smaller constant range, including in the
+            // extended arithmetic mode. Sanitize before clamping.
+            RS8Vec v = rs8_ps_constant(rs8_vector(p->constants[j], 16, 0));
             ps->constants[j] = __builtin_elementwise_max((RS8Vec)(-1.f), __builtin_elementwise_min(v, (RS8Vec)1.f));
         }
     }
