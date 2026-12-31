@@ -4,6 +4,7 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 from itertools import combinations
+import json
 import os
 from pathlib import Path
 import re
@@ -195,6 +196,17 @@ def check_patched_sources(files):
                 "Sources/NP2Core/patched/" + path in files, f"Missing RS source {path}")
 
 
+def check_settings_catalog(work, patch):
+    """The settings patch should omit only the standalone Windows launch prompt."""
+    path = "App/macOS/Localizable.xcstrings"
+    expected = json.loads(run(ROOT, "git", "show", "HEAD:" + path).replace(b"NP2A-RS", b"NP2A"))
+    del expected["strings"]["Select “%@” to allow Windows to read and write this disk. Access is remembered for this command."]
+    tree = work / "overlays"
+    run(tree, "/usr/bin/tar", "-xf", "-", data=run(ROOT, "git", "archive", BASE, path))
+    run(tree, "git", "apply", "--whitespace=nowarn", "--include=" + path, "-", data=patch)
+    require(json.loads((tree / path).read_bytes()) == expected, "Unexpected settings catalog edits")
+
+
 def check_guide(text):
     """Keep the module table and pinned base in sync with the exporter."""
     sections = text.split("| `--component` |")
@@ -257,6 +269,8 @@ def main():
             if label in ("core", "settings", "full"):
                 check_patched_sources(files)
                 check_shared_overlays(work, patch, files)
+                if label == "settings":
+                    check_settings_catalog(work, patch)
                 shared.remove(CR4_SOURCE)
                 shared.remove(HOSTDRV_SOURCE)
             if label in X["PARTS"]:

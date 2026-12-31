@@ -110,7 +110,18 @@ def export(parts, work):
             git("merge-base", "--is-ancestor", commit, tip)
             patch = git("diff", "--no-ext-diff", "--binary", "--full-index",
                         commit, commit + "^", "--", path)
-            if patch:
+            if patch and path.endswith(".xcstrings"):
+                # Build 19 inserted the ROM preferences at the same point
+                # as the CLI prompt. Remove only the original entry, once,
+                # without reformatting the rest of the catalog.
+                lines = patch.splitlines(keepends=True)
+                edits = [line for line in lines if line.startswith((b"+", b"-"))
+                         and not line.startswith((b"+++ ", b"--- "))]
+                require(edits and all(line.startswith(b"-") for line in edits),
+                        "Review CLI catalog changes")
+                entry = b"".join(line[1:] for line in edits)
+                stage(path, replace(git("show", ":" + path), entry, b""))
+            elif patch:
                 git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
         return git("show", ":" + path)
 
