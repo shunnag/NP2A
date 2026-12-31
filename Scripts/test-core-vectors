@@ -226,7 +226,9 @@ def encode(path, cpu, op):
                 raise ValueError("Unexpected transfer length")
             budget = 5 + count * (5 if (op & 0xfe) == 0xa4 else 3)
         if not wide:
-            # The 16-bit core charges LOCK separately before the instruction.
+            # Allow the same two clocks per LOCK in both builds. The 286
+            # now dispatches the following opcode in the same instruction.
+            # NEC still needs a positive budget after each standalone F0.
             budget += 2 * code[:i].count(0xf0)
         words = [a.get(reg, 0) for reg in ORDER]
         # IN AL, Ib reads FF on the Intel and V20 rigs. The V30 harness

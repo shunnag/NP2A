@@ -641,6 +641,12 @@ I286FN v30_ope0xf7(void) {					// F7:
 	v30ope0xf7_table[(op >> 3) & 7](op);
 }
 
+/* The V30 copies all three 286 tables. Preserve its F0 timing
+ * and instruction boundary independently of the 286 decoder. */
+I286FN v30_lock(void) {
+	I286_WORKCLOCK(2);
+}
+
 static const V30PATCH v30patch_op[] = {
 			{0x26, v30segprefix_es},		// 26:	es:
 			{0x2e, v30segprefix_cs},		// 2E:	cs:
@@ -674,6 +680,7 @@ static const V30PATCH v30patch_op[] = {
 			{0xd4, v30_aam},				// D4:	AAM
 			{0xd5, v30_aad},				// D5:	AAD
 			{0xd6, v30_xlat},				// D6:	xlat (8086/V30)
+			{0xf0, v30_lock},				// F0:	lock
 			{0xf2, v30_repne},				// F2:	repne
 			{0xf3, v30_repe},				// F3:	repe
 			{0xf6, v30_ope0xf6},			// F6:
@@ -781,6 +788,7 @@ static const V30PATCH v30patch_repe[] = {
 			{0xd4, v30_aam},				// D4:	AAM
 			{0xd5, v30_aad},				// D5:	AAD
 			{0xd6, v30_xlat},				// D6:	xlat (8086/V30)
+			{0xf0, v30_lock},				// F0:	lock
 			{0xf2, v30_repne},				// F2:	repne
 			{0xf3, v30_repe},				// F3:	repe
 			{0xf6, v30_ope0xf6},			// F6:
@@ -888,6 +896,7 @@ static const V30PATCH v30patch_repne[] = {
 			{0xd4, v30_aam},				// D4:	AAM
 			{0xd5, v30_aad},				// D5:	AAD
 			{0xd6, v30_xlat},				// D6:	xlat (8086/V30)
+			{0xf0, v30_lock},				// F0:	lock
 			{0xf2, v30_repne},				// F2:	repne
 			{0xf3, v30_repe},				// F3:	repe
 			{0xf6, v30_ope0xf6},			// F6:

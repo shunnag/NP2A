@@ -73,6 +73,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
                        ("patched/generic/hostdrv.c", "hostdrv.inc"),
                        ("patched/sound/cs4231c.c", "wss.inc"),
                        ("patched/i386c/cpumem.c", "hma.inc"),
+                       ("patched/i286c/v30patch.c", "lock.inc"),
                        ("patched/wab/cirrus_vga.c", "cirrus.inc"),
                        ("patched/wab/cirrus_vga.c", "scanout.inc"),
                        ("port/np2a_input.c", "mouse.inc"),

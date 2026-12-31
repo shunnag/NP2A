@@ -2706,8 +2706,36 @@ I286FN _out_dx_ax(void) {					// EF:	out		dx, ax
 	iocore_out16(I286_DX, I286_AX);
 }
 
-I286FN _lock(void) {						// F0:	lock
-											// F1:	lock
+/* LOCK is part of the current 286 instruction. Keep the active
+ * segment override and use the caller's repeat table. */
+static void i286_lock_prefix(const I286OP *table) {
+
+	I286_WORKCLOCK(2);
+	I286_PREFIX++;
+	if (I286_PREFIX < MAX_PREFIX) {
+		UINT op;
+		GET_PCBYTE(op);
+		table[op]();
+		I286_PREFIX = 0;
+	}
+	else {
+		INT_NUM(6, I286_IP);
+	}
+}
+
+I286FN _lock(void) {
+	i286_lock_prefix(i286op);
+}
+
+I286FN _repe_lock(void) {
+	i286_lock_prefix(i286op_repe);
+}
+
+I286FN _repne_lock(void) {
+	i286_lock_prefix(i286op_repne);
+}
+
+I286FN _reserved_f1(void) {
 	I286_WORKCLOCK(2);
 }
 
@@ -3101,8 +3129,8 @@ const I286OP i286op[] = {
 			_out_dx_al,						// EE:	out		dx, al
 			_out_dx_ax,						// EF:	out		dx, ax
 
-			_lock,							// F0:	lock
-			_lock,							// F1:	lock
+			_lock,						// F0:	lock
+			_reserved_f1,				// F1:	reserved
 			_repne,							// F2:	repne
 			_repe,							// F3:	repe
 			_hlt,							// F4:	hlt
@@ -3447,8 +3475,8 @@ const I286OP i286op_repe[] = {
 			_out_dx_al,						// EE:	out		dx, al
 			_out_dx_ax,						// EF:	out		dx, ax
 
-			_lock,							// F0:	lock
-			_lock,							// F1:	lock
+			_repe_lock,					// F0:	lock
+			_reserved_f1,				// F1:	reserved
 			_repne,							// F2:	repne
 			_repe,							// F3:	repe
 			_hlt,							// F4:	hlt
@@ -3792,8 +3820,8 @@ const I286OP i286op_repne[] = {
 			_out_dx_al,						// EE:	out		dx, al
 			_out_dx_ax,						// EF:	out		dx, ax
 
-			_lock,							// F0:	lock
-			_lock,							// F1:	lock
+			_repne_lock,				// F0:	lock
+			_reserved_f1,				// F1:	reserved
 			_repne,							// F2:	repne
 			_repe,							// F3:	repe
 			_hlt,							// F4:	hlt

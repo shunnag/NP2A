@@ -17,7 +17,7 @@ The standard cores use [19 groups of changes tested separately in NP2A-RS](https
 
 The fixes cover IA-32 instructions and exceptions, the IDE BIOS work area, [audio and device timing at high multipliers](settings.md#base-clock-and-multiplier) and the high-resolution timer on resume. We resumed `mixed` and `pg-copy` states from build 12 in build 13 and found identical results for the next 48 frames. Keep the original states if you plan to downgrade. The older timer code can produce different results when reading newer states.
 
-The [hardware comparison](../core-vectors.tsv) matched the build 12 report. The two versions of the core with and without optimisations agreed on all 697,240 executions. The same 541 cases differed from the hardware recordings. The tables in the next section cover changes through build 12 and exclude the three new optimisations.
+The [hardware comparison](https://github.com/shunnag/NP2A/blob/v0.86.104.260905.20/Docs/core-vectors.tsv) matched the build 12 report. The two versions of the core with and without optimisations agreed on all 697,240 executions. The same 541 cases differed from the hardware recordings. The tables in the next section cover changes through build 12 and exclude the three new optimisations.
 
 ## Results on Apple Silicon
 
@@ -257,18 +257,18 @@ Patch 0025 addresses [an early INT 1 on repeated single steps](../upstream-repor
 
 ## Comparison with hardware recordings
 
-**Both builds produced identical results and cycle charges for all 697,240 instructions tested.** The 541 differences from the recordings occurred in both builds. These CPU recordings do not test software on a physical PC-98 or measure bus timing.
+**Both builds produced identical results and cycle charges for all 697,240 instructions tested.** The 524 differences from the recordings occurred in both builds. These CPU recordings do not test software on a physical PC-98 or measure bus timing.
 
 | Source | Core | Executed | Matched recording | Differences in both builds |
 | --- | --- | ---: | ---: | ---: |
-| [Harris N80C286-12](https://github.com/SingleStepTests/80286/tree/9cfe9fa10a10738dc41c9c3f7c3402ec052d6642) | 80286 | 113,743 | 113,726 | 17 |
+| [Harris N80C286-12](https://github.com/SingleStepTests/80286/tree/9cfe9fa10a10738dc41c9c3f7c3402ec052d6642) | 80286 | 113,743 | 113,743 | 0 |
 | [NEC V30 μPD70116C-8](https://github.com/wickerwaka/nuV30/tree/5375b6a089eadd2562180d7b062d719948d747f2/tests/v30/v0.1) | V30 | 17,349 | 17,349 | 0 |
 | [Intel 386EX](https://github.com/SingleStepTests/80386/tree/96d4dca7dca4111928391204e0bec7b15ebae757) | IA-32 | 305,268 | 304,746 | 522 |
 | [NEC V20 μPD70108](https://github.com/SingleStepTests/v20/tree/ac81c1125c0450da88b5bb420f015584afee58c9) | V30, shared instructions | 260,880 | 260,878 | 2 |
 
-For 0046 and 0047 we added 36 files covering `F6/F7` register and memory `TEST` on the 386EX and `83h` on the 80286, V30 and V20. All 65,599 eligible cases agreed between builds. Eight 80286 prefix cases and 26 386EX SIB cases in this addition differed from hardware in both builds.
+For 0046 and 0047 we added 36 files covering `F6/F7` register and memory `TEST` on the 386EX and `83h` on the 80286, V30 and V20. All 65,599 eligible cases agreed between builds. At the time, eight 80286 prefix cases and 26 386EX SIB cases in this addition differed from hardware in both builds. Only the 26 SIB differences remain in this subset.
 
-- The 17 80286 cases have a segment override or `REP` before `LOCK`. The upstream decoder handles `LOCK` as a separate instruction and drops the preceding prefix.
+- [0151](../upstream-reports/15-i286-lock-prefix.md) resolved all 17 previous 80286 differences by retaining the segment override or repeat prefix across `LOCK` in the same instruction. V30 behaviour is unchanged.
 - All 522 differences on the 386EX use a SIB byte with no index register and a scale other than one. The [suite notes](https://github.com/SingleStepTests/80386#undefined-behavior) describe these encodings as undefined and report that the 386EX scales the base register. All 573 such cases remain in the comparison.
 - The two V20 differences involve descending `REP MOVSW` with a source word spanning offset `ffffh`. The V20 results alone do not establish how a V30 behaves. The V30 dataset lacks `PUSH SP`, so we checked the CPU discriminator separately with the boot disk and the V20 and 80286 recordings.
 
