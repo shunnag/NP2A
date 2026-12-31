@@ -52,7 +52,7 @@ case IOCTL_VIDEO_SHARE_VIDEO_MEMORY: {
     VIDEO_SHARE_MEMORY *q = in;
     VIDEO_SHARE_MEMORY_INFORMATION *reply = out;
     if (length < sizeof(*q) || p->OutputBufferLength < sizeof(*reply) || !q->ProcessHandle ||
-        q->ViewSize != VRAM || q->ViewOffset || q->RequestedVirtualAddress)
+        q->ViewSize != adapter_bytes(a) || q->ViewOffset || q->RequestedVirtualAddress)
         return ERROR_INVALID_PARAMETER;
     HANDLE process = q->ProcessHandle;
     ULONG pid = process_id(process);
@@ -62,10 +62,10 @@ case IOCTL_VIDEO_SHARE_VIDEO_MEMORY: {
             PVOID addr = process;
             PHYSICAL_ADDRESS phys = {0};
             phys.LowPart = FB;
-            ULONG size = VRAM, space = VIDEO_MEMORY_SPACE_USER_MODE;
+            ULONG size = adapter_bytes(a), space = VIDEO_MEMORY_SPACE_USER_MODE;
             status = VideoPortMapMemory(a, phys, &size, &space, &addr);
             if (status != NO_ERROR) return status;
-            if (!addr || size != VRAM || ((ULONG_PTR)addr > 0x80000000u - VRAM) ||
+            if (!addr || size != adapter_bytes(a) || ((ULONG_PTR)addr > 0x80000000u - adapter_bytes(a)) ||
                 (space & VIDEO_MEMORY_SPACE_IO)) {
                 if (addr) VideoPortUnmapMemory(a, addr, process);
                 return ERROR_INVALID_PARAMETER;

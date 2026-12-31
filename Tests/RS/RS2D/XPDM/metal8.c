@@ -216,7 +216,7 @@ static void sprite_stream(bool wide, bool replay)
     memset(d.gpu, 0xff, ND2_GPU_BYTES);
     unsigned before = submissions;
     uint16_t *pixels = (uint16_t *)(d.pixels + XPDM_HEAP / 4);
-    assert(!rs8_pending() && rs8_style_ok(&q));
+    assert(!rs8_pending() && rs8_style_ok(&q, XPDM_BYTES));
     for (unsigned i = 0; i < count; ++i) {
         for (unsigned k = 0; k < side * side; ++k) pixels[k] = random_word() >> 16;
         q.style.stage.mag = q.style.stage.min = 1 + (i & 1);
@@ -390,8 +390,8 @@ static void check_layers(unsigned variant)
             (mipped == 1 ? &ref.next : &ref.third)->stage.mip = 3;
         test.next = ref.next;
         test.third = ref.third;
-        assert(rs8_style_ok(&q) && rs8_layer_ok(&ref.next.image, &ref.next.stage) &&
-               rs8_layer_ok(&ref.third.image, &ref.third.stage));
+        assert(rs8_style_ok(&q, XPDM_BYTES) && rs8_layer_ok(&ref.next.image, &ref.next.stage, XPDM_BYTES) &&
+               rs8_layer_ok(&ref.third.image, &ref.third.stage, XPDM_BYTES));
         rs8_triangle(&ref, v);
         rs8_triangle(&ref, v + 3);
         assert(rs8_enqueue(&test, v));
@@ -466,7 +466,7 @@ static void exercise(unsigned cards, bool fill)
             q.style.stage.alpha = ops[(j + 1) % 4];
             if (j >= 28) q.style.stage.color2 = q.style.stage.alpha2 = 4;
         }
-        assert(rs8_style_ok(&q));
+        assert(rs8_style_ok(&q, XPDM_BYTES));
         uint64_t start = now();
         rs8_triangle(&ref, v);
         rs8_triangle(&ref, v + 3);
@@ -793,12 +793,12 @@ static void geometry_test(unsigned cards, unsigned extra, bool replay, bool bloc
                     .alpha = 2, .alpha1 = 1, .u = 1, .v = 3, .mag = 2, .min = 2, .mip = j % 4};
                 if (!(j % 3)) ram[ref.third.image.offset[1]] ^= 1;
                 test.third = ref.third;
-                assert(rs8_layer_ok(&ref.third.image, &ref.third.stage));
+                assert(rs8_layer_ok(&ref.third.image, &ref.third.stage, XPDM_BYTES));
             }
             test.next = ref.next;
-            assert(rs8_layer_ok(&ref.next.image, &ref.next.stage));
+            assert(rs8_layer_ok(&ref.next.image, &ref.next.stage, XPDM_BYTES));
         }
-        assert(rs8_style_ok(&q));
+        assert(rs8_style_ok(&q, XPDM_BYTES));
         uint64_t start = now();
         for (unsigned i = 0; i < per_layer; ++i) rs8_triangle(&ref, v + i * 3);
         uint64_t mid = now();
@@ -895,7 +895,7 @@ static void large_mips(unsigned cards, bool replay)
             at += size;
             bytes += size;
         }
-        assert(im->levels == shapes[k].levels && rs8_style_ok(&q));
+        assert(im->levels == shapes[k].levels && rs8_style_ok(&q, XPDM_BYTES));
         rs8_track(&d);
         test.epoch = d.texture_epoch;
         for (unsigned i = 0; i <= im->levels; ++i) {
@@ -1183,7 +1183,7 @@ static void alternating(bool tracked)
         }
         RS8Vertex v[6];
         quad(v, i, i, 256, 256, 1);
-        assert(rs8_style_ok(&q) && rs8_layer_ok(&ref.next.image, &ref.next.stage));
+        assert(rs8_style_ok(&q, XPDM_BYTES) && rs8_layer_ok(&ref.next.image, &ref.next.stage, XPDM_BYTES));
         rs8_triangle(&ref, v);
         rs8_triangle(&ref, v + 3);
         assert(rs8_enqueue(&test, v));

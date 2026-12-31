@@ -92,7 +92,7 @@ static void metal_channels(bool linear, bool compute, bool replay, unsigned layo
             q.style.stage.u = 1 | RS8_MIP_EXT | ((q.image.levels-1) << 11);
             q.style.stage.mip = 2;
         }
-        assert(rs8_layer_ok(&q.image, &q.style.stage));
+        assert(rs8_layer_ok(&q.image, &q.style.stage, XPDM_BYTES));
         RS8Vertex v[6];
         quad(v, x-.5f, y-.5f, N, N, 1);
         for (unsigned j = 0; j < 6; ++j) {

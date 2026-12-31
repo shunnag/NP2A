@@ -5,7 +5,7 @@
 #include "xpdm.h"
 #include "stream.h"
 #include "../nd2.h"
-_Static_assert((unsigned)XPDM_BYTES <= ND2_SIZE, "XPDM transport exceeds NPDISP memory");
+_Static_assert((unsigned)XPDM_BYTES == ND2_SIZE, "XPDM primary heap must match NPDISP memory");
 static bool rs8_valid_surface(const CopyRequest *q, unsigned first, unsigned end, unsigned rows)
 {
     bool packed = q && q->code == XPDM_Z && q->version == XPDM_VERSION_D24S8 && q->cards == 1;

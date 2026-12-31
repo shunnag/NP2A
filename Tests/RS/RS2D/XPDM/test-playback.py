@@ -214,6 +214,23 @@ def d3d9_pixels(software):
         else:
             raise AssertionError("incorrect texture copy display accepted")
 
+    check = app["check_heap_rows"]
+    rows = list(app["heap_rows"](software))
+    check(rows, software)
+    assert rows[148][196*3:197*3] == bytes((99 if software else 24,36,41))
+    assert rows[235][276*3:277*3] == bytes((189 if software else 115,243,16))
+    assert rows[619][827*3:828*3] == bytes((198 if software else 123,247,189))
+    for x, y in ((0,0), (196,148), (276,235), (827,619), (1023,767)):
+        bad = rows.copy()
+        bad[y] = bytearray(bad[y])
+        bad[y][3*x] ^= 1
+        try:
+            check(bad, software)
+        except SystemExit as error:
+            assert f"line {y} " in str(error)
+        else:
+            raise AssertionError((x, y))
+
     check = app["check_square_rows"]
     rows = list(app["square_rows"](software))
     bottom = bytes.fromhex("00ff00" if software else "ff00ff")
@@ -457,6 +474,19 @@ with TemporaryDirectory() as folder:
                                       "replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, renderer, d3d9=True, square=True)
+            except SystemExit as error:
+                assert (de or dd or df) and "Incomplete" in str(error)
+            else:
+                assert not (de or dd or df)
+    for renderer in ("metal", "cpu"):
+        for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
+            gpu = renderer == "metal"
+            faces = 1968 + df
+            (path / "log").write_text(f"RS8 ends={18+de} draws={984+dd} batches={48 if gpu else 0} "
+                                      f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
+                                      "replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, renderer, d3d9=True, heap=True)
             except SystemExit as error:
                 assert (de or dd or df) and "Incomplete" in str(error)
             else:
@@ -1637,6 +1667,14 @@ with TemporaryDirectory() as folder:
         assert bad.returncode == 2 and (b"--renderer requires" in bad.stderr or
                                         b"require --rsdx8-fd" in bad.stderr), bad.stderr
     default = app["options"](base_args)
+    assert not default.texture_heap
+    assert app["options"]([*window_args, "--texture-heap"]).texture_heap
+    for invalid in (["--disk", str(dummy), "--display", "native", "--texture-heap"],
+                    [*window_args, "--rsdx9-heap"],
+                    [*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
+                     "--rsdx9-heap", "--rsdx9-tide"]):
+        bad = subprocess.run([*cmd[:2], *invalid], capture_output=True)
+        assert bad.returncode == 2
     assert default.subpixel_bits is None and default.raster_profile is None
     assert default.mip_lod is None and default.texture_filter is None
     sample_log = log.with_suffix(".sample.log")
@@ -1796,6 +1834,9 @@ with TemporaryDirectory() as folder:
                         "--rsdx9-normvs", "--rsdx9-sw"])
     assert nv.rsdx9_mode == "normvs" and nv.rsdx9_sw and not nv.rsdx9_aa
     assert rt.rsdx9_mode == "unormrt" and rt.rsdx9_sw and not rt.rsdx9_aa
+    heap = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                          "--rsdx9-heap", "--rsdx9-sw"])
+    assert heap.texture_heap and heap.rsdx9_mode == "heap" and heap.rsdx9_sw and not heap.rsdx9_aa
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa

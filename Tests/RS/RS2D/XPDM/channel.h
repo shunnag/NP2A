@@ -13,6 +13,10 @@ enum { VRAM = 32 * 1024 * 1024 };
 #else
 enum { VRAM = XPDM_BYTES };
 #endif
+#ifndef RS_XPDM_DDI9
+#define texture_end9() VRAM
+#define display_bytes(p) VRAM
+#endif
 _Static_assert(FB_SIZE == 3145728 && XRES == 1024 && YRES == 768, "fixed NT5 primary reservation");
 #define TEST_QUERY CTL_CODE(FILE_DEVICE_VIDEO, 0x950, METHOD_BUFFERED, FILE_READ_ACCESS)
 #define TEST_BEGIN8 CTL_CODE(FILE_DEVICE_VIDEO, 0x953, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)

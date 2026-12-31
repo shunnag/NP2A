@@ -32,6 +32,7 @@ typedef struct {
 #ifdef RS_XPDM_DDI9
     BOOL volume_anisotropy, wrap_sm3, fixed8, packed_rgb, srgb_channels, front8888, glide_z24, glide_prefog;
     BOOL d24x4s4;
+    ULONG videoBytes;
 #endif
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample, texture4k, projected, sm3, lines, polygon_fill, smooth_lines, float_textures, fp_targets, independent_bits;
@@ -263,10 +264,20 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
     if (!DrvAssertMode(display, TRUE)) return NULL;
     if (!request(p->port, IOCTL_VIDEO_MAP_VIDEO_MEMORY, &req, sizeof(req), &memory, sizeof(memory))) goto fail;
     p->bits = memory.FrameBufferBase;
+#ifdef RS_XPDM_DDI9
+    if (!p->bits || (memory.FrameBufferLength != VRAM && memory.FrameBufferLength != ND2_TEXTURE_END))
+        goto fail;
+    p->videoBytes = memory.FrameBufferLength;
+#else
     if (!p->bits || memory.FrameBufferLength != VRAM) goto fail;
+#endif
     if (!request(p->port, IOCTL_VIDEO_QUERY_PUBLIC_ACCESS_RANGES, NULL, 0, &ranges, sizeof(ranges))) goto fail;
     p->registers = ranges.VirtualAddress;
     if (!p->registers || p->registers[0] != 0x3244504e) goto fail;
+#ifdef RS_XPDM_DDI9
+    if (p->videoBytes > VRAM && (p->registers[12] < p->videoBytes ||
+        !nd2_features6(p->registers[ND2_GPU_FEATURES6 / 4], ND2_TEXTURE_HEAP))) goto fail;
+#endif
     ULONG format = p->bpp == 16 ? BMF_16BPP : BMF_32BPP;
     ULONG hooks = p->bpp == 16 || p->pitch != STRIDE ? 0 : HOOK_BITBLT | HOOK_COPYBITS;
     p->surface = (HSURF)EngCreateBitmap(size, p->pitch, format, BMF_TOPDOWN, p->bits);

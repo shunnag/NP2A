@@ -8,7 +8,7 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.51 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.51 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.120 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.121 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -48,6 +48,10 @@ out/NP2A-RS.app/Contents/MacOS/NP2A-RS \
 ```
 
 5. もう一度フロッピーを入れ、`A:\RSSETUP.EXE` で認識を確認します。[ディスク内の手順](../../Guest/Windows2000/Voodoo2/d3d8/setup-gpu-ja.txt)に沿って、`A:\RSDX8.EXE` に `/info`、`/xrgb`、`/vs`、`/skin`、`/ps`、`/cube`、`/rtt` を順に指定して試します。戻す場合は導入前のHDDと画面設定を組み合わせます。
+
+DDI 9 版 0.8.121 以降では、既定の 64 MiB に
+[テクスチャ用の 128 MiB を追加](windows2000-dx9.md#テクスチャ用メモリの拡張)できます。
+描画先や深度の配置は変わりません。
 
 ### 起動直後の黒い画面
 
@@ -193,7 +197,7 @@ RS-GPU 0.7.22 と 0.8.33 から、対応する Mac 版を使うと、全画面�
 [**9 samples**](windows2000-dx9.md#08115-の-9-サンプル描画) も選べます。
 表示と深度の設定をそろえて比較してください。
 標準は **None** です。サンプルごとに描くため、数を増やすと処理時間と Mac 側のメモリ使用量が増えます。
-9 サンプルでは色と深度の一部を Mac 側に保持し、Windows の 64 MiB のビデオメモリに
+9 サンプルでは色と深度の一部を Mac 側に保持し、Windows 側の従来の 64 MiB に
 テクスチャや別の描画先を置けるようにします。
 
 セットアップ FD の `A:\RSDX8 /info` で現在の表示形式の対応を、

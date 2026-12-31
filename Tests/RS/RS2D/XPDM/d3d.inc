@@ -83,7 +83,7 @@ static BYTE *glide_heap9(void)
 static DWORD *map_table9(DWORD address)
 {
     if (!indexed_textures9() || !primary->bits ||
-        address < FB_SIZE || !allow(address, RS8_PALETTE_BYTES, VRAM)) return NULL;
+        address < FB_SIZE || !allow(address, RS8_PALETTE_BYTES, texture_end9())) return NULL;
     return (DWORD *)((BYTE *)primary->bits + address);
 }
 
@@ -101,7 +101,7 @@ static BOOL transfer9(const Upload9 *copy, unsigned levels)
         DWORD size = (u->slices - 1) * u->in_slice + (u->rows - 1) * u->in_pitch + u->bytes;
         DWORD out = (u->slices - 1) * u->out_slice + (u->rows - 1) * u->out_pitch + u->bytes;
         if (!process_range(u->source, 0, size) || u->destination < FB_SIZE ||
-            !allow(u->destination, out, VRAM)) break;
+            !allow(u->destination, out, texture_end9())) break;
         pin[count] = EngSecureMem((PVOID)u->source, size);
         if (!pin[count]) break;
     }
@@ -161,7 +161,7 @@ static DWORD lock_texture9(PDD_LOCKDATA d)
             offset = texture_lock_offset9(&image,left,d->rArea.top,right,d->rArea.bottom);
         }
     }
-    if (!offset || d->fpProcess < 0x10000 || d->fpProcess > 0x7fff0000u - VRAM) {
+    if (!offset || d->fpProcess < 0x10000 || d->fpProcess > 0x7fff0000u - texture_end9()) {
         d->ddRVal = DDERR_INVALIDPARAMS;
     } else {
         d->lpSurfData = (LPVOID)(d->fpProcess + offset);
@@ -673,7 +673,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                 keep_mip_targets9(owner, handle, tex, handles);
 #endif
             else if (tex && tex->levels == 1 && g->dwReserved1 && g->lPitch > 0 &&
-                     g->dwBlockSizeY <= (VRAM - g->fpVidMem) / (DWORD)g->lPitch &&
+                     g->dwBlockSizeY <= (texture_end9() - g->fpVidMem) / (DWORD)g->lPitch &&
                      g->dwBlockSizeY * (DWORD)g->lPitch >= g->dwReserved1)
                 owner->mip_bytes[tex - owner->images] = g->dwReserved1;
 #endif

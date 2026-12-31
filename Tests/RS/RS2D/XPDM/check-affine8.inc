@@ -16,7 +16,7 @@ static void affine_alpha(void)
                 .stage={.color=2, .color1=2, .alpha=2, .alpha1=2, .u=3, .v=3, .min=2, .mag=2, .mip=1}},
         .image={.width=2, .height=1, .levels=1, .format=RS8_8888, .offset={XPDM_HEAP}, .pitch={8}}};
     RS8Target target;
-    assert(rs8_target(&target, NULL, 1, &d, &q) && rs8_style_ok(&q));
+    assert(rs8_target(&target, NULL, 1, &d, &q) && rs8_style_ok(&q, XPDM_BYTES));
     RS8Vertex v[3*TILES];
     unsigned cases = 0;
     for (int slope = 0; slope < 2; ++slope) for (int step = -1; step <= 1; ++step) {

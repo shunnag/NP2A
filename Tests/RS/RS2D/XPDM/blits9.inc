@@ -166,7 +166,7 @@ static BOOL texture_source9(RS8Image *out, const Staging9 *entry, unsigned forma
 
 static DWORD mip_storage9(RS8Image *image)
 {
-    return rs8_mip_storage(image, VRAM);
+    return rs8_mip_storage(image, texture_end9());
 }
 
 static BOOL mip_chain9(const RS8Image *s, DWORD w, DWORD h, DWORD format)
@@ -204,7 +204,7 @@ static inline BOOL staged_mips9(const void *local, DWORD w, DWORD h, DWORD forma
 static inline DWORD texture_lock_offset9(const RS8Image *image, DWORD left, DWORD top,
                                          DWORD right, DWORD bottom)
 {
-    if (image->levels != 1 || !rs8_image_valid(image, FB_SIZE, VRAM) ||
+    if (image->levels != 1 || !rs8_image_valid(image, FB_SIZE, texture_end9()) ||
         left >= right || right > image->width || top >= bottom || bottom > image->height) return 0;
     unsigned base = image->offset[0], pitch = rs8_pitch_at(image,0);
     unsigned block = rs8_block_bytes(image->format);
@@ -293,7 +293,7 @@ static BOOL texblt9(Frame *f, const BYTE *p)
     // when it differs from the desktop. TEXBLT guarantees equal formats.
     if (!texture_source9(&src, from, dst->format) ||
         !rs8_image_layout(&src, 0x10000, 0x7fff0000u, 0) ||
-        !rs8_image_valid(dst, FB_SIZE, VRAM)) return FALSE;
+        !rs8_image_valid(dst, FB_SIZE, texture_end9())) return FALSE;
     unsigned x = wide(p + 8), y = wide(p + 12);
     RS8Rect r = {wide(p + 16), wide(p + 20), wide(p + 24), wide(p + 28)};
     if (r.left >= r.right || r.top >= r.bottom || r.right > src.width || r.bottom > src.height ||
@@ -455,7 +455,7 @@ static BOOL texture_source_rect9(Frame *f, DWORD key, unsigned level, Surface8 *
     if (!slot || f->volume_depth[slot-1] || (level && f->mip_filter[slot-1])) return FALSE;
     const Cube8 *cube = f->cube[slot-1];
     const RS8Image *im = cube ? &cube->map.face[face] : &f->images[slot-1];
-    if (level >= im->levels || !rs8_image_valid(im, FB_SIZE, VRAM)) return FALSE;
+    if (level >= im->levels || !rs8_image_valid(im, FB_SIZE, texture_end9())) return FALSE;
     unsigned base = rs8_offset_at(im, level), pitch = rs8_pitch_at(im, level);
     unsigned w = im->width >> level, h = im->height >> level;
     if (!w) w = 1;

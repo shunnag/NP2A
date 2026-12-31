@@ -60,7 +60,7 @@ static Palette9 *palette9(Frame *f, DWORD key)
 
 static BOOL store_palette9(const RS8Image *image, const Palette9 *p, BOOL opaque)
 {
-    if (!rs8_index_bytes(image->format) || !rs8_image_valid(image, FB_SIZE, VRAM)) return FALSE;
+    if (!rs8_index_bytes(image->format) || !rs8_image_valid(image, FB_SIZE, texture_end9())) return FALSE;
     DWORD address = image->offset[0] + rs8_pitch_at(image, 0) * image->height;
     DWORD *out = map_table9(address);
     if (!out) return FALSE;

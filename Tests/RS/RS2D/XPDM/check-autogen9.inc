@@ -111,7 +111,7 @@ static void automatic_levels9(void)
         for (unsigned k = 0; k < 6; ++k) assert(!base[k*128+64]);
     }
     RS8Image images[6];
-    assert(!rs8_auto_images(images, &q, FB_SIZE+5*512+336, 1024));
+    assert(!rs8_auto_images(images, &q, FB_SIZE+5*512+336, 1024, XPDM_BYTES));
     assert(mip_request9(&d, &q) == ND2_OK);
     for (unsigned k = 0; k < 6; ++k) assert(base[k*128+84] == 0x13372200+k);
     // 13 -> 6 -> 3 -> 1. The 13-wide level is padded. Check
@@ -146,4 +146,92 @@ static void automatic_levels9(void)
     }
     nd2_destroy(&d);
     printf("RS-GPU automatic mipmaps: %u texels, six cube faces, overlap and invalid packets OK\n", tested);
+}
+
+// Only texture sources may use the upper heap. Check both sides of
+// the old limit, the last complete mip tail and the first DDB page.
+static unsigned texture_rect9(ND2 *d, const ND2Rect *q)
+{
+    Machine *m = d->context;
+    memcpy(m->pages[0], q, sizeof *q);
+    nd2_write(d, ND2_CONTROL + 0x34, 4, 0x4000);
+    nd2_write(d, ND2_CONTROL + 0x38, 4, ND2_RECT);
+    return nd2_read(d, ND2_CONTROL + 0x3c, 4);
+}
+
+static void texture_heap9(void)
+{
+    Machine m = {.cards=1};
+    ND2 d;
+    const unsigned reg = ND2_CONTROL + ND2_GPU_FEATURES6;
+    const unsigned color = 0xff13a7cf;
+    RS8AutoMip q = {RS8_AUTOGEN_VERSION, sizeof q, 2, RS8_8888, 2, 2, 1, {{ND2_TEXTURE_END-20, 8}}};
+    for (unsigned expanded = 0; expanded <= 1; ++expanded) {
+        assert(nd2_create(&d, fetch_page, &m));
+        d.ddb = true;
+        if (expanded) assert(nd2_expand_vram(&d));
+        assert(nd2_texture_end(&d) == ND2_SIZE && !nd2_read(&d, reg, 4));
+        d.gpu = calloc(1, ND2_GPU_BYTES);
+        d.extension = dispatch;
+        d.state.active = 1;
+        d.state.mode = 2;
+        assert(d.gpu && nd2_features6(nd2_read(&d, reg, 4), ND2_TEXTURE_HEAP) == expanded);
+        if (expanded) break;
+        assert(mip_request9(&d, &q) == ND2_INVALID && !d.written);
+        nd2_destroy(&d);
+    }
+    const unsigned last = (ND2_TEXTURE_END-ND2_SIZE)/ND2_PAGE-1;
+    for (unsigned k = 0; k < 4; ++k) {
+        d.texture_epoch = 27;
+        nd2_write(&d, ND2_BASE+q.face[0].base+k*4, 4, color);
+        assert(!d.texture_epoch && !d.written);
+    }
+    assert(d.vram->bits[last/64] == (UINT64_C(1) << (last%64)));
+    d.texture_epoch = 29;
+    q.face[0].base += 4;
+    assert(mip_request9(&d, &q) == ND2_INVALID && d.texture_epoch == 29);
+    q.face[0].base -= 4;
+    assert(mip_request9(&d, &q) == ND2_OK && !d.texture_epoch && !d.written);
+    assert(d.pixels[ND2_TEXTURE_END/4-1] == color && !d.pixels[ND2_TEXTURE_END/4]);
+    // Only the 1x1 level crosses the page. No guest write touches it.
+    for (unsigned i = 0; i <= 1; ++i) {
+        unsigned base = ND2_SIZE + i * 2 * ND2_PAGE;
+        q.face[0].base = base - 16;
+        for (unsigned k = 0; k < 4; ++k)
+            nd2_write(&d, ND2_BASE+q.face[0].base+k*4, 4, color);
+        assert(!d.pixels[base/4] && !(d.vram->bits[0] & (1u << (2*i))));
+        assert(mip_request9(&d, &q) == ND2_OK && d.pixels[base/4] == color);
+        assert(d.written == ND2_SIZE && (d.vram->bits[0] & (1u << (2*i))));
+    }
+    assert(d.vram->bits[0] == 7);
+    RS8Packet draw = {.version=RS8_VERSION_XRGB, .size=sizeof draw, .cards=1, .width=8, .height=8,
+        .vertices=0x4ff1, .bytes=128, .stride=32, .fvf=0x1c4, .primitive=RS8_FAN, .count=2,
+        .style={.cull=1, .shade=2,
+                .stage={.color=2, .color1=2, .alpha=2, .alpha1=2, .u=3, .v=3, .min=1, .mag=1, .mip=1}},
+        .image={.width=1, .height=1, .levels=1, .format=RS8_8888, .offset={ND2_TEXTURE_END-4}, .pitch={4}}};
+    struct Vertex {float x,y,z,rw; uint32_t color,secondary; float u,v;} vertices[4] = {
+        {0,0,.5f,1,~0u,0,0,0}, {8,0,.5f,1,~0u,0,1,0},
+        {8,8,.5f,1,~0u,0,1,1}, {0,8,.5f,1,~0u,0,0,1}};
+    memcpy((BYTE *)m.pages + draw.vertices-0x4000, vertices, sizeof vertices);
+    assert(issue8(&d, &draw, RS8_DRAW) == ND2_OK);
+    assert(issue8(&d, &draw, RS8_END) == ND2_OK);
+    CopyRequest read = {XPDM_VERSION, sizeof read, XPDM_XRGB, 1, ND2_SIZE, 32, 8, 8};
+    assert(issue(&d, read.code, &read) == ND2_INVALID);
+    read.base = XPDM_HEAP;
+    assert(issue(&d, read.code, &read) == ND2_OK);
+    for (unsigned i = 0; i < 64; ++i) assert(d.pixels[XPDM_HEAP/4+i] == (color & 0xffffff));
+    draw.image.offset[0] = ND2_TEXTURE_END;
+    assert(issue8(&d, &draw, RS8_DRAW) == ND2_UNSUPPORTED);
+    draw.image.offset[0] = ND2_DDB_FIRST;
+    assert(issue8(&d, &draw, RS8_DRAW) == ND2_UNSUPPORTED);
+    ND2Rect rect = {.version=ND2_RECT_TEXTURE, .size=sizeof rect, .operation=ND2_RECT_COPY,
+        .bits=32, .width=1, .height=1, .source={ND2_TEXTURE_END-4,4,1,1,0,0}, .target={XPDM_HEAP,4,1,1,0,0}};
+    assert(texture_rect9(&d, &rect) == ND2_OK && d.pixels[XPDM_HEAP/4] == color);
+    rect.source.base += 4;
+    assert(texture_rect9(&d, &rect) == ND2_INVALID);
+    rect.source.base = XPDM_HEAP;
+    rect.target.base = ND2_SIZE;
+    assert(texture_rect9(&d, &rect) == ND2_INVALID);
+    nd2_destroy(&d);
+    puts("RS-GPU texture heap: bounds, scanout exclusion, cache invalidation and sparse mips OK");
 }

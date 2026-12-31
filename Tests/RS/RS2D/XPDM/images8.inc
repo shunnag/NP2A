@@ -313,7 +313,7 @@ static BOOL record_chain(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image,
         s = a->lpAttached;
         if (handles) handles[image->levels-1] = s->lpSurfMore ? s->lpSurfMore->dwSurfaceHandle : 0;
     }
-    return pool == DDSCAPS_SYSTEMMEMORY || rs8_image_valid(image, FB_SIZE, VRAM);
+    return pool == DDSCAPS_SYSTEMMEMORY || rs8_image_valid(image, FB_SIZE, display_bytes(p));
 }
 
 static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD *handles)
@@ -325,7 +325,7 @@ static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image,
         // DirectDraw replaces dwBlockSizeX with lpVidMemHeap when it
         // allocates the block. Use the saved row count and actual pitch.
         if (!p->bits || g->lPitch <= 0 ||
-            g->dwBlockSizeY > (VRAM - g->fpVidMem) / (DWORD)g->lPitch ||
+            g->dwBlockSizeY > (display_bytes(p) - g->fpVidMem) / (DWORD)g->lPitch ||
             g->dwBlockSizeY * (DWORD)g->lPitch < rs8_level_bytes(image, 0)) return FALSE;
         DWORD *table = (DWORD *)((BYTE *)p->bits + g->fpVidMem + g->lPitch * g->wHeight);
         for (unsigned i = 0; i < 256; ++i) table[i] = 0xffffffff;

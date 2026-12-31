@@ -22,7 +22,7 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
             if (m->depth) {
                 if (!rs8_layer_state(s) || !rs8_matches_image(s->color, m->face[0].format)) return false;
             } else {
-                for (unsigned k = 0; k < faces; ++k) if (!rs8_layer_ok(m->face + k, s)) return false;
+                for (unsigned k = 0; k < faces; ++k) if (!rs8_layer_ok(m->face + k, s, nd2_texture_end(d))) return false;
             }
         }
         if (tmu) {
@@ -218,7 +218,7 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PS20State *storage, un
         if (!(ps->program.samples & (1u << j))) {
             if (cascade && j < ps->program.addressing) {
                 m->face->format = RS8_COLOR_ONLY;
-                if (!rs8_layer_ok(m->face, &m->stage)) return false;
+                if (!rs8_layer_ok(m->face, &m->stage, nd2_texture_end(d))) return false;
             }
             continue;
         }
@@ -835,7 +835,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     // are bypassed by pixel shaders. Fog, alpha, depth and blending remain.
     q->image = (RS8Image){0};
     bool cascade = q->op == RS8_PS_CASCADE || q->op == RS8_CASCADE6 || q->op == RS8_CASCADE8;
-    if (!rs8_style_ok(q) || !nd2_request(d, &call, sizeof call) ||
+    if (!rs8_style_ok(q, nd2_texture_end(d)) || !nd2_request(d, &call, sizeof call) ||
         (q->style.z > 1 && call.vertex.binding.program) ||
         !(wide ? rs8_ps20_open(d, &call.pixel, &storage) : rs8_ps_open(d, &call, &storage, q->op)))
         return ND2_INVALID;

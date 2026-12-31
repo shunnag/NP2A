@@ -16,10 +16,11 @@
 enum { ND2_SIZE = 64 * 1024 * 1024, ND2_PAGE = 4096 };
 
 // NPDISP 0.4 reserves the last 32 MiB of a 256 MiB aperture for
-// device bitmaps. The RS-GPU heap and primary image stay in the
-// original 64 MiB. Save only pages written beyond that range.
+// device bitmaps. Scanout, targets and private samples stay in the
+// original 64 MiB. Only texture storage can extend past that boundary.
 enum {
     ND2_APERTURE = 0x10000000, ND2_DDB_FIRST = 0x0e000000,
+    ND2_TEXTURE_END = 192 * 1024 * 1024,
     ND2_EXTRA_PAGES = (ND2_APERTURE - ND2_SIZE) / ND2_PAGE
 };
 typedef struct { uint64_t bits[ND2_EXTRA_PAGES / 64]; } ND2VramPages;
@@ -118,7 +119,7 @@ static inline bool nd2_features5(uint32_t value, uint32_t bits)
 enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2,
        ND2_INDEX32 = 4, ND2_OPAQUE_BLIT = 8, ND2_UNORM_TARGETS = 16, ND2_VERTEX_CXV8U8 = 32,
        ND2_GLIDE_1555 = 64, ND2_MULTISAMPLE9 = 128, ND2_GLIDE_SS2 = 256, ND2_GLIDE_SS2A1 = 512,
-       ND2_GLIDE_SS2A8 = 1024, ND2_GLIDE_SS4 = 2048 };
+       ND2_GLIDE_SS2A8 = 1024, ND2_GLIDE_SS4 = 2048, ND2_TEXTURE_HEAP = 4096 };
 
 static inline bool nd2_features6(uint32_t value, uint32_t bits)
 {
@@ -283,6 +284,20 @@ typedef struct ND2 {
     uint32_t stats_starts, stats_reads; // diagnostic totals, independent of guest resets
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
 } ND2;
+
+static inline unsigned nd2_texture_end(const ND2 *d)
+{
+    return d->gpu && d->vram ? ND2_TEXTURE_END : ND2_SIZE;
+}
+
+// Only for checked, non-empty ranges between ND2_SIZE and ND2_APERTURE.
+// CPU uploads and GPU-generated mip levels share the sparse dirty map.
+static inline void nd2_mark_vram(ND2 *d, unsigned start, unsigned end)
+{
+    unsigned first = (start - ND2_SIZE) / ND2_PAGE, last = (end - 1 - ND2_SIZE) / ND2_PAGE;
+    for (unsigned i = first; i <= last; ++i)
+        d->vram->bits[i / 64] |= UINT64_C(1) << (i % 64);
+}
 
 // Both banks are updated together. Call only for checked, non-empty
 // half-open intervals within the original 64 MiB heap.

@@ -76,7 +76,7 @@ static BOOL record_volume9(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *im, 
         s = sub;
     }
     if (storage) *storage = layout;
-    return pool == DDSCAPS_SYSTEMMEMORY || rs8_volume_valid(im,depth,FB_SIZE,VRAM);
+    return pool == DDSCAPS_SYSTEMMEMORY || rs8_volume_valid(im,depth,FB_SIZE,display_bytes(p));
 }
 
 static BOOL register_volume9(Frame *f, Display *p, PDD_SURFACE_LOCAL s, RS8Image *im)

@@ -12,6 +12,9 @@ typedef struct {
     ULONG *control;
     PVOID screen, registers;
     ULONG screenRefs, regRefs, current, available;
+#ifdef RS_XPDM_DDI9
+    ULONG videoBytes;
+#endif
 #ifdef RS_XPDM_LAB
     struct { ULONG process; PVOID addr; } shares[16];
 #ifndef RS_XPDM_GPU
@@ -19,6 +22,12 @@ typedef struct {
 #endif
 #endif
 } Adapter;
+
+#ifdef RS_XPDM_DDI9
+#define adapter_bytes(a) ((a)->videoBytes)
+#else
+#define adapter_bytes(a) VRAM
+#endif
 
 // Keep index zero and the off-screen heap stable across mode changes.
 #define LINEAR_FLAGS (VIDEO_MODE_LINEAR | VIDEO_MODE_GRAPHICS | VIDEO_MODE_COLOR)
@@ -71,6 +80,25 @@ static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
     // Size is in bytes (Win32_VideoController.AdapterRAM). Report the
     // memory visible to DirectDraw, never the sum of attached PCI cards.
     ULONG memory = VRAM;
+#ifdef RS_XPDM_DDI9
+    // The larger aperture is optional. Reclaim both resources together.
+    // A failed extension must leave the ordinary adapter usable.
+    if (VideoPortReadRegisterUlong(a->control + 12) >= ND2_TEXTURE_END &&
+        nd2_features6(VideoPortReadRegisterUlong(a->control + ND2_GPU_FEATURES6 / 4), ND2_TEXTURE_HEAP)) {
+        r[0].RangeLength = ND2_TEXTURE_END;
+        if (VideoPortVerifyAccessRanges(a, 2, r) == NO_ERROR) memory = ND2_TEXTURE_END;
+        else {
+            r[0].RangeLength = VRAM;
+            result = VideoPortVerifyAccessRanges(a, 2, r);
+            if (result != NO_ERROR) {
+                VideoPortFreeDeviceBase(a, a->control);
+                a->control = NULL;
+                return result;
+            }
+        }
+    }
+    a->videoBytes = memory;
+#endif
     VideoPortSetRegistryParameters(a, L"HardwareInformation.MemorySize", &memory, sizeof(memory));
 #define IDENTIFY(field, name) VideoPortSetRegistryParameters(a, L"HardwareInformation." field, name, sizeof(name))
     IDENTIFY(L"DacType", L"Digital");
@@ -225,10 +253,23 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         if (length < sizeof(VIDEO_MEMORY) || p->OutputBufferLength < sizeof(*v))
             return ERROR_INSUFFICIENT_BUFFER;
         if (((PVIDEO_MEMORY)in)->RequestedVirtualAddress) return ERROR_INVALID_PARAMETER;
-        status = mapping(a, &a->screen, FB, VRAM);
+        status = mapping(a, &a->screen, FB, adapter_bytes(a));
+#ifdef RS_XPDM_DDI9
+        // A fragmented NT5 kernel may have enough PTEs for only the
+        // original heap. Never shrink a live screen or shared mapping.
+        if (status != NO_ERROR && !a->screen && a->videoBytes > VRAM) {
+            for (unsigned i = 0; i < 16; ++i) if (a->shares[i].addr) return status;
+            status = mapping(a, &a->screen, FB, VRAM);
+            if (status == NO_ERROR) {
+                a->videoBytes = VRAM;
+                VideoPortSetRegistryParameters(a, L"HardwareInformation.MemorySize",
+                                               &a->videoBytes, sizeof(a->videoBytes));
+            }
+        }
+#endif
         if (status != NO_ERROR) return status;
         v->VideoRamBase = v->FrameBufferBase = a->screen;
-        v->VideoRamLength = v->FrameBufferLength = VRAM;
+        v->VideoRamLength = v->FrameBufferLength = adapter_bytes(a);
         p->StatusBlock->Information = sizeof(*v);
         return NO_ERROR;
     }

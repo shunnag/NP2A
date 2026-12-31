@@ -61,7 +61,8 @@ static void rs8_downsample9(uint32_t *ram, const RS8Image *s, unsigned filter)
     }
 }
 
-static bool rs8_auto_images(RS8Image *images, const RS8AutoMip *q, unsigned scan, unsigned visible)
+static bool rs8_auto_images(RS8Image *images, const RS8AutoMip *q, unsigned scan, unsigned visible,
+                            unsigned limit)
 {
     if (q->version != RS8_AUTOGEN_VERSION || q->size != sizeof *q ||
         !rs8_auto_format(q->format) || q->filter < 1 || q->filter > 3 ||
@@ -75,7 +76,7 @@ static bool rs8_auto_images(RS8Image *images, const RS8AutoMip *q, unsigned scan
         RS8Image *s = images + j;
         *s = (RS8Image){.width=q->width, .height=q->height, .format=q->format};
         if (base < XPDM_HEAP || !rs8_append_level(s, base, q->face[j].pitch)) return false;
-        unsigned bytes = rs8_mip_storage(s, XPDM_BYTES);
+        unsigned bytes = rs8_mip_storage(s, limit);
         if (!bytes) return false;
         end[j] = base + bytes;
         if (base < scan + visible && scan < end[j]) return false;
@@ -92,7 +93,8 @@ static unsigned rs8_autogen9(ND2 *d)
     unsigned w, h;
     if (!d->gpu) return ND2_UNSUPPORTED;
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &q, sizeof q) ||
-        !rs8_auto_images(images, &q, d->scan_base, w*h*(d->state.active == ND2_RGB565 ? 2 : 4)))
+        !rs8_auto_images(images, &q, d->scan_base, w*h*(d->state.active == ND2_RGB565 ? 2 : 4),
+                         nd2_texture_end(d)))
         return ND2_INVALID;
     d->texture_epoch = 0;
     for (unsigned j = 0; j < q.count; ++j) {
@@ -100,6 +102,12 @@ static unsigned rs8_autogen9(ND2 *d)
         // A complete implicit tail ends in a tightly packed 1x1.
         // Include it in snapshots even when the guest only wrote level 0.
         unsigned end = rs8_offset_at(images + j, images[j].levels - 1) + 4;
+        unsigned start = rs8_offset_at(images + j, 0);
+        if (end > ND2_SIZE) {
+            nd2_mark_vram(d, start < ND2_SIZE ? ND2_SIZE : start, end);
+            if (start >= ND2_SIZE) continue;
+            end = ND2_SIZE;
+        }
         if (end > d->written) d->written = end;
     }
     return ND2_OK;

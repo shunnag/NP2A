@@ -13,7 +13,7 @@ static bool rs8_program_map(ND2 *request, RS8PSMap *m, unsigned faces, bool volu
     if (volume) {
         RS8Volume v;
         if (faces != 1 || !nd2_request(request, &v, sizeof v) ||
-            !rs8_volume_valid(&v.image, v.depth, XPDM_HEAP, XPDM_BYTES) ||
+            !rs8_volume_valid(&v.image, v.depth, XPDM_HEAP, nd2_texture_end(request)) ||
             v.address_w < 1 || v.address_w > 5) return false;
         m->face[0] = v.image;
         m->depth = v.depth;
@@ -26,7 +26,7 @@ static bool rs8_program_map(ND2 *request, RS8PSMap *m, unsigned faces, bool volu
         return false;
     for (unsigned k = 0; k < faces; ++k) {
         const RS8Image *im = m->face + k;
-        if (!rs8_image_valid(im, XPDM_HEAP, XPDM_BYTES)) return false;
+        if (!rs8_image_valid(im, XPDM_HEAP, nd2_texture_end(request))) return false;
         if (faces == 6 && (rs8_index_bytes(im->format) || rs8_pair_format(im->format) || im->width != im->height ||
             im->width != m->face->width || im->levels != m->face->levels ||
             im->format != m->face->format)) return false;

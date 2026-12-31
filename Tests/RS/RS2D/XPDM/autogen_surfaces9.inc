@@ -26,8 +26,8 @@ static BOOL tail_chain9(PDD_SURFACE_LOCAL s, RS8Image *image)
 {
     const DD_SURFACE_GLOBAL *g = s->lpGbl;
     if ((automatic9(s) && !rs8_auto_format(image->format)) || !g->dwReserved1 || g->lPitch <= 0 ||
-        g->fpVidMem < FB_SIZE || g->fpVidMem >= VRAM ||
-        g->dwBlockSizeY > (VRAM - g->fpVidMem) / (DWORD)g->lPitch ||
+        g->fpVidMem < FB_SIZE || g->fpVidMem >= texture_end9() ||
+        g->dwBlockSizeY > (texture_end9() - g->fpVidMem) / (DWORD)g->lPitch ||
         g->dwBlockSizeY * (DWORD)g->lPitch < g->dwReserved1) return FALSE;
     return mip_storage9(image) == g->dwReserved1;
 }

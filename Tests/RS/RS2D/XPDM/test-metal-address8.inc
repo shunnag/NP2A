@@ -37,7 +37,7 @@ static void metal_address8(bool dxt, bool linear, bool compute, bool replay, boo
                 q.style.destination = 6;
             }
         }
-        assert(rs8_layer_ok(&q.image, stage));
+        assert(rs8_layer_ok(&q.image, stage, XPDM_BYTES));
         RS8Vertex v[6];
         quad(v, x*N, y*N, N, N, 1);
         for (unsigned j = 0; j < 6; ++j) {

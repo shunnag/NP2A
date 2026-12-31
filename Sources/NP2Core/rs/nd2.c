@@ -6,6 +6,7 @@
 #include "nd2_rect.h"
 #include "voodoo2/float9.h"
 #include "mixreg.h"
+_Static_assert(ND2_TEXTURE_END > ND2_SIZE && ND2_TEXTURE_END <= ND2_DDB_FIRST, "separate texture and DDB heaps");
 _Static_assert((unsigned)ND2_DD_END <= ND2_SIZE, "DirectDraw heap exceeds NPDISP memory");
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,14 +76,6 @@ bool nd2_expand_vram(ND2 *d)
     d->pixels = pixels;
     d->vram = map;
     return true;
-}
-
-// Only the primary 64 MiB can be scanned out or sampled by the GPU.
-static void mark_vram(ND2 *d, unsigned start, unsigned end)
-{
-    unsigned first = (start - ND2_SIZE) / ND2_PAGE, last = (end - 1 - ND2_SIZE) / ND2_PAGE;
-    for (unsigned i = first; i <= last; ++i)
-        d->vram->bits[i / 64] |= UINT64_C(1) << (i % 64);
 }
 
 void nd2_destroy(ND2 *d)
@@ -598,7 +591,7 @@ static unsigned blit(ND2 *d)
         for (int y = box.top; y < box.bottom; ++y, offset += w) {
             unsigned at = dst_base / 4 + y * pitch + box.left;
             uint32_t *out = dst_ram ? d->scratch + total + offset : d->pixels + at;
-            if (dst_base) mark_vram(d, 4 * at, 4 * (at + w));
+            if (dst_base) nd2_mark_vram(d, 4 * at, 4 * (at + w));
             switch (rop) {
             case 0x00: case 0xff: memset(out, rop, 4 * w); break;
             default: source_row(out, d->scratch + offset, w, rop); break;
@@ -777,7 +770,8 @@ static bool plane_bounds(const ND2 *d, const ND2Plane *p, const ND2Rect *r,
         r->height > p->height - p->y) return false;
     if (!p->base) return p->width == w && p->height == h && p->pitch == w * step;
     unsigned span = p->pitch * p->height;
-    if (p->base < ND2_DD_FIRST || span > ND2_DD_END || p->base > ND2_DD_END - span) return false;
+    unsigned limit = texture ? nd2_texture_end(d) : ND2_DD_END;
+    if (p->base < ND2_DD_FIRST || span > limit || p->base > limit - span) return false;
     // Pending flips have already drained. A hidden texture or floating target
     // can have a greater pixel size than the current scan page.
     unsigned visible = w*h*(d->state.active == ND2_RGB565 ? 2 : 4);
@@ -1331,7 +1325,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         (d->gpu && d->banks9 && d->gpu_capacity >= 9 ?
                             ND2_MULTISAMPLE9 | ND2_GLIDE_SS2 | ND2_GLIDE_SS2A8 | ND2_GLIDE_SS4 |
                             (d->output ? ND2_GLIDE_SS2A1 : 0) : 0) |
-                        (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
+                        (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0) |
+                        (nd2_texture_end(d) > ND2_SIZE ? ND2_TEXTURE_HEAP : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }
     case ND2_GPU_FEATURES5: return d->gpu ? ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY |
@@ -1605,7 +1600,8 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         memcpy((uint8_t *)d->pixels + off, &value, n);
         unsigned end = off + n;
         if (end > ND2_SIZE) {
-            mark_vram(d, off < ND2_SIZE ? ND2_SIZE : off, end);
+            if (off < ND2_TEXTURE_END) d->texture_epoch = 0;
+            nd2_mark_vram(d, off < ND2_SIZE ? ND2_SIZE : off, end);
             if (off >= ND2_SIZE) return;
             end = ND2_SIZE;
         }

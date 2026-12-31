@@ -152,6 +152,8 @@ void rs_v2_reset(void)
         }
         if (rs_nd2.gpu) {
             rs_gpu_active = true;
+            if (rs_nd2.vram)
+                fprintf(stderr, "RS-GPU texture_end_mb=%u\n", nd2_texture_end(&rs_nd2) >> 20);
             const char *profile = getenv("NP2A_RS_GPU_RASTER");
             const char *bits = getenv("NP2A_RS_GPU_SUBPIXEL");
             const char *lod = getenv("NP2A_RS_GPU_LOD");

@@ -4,7 +4,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static DWORD volume_storage9(RS8Image *im, unsigned depth)
 {
-    if (im->levels != 1 || !rs8_volume_valid(im, depth, 0, VRAM)) return 0;
+    if (im->levels != 1 || !rs8_volume_valid(im, depth, 0, texture_end9())) return 0;
     unsigned w = im->width, h = im->height, format = im->format;
     unsigned base = im->offset[0], bytes = im->pitch[0] * rs8_rows(format, h) * depth;
     while (w > 1 || h > 1 || depth > 1) {
@@ -12,10 +12,10 @@ static DWORD volume_storage9(RS8Image *im, unsigned depth)
         h = rs8_volume_dim(h, 1);
         depth = rs8_volume_dim(depth, 1);
         unsigned pitch = (rs8_volume_row(format, w) + 3) & ~3u;
-        if (!allow(base, bytes, VRAM) || !rs8_append_level(im, base + bytes, pitch)) return 0;
+        if (!allow(base, bytes, texture_end9()) || !rs8_append_level(im, base + bytes, pitch)) return 0;
         bytes += pitch * rs8_rows(format, h) * depth;
     }
-    return allow(base, bytes, VRAM) ? bytes : 0;
+    return allow(base, bytes, texture_end9()) ? bytes : 0;
 }
 
 // DdLock packs the two Z bounds into the high words of left and right.
@@ -25,7 +25,7 @@ static inline DWORD volume_lock_offset9(const RS8Image *im, unsigned depth, unsi
                                         DWORD left, DWORD top, DWORD right, DWORD bottom)
 {
     unsigned front = left >> 16, back = right >> 16;
-    if (im->levels != 1 || !rs8_volume_valid(im, depth, FB_SIZE, VRAM) ||
+    if (im->levels != 1 || !rs8_volume_valid(im, depth, FB_SIZE, texture_end9()) ||
         slice != im->pitch[0] * rs8_rows(im->format, im->height) ||
         front >= back || back > depth) return 0;
     DWORD first = texture_lock_offset9(im,left & 65535,top,right & 65535,bottom);
@@ -83,7 +83,7 @@ static BOOL volumeblt9(Frame *f, const BYTE *p)
     RS8Image *local = &f->images[to-1], src, expanded;
     if (!rs8_volume_format(local->format, f->volume_formats) ||
         !volume_source9(&src, from, local->format) ||
-        !rs8_volume_valid(local, depth, FB_SIZE, VRAM)) return FALSE;
+        !rs8_volume_valid(local, depth, FB_SIZE, texture_end9())) return FALSE;
 
     unsigned x = wide(p+8), y = wide(p+12), z = wide(p+16);
     RS8Rect box = {wide(p+20),wide(p+24),wide(p+28),wide(p+32)};

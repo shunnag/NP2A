@@ -2,6 +2,13 @@
  * after a round trip through all started WDM devices.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "nd2_rect.h"
+#ifdef RS_XPDM_DDI9
+#define display_bytes(p) ((p)->videoBytes)
+static inline DWORD texture_end9(void)
+{
+    return primary ? primary->videoBytes : VRAM;
+}
+#endif
 static void zero_bytes(void *p, unsigned n)
 {
     unsigned char *v = p;
@@ -13,7 +20,7 @@ static DWORD APIENTRY rs_map(PDD_MAPMEMORYDATA q)
     VIDEO_SHARE_MEMORY in = {0};
     VIDEO_SHARE_MEMORY_INFORMATION out;
     in.ProcessHandle = q->hProcess;
-    in.ViewSize = VRAM;
+    in.ViewSize = display_bytes(p);
     BOOL ok;
     if (q->bMap) {
         ok = request(p->port, IOCTL_VIDEO_SHARE_VIDEO_MEMORY, &in, sizeof(in), &out, sizeof(out));
@@ -811,9 +818,29 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->wait_flip = nd2_features(features, ND2_WAIT_FLIP);
     EngReleaseSemaphore(lock);
 #endif
+#ifdef RS_XPDM_DDI9
+    *n = display_bytes(p) > VRAM ? 2 : 1;
+#else
     *n = 1;
+#endif
     *fourcc = 0;
     if (mem) {
+#ifdef RS_XPDM_DDI9
+        if (*n == 2) {
+            // DirectDraw tries the heaps in order. Reserve the low heap
+            // for surfaces, scanout and depth. Neither allocation pass
+            // may put a renderable texture in the upper heap.
+            zero_bytes(mem, sizeof(*mem));
+            mem->dwFlags = VIDMEM_ISLINEAR;
+            mem->fpStart = VRAM;
+            mem->fpEnd = display_bytes(p) - 1;
+            mem->ddsCaps.dwCaps = mem->ddsCapsAlt.dwCaps =
+                DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_PRIMARYSURFACE |
+                DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER | DDSCAPS_FLIP | DDSCAPS_OVERLAY |
+                DDSCAPS_ZBUFFER | DDSCAPS_EXECUTEBUFFER;
+            ++mem;
+        }
+#endif
         zero_bytes(mem, sizeof(*mem));
         mem->dwFlags = VIDMEM_ISLINEAR;
         mem->fpStart = FB_SIZE;
@@ -853,8 +880,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
 #ifdef RS_XPDM_DX8
     c->ddsCaps.dwCaps |= DDSCAPS_MIPMAP | DDSCAPS_COMPLEX;
 #endif
-    c->dwVidMemTotal = VRAM;
-    c->dwVidMemFree = VRAM - FB_SIZE;
+    c->dwVidMemTotal = display_bytes(p);
+    c->dwVidMemFree = display_bytes(p) - FB_SIZE;
     c->dwRops[0xcc >> 5] |= 1u << (0xcc & 31);
     init_d3d(info);
     return TRUE;

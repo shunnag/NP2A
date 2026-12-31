@@ -22,6 +22,7 @@ enum { TRUE = 1, FALSE = 0, XRES = 1024, YRES = 768, STRIDE = 4096, FB_SIZE = ST
 #include "voodoo2/transfer.h"
 #include "voodoo2/draw8.h"
 #include "voodoo2/generate9.h"
+#include "nd2_rect.h"
 
 static void put(BYTE *p, DWORD x)
 {
@@ -609,6 +610,7 @@ int main(void)
     integrated_gpu();
     affine_alpha();
     automatic_levels9();
+    texture_heap9();
     (void)xpdmInterface;
     parser();
     depth_values();

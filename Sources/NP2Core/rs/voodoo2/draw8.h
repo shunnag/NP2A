@@ -167,14 +167,14 @@ static bool rs8_layer_state(const RS8Stage *t)
            rs8_mip_valid(t) && rs8_operands_valid(t);
 }
 
-static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
+static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t, unsigned limit)
 {
     bool valid = image->format == RS8_COLOR_ONLY ? !image->levels && rs8_untextured(t) :
-                  rs8_image_valid(image, XPDM_HEAP, XPDM_BYTES) && rs8_matches_image(t->color, image->format);
+                  rs8_image_valid(image, XPDM_HEAP, limit) && rs8_matches_image(t->color, image->format);
     return valid && rs8_layer_state(t);
 }
 
-static bool rs8_style_ok(const RS8Packet *q)
+static bool rs8_style_ok(const RS8Packet *q, unsigned limit)
 {
     const RS8Style *s = &q->style;
     if (s->cull < 1 || s->cull > 3 || (s->shade != RS8_SHADE_PERSPECTIVE && (s->shade < 1 || s->shade > 2)) ||
@@ -184,7 +184,7 @@ static bool rs8_style_ok(const RS8Packet *q)
         (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
         (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
         ((s->blend & 7) && (!rs8_blend_factor(s->source) || !rs8_blend_factor(s->destination)))) return false;
-    return !rs8_active(&q->image) || rs8_layer_ok(&q->image, &s->stage);
+    return !rs8_active(&q->image) || rs8_layer_ok(&q->image, &s->stage, limit);
 }
 
 static uint16_t rs8_index16(const uint8_t *p)
@@ -1547,7 +1547,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     case RS8_DUAL_MODEL:
     case RS8_DRAW:
     case RS8_MODEL: {
-        if (!rs8_style_ok(&q)) return ND2_UNSUPPORTED;
+        if (!rs8_style_ok(&q, nd2_texture_end(d))) return ND2_UNSUPPORTED;
         RS8Vertex *verts;
         RS8VSDraw draw;
         RS8Triple *state = &draw.triple;
@@ -1570,7 +1570,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             if (triple) {
                 r.third = state->third.layer;
                 if (r.third.stage.color <= 1 || rs8_bump(r.third.stage.color) ||
-                    !rs8_layer_ok(&r.third.image, &r.third.stage)) return ND2_UNSUPPORTED;
+                    !rs8_layer_ok(&r.third.image, &r.third.stage, nd2_texture_end(d))) return ND2_UNSUPPORTED;
             }
             if ((first && !r.next.image.levels) || (middle && !r.third.image.levels))
                 return ND2_UNSUPPORTED;
@@ -1582,7 +1582,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                     if (!(fabsf(r.bump[i]) <= 32768.f)) return ND2_INVALID;
             }
             if (!rs8_active(&q.image) || q.style.stage.color <= 1 || r.next.stage.color <= 1 ||
-                !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
+                !rs8_layer_ok(&r.next.image, &r.next.stage, nd2_texture_end(d))) return ND2_UNSUPPORTED;
         } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
 #ifdef RS8_METAL
         // User planes are evaluated before projection on the host.

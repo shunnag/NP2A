@@ -268,7 +268,7 @@ static BOOL binding8(Frame *f, unsigned stage, DWORD key, unsigned op, RS8Image 
         // A registration cannot change between replace8 and forget8.
         // Changing samplers alone never changes its layout.
         if (!f->checked[slot - 1]) {
-            if (!rs8_image_valid(&f->images[slot - 1], FB_SIZE, VRAM)) return FALSE;
+            if (!rs8_image_valid(&f->images[slot - 1], FB_SIZE, texture_end9())) return FALSE;
             f->checked[slot - 1] = 1;
         }
         vertex_copy8(out, &f->images[slot - 1], sizeof(*out));
@@ -775,7 +775,7 @@ static BOOL texture_ok(Frame *f)
 #else
     return f->tex < RS8_HANDLES && (f->transform == 0 || f->transform == 2) &&
            rs8_matches_image(f->packet.style.stage.color, f->images[f->tex].format) &&
-           rs8_image_valid(&f->images[f->tex], FB_SIZE, VRAM);
+           rs8_image_valid(&f->images[f->tex], FB_SIZE, texture_end9());
 #endif
 }
 
