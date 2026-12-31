@@ -175,6 +175,8 @@ On a Mac with an active display, run `NP2A_TEST_PRESENTATION=1 Scripts/test-mac 
 
 In the app self-test report, `audio.underruns` counts calls that ran short after playback began. `audio.underrunFrames` counts the missing stereo frames in those calls. A request for 256 frames that receives only 128 adds one underrun and 128 missing frames. Divide by `audio.sampleRate` for seconds. The interval field is `audioUnderrunFrames`. Priming, silent fast forward and frames dropped to limit latency are excluded.
 
+The self-test records audio from the last periodic sample to the end of playback in `audio.partialInterval`. Rates and save checks still use only the full seconds in `intervals`. If the audio output stayed the same, add the partial interval to the full ones to check total underruns, padded frames and dropped frames.
+
 Launch the app with `NP2A_TRACE_PACING=1` to sample normal-speed frames. It keeps the worst examples of late starts, time in the core, CPU time on the emulation thread, the difference between elapsed and CPU time, publication time and increases in the underrun counter. It also keeps the first twelve frames with underruns. One frame can qualify more than once. Each sample prints two lines to stdout at shutdown. Times are in nanoseconds.
 
 - `NP2A_PACING` gives the frame number, lateness, elapsed core time, post-core time, queued and target audio frames, and cumulative underruns.

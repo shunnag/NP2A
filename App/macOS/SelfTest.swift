@@ -400,9 +400,33 @@ enum SelfTest {
         }
     }
 
-    /// Samples taken once a second while the machine runs.
+    /// Full seconds are used for playback rates and state-save checks.
+    /// Sample the remaining audio separately when playback ends.
+    @MainActor
     final class Sampler {
         var intervals: [[String: Any]] = []
+        private weak var previousOutput: AudioOutput?
+        private var previousStats: AudioOutput.Statistics?
+
+        init(audio: AudioOutput?) {
+            previousOutput = audio
+            previousStats = audio?.statistics
+            _ = audio?.takeIntervalPeak()
+        }
+
+        func addAudio(_ output: AudioOutput, stats: AudioOutput.Statistics, to sample: inout [String: Any]) {
+            // A reset can replace the output and restart its counters.
+            let last = output === previousOutput ? previousStats : nil
+            sample["audioPeak"] = Double(output.takeIntervalPeak()) / 32768
+            sample["audioRMS"] = AudioOutput.Statistics.rms(
+                sumSquares: stats.sumSquares &- (last?.sumSquares ?? 0),
+                samples: stats.sampleCount &- (last?.sampleCount ?? 0))
+            sample["audioDroppedFrames"] = stats.droppedFrames &- (last?.droppedFrames ?? 0)
+            sample["audioUnderruns"] = stats.underruns &- (last?.underruns ?? 0)
+            sample["audioUnderrunFrames"] = stats.underrunFrames &- (last?.underrunFrames ?? 0)
+            previousOutput = output
+            previousStats = stats
+        }
     }
 
     /// Drives the renderer like the main window's MTKView does, with one draw
@@ -770,8 +794,8 @@ enum SelfTest {
         var stateSaved = false
 
         // Once a second: frames per second, presentation and the audio level.
-        let sampler = Sampler()
         let startFrames = (try? await session.perform { $0.frameCount }) ?? 0
+        let sampler = Sampler(audio: session.audio)
         let initialCounts = session.frameStore.publicationCounts
         let startSequence = initialCounts.total
         let startFlips = session.frameStore.flips
@@ -779,15 +803,12 @@ enum SelfTest {
         let samplerTask = Task { @MainActor in
             var lastFrames = startFrames
             var lastTime = playbackClock.now
-            var lastStats = session.audio?.statistics
-            var lastOutput = session.audio.map(ObjectIdentifier.init)
             var lastPresentation = renderer?.statistics
             var lastSequence = startSequence
-            _ = session.audio?.takeIntervalPeak()
             while !Task.isCancelled {
                 try? await playbackClock.sleep(for: .seconds(1))
                 if Task.isCancelled { break }
-                guard let count = try? await session.perform({ $0.frameCount }) else { break }
+                guard let count = try? await session.perform({ $0.frameCount }), !Task.isCancelled else { break }
                 let now = playbackClock.now
                 let interval = seconds(now - lastTime)
                 var sample: [String: Any] = [
@@ -809,23 +830,7 @@ enum SelfTest {
                     lastPresentation = now
                 }
                 if let output = session.audio {
-                    if ObjectIdentifier(output) != lastOutput {
-                        // A reset started a new output; its statistics start
-                        // at zero.
-                        lastOutput = ObjectIdentifier(output)
-                        lastStats = nil
-                    }
-                    let stats = output.statistics
-                    let peak = Double(output.takeIntervalPeak()) / 32768
-                    let rms = AudioOutput.Statistics.rms(
-                        sumSquares: stats.sumSquares &- (lastStats?.sumSquares ?? 0),
-                        samples: stats.sampleCount &- (lastStats?.sampleCount ?? 0))
-                    sample["audioPeak"] = peak
-                    sample["audioRMS"] = rms
-                    sample["audioDroppedFrames"] = stats.droppedFrames &- (lastStats?.droppedFrames ?? 0)
-                    sample["audioUnderruns"] = stats.underruns &- (lastStats?.underruns ?? 0)
-                    sample["audioUnderrunFrames"] = stats.underrunFrames &- (lastStats?.underrunFrames ?? 0)
-                    lastStats = stats
+                    sampler.addAudio(output, stats: output.statistics, to: &sample)
                 }
                 sampler.intervals.append(sample)
                 lastFrames = count
@@ -1045,6 +1050,9 @@ enum SelfTest {
         }
         if let output = session.audio {
             let stats = output.statistics
+            var tail: [String: Any] = ["endFrame": framesRun]
+            sampler.addAudio(output, stats: stats, to: &tail)
+            audio["partialInterval"] = tail
             audio["started"] = true
             audio["sampleRate"] = output.sampleRate
             audio["targetQueuedFrames"] = output.targetQueuedFrames
