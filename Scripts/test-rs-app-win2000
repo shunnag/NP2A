@@ -402,7 +402,7 @@ def screen_rows(image, w, h):
         yield bgr
 
 
-def check_mesafx(image, combine=False, s3tc=False, fxt1=False, ycbcr=False, rgba=False, large=False):
+def check_mesafx(image, combine=False, s3tc=False, fxt1=False, ycbcr=False, rgba=False, large=False, fog=False):
     """MesaFX holds the final swap only after the in-guest comparisons."""
     if rgba:
         # Windows presents BGR only. Check exact byte values here and
@@ -420,7 +420,7 @@ def check_mesafx(image, combine=False, s3tc=False, fxt1=False, ycbcr=False, rgba
         else:
             expected = blue * 1024
         require(row == expected, f"Unexpected MesaFX display at row {y}")
-    frames = 6 if rgba else 42 if large else 35 if ycbcr else 37 if fxt1 else 39 if s3tc else 47 if combine else 27
+    frames = 6 if rgba else 32 if fog else 42 if large else 35 if ycbcr else 37 if fxt1 else 39 if s3tc else 47 if combine else 27
     pixels = frames * (640*480 + 800*600 + 1024*768)
     if rgba:
         print(f"OpenGL: 6 contexts, 18 front frames, 18 swaps, {pixels*2:,} guest RGBA pixels, "
@@ -511,7 +511,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_ss4=False, glide_ss4a1=False, glide_ss4a8=False, glide_argb1555=False,
                  glide_rgba=False, glide_pixel=False, glide_prefog=False, glide_aux32=False, glide_pipe32=False,
                  glide_uma=False, glide_big=False, glide_combine=False, glide_buffer=False, glide_tall=False,
-                 glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False, mesafx_rgba=False, mesafx_large=False,
+                 glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False, mesafx_rgba=False, mesafx_large=False, mesafx_fog=False,
                  d3d9=False, software=False, tide=False, relief=False, zcopy=False, texcopy=False, rtmip=False, square=False, heap=False, shadow=False, timestamp=False, index32=False, xrgb=False, unormrt=False, normvs=False, chanvs=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, aas4=False, aa9=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, fixeduv=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, srgbtex=False, **probes):
     fprt = fprt or fpmrt
@@ -574,6 +574,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             require(glide and (ends, draws, count) == (72, 36, 36),
                     "Incomplete OpenGL RGBA8 and D24S8 sequence")
             frames, per_frame, calls = 6, 18, 6
+        elif mesafx_fog:
+            # Five extra pages of four quads each per context.
+            require(glide and (ends, draws, count) in ((99, 84, 9), (105, 84, 84)),
+                    "Incomplete OpenGL fog coordinate sequence")
+            frames, per_frame, calls = 3, 91, 28
         elif mesafx_large:
             require(glide and (ends, draws, count) == (135, 108, 108),
                     "Incomplete OpenGL large texture sequence")
@@ -2390,7 +2395,7 @@ def playback(args, binary, path, cpu_profile=None):
         option = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx9.exe" + option)]
     elif args.glide_mesafx:
-        probe = (" /rgba" if args.glide_mesafx_rgba else " /large" if args.glide_mesafx_large else
+        probe = (" /fog" if args.glide_mesafx_fog else " /rgba" if args.glide_mesafx_rgba else " /large" if args.glide_mesafx_large else
                  " /ycbcr" if args.glide_mesafx_ycbcr else
                  " /fxt1" if args.glide_mesafx_fxt1 else " /s3tc" if args.glide_mesafx_s3tc else
                  " /combine" if args.glide_mesafx_combine else "")
@@ -2732,11 +2737,12 @@ def playback(args, binary, path, cpu_profile=None):
     elif args.glide_mesafx:
         check_mesafx(result / f"frame-{args.frames:06d}.png", args.glide_mesafx_combine,
                      args.glide_mesafx_s3tc, args.glide_mesafx_fxt1, args.glide_mesafx_ycbcr, args.glide_mesafx_rgba,
-                     args.glide_mesafx_large)
+                     args.glide_mesafx_large, args.glide_mesafx_fog)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, mesafx=True,
                      mesafx_combine=args.glide_mesafx_combine, mesafx_s3tc=args.glide_mesafx_s3tc,
                      mesafx_fxt1=args.glide_mesafx_fxt1, mesafx_ycbcr=args.glide_mesafx_ycbcr,
-                     mesafx_rgba=args.glide_mesafx_rgba, mesafx_large=args.glide_mesafx_large)
+                     mesafx_rgba=args.glide_mesafx_rgba, mesafx_large=args.glide_mesafx_large,
+                     mesafx_fog=args.glide_mesafx_fog)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,
                     args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma, args.glide_lod,
@@ -2927,6 +2933,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-alpha", action="store_true", help="check RGB565 with auxiliary alpha on Glide 2.1, 2.x or 3")
     p.add_argument("--glide-dither", action="store_true", help="verify RGB565 dithering on Glide 2.1, 2.x or 3")
     mesa_check = p.add_mutually_exclusive_group()
+    mesa_check.add_argument("--glide-mesafx-fog", action="store_true", help="test explicit and depth-based fog with MesaFX")
     mesa_check.add_argument("--glide-mesafx-rgba", action="store_true", help="exercise MesaFX RGBA8 and D24S8")
     mesa_check.add_argument("--glide-mesafx-large", action="store_true", help="test MesaFX RGBA8 transfers and subimages up to 2048x2048")
     mesa_check.add_argument("--glide-mesafx-ycbcr", action="store_true", help="exercise YCbCr textures with MesaFX")
@@ -3166,6 +3173,8 @@ def options(argv=None, *, training=False):
             if args.glide_fd is None or args.glide_api != 21 or args.glide_mode:
                 p.error(f"--glide-{mode} requires --glide-fd and --glide-api 21 without another probe")
             args.glide_mode = mode
+    if args.glide_mesafx_fog and args.glide_mesafx is None:
+        p.error("--glide-mesafx-fog requires --glide-mesafx")
     if args.glide_mesafx_rgba and args.glide_mesafx is None:
         p.error("--glide-mesafx-rgba requires --glide-mesafx")
     if args.glide_mesafx_large and args.glide_mesafx is None:

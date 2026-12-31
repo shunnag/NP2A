@@ -9,7 +9,7 @@ static BYTE rgb[1024 * 768 * 4];
 static char info[160], step[64], msg[1024], src[MAX_PATH], tmp[MAX_PATH], path[MAX_PATH];
 static unsigned wrong, samples, glerror, W, H;
 static HMODULE glide;
-static BOOL created, wide_test, combine_test, s3tc_test, fxt1_test, ycbcr_test, large_test;
+static BOOL created, wide_test, combine_test, s3tc_test, fxt1_test, ycbcr_test, large_test, fog_test;
 
 static void stage(const char *what)
 {
@@ -48,7 +48,8 @@ static HMODULE load_mesa(void)
 }
 
 enum {
-    COUNT = 27, ENV_CASES = 20,
+    COUNT = 27, ENV_CASES = 20, FOG_CASES = 5,
+    FOG_SOURCE_EXT = 0x8450, FOG_COORD_EXT = 0x8451, FRAGMENT_DEPTH_EXT = 0x8452,
     ENV_COMBINE = 0x8570, ENV_RGB = 0x8571, ENV_ALPHA = 0x8572,
     ENV_RGB_SCALE = 0x8573, ENV_ADD_SIGNED = 0x8574, ENV_INTERPOLATE = 0x8575,
     ENV_CONSTANT = 0x8576, ENV_PRIMARY = 0x8577, ENV_PREVIOUS = 0x8578,
@@ -70,6 +71,15 @@ enum {
 static char report[448];
 static unsigned refcolor(unsigned i, unsigned x, unsigned y)
 {
+    if (fog_test && i >= COUNT) {
+        // Red in blue fog. The linear weights are 1, .8, .4, 0.
+        // For EXP and EXP2 use exp(-z/2) and exp(-(z/2)^2).
+        static const BYTE red[FOG_CASES][4] = {
+            {31,25,12,0}, {12,12,12,12}, {31,25,12,0}, {31,19,11,4}, {31,24,11,0}
+        };
+        unsigned r = red[i-COUNT][x / (W/4)];
+        return (r << 11) | (31-r);
+    }
     if (large_test && i >= COUNT) {
         if (i == 41) return ((x < W/2) == (y < H/2)) ? RED : 0;
         if ((i >= 35 && i <= 37) || i == 39) {
@@ -221,6 +231,10 @@ static BOOL probe(HMODULE m, BOOL front)
     if (!p##fn) return FALSE
     BIND(int, wglDescribePixelFormat, HDC, int, UINT, PIXELFORMATDESCRIPTOR *);
     BIND(int, wglGetPixelFormat, HDC);
+    GL(glFogi);
+    GL(glFogf);
+    GL(glFogfv);
+    BIND(void, glFogCoordfEXT, GLfloat);
     GL(glGetIntegerv);
     GL(glClearDepth);
     GL(glClearStencil);
@@ -351,6 +365,10 @@ static BOOL probe(HMODULE m, BOOL front)
     stage("GL_ARB_texture_mirrored_repeat");
     const GLubyte *ext = pglGetString(GL_EXTENSIONS);
     if (!has_extension(ext, "GL_ARB_texture_mirrored_repeat")) goto quit;
+    if (fog_test) {
+        stage("GL_EXT_fog_coord");
+        if (!has_extension(ext, "GL_EXT_fog_coord")) goto quit;
+    }
     if (large_test) {
         GLint limit = 0;
         stage("GL_MAX_TEXTURE_SIZE 2048");
@@ -400,7 +418,8 @@ static BOOL probe(HMODULE m, BOOL front)
         goto readback;
     }
     int len = 0;
-    unsigned count = COUNT + (large_test ? 15 : ycbcr_test ? 8 : fxt1_test ? 10 : s3tc_test ? 12 : combine_test ? ENV_CASES : 0);
+    unsigned count = COUNT + (fog_test ? FOG_CASES : large_test ? 15 : ycbcr_test ? 8 :
+                              fxt1_test ? 10 : s3tc_test ? 12 : combine_test ? ENV_CASES : 0);
     for (unsigned pass = 0; pass < count; ++pass) {
         // Return to the original modulate and default texture for the
         // final swap, so both routes check the same on-screen image.
@@ -409,7 +428,44 @@ static BOOL probe(HMODULE m, BOOL front)
         pglColor3f(1, 1, 1);
         pglClearColor(0, 0, i == 19 ? 0 : 1, 1);
         pglClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        if (large_test && i >= COUNT) switch (i) {
+        if (fog_test && i >= COUNT) {
+            // At a common eye depth of four the four strips have
+            // independent fog distances. Switch sources without
+            // changing the linear ramp or the projection.
+            static const GLfloat fog_color[] = {0, 0, 1, 1};
+            static const GLfloat distances[3][4] = {{0,2,4,7}, {0,1,2,4}, {0,1,2,6}};
+            unsigned j = i - COUNT;
+            pglMatrixMode(GL_PROJECTION);
+            pglPushMatrix();
+            pglLoadIdentity();
+            pglFrustum(-1, 1, -1, 1, 1, 16);
+            pglMatrixMode(GL_MODELVIEW);
+            pglFogi(FOG_SOURCE_EXT, j == 1 ? FRAGMENT_DEPTH_EXT : FOG_COORD_EXT);
+            pglFogi(GL_FOG_MODE, j < 3 ? GL_LINEAR : j == 3 ? GL_EXP : GL_EXP2);
+            pglFogfv(GL_FOG_COLOR, fog_color);
+            pglFogf(GL_FOG_START, 1);
+            pglFogf(GL_FOG_END, 6);
+            pglFogf(GL_FOG_DENSITY, .5f);
+            pglEnable(GL_FOG);
+            pglColor3f(1, 0, 0);
+            pglBegin(GL_QUADS);
+            for (int col = 0; col < 4; ++col) {
+                int x = 2*col - 4;
+                pglFogCoordfEXT(distances[j < 3 ? 0 : j-2][col]);
+                pglVertex3f(x, -4, -4);
+                pglVertex3f(x+2, -4, -4);
+                pglVertex3f(x+2, 4, -4);
+                pglVertex3f(x, 4, -4);
+            }
+            pglEnd();
+            if (j + 1 == FOG_CASES) {
+                pglDisable(GL_FOG);
+                pglFogi(FOG_SOURCE_EXT, FRAGMENT_DEPTH_EXT);
+            }
+            pglMatrixMode(GL_PROJECTION);
+            pglPopMatrix();
+            pglMatrixMode(GL_MODELVIEW);
+        } else if (large_test && i >= COUNT) switch (i) {
 #include "check-large.inc"
         } else if (ycbcr_test && i >= COUNT) switch (i) {
 #include "check-ycbcr.inc"
@@ -816,6 +872,7 @@ void start(void)
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/ycbcr")) ycbcr_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/large")) large_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/rgba")) wide_test = TRUE;
+        else if (*arg == ' ' && !lstrcmpiA(arg+1, "/fog")) fog_test = TRUE;
     WNDCLASSA wc = {.style = CS_OWNDC,
                     .lpfnWndProc = DefWindowProcA,
                     .hInstance = GetModuleHandleA(NULL),

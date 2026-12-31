@@ -113,6 +113,7 @@ def extract(archive, dest):
     enable_packed_color(fx)
     enable_compression(fx)
     enable_large_textures(fx)
+    enable_fog_coordinates(fx)
 
 
 def patch(file, old, new, count=1):
@@ -120,6 +121,33 @@ def patch(file, old, new, count=1):
     if code.count(old) != count:
         raise SystemExit(f"Unexpected {file.name} near {old[:40]}")
     file.write_text(code.replace(old, new))
+
+
+def enable_fog_coordinates(fx):
+    """Use Mesa's vertex fog factor once for GL_EXT_fog_coord."""
+    # RS-GPU advertises capabilities separately from its board name.
+    # Check the full Glide token just as fxglidew.c does for TEXMIRROR.
+    patch(fx / "fxdd.c", "   if (fxMesa->type >= GR_SSTTYPE_Voodoo2) {",
+          """   const char *glide_ext = grGetString(GR_EXTENSION);
+   if (glide_ext && strstr(glide_ext, " FOGCOORD ")) {""")
+    setup = fx / "fxsetup.c"
+    # fxDDFogfv changes the two TNL permissions, but t_context.c only
+    # updates _DoVertexFog on a hint change. Invalidate on a source
+    # switch too, even when the GL hint stays at GL_DONT_CARE.
+    switch = "         if (p == GL_FOG_COORDINATE_EXT) {"
+    patch(setup, switch, "         ctx->NewState |= _NEW_HINT;\n" + switch)
+    # TNL passes the fraction of object colour, f, in the fog slot.
+    # Glide interpolates this as reciprocal W and wants fog coverage.
+    # Tabulate 1-f at its 64 knots. Do not replace the cached depth
+    # table: switching sources need not change mode, density or range.
+    shutil.copyfile(SOURCE / "fog_factor.h", fx / "rs_fog.h")
+    patch(setup, '#include "fxdrv.h"', '#include "fxdrv.h"\n#include "rs_fog.h"')
+    table = "      grFogTable(fxMesa->fogTable);"
+    patch(setup, table, """      if (ctx->Fog.FogCoordinateSource == GL_FOG_COORDINATE_EXT) {
+         grFogTable(rs_fog_coverage);
+      } else {
+         grFogTable(fxMesa->fogTable);
+      }""")
 
 
 def enable_large_textures(fx):
@@ -563,6 +591,8 @@ def notices(root):
               "Source https://github.com/sezero/MesaFX-6.2/tree/" + REVISION,
               "The caller releases the WGL context instead of using _onexit.",
               "Read/write spans clip to flipped edges of half-open Y intervals.",
+              "Explicit fog coordinates use Mesa vertex factors and an inverse Glide table.",
+              "Use /fog to check explicit GL_EXT_fog_coord, depth and fog modes.",
               "Large textures use contiguous TEXUMA with format-aware software sampling.",
               "Use /large on RS-GPU 0.8.101 or later to check transfers and texture pairs.",
               "WGL lists RGBA8 with D24S8 on supporting RS drivers. Test with /rgba.",

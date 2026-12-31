@@ -1,5 +1,7 @@
 // All representable W intervals, plus a complete TL colour/Z readback.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "../../../../Guest/Windows2000/OpenGL/fog_factor.h"
+
 static void check_glide_tmu(void)
 {
     for (unsigned mode = 0; mode <= 5; ++mode)
@@ -68,6 +70,17 @@ static void check_glide_fog(ND2 *d)
         assert(!rs8_glide_mode(t) && !rs8_glide_selectors(t) && !rs8_glide_tmu_valid(t) &&
                !rs8_glide_swap_valid(t) && !rs8_glide_page_valid(t));
         assert(!rs8_glide_fog_mode(t ^ 0x10000000));
+    }
+    // The same inverse table is passed to Glide by MesaFX. Check all
+    // sixteen-bit fractions with the renderer's quantized interpolation.
+    unsigned previous = 255;
+    for (unsigned j = 0; j <= 65536; ++j) {
+        float f = j / 65536.f;
+        unsigned coverage = rs8_glide_density(2, f, rs_fog_coverage);
+        assert(coverage <= previous);
+        assert(fabsf((float)coverage - 255.f * (1.f - f)) < 1.5f);
+        if (j == 0 || j == 65536) assert(coverage == (j ? 0 : 255));
+        previous = coverage;
     }
     BYTE table[64];
     for (unsigned i = 0; i < 64; ++i) table[i] = (BYTE)(i * 149);
