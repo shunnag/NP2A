@@ -9,7 +9,7 @@
 _cirrus_scanout <- wab/cirrus_vga.c
 _commng_create <- cbus/mpu98ii.c cbus/pc9861k.c cbus/smpu98.c io/printif.c io/serial.c statsave.c
 _commng_destroy <- cbus/mpu98ii.c cbus/pc9861k.c cbus/smpu98.c io/printif.c io/serial.c statsave.c
-_file_attr <- diskimage/fd/fdd_bkdsk.c diskimage/fd/fdd_d88.c diskimage/fd/fdd_dcp.c diskimage/fd/fdd_nfd.c diskimage/fd/fdd_vfdd.c diskimage/fd/fdd_xdf.c fdd/diskdrv.c font/font.c generic/hostdrv.c sound/vermouth/midimod.c
+_file_attr <- diskimage/fd/fdd_bkdsk.c diskimage/fd/fdd_d88.c diskimage/fd/fdd_dcp.c diskimage/fd/fdd_nfd.c diskimage/fd/fdd_vfdd.c diskimage/fd/fdd_xdf.c fdd/diskdrv.c generic/hostdrv.c sound/vermouth/midimod.c
 _file_catname <- diskimage/cd/cdd_ccd.c diskimage/cd/cdd_cue.c diskimage/cd/cdd_mds.c fdd/sxsi.c font/fontfm7.c font/fontpc88.c font/fontx1.c generic/hostdrv.c generic/hostdrvs.c pccore.c sound/soundrom.c sound/vermouth/midimod.c sound/vermouth/midinst.c
 _file_close <- bios/bios.c cbus/gpibio.c cbus/ideio.c cbus/scsiio.c common/profile.c common/textfile.c common/wavefile.c debugsub386.c diskimage/cd/cdd_iso.c diskimage/cd/cdd_mds.c diskimage/cd/cdd_nrg.c diskimage/cddfile.c diskimage/fd/fdd_bkdsk.c diskimage/fd/fdd_d88.c diskimage/fd/fdd_dcp.c diskimage/fd/fdd_nfd.c diskimage/fd/fdd_vfdd.c diskimage/fd/fdd_xdf.c fdd/newdisk.c fdd/sxsihdd.c font/font.c font/fontfm7.c font/fontmake.c font/fontpc88.c font/fontpc98.c font/fontv98.c font/fontx1.c font/fontx68k.c generic/hostdrv.c generic/hostdrvs.c io/pcidev.c sound/pcmmix.c sound/s98.c sound/soundrom.c sound/vermouth/midinst.c statsave.c vram/scrnsave.c wab/wab.c
 _file_create <- common/profile.c common/textfile.c common/wavefile.c fdd/newdisk.c font/fontmake.c generic/hostdrv.c sound/s98.c statsave.c vram/scrnsave.c wab/wab.c
@@ -56,6 +56,7 @@ _modulefile <- wab/wab.c
 _mousemng_getabspos <- io/np2sysp.c
 _mousemng_getabspospixel <- io/np2sysp.c
 _mousemng_getstat <- io/mouseif.c io/np2sysp.c
+_np2a_external_rom <- cbus/gpibio.c cbus/scsiio.c font/font.c io/pcidev.c sound/soundrom.c
 _np2a_port_exit <- cbus/ideio.c
 _np2a_port_gettick <- fdd/fdd_mtr.c keystat.c timing.c wab/wab_rly.c
 _np2a_port_msgbox <- cbus/ideio.c fdd/diskdrv.c i386c/ia32/ia32.c i386c/ia32/interface.c

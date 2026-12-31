@@ -12,8 +12,7 @@ import Foundation
 /// - np2a.ini: machine settings, written by the core: section [NP2A] for
 ///   the PC-9821 machine, [NP2A.PC9801] for the PC-9801 one;
 /// - ROMs/: user-supplied ROM and font files (bios.rom, font.rom, ...), never
-///   bundled, the same for both machine types; the core also writes
-///   font.tmp here;
+///   bundled, shared by both machine types with per-machine switches;
 /// - States/: state-save slots and the resume state, per machine type.
 ///
 /// PC-9801 states add ".pc9801" before the extension (CoreKind.fileSuffix).
@@ -62,7 +61,7 @@ public struct EmulatorLibrary: Sendable, Equatable {
 
     /// [D5] The settings the first use of the PC-9801 machine type copies
     /// from the PC-9821 machine's section of np2a.ini ([NP2A]), so that the
-    /// font file and MIDI output work at once: the font file, the MIDI
+    /// font file and MIDI output work at once: the font file, its switch, the MIDI
     /// modules, the MIDI volume, and the enables of the MIDI boards
     /// (MPU-PC98II, S-MPU). Everything else starts at the PC-9801 core's
     /// defaults. Never the shared folder (use_hdrv, hdrvroot, hdrv_acc: a
@@ -74,7 +73,7 @@ public struct EmulatorLibrary: Sendable, Equatable {
     /// the app keeps one for both machine types (SoundFontStore) and hands
     /// it to whichever core starts (EmulatorConfiguration.soundFont).
     public static let firstUseKeys = [
-        "fontfile", "mpu98mod", "smpuAmod", "smpuBmod", "volume_V", "USEMPU98", "USE_SMPU",
+        "fontfile", "FONT_ROM", "mpu98mod", "smpuAmod", "smpuBmod", "volume_V", "USEMPU98", "USE_SMPU",
     ]
 
     /// The settings the first use of a machine type takes from the PC-9821
@@ -160,40 +159,58 @@ public struct EmulatorLibrary: Sendable, Equatable {
         public var name: String
         public var role: Role
         public var isPresent: Bool
+        /// Key selecting this family of images. Rhythm samples are independent.
+        public var setting: String?
         public var id: String { name }
     }
 
-    /// Known ROM files and whether they are in ROMs/.
+    /// Presence in the shared directory is independent of the current
+    /// machine's switches, card selection and the validity of the image.
     public func romStatus() -> [ROMFile] {
         let fm = FileManager.default
-        return Self.knownROMs.map { name, role in
-            ROMFile(name: name, role: role, isPresent: fm.fileExists(atPath: romsDirectory.appending(path: name).path))
+        return Self.knownROMs.flatMap { setting, names in
+            names.map { name in
+                func exists(_ file: String) -> Bool {
+                    var directory: ObjCBool = false
+                    let path = romsDirectory.appending(path: file).path(percentEncoded: false)
+                    return fm.fileExists(atPath: path, isDirectory: &directory) && !directory.boolValue
+                }
+                // The PC-98 font loaders try both spellings on a case-sensitive volume.
+                let twoSpellings = name == "font.bmp" || name == "font.rom"
+                let present = exists(name) || (twoSpellings && exists(name.uppercased()))
+                return ROMFile(name: name, role: setting == "FONT_ROM" ? .recommended : .optional,
+                               isPresent: present, setting: setting)
+            }
         }
     }
 
-    static let knownROMs: [(String, ROMFile.Role)] = [
-        ("bios.rom", .recommended),
-        ("font.rom", .recommended),
-        ("sound.rom", .optional),
-        ("ide.rom", .optional),
-        ("2608_bd.wav", .optional),
-        ("2608_sd.wav", .optional),
-        ("2608_top.wav", .optional),
-        ("2608_hh.wav", .optional),
-        ("2608_tom.wav", .optional),
-        ("2608_rim.wav", .optional),
+    static let knownROMs: [(setting: String?, names: [String])] = [
+        ("USE_BIOS", ["bios.rom"]),
+        ("FONT_ROM", ["font.bmp", "font.rom", "PC88.FNT", "KANJI1.ROM", "KANJI2.ROM"]),
+        ("SND_ROM", ["sound14.rom", "sound26.rom", "sound86.rom", "sound118.rom",
+                     "soundSPB.rom", "soundMO.rom", "sound.rom"]),
+        ("IDE_BIOS", ["ide.rom", "d8000.rom", "bank3.bin", "bios9821.rom"]),
+        ("SCSI_ROM", ["scsi.rom"]),
+        ("GPIB_ROM", ["gpib.rom"]),
+        ("PCI_ROM", ["pci.rom", "bank0.bin"]),
+        (nil, ["2608_bd.wav", "2608_sd.wav", "2608_top.wav", "2608_hh.wav", "2608_tom.wav", "2608_rim.wav"]),
     ]
 
     static let romsReadme = """
-    Put the ROM and font files of your own PC-98 here:
+    Put files from your own PC-98 here. This folder is shared.
+    Select external images per machine in Settings > General, then reset.
 
-      bios.rom      BIOS (without it, NP2A uses its built-in BIOS emulation)
-      font.rom      character font (without it, fonts are built from macOS fonts)
-      sound.rom     sound board BIOS (optional)
-      2608_*.wav    YM2608 rhythm samples (optional)
+      bios.rom      system BIOS for N88-BASIC and some software (off by default)
+      ide.rom       model-specific IDE BIOS (PC-9821, off by default, needs USE_BIOS)
+      font.rom      character font (built-in NP2A Dot 16 if missing)
+      sound.rom     sound board BIOS (the board-specific file takes priority)
+      scsi.rom      SCSI BIOS
+      gpib.rom      GP-IB BIOS (also requires the board's memory switch)
+      pci.rom       PCI BIOS (PC-9821)
+      2608_*.wav    YM2608 rhythm samples
 
-    NP2A does not include or download any of these files.
-    Restart NP2A (or reset the machine) after adding files.
+    NP2A does not include or download these files. ITF.ROM is not used.
+    The built-in font does not need font.tmp.
 
     """
 

@@ -74,9 +74,9 @@ extension BootTests {
             #expect(Set(keys).count == keys.count)
             if kind == .pc9821 {
                 let new = ["USE_BIOS", "BIOSIOEM", "MODELNUM", "cpu_fxcx", "USEPEGCP", "USECDECC", "CDDTSKIP",
-                           "GDCWOVRG", "KEY_MODE", "XSHIFT"]
+                           "GDCWOVRG", "KEY_MODE", "XSHIFT", "PCI_ROM", "FONT_ROM", "GPIB_ROM", "SND_ROM", "SCSI_ROM"]
                 #expect(Set(new).isSubset(of: keys))
-                #expect(keys.count == 164 - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
+                #expect(keys.count == 169 - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
                         - (catalog.hasFeature(.fmgen) ? 0 : 1) - (catalog.hasFeature(.midi) ? 0 : 5))
             }
             #expect(!keys.contains("CD_ASYNC"))
@@ -687,7 +687,7 @@ extension BootTests {
         /// mode X or PCI).
         static let absentInPC9801: Set<String> = [
             "HDD3FILE", "HDD4FILE", "IDE1TYPE", "IDE2TYPE", "IDE3TYPE", "IDE4TYPE", "IDE_BIOS", "AIDEBIOS",
-            "IDEBADDR", "IDERWAIT", "IDEWWAIT", "IDEMWAIT", "GAMEPORT", "ANLG_JOY", "USEMODEX", "USE98PCI",
+            "IDEBADDR", "IDERWAIT", "IDEWWAIT", "IDEMWAIT", "GAMEPORT", "ANLG_JOY", "USEMODEX", "USE98PCI", "PCI_ROM",
             "PCI_PCMC", "P_BIOS32",
         ]
 
@@ -719,8 +719,8 @@ extension BootTests {
             for feature in CoreFeature.allCases {
                 #expect(EmulatorCore.hasFeature(feature, kind: .pc9801) == EmulatorCore.hasFeature(feature, kind: .pc9821))
             }
-            #expect(keys21.count == 164 - optional)
-            #expect(keys98.count == 146 - optional)
+            #expect(keys21.count == 169 - optional)
+            #expect(keys98.count == 150 - optional)
             #expect(Self.absentInPC9801.isSubset(of: keys21))
             #expect(keys98 == keys21.filter { !Self.absentInPC9801.contains($0) })
             for key in keys21 {

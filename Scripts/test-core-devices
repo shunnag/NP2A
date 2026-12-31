@@ -75,7 +75,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
                        ("patched/i386c/cpumem.c", "hma.inc"),
                        ("patched/wab/cirrus_vga.c", "cirrus.inc"),
                        ("patched/wab/cirrus_vga.c", "scanout.inc"),
-                       ("port/np2a_input.c", "mouse.inc")):
+                       ("port/np2a_input.c", "mouse.inc"),
+                       ("port/np2a_facade.c", "rom.inc")):
         with (project / "Sources/NP2Core" / path).open("ab") as out:
             out.write(b"\n" + (tests / test).read_bytes())
     shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
@@ -88,6 +89,17 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
         image.seek(4096)
         image.write(bench["assemble"](tests.parent / "scsi-boot.S")[:1024])
         image.truncate(4096 + size)
+    # Never boot with these synthetic option ROMs. The old font.tmp is
+    # a well-formed 2048 x 2048 1-bit BMP containing no ink.
+    roms = base / "roms"
+    roms.mkdir()
+    for name, size, byte in (("gpib.rom", 8192, 0x37), ("scsi.rom", 16384, 0x51),
+                             ("bank0.bin", 32768, 0xc1), ("bank3.bin", 8192, 0x1d),
+                             ("font.rom", 0x46800, 0xa6)):
+        (roms / name).write_bytes(bytes([byte]) * size)
+    blank = (struct.pack("<2sI4xIIiiHHIIiiII", b"BM", 62 + 524288, 62, 40, 2048, 2048, 1, 1,
+                         0, 524288, 0, 0, 2, 0) + struct.pack("<II", 0, 0xffffff) + bytes([255]) * 524288)
+    (roms / "font.tmp").write_bytes(blank)
     for pci, cirrus in (("false", "false"), ("false", "true"), ("true", "true")):
         machine = base / f"{pci}-{cirrus}"
         machine.mkdir()
@@ -131,7 +143,9 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
         shares = [machine / name for name in ("share-ia32", "share-i286")]
         for share in shares:
             share.mkdir()
-        subprocess.run([exe, machine, machine / "test.s0", pci, cirrus, disk], check=True)
+        subprocess.run([exe, machine, machine / "test.s0", pci, cirrus, disk, roms], check=True)
+        if (roms / "font.tmp").read_bytes() != blank:
+            raise SystemExit("The legacy font cache changed")
         for share in shares:
             files = list(share.iterdir())
             if len(files) != 1 or files[0].name.upper() != "CHECK.TXT" or files[0].read_bytes() != b"DOS3":

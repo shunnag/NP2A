@@ -1,6 +1,266 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Copy files from your own PC-98 here. NP2A does not include or download ROM images." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お持ちの PC-98 から取り出したファイルをここに置いてください。NP2A は実機 ROM を同梱・ダウンロードしません。"
+          }
+        }
+      }
+    },
+    "YM2608 rhythm samples" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YM2608 のリズム音源"
+          }
+        }
+      }
+    },
+    "Use external ROMs" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実機 ROM を使用"
+          }
+        }
+      }
+    },
+    "System BIOS" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システム BIOS"
+          }
+        }
+      }
+    },
+    "Needed for N88-BASIC and some software that checks the BIOS." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "N88-BASIC や、実機の BIOS を確認する一部のソフトで必要です。"
+          }
+        }
+      }
+    },
+    "IDE BIOS" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IDE BIOS"
+          }
+        }
+      }
+    },
+    "Model-specific. The built-in IDE BIOS is recommended." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "機種依存が強いため、通常は内蔵 IDE BIOS を推奨します。"
+          }
+        }
+      }
+    },
+    "Sound BIOS" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サウンド BIOS"
+          }
+        }
+      }
+    },
+    "Uses the file for the selected sound board first, then sound.rom." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択した音源ボード専用の ROM を優先し、なければ sound.rom を使います。"
+          }
+        }
+      }
+    },
+    "SCSI BIOS" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SCSI BIOS"
+          }
+        }
+      }
+    },
+    "Used when the SCSI interface is active." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SCSI インターフェイスが有効なときに使います。"
+          }
+        }
+      }
+    },
+    "GP-IB BIOS" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GP-IB BIOS"
+          }
+        }
+      }
+    },
+    "The GP-IB memory switch must also be on." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メモリスイッチでも GP-IB を有効にする必要があります。"
+          }
+        }
+      }
+    },
+    "PCI BIOS" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PCI BIOS"
+          }
+        }
+      }
+    },
+    "Selects the PCI ROM image independently of the BIOS32 setting." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BIOS32 の設定とは独立して PCI の実機 ROM を選びます。"
+          }
+        }
+      }
+    },
+    "ITF is built in. The start-up test can be changed in Machine." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ITF は内蔵です。起動時のテストは「マシン」で切り替えられます。"
+          }
+        }
+      }
+    },
+    "File indicators show what is in the shared folder. Each machine uses the selected images at reset, when the corresponding hardware is active." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイル表示は共有フォルダ内の検出状況です。機種ごとに、リセット時に有効な機器の ROM を読み込みます。"
+          }
+        }
+      }
+    },
+    "Font ROM or selected font file" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フォント ROM または選択したフォントファイル"
+          }
+        }
+      }
+    },
+    "Missing characters use NP2A Dot 16. Turn this off to ignore external font files without forgetting your selection." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不足する文字には NP2A Dot 16 を使います。オフにすると、選択したファイルを記憶したまま外部フォントの読み込みを止めます。"
+          }
+        }
+      }
+    },
+    "Selected file" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択中のファイル"
+          }
+        }
+      }
+    },
+    "ROM and font changes take effect at reset." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ROM とフォントの変更はリセット時に反映されます。"
+          }
+        }
+      }
+    },
+    "Reset to use the default ROM settings and the font in the ROM folder, if present." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リセット時に ROM 設定を初期値に戻し、ROM フォルダにフォントがあれば使用します。"
+          }
+        }
+      }
+    },
+    "Check disk geometry before using an external IDE BIOS" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実機 IDE BIOS の使用前にディスクの構成を確認"
+          }
+        }
+      }
+    },
+    "Enable both the system and IDE BIOS images in General. With this check on, disks other than 8 heads and 17 sectors use the built-in IDE BIOS." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「一般」でシステム BIOS と IDE BIOS を有効にします。この確認がオンの場合、8 ヘッド・17 セクタ以外の HDD には内蔵 IDE BIOS を使います。"
+          }
+        }
+      }
+    },
+    "NP2A includes a BIOS and a 16-dot font. To use ROMs from your PC-98, put them in the ROM folder, choose which to use in Settings > General, then reset the machine." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NP2A は BIOS と16ドットフォントを内蔵しています。お持ちの PC-98 の ROM を使うには、ROM フォルダに置き、「設定」＞「一般」で使う ROM を選んでマシンをリセットしてください。"
+          }
+        }
+      }
+    },
+    "Leave this blank to use NP2A Dot 16 for missing 16-dot characters. To substitute a macOS font for full-width characters, enter its PostScript, family or full name and reset the machine." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "空欄では不足する16ドット文字に NP2A Dot 16 を使います。全角文字に macOS のフォントを使う場合は、PostScript 名、ファミリー名またはフルネームを入力し、マシンをリセットしてください。"
+          }
+        }
+      }
+    },
     "Open Task Manager in Windows 2000. The Performance tab shows the CPU history." : {
       "localizations" : {
         "ja" : {
@@ -1733,18 +1993,6 @@
         }
       }
     },
-    "Choose the IDE BIOS automatically" : {
-      "comment" : "A checkbox that lets the user choose the IDE BIOS automatically.",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IDE BIOSを自動で選択"
-          }
-        }
-      }
-    },
     "Choose Track File…" : {
       "localizations" : {
         "ja" : {
@@ -2001,18 +2249,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "画面をコピー"
-          }
-        }
-      }
-    },
-    "Copy the ROM files of your own PC-98 here. NP2A includes no ROM files and never downloads them. Without bios.rom and font.rom, NP2A uses its built-in BIOS and fonts made from macOS fonts." : {
-      "comment" : "A description of the location of the ROM files.",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "お手持ちのPC-98⁠のROMファイルをこのフォルダにコピーしてください。NP2A⁠にはROMファイルは含まれておらず、ダウンロードすることもありません。bios.rom⁠と⁠font.rom⁠がない場合は、内蔵のBIOSと、macOSのフォントから作成したフォントを使用します。"
           }
         }
       }
@@ -3263,18 +3499,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "代替フォントROMに使うフォント"
-          }
-        }
-      }
-    },
-    "font.rom in the ROM folder" : {
-      "comment" : "A description of the font file used by NP2A.",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ROMフォルダのfont.rom"
           }
         }
       }
@@ -5699,16 +5923,6 @@
         }
       }
     },
-    "NP2A can start with its built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen NP2A." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "内蔵BIOSとMacのフォントで起動できます。お手持ちのbios.romやfont.romを使うときは、ROMフォルダに入れてNP2Aを起動し直します。"
-          }
-        }
-      }
-    },
     "NP2A cannot open this folder. Choose it again." : {
       "comment" : "A warning when the shared folder cannot be opened.",
       "isCommentAutoGenerated" : true,
@@ -5803,16 +6017,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "NP2Aヘルプ"
-          }
-        }
-      }
-    },
-    "NP2A reads font.rom from the ROM folder again when the machine is reset." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マシンをリセットすると、ROMフォルダのfont.romを再び読み込みます。"
           }
         }
       }
@@ -8957,18 +9161,6 @@
         }
       }
     },
-    "The font changes when the machine is reset." : {
-      "comment" : "The message to display when the user clicks the reset button in the General pane.",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フォントはマシンのリセット後に変わります。"
-          }
-        }
-      }
-    },
     "The GP-IB address that the emulated board reports in its switch register (port 99h, bits 0–4). The board exists only when bit 5 of memory switch 4 is set and gpib.rom is in the ROM folder, and its emulation is a stub that raises no interrupts." : {
       "comment" : "Description of the advanced setting GPIBADDR",
       "localizations" : {
@@ -9814,18 +10006,6 @@
         }
       }
     },
-    "Use the IDE BIOS" : {
-      "comment" : "A checkbox that enables or disables the use of the IDE BIOS.",
-      "isCommentAutoGenerated" : true,
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IDE BIOSを使用"
-          }
-        }
-      }
-    },
     "Use the pointer button in the toolbar to choose whether a screen click captures the mouse. Press ⇧⌘M to capture or release it. Use Machine > Send Key for special keys. Pause and resume with ⌥⌘P." : {
       "comment" : "Mouse and keyboard controls in NP2A Help.",
       "localizations" : {
@@ -10019,17 +10199,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "WABのI/Oポートオフセット"
-          }
-        }
-      }
-    },
-    "When no font ROM provides the 16-dot characters, the core draws a substitute from macOS fonts and caches it as font.tmp in the ROM folder; this names the font (PostScript, family or full name) for its full-width characters, with Hiragino Sans as the fallback. The name is used only while font.tmp does not exist yet." : {
-      "comment" : "Description of the advanced setting fontface",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "16ドットの文字を含むフォントROMがないとき、コアはmacOSのフォントから代替フォントを作り、ROMフォルダにfont.tmpとして保存します。この項目はその全角文字に使うフォント名（PostScript名、ファミリ名、フルネーム）で、見つからなければヒラギノ角ゴシックを使い、font.tmpがまだないときにだけ使われます。"
           }
         }
       }

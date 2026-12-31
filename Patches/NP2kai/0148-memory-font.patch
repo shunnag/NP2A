@@ -1,0 +1,216 @@
+Subject: font: apply a generated bitmap without a shared font.tmp
+Upstream-Status: optional port interface (SUPPORT_MEMORY_FONT)
+
+The old cache has no font identity or generation version. Changing
+the face, moving between machines or changing the renderer reuses
+the first generated image. It also needs a writable ROM directory.
+
+Split bitmap creation and application at the existing BMP pixel
+boundary. Reuse the same JIS swaps, ANK patches and selective loading
+mask on both routes. Keep makepc98bmp for callers that request a file.
+Ports defining SUPPORT_MEMORY_FONT declare fontmake_memory and
+fontpc98_apply in their port headers. Other ports keep font.tmp.
+
+Check: boot with a read-only ROM folder and an old font.tmp. Change
+the face and reset, then return to the default. A partial ROM must
+retain the banks it supplied. Compare a synthetic complete bitmap
+with and without a stale cache and verify the gaiji exclusion.
+The NP2A-specific fallback typeface is separate from this patch.
+
+--- a/font/font.c
++++ b/font/font.c
+@@ -21,7 +21,9 @@
+ 	UINT8	__font[FONTMEMORYSIZE];
+ #endif
+ 
++#if !defined(SUPPORT_MEMORY_FONT)
+ static const OEMCHAR fonttmpname[] = OEMTEXT("font.tmp");
++#endif
+ 
+ /**
+  * Initializes CGROM
+@@ -200,11 +202,15 @@
+ 		loading = fontpc88_read(file_getcd(pc88ankname), loading);
+ 	}
+ 	if (loading & FONTLOAD_16) {
++#if defined(SUPPORT_MEMORY_FONT)
++		loading = fontmake_memory(loading, defaultfontface);
++#else
+ 		file_cpyname(fname, file_getcd(fonttmpname), NELEMENTS(fname));
+ 		if (file_attr(fname) == -1) {
+ 			makepc98bmp(fname, defaultfontface);
+ 		}
+ 		loading = fontpc98_read(fname, loading);
++#endif
+ 	}
+ 	return(type);
+ }
+--- a/font/fontpc98.c
++++ b/font/fontpc98.c
+@@ -53,6 +53,41 @@
+ 	}
+ }
+ 
++#if !defined(SUPPORT_MEMORY_FONT)
++static
++#endif
++UINT8 fontpc98_apply(const UINT8 *bmpdata, UINT8 loading) {
++
++	// 8x16 フォント(〜0x7f)を読む必要がある？
++	if (loading & FONT_ANK16a) {
++		loading &= ~FONT_ANK16a;
++		pc98ankcpy(fontrom + 0x80000, bmpdata, 0x000, 0x080);
++	}
++	// 8x16 フォント(0x80〜)を読む必要がある？
++	if (loading & FONT_ANK16b) {
++		loading &= ~FONT_ANK16b;
++		pc98ankcpy(fontrom + 0x80800, bmpdata, 0x080, 0x100);
++	}
++
++	// 第一水準漢字を読む必要がある？
++	if (loading & FONT_KNJ1) {
++		loading &= ~FONT_KNJ1;
++		pc98knjcpy(fontrom, bmpdata, 0x01, 0x30);
++	}
++	// 第二水準漢字を読む必要がある？
++	if (loading & FONT_KNJ2) {
++		loading &= ~FONT_KNJ2;
++		pc98knjcpy(fontrom, bmpdata, 0x30, 0x56);
++	}
++	// 拡張漢字を読む必要がある？
++	if (loading & FONT_KNJ3) {
++		loading &= ~FONT_KNJ3;
++		pc98knjcpy(fontrom, bmpdata, 0x58, 0x60);
++	}
++
++	return(loading);
++}
++
+ UINT8 fontpc98_read(const OEMCHAR *filename, UINT8 loading) {
+ 
+ 	FILEH	fh;
+@@ -103,32 +138,7 @@
+ 		goto fr98_err3;
+ 	}
+ 
+-	// 8x16 フォント(〜0x7f)を読む必要がある？
+-	if (loading & FONT_ANK16a) {
+-		loading &= ~FONT_ANK16a;
+-		pc98ankcpy(fontrom + 0x80000, bmpdata, 0x000, 0x080);
+-	}
+-	// 8x16 フォント(0x80〜)を読む必要がある？
+-	if (loading & FONT_ANK16b) {
+-		loading &= ~FONT_ANK16b;
+-		pc98ankcpy(fontrom + 0x80800, bmpdata, 0x080, 0x100);
+-	}
+-
+-	// 第一水準漢字を読む必要がある？
+-	if (loading & FONT_KNJ1) {
+-		loading &= ~FONT_KNJ1;
+-		pc98knjcpy(fontrom, bmpdata, 0x01, 0x30);
+-	}
+-	// 第二水準漢字を読む必要がある？
+-	if (loading & FONT_KNJ2) {
+-		loading &= ~FONT_KNJ2;
+-		pc98knjcpy(fontrom, bmpdata, 0x30, 0x56);
+-	}
+-	// 拡張漢字を読む必要がある？
+-	if (loading & FONT_KNJ3) {
+-		loading &= ~FONT_KNJ3;
+-		pc98knjcpy(fontrom, bmpdata, 0x58, 0x60);
+-	}
++	loading = fontpc98_apply(bmpdata, loading);
+ 
+ fr98_err3:
+ 	_MFREE(bmpdata);
+--- a/font/fontmake.c
++++ b/font/fontmake.c
+@@ -548,15 +548,10 @@
+ 	}
+ }
+ 
+-void makepc98bmp(const OEMCHAR *filename, const OEMCHAR* fontface) {
++static UINT8 *makebitmap(UINT size, const OEMCHAR *fontface) {
+ 
+ 	void	*fnt;
+-	BMPFILE	bf;
+-	UINT	size;
+-	BMPINFO	bi;
+ 	UINT8	*ptr;
+-	FILEH	fh;
+-	BOOL	r;
+ 	int		i;
+ 
+ #if defined(FDAT_SHIFTJIS)
+@@ -565,13 +560,12 @@
+ 	fnt = fontmng_create(16, 0, fontface);
+ #endif
+ 	if (fnt == NULL) {
+-		goto mfnt_err1;
+-	}
+-	size = bmpdata_setinfo(&bi, &fntinf);
+-	bmpdata_sethead(&bf, &bi);
+-	ptr = (UINT8 *)_MALLOC(size, filename);
++		return NULL;
++	}
++	ptr = (UINT8 *)_MALLOC(size, "pc98font");
+ 	if (ptr == NULL) {
+-		goto mfnt_err2;
++		fontmng_destroy(fnt);
++		return NULL;
+ 	}
+ 	FillMemory(ptr, size, 0xff);
+ 	setank(ptr, fnt, 0x20, 0x7f);
+@@ -636,6 +630,40 @@
+ 	copyglyph(ptr, '/', 8, 0xfc, 8, COPYGLYPH_REVERSEXSH1); // バックスラッシュ
+ #endif
+ 
++	fontmng_destroy(fnt);
++	return ptr;
++}
++
++#if defined(SUPPORT_MEMORY_FONT)
++UINT8 fontmake_memory(UINT8 loading, const OEMCHAR *fontface) {
++
++	BMPINFO	bi;
++	UINT8	*ptr;
++
++	ptr = makebitmap(bmpdata_setinfo(&bi, &fntinf), fontface);
++	if (ptr != NULL) {
++		loading = fontpc98_apply(ptr, loading);
++		_MFREE(ptr);
++	}
++	return loading;
++}
++#endif
++
++void makepc98bmp(const OEMCHAR *filename, const OEMCHAR* fontface) {
++
++	BMPFILE	bf;
++	UINT	size;
++	BMPINFO	bi;
++	UINT8	*ptr;
++	FILEH	fh;
++	BOOL	r;
++
++	size = bmpdata_setinfo(&bi, &fntinf);
++	bmpdata_sethead(&bf, &bi);
++	ptr = makebitmap(size, fontface);
++	if (ptr == NULL) {
++		return;
++	}
+ 	fh = file_create(filename);
+ 	if (fh == FILEH_INVALID) {
+ 		goto mfnt_err3;
+@@ -651,10 +679,4 @@
+ 
+ mfnt_err3:
+ 	_MFREE(ptr);
+-
+-mfnt_err2:
+-	fontmng_destroy(fnt);
+-
+-mfnt_err1:
+-	return;
+-}
++}

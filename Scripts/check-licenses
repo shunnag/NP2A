@@ -24,7 +24,7 @@
 #     each object file or Products directory given on the command line (a
 #     directory must hold both objects), or else for every directory under
 #     .build that holds either (Scripts/lib/lists.sh np2a_core_objects);
-#   - git tracks ROM, font, sound sample or disk image files.
+#   - git tracks ROM dumps, unapproved font files, sound samples or disk images.
 #
 # Usage: Scripts/check-licenses [OBJECT | PRODUCTS-DIR ...]
 # Exit status: 0 clean, 1 violation, 2 setup error.
@@ -199,6 +199,15 @@ fi
 
 cmp -s "$NP2A_YMFM/LICENSE" "$NP2A_ROOT/Notices/ymfm-fix.txt" || fail "Notices/ymfm-fix.txt differs from ymfm-fix LICENSE"
 grep -qF "Vendor/ymfm-fix" "$NOTICES" || fail "missing ymfm-fix attribution"
+
+# The OFL applies to the modified strike too. Check the audited generated
+# file and complete upstream copyright and licence without installing fonts.
+grep -qF 'Notices/NP2A-Dot-16.txt' "$NOTICES" || fail "missing NP2A Dot 16 attribution"
+(cd "$NP2A_ROOT" && shasum -a 256 -c - <<'EOF'
+13cd62e1bdf8e627fb596d2709c3a8f3a53ff0753ce36c6c71e48fa6c6112eb4  Notices/NP2A-Dot-16.txt
+6e0a53492bcf22bbdfbcb83e127495c9493f842f6ecd9321133630002579847d  Sources/NP2Core/port/dot16.h
+EOF
+) || fail "check NP2A Dot 16 and its OFL notice"
 for f in fmgen_fmgen.cpp fmgen_psg.cpp; do
 	grep -qF "$f" "$NP2A_ROOT/Notices/fmgen/NP2A.txt" || fail "missing fmgen change notice for $f"
 done
@@ -286,7 +295,7 @@ done < "$TMP/objects"
 
 # ---- 5. tracked ROM, font and disk image files -----------------------------
 if git -C "$NP2A_ROOT" rev-parse --git-dir > /dev/null 2>&1; then
-	bad="$(git -C "$NP2A_ROOT" ls-files | grep -iE '\.(rom|bmp|fnt|tmp|wav|sf2|d88|88d|d98|98d|fdi|fdd|hdm|xdf|dup|2hd|tfd|nfd|dcp|dcu|flp|fim|img|ima|hdi|nhd|thd|vhd|hdd|slh|iso|cue|ccd|mds|nrg|s0[0-9]|sav)$' || true)"
+	bad="$(git -C "$NP2A_ROOT" ls-files | grep -iE '\.(rom|bmp|fnt|ttf|otf|ttc|tmp|wav|sf2|d88|88d|d98|98d|fdi|fdd|hdm|xdf|dup|2hd|tfd|nfd|dcp|dcu|flp|fim|img|ima|hdi|nhd|thd|vhd|hdd|slh|iso|cue|ccd|mds|nrg|s0[0-9]|sav)$' || true)"
 	[ -z "$bad" ] || fail "git tracks ROM, font, sample or image files: $bad"
 fi
 

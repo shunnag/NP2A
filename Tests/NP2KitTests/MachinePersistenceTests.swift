@@ -344,6 +344,9 @@ extension BootTests {
             let text = """
                 [NP2A]
                 fontfile=/nowhere/font.bmp
+                FONT_ROM=false
+                SND_ROM=false
+                USE_BIOS=true
                 sf2_file=\(soundFont)
                 mpu98mod=2
                 smpuAmod=1
@@ -363,11 +366,11 @@ extension BootTests {
             let original = try Data(contentsOf: library.settingsFile)
             let target = CoreCatalog(.pc9801)
             let expected: [SettingsFile.Entry] = [
-                .init("fontfile", "/nowhere/font.bmp"), .init("mpu98mod", "2"),
+                .init("fontfile", "/nowhere/font.bmp"), .init("FONT_ROM", "false"), .init("mpu98mod", "2"),
                 .init("smpuAmod", "1"), .init("smpuBmod", "3"), .init("volume_V", "100"),
                 .init("USEMPU98", "false"), .init("USE_SMPU", "true"),
             ].filter { target.has($0.key) }
-            #expect(expected.count == (midi ? 7 : 3))
+            #expect(expected.count == (midi ? 8 : 4))
             #expect(!EmulatorLibrary.firstUseKeys.contains("sf2_file"))
             #expect(library.firstUseSettings(for: .pc9801) == expected)
             #expect(library.firstUseSettings(for: .pc9821).isEmpty)
@@ -394,6 +397,8 @@ extension BootTests {
             #expect(configuration.initialSettings == expected)
             do {
                 let core = try EmulatorCore(configuration: configuration, kind: .pc9801)
+                #expect(core.setting("USE_BIOS") == "false")
+                #expect(core.setting("SND_ROM") == "true")
                 for entry in expected {
                     #expect(core.setting(entry.key) == entry.value, "\(entry.key)")
                 }

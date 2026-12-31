@@ -115,6 +115,14 @@ static const UINT32 s_samplerates[] = {11025, 22050, 44100, 48000, 88200, 96000}
 static const UINT32 s_dma013[] = {0, 1, 3};
 static const UINT32 s_dma03[] = {0, 3};
 
+/* Per core, like the INI section. These preferences select files,
+   not the corresponding boards or memory switches. */
+UINT8 np2a_external_rom[NP2A_ROM_COUNT];
+static UINT8 s_default_rom[NP2A_ROM_COUNT] = {
+	[NP2A_ROM_FONT] = 1, [NP2A_ROM_SOUND] = 1,
+	[NP2A_ROM_GPIB] = 1, [NP2A_ROM_SCSI] = 1, [NP2A_ROM_PCI] = 1
+};
+
 static const INITBL s_items[] = {
 	STR("pc_model", np2cfg.model, RESET, FLAGS(INIMETA_MODEL)),
 	U32("clk_base", INITYPE_UINT32, np2cfg.baseclock, 0, RESET, CHOICES(s_baseclocks)),
@@ -166,6 +174,13 @@ static const INITBL s_items[] = {
 
 	/* The port finds the BIOS ROM in the ROM folder. */
 	STR("biospath", np2cfg.biospath, RESET, FLAGS(HIDDEN | PATH)),
+	U8("FONT_ROM", INITYPE_BOOL, np2a_external_rom[NP2A_ROM_FONT], 0, RESET),
+	U8("SND_ROM", INITYPE_BOOL, np2a_external_rom[NP2A_ROM_SOUND], 0, RESET),
+	U8("GPIB_ROM", INITYPE_BOOL, np2a_external_rom[NP2A_ROM_GPIB], 0, RESET),
+	U8("SCSI_ROM", INITYPE_BOOL, np2a_external_rom[NP2A_ROM_SCSI], 0, RESET),
+#if defined(SUPPORT_PCI)
+	U8("PCI_ROM", INITYPE_BOOL, np2a_external_rom[NP2A_ROM_PCI], 0, RESET, FLAGS(PC9821_ONLY)),
+#endif
 	STR("fontfile", np2cfg.fontfile, RESET, FLAGS(PATH)),
 	STR("fontface", np2cfg.fontface, RESET),
 
@@ -1247,6 +1262,12 @@ static BOOL s_defaults_taken;
 static void apply_and_snapshot_defaults(void)
 {
 	pccore_setdefault();
+	/* N88-BASIC needs the real system image. IDE option ROMs vary
+	   by model. Default to emulation and respect explicit INI choices. */
+	np2cfg.usebios = 0;
+#if defined(SUPPORT_IDEIO)
+	np2cfg.idebios = 0;
+#endif
 #if defined(NP2A_MIDI)
 	np2cfg.vol_midi = NP2A_MIDI_VOLUME_DEFAULT;
 #endif
@@ -1259,6 +1280,7 @@ void np2a_ini_setdefault(void)
 {
 	pthread_mutex_lock(&s_defaults_lock);
 	apply_and_snapshot_defaults();
+	memcpy(np2a_external_rom, s_default_rom, sizeof(np2a_external_rom));
 	pthread_mutex_unlock(&s_defaults_lock);
 }
 
@@ -1283,6 +1305,12 @@ static BRESULT default_item(const INITBL *p, INITBL *out)
 
 	take_defaults();
 	*out = *p;
+	for (UINT i = 0; i < NP2A_ROM_COUNT; ++i) {
+		if (p->value == &np2a_external_rom[i]) {
+			out->value = &s_default_rom[i];
+			return SUCCESS;
+		}
+	}
 	if (p->value == (void *)&np2a_sample_rate_setting) {
 		out->value = &s_default_rate;
 		return SUCCESS;

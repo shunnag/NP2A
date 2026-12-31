@@ -13,7 +13,11 @@ xcuserdata/
 # macOS
 .DS_Store
 
-# Never commit ROMs, BIOS, fonts or sound samples
+# Keep private dumps, original font files and sound samples out of Git.
+# NP2A Dot 16 is an OFL bitmap strike generated into port/dot16.h.
+*.[tT][tT][fF]
+*.[oO][tT][fF]
+*.[tT][tT][cC]
 bios.rom
 BIOS.ROM
 bios*.rom

@@ -111,6 +111,9 @@
 | [0142](0142-scsi-boot-keys.patch) | SCSI HDD だけで起動する場合にも Tab で自動起動を解除できるよう、NP21/W rev108β7 と同様にキー待ちを共通化 | Share the bounded boot menu key wait with SCSI |
 | [0143](0143-ia32-exec-break.patch) | IA-32 の命令ブレークポイントで実行前に停止し、RF による再開とタスク切り替え時のローカル指定解除に対応 | Fault on enabled instruction breakpoints, respect RF and clear local enables on a hardware task switch |
 | [0144](0144-hostdrv-dos3-create.patch) | DOS 3 の共有フォルダで、ファイル作成に成功した直後の書き込みが拒否される問題を修正 | Preserve read/write access after a non-FCB DOS 3 CREATE on a writable share |
+| [0146](0146-gpib-reset-open.patch) | GP-IB 無効時は ROM を開かず、短い読み出しでも閉じてリセットごとのファイルリークを修正 | Check memory switch 4 before opening gpib.rom and close on a short read |
+| [0147](0147-optional-external-roms.patch) | 音源・PCI・SCSI・フォントの別名を含め、機種別に実機 ROM の読み込みを選択。未使用ポートの挙動は維持 | Let a port gate all names in each ROM family at the loader without changing NP2CFG or state layout |
+| [0148](0148-memory-font.patch) | 生成した文字をメモリ上で既存の BMP 読み込み処理に渡し、古い font.tmp と機種間の干渉を回避 | Feed the existing partial-bank BMP loader from memory, retaining gaiji and JIS mapping |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

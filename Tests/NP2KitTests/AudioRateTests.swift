@@ -442,8 +442,8 @@ extension BootTests {
 
         /// Files the core reads from the ROM folder: a reset picks up a
         /// font.rom that was added or replaced, and shows the same screen as
-        /// a launch with that file. bios.rom and sound.rom are read again at
-        /// every reset too.
+        /// a launch with that file. Each BIOS switch gates only its own
+        /// images. The old font.tmp is neither required nor reused.
         @Test(arguments: CoreKind.allCases) func resetReadsROMFolderFiles(kind: CoreKind) throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }
@@ -472,6 +472,10 @@ extension BootTests {
                 let core = try BootTests.makeCore(base: base, kind: kind)
                 withoutFont = try boot(core)
 
+                let cache = base.appending(path: "font.tmp")
+                #expect(!FileManager.default.fileExists(atPath: cache.path))
+                let oldCache = Data([0xde, 0xad, 0xbe, 0xef])
+                try oldCache.write(to: cache)
                 try writeFont(0xff)
                 core.reset()
                 afterReset = try boot(core)
@@ -482,6 +486,16 @@ extension BootTests {
                 let replaced = try boot(core)
                 #expect(replaced != afterReset, "the reset did not pick up the replaced font.rom")
 
+                try core.setSetting("fontfile", to: fontROM.path)
+                try core.setSetting("FONT_ROM", to: "false")
+                core.reset()
+                #expect(try boot(core) == withoutFont)
+                #expect(core.setting("fontfile") == fontROM.path)
+                #expect(try Data(contentsOf: cache) == oldCache)
+                try core.setSetting("FONT_ROM", to: "true")
+                core.reset()
+                #expect(try boot(core) == replaced)
+
                 // bios.rom (0x18000 bytes at E8000h) and sound.rom (the
                 // PC-9801-86 board's 0x4000 bytes at CC000h), added after the
                 // launch. Checked right after the reset: no frame runs on
@@ -490,9 +504,28 @@ extension BootTests {
                 let sound = Data((0..<0x4000).map { UInt8(truncatingIfNeeded: $0 &* 5 &+ 1) })
                 try bios.write(to: base.appending(path: "bios.rom"))
                 try sound.write(to: base.appending(path: "sound.rom"))
+                let system = Array(bios.prefix(64)), board = Array(sound.prefix(64))
                 core.reset()
-                #expect(try core.readMemory(address: 0xe8000, count: 64) == Array(bios.prefix(64)))
-                #expect(try core.readMemory(address: 0xcc000, count: 64) == Array(sound.prefix(64)))
+                #expect(try core.readMemory(address: 0xe8000, count: 64) != system)
+                #expect(try core.readMemory(address: 0xcc000, count: 64) == board)
+                try core.setSetting("USE_BIOS", to: "true")
+                try core.setSetting("SND_ROM", to: "false")
+                core.reset()
+                #expect(try core.readMemory(address: 0xe8000, count: 64) == system)
+                #expect(try core.readMemory(address: 0xcc000, count: 64) != board)
+
+                let preferred = Data(repeating: 0x4f, count: 0x4000)
+                let specific = base.appending(path: "sound86.rom")
+                try preferred.write(to: specific)
+                try core.setSetting("USE_BIOS", to: "false")
+                try core.setSetting("SND_ROM", to: "true")
+                core.reset()
+                #expect(try core.readMemory(address: 0xe8000, count: 64) != system)
+                #expect(try core.readMemory(address: 0xcc000, count: 64) == Array(preferred.prefix(64)))
+                try core.setSetting("SND_ROM", to: "false")
+                core.reset()
+                #expect(try core.readMemory(address: 0xcc000, count: 64) != Array(preferred.prefix(64)))
+                try FileManager.default.removeItem(at: specific)
                 try FileManager.default.removeItem(at: base.appending(path: "bios.rom"))
                 try FileManager.default.removeItem(at: base.appending(path: "sound.rom"))
                 try writeFont(0xff)
@@ -503,8 +536,7 @@ extension BootTests {
                 // A launch with the same files shows the same screen.
                 let core = try BootTests.makeCore(base: base, kind: kind)
                 #expect(try boot(core) == afterReset, "a reset and a launch with the same font.rom differ")
-                // font.rom removed: the reset goes back to the font built
-                // from macOS fonts (cached in font.tmp), as a launch would.
+                // The reset goes back to the built-in font as a launch would.
                 try FileManager.default.removeItem(at: fontROM)
                 core.reset()
                 removed = try boot(core)

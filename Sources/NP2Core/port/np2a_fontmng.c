@@ -1,16 +1,8 @@
 /*
- * NP2A port layer: font manager on CoreText.
- *
- * Without a font ROM the core synthesises the PC-98 character generator from
- * a host font (font/fontmake.c): it asks for each character as a UTF-8 string
- * and expects a bitmap cell of size/2 x size pixels for half-width characters
- * (ANK) and size x size pixels for full-width ones. Cells are rendered here
- * with CoreText into an 8-bit gray bitmap and thresholded to two levels.
- *
- * Fonts: half-width characters use Menlo (monospaced, on macOS and iOS);
- * full-width characters use the font named by np2cfg.fontface if it exists,
- * else Hiragino Sans. Characters missing from a font come from CoreText's
- * fallback cascade.
+ * PC-98 character generator fallback. The native 8x16 and 16x16
+ * strikes are supplied by NP2A Dot 16 (see Notices/NP2A-Dot-16.txt).
+ * A user-selected full-width face and missing characters still use
+ * CoreText. No system-wide font registration is needed.
  *
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
  */
@@ -24,6 +16,8 @@
 #include <CoreText/CoreText.h>
 
 #include <fontmng.h>
+
+#include "dot16.h"
 
 /* Gray level (0..255) from which a rendered pixel counts as ink. */
 #define NP2A_FONT_THRESHOLD	96
@@ -40,6 +34,7 @@ static char s_deffontname[256];
 typedef struct {
 	int size;		/* cell height; full-width cell is size x size */
 	UINT type;
+	BOOL custom_full;
 	CTFontRef full;
 	CTFontRef half;
 	CGFloat full_baseline;	/* baseline offset from the cell bottom */
@@ -169,6 +164,7 @@ void *fontmng_create(int size, UINT type, const char *fontface)
 	if (fnt->full == NULL) {
 		fnt->full = create_font_named(s_deffontname, (CGFloat)size, 1);
 	}
+	fnt->custom_full = fnt->full != NULL;
 	for (i = 0; (fnt->full == NULL) && (s_full_fonts[i] != NULL); i++) {
 		fnt->full = create_font_named(s_full_fonts[i], (CGFloat)size, 1);
 	}
@@ -247,11 +243,32 @@ static UINT32 first_codepoint(const char *s)
 	return 0;
 }
 
-/* Characters drawn in a half-width cell: ASCII, Latin-1, the yen sign and
-   overline of JIS X 0201, and half-width katakana. */
+/* Latin-1 punctuation such as ± and × comes from double-byte JIS. */
 static BOOL is_halfwidth(UINT32 cp)
 {
-	return ((cp < 0x100) || (cp == 0x203e) || ((cp >= 0xff61) && (cp <= 0xff9f))) ? 1 : 0;
+	return ((cp < 0x80) || (cp == 0xa5) || (cp == 0x203e) || ((cp >= 0xff61) && (cp <= 0xff9f))) ? 1 : 0;
+}
+
+static const UINT16 *dot16_rows(UINT32 code)
+{
+	size_t lo = 0, hi = NELEMENTS(s_dot16);
+	/* The PC-98 ANK page has yen at 5Ch. NP2kai supplies the actual
+	   reverse solidus separately at FCh. */
+	if (code == 0x5c) {
+		code = 0xa5;
+	}
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		if (code == s_dot16[mid].code) {
+			return s_dot16[mid].rows;
+		}
+		if (code < s_dot16[mid].code) {
+			hi = mid;
+		} else {
+			lo = mid + 1;
+		}
+	}
+	return NULL;
 }
 
 static CTLineRef create_line(CTFontRef font, const char *string)
@@ -343,33 +360,47 @@ FNTDAT fontmng_get(void *hdl, const char *string)
 	half = is_halfwidth(cp);
 	cellh = fnt->size;
 	cellw = half ? (fnt->size / 2) : fnt->size;
-	font = half ? fnt->half : fnt->full;
-
-	/* clear to background, draw in white */
-	CGContextSetGrayFillColor(fnt->ctx, 0.0, 1.0);
-	CGContextFillRect(fnt->ctx, CGRectMake(0, 0, fnt->size, fnt->size));
-	if (cp > 0x20) {
-		line = create_line(font, string);
-		if (line != NULL) {
-			double width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
-			xpos = floor(((CGFloat)cellw - (CGFloat)width) / 2 + 0.5);
-			if (xpos < 0) {
-				xpos = 0;
-			}
-			CGContextSetGrayFillColor(fnt->ctx, 1.0, 1.0);
-			CGContextSetTextMatrix(fnt->ctx, CGAffineTransformIdentity);
-			CGContextSetTextPosition(fnt->ctx, xpos, half ? fnt->half_baseline : fnt->full_baseline);
-			CTLineDraw(line, fnt->ctx);
-			CGContextFlush(fnt->ctx);
-			CFRelease(line);
-		}
-	}
-
 	dat = (FNTDAT)fnt->glyph;
 	dat->width = cellw;
 	dat->height = cellh;
 	dat->pitch = cellw;
 	dst = (UINT8 *)(dat + 1);
+	if (cp <= 0x20 || cp == 0x3000) {
+		memset(dst, 0, (size_t)cellw * cellh);
+		return dat;
+	}
+	if (cellh == 16 && (half || !fnt->custom_full)) {
+		const UINT16 *rows = dot16_rows(cp);
+		if (rows != NULL) {
+			for (y = 0; y < cellh; ++y) {
+				for (x = 0; x < cellw; ++x) {
+					dst[y * cellw + x] = (rows[y] & (0x8000u >> x)) ? FDAT_DEPTH : 0;
+				}
+			}
+			return dat;
+		}
+	}
+
+	font = half ? fnt->half : fnt->full;
+
+	/* clear to background, draw in white */
+	CGContextSetGrayFillColor(fnt->ctx, 0.0, 1.0);
+	CGContextFillRect(fnt->ctx, CGRectMake(0, 0, fnt->size, fnt->size));
+	line = create_line(font, string);
+	if (line != NULL) {
+		double width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+		xpos = floor(((CGFloat)cellw - (CGFloat)width) / 2 + 0.5);
+		if (xpos < 0) {
+			xpos = 0;
+		}
+		CGContextSetGrayFillColor(fnt->ctx, 1.0, 1.0);
+		CGContextSetTextMatrix(fnt->ctx, CGAffineTransformIdentity);
+		CGContextSetTextPosition(fnt->ctx, xpos, half ? fnt->half_baseline : fnt->full_baseline);
+		CTLineDraw(line, fnt->ctx);
+		CGContextFlush(fnt->ctx);
+		CFRelease(line);
+	}
+
 	/* bitmap context rows run top to bottom in memory */
 	for (y = 0; y < cellh; y++) {
 		const UINT8 *src = fnt->ctxmem + (size_t)y * (size_t)fnt->size;

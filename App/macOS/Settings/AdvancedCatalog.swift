@@ -260,7 +260,7 @@ enum AdvancedCatalog {
         case "fontface":
             AdvancedEntry(key: key,
                           titleResource: LocalizedStringResource("Font for the substitute font ROM", comment: "Advanced setting fontface (np2a.ini key)"),
-                          descriptionResource: LocalizedStringResource("When no font ROM provides the 16-dot characters, the core draws a substitute from macOS fonts and caches it as font.tmp in the ROM folder; this names the font (PostScript, family or full name) for its full-width characters, with Hiragino Sans as the fallback. The name is used only while font.tmp does not exist yet.", comment: "Description of the advanced setting fontface"))
+                          descriptionResource: LocalizedStringResource("Leave this blank to use NP2A Dot 16 for missing 16-dot characters. To substitute a macOS font for full-width characters, enter its PostScript, family or full name and reset the machine.", comment: "Description of the advanced setting fontface"))
         default:
             nil
         }

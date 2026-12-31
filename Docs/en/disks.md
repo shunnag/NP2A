@@ -64,13 +64,33 @@ Each mode remembers its disks and floppy write protection. Floppies go back in b
 
 ## ROMs and saved files
 
-NP2A can use its built-in BIOS and synthesise characters from Mac fonts through CoreText. To use your own ROMs, choose **Help → Show ROM Folder in Finder**, add the files and reopen NP2A. **Settings → General** lists the files it found.
+NP2A starts with its built-in BIOS and **NP2A Dot 16**. To use images from your own PC-98, follow these steps.
 
-| File | Purpose |
-| --- | --- |
-| `bios.rom`, `font.rom` | PC-98 BIOS and character font |
-| `sound.rom`, `ide.rom` | Sound and IDE ROMs |
-| `2608_*.wav` | Rhythm samples |
+1. Choose **Help → Show ROM Folder in Finder** and add the files to this shared directory.
+2. In **Settings → General**, click **Check Again** and choose the images for this machine. The indicators show file presence. Loading also depends on the hardware and the format of the image.
+3. Save your work in the guest and reset the machine. Switching an image off leaves the file in place. Restoring a saved state brings back the memory from that state.
+
+The [NP21/W FAQ](https://simk98.github.io/np21w/faq.html) informed the defaults for new settings. Existing saved values are respected.
+
+| General setting | Default | File and use |
+| --- | --- | --- |
+| System BIOS | Off | Use `bios.rom` for N88-BASIC and software that checks for an original BIOS. This is also `USE_BIOS` in Advanced. |
+| IDE BIOS | Off | PC-9821 only. These images are model-specific, so the built-in BIOS is recommended. Also requires the system BIOS switch. The search order is `ide.rom`, `d8000.rom`, `bank3.bin`, `bios9821.rom`. |
+| Sound BIOS | On | Checks for the board-specific image such as `sound86.rom` before `sound.rom`. Check the board's own ROM switch too. |
+| SCSI BIOS | On | Uses `scsi.rom` when SCSI is active. |
+| GP-IB BIOS | On | Requires `gpib.rom` and bit 5 of memory switch 4. There is no connection to GP-IB devices. |
+| PCI BIOS | On | PC-9821 only. Looks for `pci.rom`, then `bank0.bin`. BIOS32 has a separate switch. |
+| Font | On | Use `font.rom` for software that relies on the original glyphs. Turning this off skips external font files, including the selected file. |
+
+SCSI, GP-IB and PCI keep their previous behaviour when the matching hardware and image are available. These switches leave hardware selection unchanged. The optional IDE geometry check is in **Drives → IDE Options**. It selects the built-in IDE BIOS if a hard disk has a geometry other than 8 heads and 17 sectors.
+
+ITF is built in. Change the start-up test in **Machine**. Neither `itf.rom` nor a separate PC-9801 `sasi.rom` is loaded. The YM2608 rhythm samples (`2608_*.wav`) are independent of the sound BIOS.
+
+### Font priority
+
+The file chosen under **General → Font** takes priority. Missing groups of characters are filled from `font.bmp`, `font.rom` and PC-88 font files in that order. For the original PC-98 glyphs, choose **Use the ROM Folder** and check that a `font.bmp` in the same folder does not take precedence.
+
+Without external files, the [built-in font based on DotGothic16](../../THIRD-PARTY-NOTICES.md#np2a-dot-16-dotgothic16-sil-open-font-license-11) uses 8×16 and 16×16 cells. The glyphs differ from the original hardware. Enter an installed macOS font name in **Advanced** (`fontface`) to override the full-width fallback. Clear it to return to the built-in font. Older `font.tmp` files are ignored and can stay in place.
 
 The base directory is inside the app container.
 

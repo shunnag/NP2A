@@ -155,6 +155,29 @@ import Testing
         #expect(preferences.resume)
     }
 
+    @MainActor
+    @Test(arguments: CoreKind.allCases) func externalROMDefaults(kind: CoreKind) {
+        var settings = CoreCatalog(kind).defaults
+        let preferences = AppPreferences(store: MemoryPreferenceStore())
+        let on = ["FONT_ROM", "SND_ROM", "GPIB_ROM", "SCSI_ROM"] + (kind == .pc9821 ? ["PCI_ROM"] : [])
+        let off = kind == .pc9821 ? ["USE_BIOS", "IDE_BIOS"] : ["USE_BIOS"]
+        let pane = SettingsPane.general
+        for key in on + off {
+            #expect(pane.restoredKeys(in: kind).contains(key))
+            #expect(pane.resetKeys.contains(key))
+            #expect(settings[bool: key] == on.contains(key))
+            settings[bool: key] = !on.contains(key)
+        }
+        let edited = settings
+        SettingsPane.drives.restoreDefaults(&settings, preferences)
+        SettingsPane.advanced.restoreDefaults(&settings, preferences)
+        pane.restoreDefaults(&settings, preferences, scope: .shared)
+        #expect(settings == edited)
+        #expect(pane.restoreTakesEffectAtReset(settings, scope: .machine))
+        pane.restoreDefaults(&settings, preferences, scope: .machine)
+        #expect(settings == CoreCatalog(kind).defaults)
+    }
+
     /// On Drives the only shared option is remounting floppies. The
     /// PC-9801 edits its floppy hardware, the PC-9821 its IDE units.
     @MainActor

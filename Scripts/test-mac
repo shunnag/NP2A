@@ -18,7 +18,7 @@ if (( $# > 1 )); then echo "usage: Scripts/test-mac [--bundle-only | --report-on
 app="${1:-$(dirname "$0")/../out/NP2A.app}"
 binary="$app/Contents/MacOS/NP2A"
 codesign --verify --strict --deep "$app"
-/usr/bin/python3 - "$app" "$(dirname "$0")/../App/Updates.plist" <<'PY'
+/usr/bin/python3 - "$app" "$(dirname "$0")/../App/Updates.plist" "$(dirname "$0")/../Notices/NP2A-Dot-16.txt" <<'PY'
 import plistlib
 from pathlib import Path
 import subprocess
@@ -52,6 +52,9 @@ if not notice.is_file() or b"MIT License" not in notice.read_bytes():
 chip = notice.parent / "ymfm-fix.txt"
 if not chip.is_file() or b"Aaron Giles" not in chip.read_bytes():
     sys.exit("Missing ymfm-fix notice")
+font = notice.parent / "NP2A-Dot-16.txt"
+if not font.is_file() or font.read_bytes() != Path(sys.argv[3]).read_bytes():
+    sys.exit("Missing or altered NP2A Dot 16 OFL notice")
 PY
 if (( bundle_only )); then exit 0; fi
 if (( !report_stdout )); then

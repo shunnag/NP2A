@@ -39,13 +39,13 @@ For example, to lower MIDI volume on just the PC-9801 while using the same Sound
 
 </details>
 
-On first use, PC-9801 inherits the PC-9821 font file and its access permission, MIDI module choices, MIDI volume and board enable switches. They are independent from then on. Folder sharing starts unconfigured.
+On first use, PC-9801 inherits the PC-9821 font file, its enable switch and its access permission, MIDI module choices, MIDI volume and board enable switches. They are independent from then on. Folder sharing starts unconfigured.
 
 ## Find a setting
 
 | Pane | Main controls |
 | --- | --- |
-| General | Pause or mute in the background, pause when minimised, reset confirmation, resume, detected ROMs and font file |
+| General | Pause or mute in the background, pause when minimised, reset confirmation, resume, [ROM detection, image switches and font file](disks.md#roms-and-saved-files) |
 | Machine | Mode, compatibility model, CPU, clock and multiplier, FPU, memory, ITF, memory check, I/O ports, calendar and PCI |
 | Display | Filter, aspect ratio, integer scaling in full screen, scanlines, LCD mode, vertical sync, raster palettes, graphics chips, memory waits and window accelerator |
 | Sound | Output, board and jumpers, [FM synthesis](sound.md), mixer, beep, sample rate and buffer |

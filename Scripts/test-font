@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Render a PC-98 text specimen using only an original test IPL and temporary files.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+from pathlib import Path
+import argparse
+import re
+import struct
+import subprocess
+import tempfile
+
+def row(s):
+    cells = bytearray()
+    for ch in s:
+        if ch == '￥':
+            ch = '\\'
+        if len(ch.encode('cp932')) == 1:
+            cells += ch.encode('cp932') + b'\x00'
+        else:
+            hi, lo = ch.encode('euc_jp')
+            cells += bytes([hi - 0xa0, lo - 0x80]) * 2
+    return cells
+
+def floppy(text):
+    # Clear text and attributes. Copy pre-encoded PC-98 words from the IPL.
+    code = bytearray.fromhex('fa fc 0e 1f b8 00 a0 8e c0 31 ff b9 d0 07 b8 20 00 f3 ab '
+                             'b8 00 a2 8e c0 31 ff b9 d0 07 b8 e1 00 f3 ab b8 00 a0 8e c0')
+    blob = bytearray()
+    start = len(code) + 3 + 3 + 8*len(text)
+    code += b'\xbe' + struct.pack('<H', start)
+    for y,s in text:
+        data = row(s)
+        length = len(data) // 2
+        assert 0 <= y < 25 and length < 76
+        code += b'\xbf' + struct.pack('<H', 2*(80*y+5)) + b'\xb9' + struct.pack('<H', length) + b'\xf3\xa5'
+        blob += data
+    code += b'\xf4\xeb\xfd'
+    assert len(code) == start and len(code+blob) <= 1024, len(code+blob)
+    return (code+blob).ljust(77*2*8*1024, b'\0')
+
+sample = [
+    (2,'NP2A   PC-9801  /  PC-9821                          640 x 400'),
+    (5,'日本語の表示を確認します。漢字とかな、数字。'),
+    (7,'機械 認識 画面 録音 記憶 起動 設定 環境 選択'),
+    (9,'アイウエオ　ヴァイオリン　ぱぴぷぺぽ　がぎぐげご'),
+    (11,'ｱｲｳｴｵ ｶﾞｷﾞｸﾞｹﾞｺﾞ ﾊﾟﾋﾟﾌﾟﾍﾟﾎﾟ ﾃﾞｨｽｸ ｼｽﾃﾑ ﾌｫﾝﾄ'),
+    (14,'0123456789  O0  Il1i  A:\\DOS\\CONFIG.SYS  []{}()'),
+    (16,'ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz'),
+    (19,'「編集」　＋−×÷＝±≠≦≧　←↑→↓　◎○●※'),
+    (21,'最終更新　１２月３１日　午後１０時　完了'),
+]
+
+
+def test(binary, output, base):
+    disk = base / 'font.hdm'
+    disk.write_bytes(floppy(sample))
+    folder = base / 'ROMs'
+    folder.mkdir()
+    ini = base / 'np2a.ini'
+
+    def run(name, settings=''):
+        path = base / f'{kind}-{name}.png'
+        ini.write_text(f'[NP2A]\n{settings}\n[NP2A.PC9801]\n{settings}\n')
+        log = subprocess.check_output([binary, '--base-dir', base, '--rom-dir', folder,
+                                       '--core', kind, '--frames', '330', '--deterministic',
+                                       '--fdd', disk, '--output', path, '--hash'], text=True)
+        match = re.search(r'frame hash ([0-9a-f]+)', log)
+        if not match:
+            raise SystemExit(f'No frame hash for {kind}/{name}')
+        return match.group(1)
+
+    cache = folder / 'font.tmp'
+    external = folder / 'FONT.ROM'
+    for kind in ('pc9821', 'pc9801'):
+        folder.chmod(0o555)
+        try:
+            built_in = run('default')
+        finally:
+            folder.chmod(0o755)
+        if built_in != 'df0eced8db524f3d' or cache.exists():
+            raise SystemExit(f'Check the 640x400 specimen or unexpected cache for {kind}: {built_in}')
+        if run('unavailable', 'fontface=NP2A Nonexistent Test Face') != built_in:
+            raise SystemExit(f'Unknown fontface failed to fall back in {kind}')
+        if run('custom', 'fontface=HiraginoSans-W3') == built_in:
+            raise SystemExit(f'Check Hiragino Sans W3 is installed and selectable in {kind}')
+        external.write_bytes(bytes([0xa5]) * 0x46800)
+        if run('external') == built_in or run('disabled', 'FONT_ROM=false') != built_in:
+            raise SystemExit(f'External font switch failed for {kind}')
+        external.unlink()
+        if cache.exists() or run('restored') != built_in:
+            raise SystemExit(f'Unexpected font persistence in {kind}')
+        if output:
+            for name in ['default', 'custom']:
+                file = base / f'{kind}-{name}.png'
+                (output / file.name).write_bytes(file.read_bytes())
+        print(f'{kind} frame {built_in}, read-only ROM folder, overrides and reset to default OK')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('binary', type=Path, help='path to a built np2a-headless')
+    parser.add_argument('--output', type=Path, help='new directory for PNGs of both machines')
+    args = parser.parse_args()
+    if args.output:
+        args.output.mkdir()
+        print(f'Specimens: {args.output}')
+    with tempfile.TemporaryDirectory(prefix='np2a-font-') as temp:
+        test(args.binary.resolve(strict=True), args.output, Path(temp))

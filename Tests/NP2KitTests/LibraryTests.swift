@@ -67,7 +67,16 @@ struct LibraryTests {
         #expect(FileManager.default.fileExists(atPath: library.romsDirectory.appending(path: "README.txt").path))
         #expect(library.romStatus().allSatisfy { !$0.isPresent })
         try Data([0]).write(to: library.romsDirectory.appending(path: "font.rom"))
+        for name in ["bank0.bin", "d8000.rom", "sound86.rom", "KANJI2.ROM", "FONT.BMP"] {
+            try Data([1]).write(to: library.romsDirectory.appending(path: name))
+        }
+        try FileManager.default.createDirectory(at: library.romsDirectory.appending(path: "bios.rom"),
+                                                withIntermediateDirectories: false)
         let status = library.romStatus()
+        let found = status.filter(\.isPresent)
+        #expect(Set(found.compactMap(\.setting)) == Set(["PCI_ROM", "IDE_BIOS", "SND_ROM", "FONT_ROM"]))
+        #expect(found.filter { $0.setting == "FONT_ROM" }.count == 3)
+        #expect(status.filter { $0.setting == nil }.map(\.name).allSatisfy { $0.hasSuffix(".wav") })
         #expect(status.first { $0.name == "font.rom" }?.isPresent == true)
         #expect(status.first { $0.name == "bios.rom" }?.isPresent == false)
         let configuration = library.configuration(for: kind)

@@ -17,3 +17,4 @@ These are working notes for upstream. Draft numbers are independent of patch num
 | [7](7-i286-v30-reset.md) | V30 selection lost during i286 reset | [0011](../../Patches/NP2kai/0011-i286-preserve-v30-on-reset.patch) |
 | [8](8-vram-access.md) | Planar VRAM dword reads and alignment of display buffers | [0016](../../Patches/NP2kai/0016-perf-planar.patch), [0019](../../Patches/NP2kai/0019-perf-extended-video.patch), [0023](../../Patches/NP2kai/0023-perf-vram-dword.patch) |
 | [9](9-i286-single-step.md) | Early INT 1 after rearming single-step mode | [0025](../../Patches/NP2kai/0025-i286-single-step.patch) |
+| [10](10-gpib-reset.md) | GP-IB ROM handles left open on reset | [0146](../../Patches/NP2kai/0146-gpib-reset-open.patch) |

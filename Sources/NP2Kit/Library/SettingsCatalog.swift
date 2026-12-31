@@ -32,7 +32,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     /// Advanced pane), or gated:<feature> for gatedKeys.
     public var coreKeys: [String] {
         let keys: [String] = switch self {
-        case .general: ["fontfile"]
+        case .general: ["fontfile", "FONT_ROM", "USE_BIOS", "IDE_BIOS", "SND_ROM", "SCSI_ROM", "GPIB_ROM", "PCI_ROM"]
         case .machine:
             ["pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE", "SYSIOMSK",
              "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32"]
@@ -44,7 +44,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
             ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "volume_V",
              "DAVOLUME", "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]
                 + BoardSection.allCases.flatMap(\.keys)
-        case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC", "USE144FD"]
+        case .drives: DiskSlot.ideTypeKeys + ["AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC", "USE144FD"]
         case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY"]
         case .devices:
             // mpu98mod before sf2_file: the self-test changes the first
@@ -86,7 +86,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     /// The settings the Advanced pane owns, in its order.
     static let advancedKeys = [
         // Machine
-        "DIPswtch", "MEMswtch", "USE_BIOS", "BIOSIOEM", "USERAM_D", "WINNTFIX", "MODELNUM",
+        "DIPswtch", "MEMswtch", "BIOSIOEM", "USERAM_D", "WINNTFIX", "MODELNUM",
         "SBEEPLEN", "SBEEPADJ",
         // CPU
         "cpu_vend", "cpu_bran", "CONSTTSC", "USEMOVCS",
@@ -106,8 +106,8 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
 
     /// Settings of other panes that the Advanced pane shows as raw values
     /// too: the exact clock multiplier and memory size, the I/O decoding
-    /// mask, and the CPUID values of the CPU type.
-    public static let advancedAlsoShows = ["clk_mult", "ExMemory", "SYSIOMSK"] + cpuPresetKeys
+    /// mask, BIOS image switch and the CPUID values of the CPU type.
+    public static let advancedAlsoShows = ["USE_BIOS", "clk_mult", "ExMemory", "SYSIOMSK"] + cpuPresetKeys
 
     /// The core settings of the pane that take effect at the next reset
     /// (and that Restore Defaults restores).

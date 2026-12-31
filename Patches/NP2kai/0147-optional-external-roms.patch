@@ -1,0 +1,171 @@
+Subject: allow a port to select external ROMs at each loader
+Upstream-Status: local host policy, suitable for separate front ends
+
+ROM_ENABLED(kind) is an optional predicate supplied in dosio.h.
+A port without the predicate continues to probe every previous
+filename. No extra bytes enter NP2CFG, PCCORE or a save state.
+The system and IDE BIOS already have independent configuration bits.
+
+A disabled group must follow the missing-file path. This includes
+sound board variants before sound.rom, PCI bank0.bin, SCSI
+and all fallback font files. Keep the font initialisation and any
+gaiji intact. Do not filter arbitrary user paths at the filesystem
+layer. A disk image that happens to share a name must still open.
+
+Check: alternate the settings at reset using sentinel bytes in a
+private ROM folder. Compare with the no-ROM boot, then enable one
+group at a time. Verify both CPU cores and the PCI-capable build.
+Apply after 0146 for the GP-IB opt-out. These settings choose images
+and leave controller and address selection to the hardware settings.
+
+--- a/cbus/gpibio.c
++++ b/cbus/gpibio.c
+@@ -329,6 +329,12 @@
+ 		gpib.enable = 0;
+ 		return;
+ 	}
++#if defined(ROM_ENABLED)
++	if (!ROM_ENABLED(GPIB)) {
++		gpib.enable = 0;
++		return;
++	}
++#endif
+ 	_tcscpy(tmpbiosname, OEMTEXT("gpib.rom"));
+ 	getbiospath(path, tmpbiosname, NELEMENTS(path));
+ 	fh = file_open_rb(path);
+--- a/sound/soundrom.c
++++ b/sound/soundrom.c
+@@ -238,6 +238,11 @@
+ 	FILEH fh;
+ 	UINT rsize;
+ 
++#if defined(ROM_ENABLED)
++	if (!ROM_ENABLED(SOUND)) {
++		return FAILURE;
++	}
++#endif
+ 	file_cpyname(romname, file_sound, NELEMENTS(romname));
+ 	if (name) {
+ 		file_catname(romname, name, NELEMENTS(romname));
+--- a/cbus/scsiio.c
++++ b/cbus/scsiio.c
+@@ -717,7 +717,15 @@
+ 		scsiio.resent = (3 << 3) + (7 << 0);
+ 
+ 		CPU_RAM_D000 |= (3 << 2);				// ramにする
+-		fh = file_open_rb_c(OEMTEXT("scsi.rom"));
++#if defined(ROM_ENABLED)
++		if (!ROM_ENABLED(SCSI)) {
++			fh = FILEH_INVALID;
++		}
++		else
++#endif
++		{
++			fh = file_open_rb_c(OEMTEXT("scsi.rom"));
++		}
+ 		r = 0;
+ 		if (fh != FILEH_INVALID) {
+ 			r = file_read(fh, scsiio.bios, 0x4000);
+--- a/io/pcidev.c
++++ b/io/pcidev.c
+@@ -327,13 +327,21 @@
+ 	
+ 	// 実機PCI BIOSがあれば配置
+ 	_tcscpy(pcidev.biosname, OEMTEXT(""));
+-	_tcscpy(tmpbiosname, OEMTEXT("pci.rom"));
+-	getbiospath(path, tmpbiosname, NELEMENTS(path));
+-	fh = file_open_rb(path);
+-	if (fh == FILEH_INVALID) {
+-		_tcscpy(tmpbiosname, OEMTEXT("bank0.bin"));
++#if defined(ROM_ENABLED)
++	if (!ROM_ENABLED(PCI)) {
++		fh = FILEH_INVALID;
++	}
++	else
++#endif
++	{
++		_tcscpy(tmpbiosname, OEMTEXT("pci.rom"));
+ 		getbiospath(path, tmpbiosname, NELEMENTS(path));
+ 		fh = file_open_rb(path);
++		if (fh == FILEH_INVALID) {
++			_tcscpy(tmpbiosname, OEMTEXT("bank0.bin"));
++			getbiospath(path, tmpbiosname, NELEMENTS(path));
++			fh = file_open_rb(path);
++		}
+ 	}
+ 	if (fh != FILEH_INVALID) {
+ 		// PCI BIOS
+--- a/font/font.c
++++ b/font/font.c
+@@ -164,36 +164,41 @@
+ 	}
+ 
+ 	loading = 0xff;
+-	switch(type) {
+-		case FONTTYPE_PC98:
+-			loading = fontpc98_read(fname, loading);
+-			break;
+-
+-		case FONTTYPE_V98:
+-			loading = fontv98_read(fname, loading);
+-			break;
+-
+-		case FONTTYPE_PC88:
+-			loading = fontpc88_read(fname, loading);
+-			break;
+-
+-		case FONTTYPE_FM7:
+-			loading = fontfm7_read(fname, loading);
+-			break;
+-
+-		case FONTTYPE_X1:
+-			loading = fontx1_read(fname, loading);
+-			break;
+-
+-		case FONTTYPE_X68:
+-			loading = fontx68k_read(fname, loading);
+-			break;
+-	}
+-	loading = fontpc98_read(file_getcd(pc98fontname), loading);
+-	loading = fontpc98_read(file_getcd(pc98fontname_s), loading);
+-	loading = fontv98_read(file_getcd(v98fontname), loading);
+-	loading = fontv98_read(file_getcd(v98fontname_s), loading);
+-	loading = fontpc88_read(file_getcd(pc88ankname), loading);
++#if defined(ROM_ENABLED)
++	if (ROM_ENABLED(FONT))
++#endif
++	{
++		switch(type) {
++			case FONTTYPE_PC98:
++				loading = fontpc98_read(fname, loading);
++				break;
++
++			case FONTTYPE_V98:
++				loading = fontv98_read(fname, loading);
++				break;
++
++			case FONTTYPE_PC88:
++				loading = fontpc88_read(fname, loading);
++				break;
++
++			case FONTTYPE_FM7:
++				loading = fontfm7_read(fname, loading);
++				break;
++
++			case FONTTYPE_X1:
++				loading = fontx1_read(fname, loading);
++				break;
++
++			case FONTTYPE_X68:
++				loading = fontx68k_read(fname, loading);
++				break;
++		}
++		loading = fontpc98_read(file_getcd(pc98fontname), loading);
++		loading = fontpc98_read(file_getcd(pc98fontname_s), loading);
++		loading = fontv98_read(file_getcd(v98fontname), loading);
++		loading = fontv98_read(file_getcd(v98fontname_s), loading);
++		loading = fontpc88_read(file_getcd(pc88ankname), loading);
++	}
+ 	if (loading & FONTLOAD_16) {
+ 		file_cpyname(fname, file_getcd(fonttmpname), NELEMENTS(fname));
+ 		if (file_attr(fname) == -1) {

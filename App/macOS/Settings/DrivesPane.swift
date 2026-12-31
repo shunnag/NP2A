@@ -274,14 +274,14 @@ struct DrivesPane: View {
 struct IDEOptionsSheet: View {
     @Bindable var editor: MachineSettingsEditor
 
-    static let keys = ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC"]
+    static let keys = ["AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC"]
 
     var body: some View {
         SettingsSheet(title: "IDE Options", restoreTitle: "Restore IDE Defaults",
                       keys: Self.keys, editor: editor) {
             Section {
-                Toggle("Use the IDE BIOS", isOn: editor.bool("IDE_BIOS"))
-                Toggle("Choose the IDE BIOS automatically", isOn: editor.bool("AIDEBIOS"))
+                Toggle("Check disk geometry before using an external IDE BIOS", isOn: editor.bool("AIDEBIOS"))
+                    .settingsHelp(Text("Enable both the system and IDE BIOS images in General. With this check on, disks other than 8 heads and 17 sectors use the built-in IDE BIOS."))
                 delay("Interrupt delay after reading", "IDERWAIT")
                 delay("Interrupt delay after writing", "IDEWWAIT")
             } footer: {

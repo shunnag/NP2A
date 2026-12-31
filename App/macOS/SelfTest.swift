@@ -72,8 +72,8 @@ enum SelfTest {
                             which the status bar's hard disk lamp must show
           --base-dir DIR    use this existing base directory (np2a.ini, ROMs/)
                             instead of a temporary one; its settings are read,
-                            not saved (NP2A may still add ROMs/README.txt,
-                            States/ and the generated font cache ROMs/font.tmp)
+                            not saved (NP2A may still add ROMs/README.txt
+                            and States/)
           --keys SCRIPT     scripted keys, FRAME:KEY[+HOLD],... (as np2a-headless),
                             typed through the app's keyboard controller
           --mouse SCRIPT    playback only, FRAME:DX/DY or FRAME:@X/Y

@@ -17,7 +17,7 @@ To use fmgen, follow the [step-by-step build and setup guide](en/fmgen.md). The 
 
 ## Boot your PC-98
 
-NP2A can start with its built-in BIOS and Mac fonts. **No ROMs, operating systems or disk images are included.**
+NP2A starts with its built-in BIOS and 16-dot font. Choose [external ROM images](en/disks.md#roms-and-saved-files) in Settings → General. **No ROMs, operating systems or disk images are included.**
 Have a copy of your own bootable disk image ready.
 
 1. NP2A starts in PC-9821 mode. For a PC-9801, choose **Machine → Machine Mode**.

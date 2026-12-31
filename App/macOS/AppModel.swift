@@ -809,6 +809,7 @@ final class AppModel {
         present(panel, on: window) { [weak self] urls in
             guard let self, let url = urls.first else { return }
             bookmarks.setFile(url, name: Self.fontFileBookmark)
+            settingsEditor.settings[bool: "FONT_ROM"] = true
             settingsEditor.settings[text: "fontfile"] = url.path(percentEncoded: false)
         }
     }

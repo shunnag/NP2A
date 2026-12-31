@@ -6,6 +6,8 @@
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "%s failed\n", #expr); return 1; } } while (0)
 extern int check_cirrus(void);
 extern int check_hma(void);
+extern int check_roms_ia32(const char *dir, const char *scsi);
+extern int check_roms_i286(const char *dir, const char *scsi);
 extern int check_ide(void);
 extern int check_scsi_boot_ia32(void);
 extern int check_scsi_boot_i286(void);
@@ -49,7 +51,7 @@ static int scsi_ipl(const np2a_core_api *api, const char *dir, const char *disk,
 
 int main(int argc, char **argv)
 {
-    REQUIRE(argc == 6);
+    REQUIRE(argc == 7);
     const np2a_core_api *api = np2a_core_ia32();
     np2a_config config;
     api->config_init(&config);
@@ -93,6 +95,9 @@ int main(int argc, char **argv)
     REQUIRE(check_hostdrv_i286(argv[1]));
     api->terminate();
     if (!pci && !cirrus) {
+        REQUIRE(check_roms_ia32(argv[6], argv[5]));
+        REQUIRE(check_roms_i286(argv[6], argv[5]));
+        puts("PC-9821 and PC-9801 ROM switches, legacy font cache, ANK and gaiji OK");
         for (int tab = 0; tab <= 1; ++tab) {
             REQUIRE(!scsi_ipl(np2a_core_ia32(), argv[1], argv[5], tab));
             REQUIRE(!scsi_ipl(np2a_core_i286(), argv[1], argv[5], tab));

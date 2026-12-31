@@ -64,6 +64,24 @@ typedef struct {
 extern "C" {
 #endif
 
+/* Optional port features used only by the font and ROM loaders. Keep
+   ordinary paths, especially disk images and host files, independent
+   of the guest's ROM preferences. */
+enum {
+	NP2A_ROM_FONT,
+	NP2A_ROM_SOUND,
+	NP2A_ROM_GPIB,
+	NP2A_ROM_SCSI,
+	NP2A_ROM_PCI,
+	NP2A_ROM_COUNT
+};
+extern UINT8 np2a_external_rom[NP2A_ROM_COUNT];
+#define ROM_ENABLED(kind) (np2a_external_rom[NP2A_ROM_##kind] != 0)
+
+#define SUPPORT_MEMORY_FONT 1
+UINT8 fontmake_memory(UINT8 loading, const OEMCHAR *fontface);
+UINT8 fontpc98_apply(const UINT8 *bmpdata, UINT8 loading);
+
 void dosio_init(void);
 void dosio_term(void);
 

@@ -16,6 +16,18 @@ Scripts/test-mac
 
 成功すると、各モードの`report.json`のパスと`pc9821 OK`、`pc9801 OK`が出ます。失敗したときは終了コードと`failures`を確認してください。
 
+## 実機 ROM を使わずにフォントと ROM の選択を検査する
+
+```sh
+swift build -c release --product np2a-headless
+Scripts/test-font "$(swift build -c release --show-bin-path)/np2a-headless" --output "$(mktemp -d)/specimen"
+Scripts/test-core-devices
+```
+
+[フォント試験](../../Scripts/test-font)は独自の起動セクタでかな、漢字、英数字、記号を PC-98 のテキスト VRAM に書きます。読み取り専用の空フォルダ、存在しないフォント名、ヒラギノ角ゴシック W3、合成した外部フォントとその無効化を両機種で検査します。画像が不要なら `--output` とその引数を省略できます。[機器試験](../../Tests/CoreBench/Devices/rom.inc)は外部 ROM のテストデータを命令として実行せず、リセット直後に実際のメモリを照合します。
+
+内蔵の NP2A Dot 16 は [固定した版の DotGothic16](https://github.com/fontworks-fonts/DotGothic16/tree/14517183ab2f75e8bccafc5a0bff6685d268c687) から再生成できます。`Scripts/generate-dot16 /path/to/DotGothic16-Regular.ttf | cmp - Sources/NP2Core/port/dot16.h` で比較します。通常ビルドでは TTF の取得やインストールは不要です。生成物には [OFL 1.1](../../Notices/NP2A-Dot-16.txt) が適用されます。
+
 ## 条件を指定して実行する
 
 [セルフテスト](../../App/macOS/SelfTest.swift)は画面を表示せずにアプリのセッション、Metalレンダラ、消音したオーディオ出力を使います。次の例では生成したフロッピーを起動し、キー入力の途中でステートを保存します。
@@ -40,7 +52,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--test-floppy` / `--floppy PATH` | 入力を表示し440 HzのFM音を鳴らすディスクを生成、または指定したフロッピーをFDD1に読み取り専用で挿入。併用不可 |
 | `--hdd PATH` | 複数指定可。互換性のあるIDEまたはSASI、次にSCSIに接続してリセット |
 | `--blank-hdd` | 出力先に空の5 MBの`blank.hdi`を作り、先頭に接続。フロッピーなしでハードディスクのアクセスランプを検査 |
-| `--base-dir DIR` | 既存の`np2a.ini`と`ROMs/`を使用。設定は保存しませんが、`ROMs/README.txt`、`States/`、`ROMs/font.tmp`が作られることがあります |
+| `--base-dir DIR` | 既存の`np2a.ini`と`ROMs/`を使用。設定は保存しませんが、`ROMs/README.txt`、`States/`が作られることがあります |
 | `--keys SCRIPT` | アプリのキーボード処理を通して指定したフレームで入力 |
 | `--mouse SCRIPT` | 指定したフレームでゲストにマウス入力を送信。アプリでは`--playback-only`が必要 |
 | `--shot-at N` | 指定フレームの画面を保存。`--playback-only`が必要。1から`--frames`までの異なる番号を複数指定可能 |

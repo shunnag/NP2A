@@ -16,6 +16,18 @@ The [script](../../Scripts/test-mac) checks the signature of `out/NP2A.app`, the
 
 On success, look for paths to each `report.json` and the lines `pc9821 OK` and `pc9801 OK`. On failure check the exit code and `failures`.
 
+## Check the font and ROM switches without hardware images
+
+```sh
+swift build -c release --product np2a-headless
+Scripts/test-font "$(swift build -c release --show-bin-path)/np2a-headless" --output "$(mktemp -d)/specimen"
+Scripts/test-core-devices
+```
+
+[The font test](../../Scripts/test-font) boots an original IPL that writes kana, kanji, alphanumerics and symbols to text VRAM. It checks both machines with an empty read-only ROM folder, a missing font name, Hiragino Sans W3, and a synthetic external font switched on and off. Omit `--output` and its argument to skip keeping the PNGs. [The device test](../../Tests/CoreBench/Devices/rom.inc) checks the underlying memory immediately after reset without executing the dummy option ROMs.
+
+To reproduce NP2A Dot 16, compare the result of `Scripts/generate-dot16 /path/to/DotGothic16-Regular.ttf | cmp - Sources/NP2Core/port/dot16.h` using [the pinned source](https://github.com/fontworks-fonts/DotGothic16/tree/14517183ab2f75e8bccafc5a0bff6685d268c687). Normal builds need no TTF download or installation. The generated font is under [OFL 1.1](../../Notices/NP2A-Dot-16.txt).
+
 ## Run a custom test
 
 The [self-test](../../App/macOS/SelfTest.swift) uses the app’s session, Metal renderer and muted audio output without showing a window. This example boots a generated floppy and saves a state during scripted input.
@@ -40,7 +52,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--test-floppy` / `--floppy PATH` | Generate a keyboard echo disk with a 440 Hz FM tone or insert a read-only floppy in FDD1. Choose one. |
 | `--hdd PATH` | Repeat to attach compatible disks to IDE or SASI, then SCSI. The machine resets before execution. |
 | `--blank-hdd` | Create a blank 5 MB `blank.hdi` in the output directory and attach it first. Omit floppies to test the hard disk lamp. |
-| `--base-dir DIR` | Read existing `np2a.ini` and `ROMs/`. Settings are not saved. NP2A may add `ROMs/README.txt`, `States/` and `ROMs/font.tmp`. |
+| `--base-dir DIR` | Read existing `np2a.ini` and `ROMs/`. Settings are not saved. NP2A may add `ROMs/README.txt` and `States/`. |
 | `--keys SCRIPT` | Send input at specific frames through the app’s keyboard controller. |
 | `--mouse SCRIPT` | Send mouse input to the guest at specific frames. Requires `--playback-only` in the app. |
 | `--shot-at N` | Capture a frame. Requires `--playback-only`. Repeat for distinct numbers from 1 through `--frames`. |

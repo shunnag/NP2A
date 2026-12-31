@@ -327,13 +327,21 @@ void pcidev_basereset() {
 	
 	// 実機PCI BIOSがあれば配置
 	_tcscpy(pcidev.biosname, OEMTEXT(""));
-	_tcscpy(tmpbiosname, OEMTEXT("pci.rom"));
-	getbiospath(path, tmpbiosname, NELEMENTS(path));
-	fh = file_open_rb(path);
-	if (fh == FILEH_INVALID) {
-		_tcscpy(tmpbiosname, OEMTEXT("bank0.bin"));
+#if defined(ROM_ENABLED)
+	if (!ROM_ENABLED(PCI)) {
+		fh = FILEH_INVALID;
+	}
+	else
+#endif
+	{
+		_tcscpy(tmpbiosname, OEMTEXT("pci.rom"));
 		getbiospath(path, tmpbiosname, NELEMENTS(path));
 		fh = file_open_rb(path);
+		if (fh == FILEH_INVALID) {
+			_tcscpy(tmpbiosname, OEMTEXT("bank0.bin"));
+			getbiospath(path, tmpbiosname, NELEMENTS(path));
+			fh = file_open_rb(path);
+		}
 	}
 	if (fh != FILEH_INVALID) {
 		// PCI BIOS

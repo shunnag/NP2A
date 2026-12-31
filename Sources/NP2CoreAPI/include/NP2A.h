@@ -58,9 +58,9 @@
  *
  *   The settings file (np2a.ini) lives in the base directory. The files the
  *   core looks up by name (BIOS/font/sound ROM files: bios.rom, font.rom,
- *   sound.rom, 2608_*.wav, ...; all optional) and the font cache font.tmp,
- *   which the core generates from a system font when no font ROM is present,
- *   live in the ROM directory, which is the base directory unless
+ *   sound.rom, 2608_*.wav, ...; all optional) live in the ROM directory.
+ *   The built-in 16-dot font needs no files there. The core searches
+ *   the base directory unless
  *   np2a_config.rom_dir names another one. Disk images and state files are
  *   opened by the paths the caller passes.
  *
@@ -217,8 +217,8 @@ typedef struct np2a_config {
 	 * same frames and audio.
 	 */
 	bool deterministic;
-	/** Directory searched for ROM and font files (and where font.tmp is
-	    written); NULL or "" = base_dir. Must exist if given. UTF-8. */
+	/** Directory searched for ROM and font files. NULL or "" = base_dir.
+	    Must exist if given. UTF-8. */
 	const char *rom_dir;
 } np2a_config;
 

@@ -40,7 +40,7 @@ struct QuickStartView: View {
                 .disabled(!model.session.isRunning || !model.machineTypeControlsEnabled)
             }
             topic("BIOS and fonts", symbol: "cpu") {
-                Text("NP2A can start with its built-in BIOS and Mac fonts. To use your own bios.rom and font.rom, put them in the ROM folder and reopen NP2A.")
+                Text("NP2A includes a BIOS and a 16-dot font. To use ROMs from your PC-98, put them in the ROM folder, choose which to use in Settings > General, then reset the machine.")
                 Button("Show ROM Folder in Finder") { model.showROMFolder() }
             }
             topic("Mouse and keyboard", symbol: "keyboard") {

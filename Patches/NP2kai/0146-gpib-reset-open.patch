@@ -1,0 +1,54 @@
+Subject: gpib: test the enable switch before opening the option ROM
+Upstream-Status: candidate (see Docs/upstream-reports/10-gpib-reset.md)
+
+Reset used to open gpib.rom before testing memory switch 4, bit 5.
+A disabled board returned without closing the handle on every reset.
+Skip file I/O in that case. Close the file even on short reads.
+No change to IRQ selection, I/O addresses or the enabled read path.
+
+Check: provide a dummy 8 KiB image in a disposable ROM directory.
+Reset with bit 5 clear and inspect open descriptors. They must not
+grow. With bit 5 set, the selected image still maps at D4000h only
+when enabled. GP-IB device emulation remains incomplete.
+
+--- a/cbus/gpibio.c
++++ b/cbus/gpibio.c
+@@ -324,15 +324,15 @@
+ 	FILEH	fh;
+ 	OEMCHAR tmpbiosname[16];
+ 	
+-	_tcscpy(tmpbiosname, OEMTEXT("gpib.rom"));
+-	getbiospath(path, tmpbiosname, NELEMENTS(path));
+-	fh = file_open_rb(path);
+-
+ 	// GP-IB BIOS 拡張ROM(D4000h - D5FFFh) 有効?
+ 	if((np2cfg.memsw[3] & 0x20) == 0){
+ 		gpib.enable = 0;
+ 		return;
+ 	}
++	_tcscpy(tmpbiosname, OEMTEXT("gpib.rom"));
++	getbiospath(path, tmpbiosname, NELEMENTS(path));
++	fh = file_open_rb(path);
++
+ 	gpib.enable = 1;
+ 	gpib.irq = np2cfg.gpibirq;
+ 	gpib.mode = np2cfg.gpibmode;
+@@ -341,7 +341,9 @@
+ 	
+ 	if (fh != FILEH_INVALID) {
+ 		// GP-IB BIOS
+-		if (file_read(fh, mem + 0x0d4000, 0x2000) == 0x2000) {
++		UINT size = file_read(fh, mem + 0x0d4000, 0x2000);
++		file_close(fh);
++		if (size == 0x2000) {
+ 			CPU_RAM_D000 &= ~(0x3 << 4);
+ 			TRACEOUT(("load gpib.rom"));
+ 		}else{
+@@ -350,7 +352,6 @@
+ 			gpib.enable = 0;
+ 			return;
+ 		}
+-		file_close(fh);
+ 	}else{
+ 		//CopyMemory(mem + 0x0d4000, gpibbios, sizeof(gpibbios));
+ 		//TRACEOUT(("use simulate gpib.rom"));

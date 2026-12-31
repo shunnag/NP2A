@@ -46,6 +46,22 @@ Official releases use [Sparkle](https://sparkle-project.org/) for software
 updates. The release bundle reproduces the [upstream notices](https://github.com/sparkle-project/Sparkle/blob/2.11.2/LICENSE)
 in `Notices/Sparkle.txt`. Local builds, including the fmgen edition, omit Sparkle.
 
+## NP2A Dot 16 (DotGothic16, SIL Open Font License 1.1)
+
+NP2A の内蔵16ドットフォント「NP2A Dot 16」は、[DotGothic16](https://github.com/fontworks-fonts/DotGothic16/tree/14517183ab2f75e8bccafc5a0bff6685d268c687) を元にした改変版です。
+固定幅のビットマップに変換し、和文記号の字形を選択し、半角英数字の一部を調整しました。
+このフォントには [SIL Open Font License 1.1](Notices/NP2A-Dot-16.txt) が適用されます。
+アプリの再配布時には著作権表示とこのライセンスを同梱してください。
+
+Copyright 2020 The DotGothic16 Project Authors (https://github.com/fontworks-fonts/DotGothic16)
+
+The bundled font **NP2A Dot 16** is a modified bitmap version of DotGothic16.
+`Scripts/generate-dot16` rasterizes the pinned outlines to fixed cells, selects
+Japanese punctuation variants and adjusts several half-width alphanumerics.
+The font in `Sources/NP2Core/port/dot16.h` is licensed under the **SIL Open
+Font License 1.1**. Include the copyright notice and the full licence in
+[Notices/NP2A-Dot-16.txt](Notices/NP2A-Dot-16.txt) with binary redistributions.
+
 ## NP2 developer team (Neko Project II / NP2kai core)
 
 Applies to the core sources not covered by another notice below.

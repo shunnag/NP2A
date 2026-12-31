@@ -46,29 +46,38 @@ struct GeneralPane: View {
                 }
                 HStack {
                     Button("Show in Finder") { model.showROMFolder() }
-                        .settingsHelp(Text("Copy the ROM files of your own PC-98 here. NP2A includes no ROM files and never downloads them. Without bios.rom and font.rom, NP2A uses its built-in BIOS and fonts made from macOS fonts."))
+                        .settingsHelp(Text("Copy files from your own PC-98 here. NP2A does not include or download ROM images."))
                     Button("Check Again") { refresh() }
                 }
-                ForEach(status) { rom in
-                    LabeledContent(rom.name) {
-                        if rom.name == "ide.rom" {
-                            SettingsScopeLabel(scope: editor.catalog.ideTypeKeys.isEmpty ? .unavailable(.pc9821) : .machine(.pc9821))
-                        }
-                        if rom.isPresent {
-                            Label("Found", systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                        } else {
-                            Label(rom.role == .recommended ? "Missing (recommended)" : "Missing (optional)",
-                                  systemImage: rom.role == .recommended ? "exclamationmark.circle" : "circle.dashed")
-                                .foregroundStyle(.secondary)
+                DisclosureGroup("YM2608 rhythm samples") {
+                    ForEach(status.filter { $0.setting == nil }) { file in
+                        LabeledContent(file.name) {
+                            presence(file.isPresent)
                         }
                     }
                 }
             }
+            Section("Use external ROMs", scope: .machine(editor.kind)) {
+                rom("USE_BIOS", "System BIOS", "Needed for N88-BASIC and some software that checks the BIOS.")
+                rom("IDE_BIOS", "IDE BIOS", "Model-specific. The built-in IDE BIOS is recommended.")
+                    .dependentRow(on: "System BIOS", isOn: !editor.catalog.ideTypeKeys.isEmpty
+                                  ? editor.settings[bool: "USE_BIOS"] : true)
+                rom("SND_ROM", "Sound BIOS", "Uses the file for the selected sound board first, then sound.rom.")
+                rom("SCSI_ROM", "SCSI BIOS", "Used when the SCSI interface is active.")
+                rom("GPIB_ROM", "GP-IB BIOS", "The GP-IB memory switch must also be on.")
+                rom("PCI_ROM", "PCI BIOS", "Selects the PCI ROM image independently of the BIOS32 setting.")
+                Text("ITF is built in. The start-up test can be changed in Machine.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } footer: {
+                Text("File indicators show what is in the shared folder. Each machine uses the selected images at reset, when the corresponding hardware is active.")
+            }
+            .disabled(!editor.isLoaded)
             Section("Font", scope: .machine(editor.kind)) {
-                LabeledContent("Font file") {
+                rom("FONT_ROM", "Font ROM or selected font file", "Missing characters use NP2A Dot 16. Turn this off to ignore external font files without forgetting your selection.")
+                LabeledContent("Selected file") {
                     let path = editor.settings[text: "fontfile"]
-                    Text(path.isEmpty ? String(localized: "font.rom in the ROM folder")
+                    Text(path.isEmpty ? String(localized: "ROM folder")
                                       : URL(fileURLWithPath: path).lastPathComponent)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -86,12 +95,49 @@ struct GeneralPane: View {
         .formStyle(.grouped)
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .general, model: model, editor: editor,
-                               resetMessage: "The font changes when the machine is reset.",
-                               restoreMessage: "NP2A reads font.rom from the ROM folder again when the machine is reset.")
+                               resetMessage: "ROM and font changes take effect at reset.",
+                               restoreMessage: "Reset to use the default ROM settings and the font in the ROM folder, if present.")
         }
         .modifier(SettingsPaneHeight())
         .onAppear(perform: refresh)
         .onChange(of: preferences.muteWhenInactive) { _, _ in model.applyPreferences() }
+    }
+
+    @ViewBuilder
+    private func presence(_ found: Bool) -> some View {
+        if found {
+            Label("Found", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        } else {
+            Label("Missing (optional)", systemImage: "circle.dashed")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func rom(_ key: String, _ title: LocalizedStringResource, _ detail: LocalizedStringResource) -> some View {
+        if editor.catalog.availability(of: key) == .live {
+            let candidates = status.filter { $0.setting == key }
+            let found = candidates.filter(\.isPresent).map(\.name)
+            let names = candidates.map(\.name).joined(separator: ", ")
+            Toggle(isOn: editor.bool(key)) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        presence(!found.isEmpty)
+                        Text(verbatim: found.isEmpty ? names : found.joined(separator: ", "))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .font(.caption)
+                    .settingsHelp(Text(verbatim: names))
+                }
+            }
+        } else {
+            LockedSetting(title, mode: .pc9821)
+        }
     }
 
     private func refresh() {
