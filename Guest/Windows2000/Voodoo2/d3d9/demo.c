@@ -963,6 +963,11 @@ void start(void)
             psmip = ps13 = TRUE;
             software = !lstrcmpiA(p+1, "/psmipsw");
         }
+        if (!lstrcmpiA(p+1, "/fixeduv") || !lstrcmpiA(p+1, "/fixeduvsw")) {
+            fixed_units = 8;
+            fixed_uv = TRUE;
+            software = !lstrcmpiA(p+1, "/fixeduvsw");
+        }
         if (!lstrcmpiA(p+1, "/fixed8") || !lstrcmpiA(p+1, "/fixed8sw") ||
             !lstrcmpiA(p+1, "/fixed6") || !lstrcmpiA(p+1, "/fixed6sw")) {
             fixed_units = !lstrcmpiA(p+1, "/fixed6") || !lstrcmpiA(p+1, "/fixed6sw") ? 6 : 8;
