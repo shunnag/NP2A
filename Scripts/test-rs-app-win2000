@@ -473,10 +473,13 @@ def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False, g
 
 def screen_rows(image, w, h):
     # Decode BGR rows using macOS. Do not include padding or alpha.
+    require(Path(image).is_file(), f"Missing screenshot {image}")
     with tempfile.TemporaryDirectory() as tmp:
         bmp = Path(tmp) / "screen.bmp"
-        subprocess.run(["sips", "-s", "format", "bmp", image, "--out", bmp],
-                       check=True, stdout=subprocess.DEVNULL)
+        # sips can skip an input without failing the process.
+        result = subprocess.run(["sips", "-s", "format", "bmp", image, "--out", bmp],
+                                stdout=subprocess.DEVNULL)
+        require(result.returncode == 0 and bmp.is_file(), f"Cannot decode screenshot {image}")
         data = bmp.read_bytes()
     require(data[:2] == b"BM" and len(data) >= 54, "Image decoder failure")
     start, header, screen_width, screen_height, planes, bits, compression = struct.unpack_from("<IIiiHHI", data, 10)

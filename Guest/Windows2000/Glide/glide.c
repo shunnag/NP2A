@@ -514,7 +514,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         RECT r;
         if (!window) window = GetActiveWindow();
         if (colors != 2 || !window || !GetClientRect(window, &r) || !virtual_screen() ||
-            r.right <= 0 || r.bottom <= 0 || r.right > 1024 || r.bottom > 768) return FALSE;
+            r.right <= 0 || r.bottom <= 0 || r.right > LFB_COLS || r.bottom > LFB_ROWS ||
+            (format != 5 && (r.right > 1024 || r.bottom > 768))) return FALSE;
         if (format == 5) {
             if (display_query(RS8_GLIDE_WINDOW_QUERY) != RS8_GLIDE_WINDOW_REPLY) return FALSE;
         } else {
@@ -692,7 +693,8 @@ void WINAPI grSstWinClose(void) { close_device(); }
 unsigned WINAPI grSstScreenWidth(void) { return g.state.width; }
 unsigned WINAPI grSstScreenHeight(void) { return g.state.height; }
 
-static BOOL available(void)
+// A zero width keeps the current swap chain unless Direct3D reports loss.
+static BOOL prepare_device(unsigned width, unsigned height)
 {
     if (!g.dev || g.locked || g.resetting) return FALSE;
 #ifdef RS_GLIDE3
@@ -701,12 +703,12 @@ static BOOL available(void)
     // A minimized game can stop calling Present. Check before a
     // scene, clear or LFB transfer, even if no swap reported loss.
     // Only the creating thread may test and reset a D3D8 device.
-    if (!g.lost && g.scene) return TRUE;
-    if (GetCurrentThreadId() != g.device_thread) return !g.lost;
+    if (!width && !g.lost && g.scene) return TRUE;
+    if (GetCurrentThreadId() != g.device_thread) return !width && !g.lost;
     HRESULT hr = IDirect3DDevice8_TestCooperativeLevel(g.dev);
-    if (!g.lost && SUCCEEDED(hr)) return TRUE;
+    if (!width && !g.lost && SUCCEEDED(hr)) return TRUE;
     invalidate_linear();
-    if (hr == D3DERR_DEVICENOTRESET) {
+    if (hr == D3DERR_DEVICENOTRESET || (width && SUCCEEDED(hr))) {
         g.scene = FALSE;
         g.used = 0;
 #ifdef RS_GLIDE3
@@ -720,11 +722,25 @@ static BOOL available(void)
         // nested draw or swap until it returns, and keep the original
         // presentation parameters if the runtime suggests a retry.
         D3DPRESENT_PARAMETERS pp = g.pp;
+        if (width) {
+            pp.BackBufferWidth = width;
+            pp.BackBufferHeight = height;
+        }
         g.lost = g.resetting = TRUE;
         hr = IDirect3DDevice8_Reset(g.dev, &pp);
         g.resetting = FALSE;
         if (SUCCEEDED(hr)) {
 #ifdef RS_GLIDE3
+            // Reset may rewrite pp. Commit the requested dimensions only
+            // once the driver has created a new windowed back buffer.
+            if (width) {
+                g.pp.BackBufferWidth = g.state.width = g.state.right = width;
+                g.pp.BackBufferHeight = g.state.height = g.state.bottom = height;
+                g.state.left = g.state.top = 0;
+                g.state.transform.x = g.state.transform.y = 0;
+                g.state.transform.width = width;
+                g.state.transform.height = height;
+            }
             g.aux_detached = FALSE;
             if ((g.rgba || g.argb1555 || g.samples) && !enable_special_page()) { g.lost = TRUE; return FALSE; }
 #endif
@@ -759,6 +775,29 @@ static BOOL available(void)
     g.combine.inputs = 0;
     return TRUE;
 }
+
+static BOOL available(void)
+{
+    return prepare_device(0, 0);
+}
+
+#ifdef RS_GLIDE3
+// Private to the paired OpenGL library. Resize only a windowed device
+// from the thread that opened it, after draining its pending primitives.
+// Full-screen games and texture render targets keep their own dimensions.
+static BOOL WINAPI resize_window3(HWND window, DWORD width, DWORD height)
+{
+    RECT area;
+    if (!g.dev || !g.pp.Windowed || g.pp.hDeviceWindow != window ||
+        g.device_thread != GetCurrentThreadId() || g.locked || g.resetting ||
+        !width || width > LFB_COLS || !height || height > LFB_ROWS ||
+        (!g.rgba && (width > 1024 || height > 768)) ||
+        !GetClientRect(window, &area) || area.right != (LONG)width || area.bottom != (LONG)height)
+        return FALSE;
+    if (width == g.state.width && height == g.state.height) return available();
+    return end_scene() && prepare_device(width, height);
+}
+#endif
 
 BOOL WINAPI grSstControl(unsigned code)
 {

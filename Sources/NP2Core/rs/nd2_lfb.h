@@ -4,6 +4,11 @@
 #pragma once
 #include <stdint.h>
 
+// Window clients can be larger than the desktop. Bound the Glide 3
+// staging surface and the initial DDI 9 heap target by the same size.
+// This does not change scanout, AA or texture limits.
+enum { ND2_WINDOW_COLUMNS = 1280, ND2_WINDOW_ROWS = 1024 };
+
 enum {
     ND2_LFB_QUERY = 0x52534c51, ND2_LFB_REPLY = 0x4c460001,
     ND2_LFB_READ_QUERY = 0x52534c52,

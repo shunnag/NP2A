@@ -335,11 +335,19 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         (zs && (sample_type8(zs) != type || !sample_allocation8(adapter, zs, TRUE))))
         return DDHAL_DRIVER_HANDLED;
 #endif
+#ifdef RS_XPDM_DDI9
+    DWORD chain = caps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER | DDSCAPS_FLIP);
+    unsigned rows = context_rows9(s->wWidth, s->wHeight, s->fpVidMem, rgb565, chain, type,
+                                  adapter->large_targets);
+#elif defined(XPDM_VARIABLE_ROWS)
+    const unsigned rows = YRES;
+#endif
     if (zs && (!zg ||
                (zs->ddsCaps.dwCaps & (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)) !=
                    (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY) ||
                !(zs->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !depth_format(&zg->ddpfSurface) ||
-               !heap_valid(zg->fpVidMem, zg->wWidth, zg->wHeight, zg->lPitch, zg->ddpfSurface.dwZBufferBitDepth / 8) ||
+               !heap_rows_valid(zg->fpVidMem, zg->wWidth, zg->wHeight, zg->lPitch,
+                                zg->ddpfSurface.dwZBufferBitDepth / 8, rows) ||
                zg->wWidth != s->wWidth || zg->wHeight != s->wHeight))
         return DDHAL_DRIVER_HANDLED;
     RECTL area = {0, 0, s->wWidth, s->wHeight};
@@ -348,8 +356,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         (adapter->cards == 1 && (s->wWidth > 800 || s->wHeight > 600)) ||
 #endif
         (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE)) ||
-        !targets_valid(s->fpVidMem, s->wWidth, s->wHeight, s->lPitch, zg ? zg->fpVidMem : 0,
-                       zg ? zg->lPitch : 0, rgb565))
+        !targets_rows_valid(s->fpVidMem, s->wWidth, s->wHeight, s->lPitch, zg ? zg->fpVidMem : 0,
+                            zg ? zg->lPitch : 0, rgb565, rows))
         return DDHAL_DRIVER_HANDLED;
 
     EngAcquireSemaphore(lock);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build a private MesaFX OpenGL test disk for the RS Glide 3 adapter.
-Requires the pinned source archive, llvm-mingw and gcab. No download,
+"""Build a private MesaFX OpenGL test disk or WGL application pair for the RS Glide 3 adapter.
+Requires the pinned source archive, llvm-mingw and (for a floppy) gcab. No download,
 installation, system OpenGL replacement or third-party binaries.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
@@ -111,6 +111,8 @@ def extract(archive, dest):
       }
       """ + code[end:])
     enable_packed_color(fx)
+    fix_wgl_binding(fx)
+    enable_desktop_resize(fx)
     enable_compression(fx)
     enable_large_textures(fx)
     enable_fog_coordinates(fx)
@@ -303,6 +305,140 @@ static int rs_packed_format(void)
         raise SystemExit("Unexpected MesaFX pixel extension check")
     api.write_text(code.replace(hook, hook + """
  if (colDepth == 32 && rs_packed_format()) fxMesa->HavePixExt = GL_TRUE;"""))
+
+
+def fix_wgl_binding(fx):
+    """Keep the one MesaFX context alive across a WGL release on its device thread."""
+    wgl = fx / "fxwgl.c"
+    # grGlideSetState restores the previous snapshot on rebind. Capture
+    # the outgoing state on the NULL path as well as on context switches.
+    patch(fx / "fxapi.c", "      _mesa_make_current(NULL, NULL);",
+          """      if (fxMesaCurrentCtx)
+         grGlideGetState((GrState *) fxMesaCurrentCtx->state);
+      _mesa_make_current(NULL, NULL);""")
+    # The legacy monitor forwards every message without acting on it.
+    # Do not install a subclass on failure or restore over an app's WNDPROC.
+    code = wgl.read_text()
+    start = code.index("static LRESULT WINAPI\n__wglMonitor(")
+    end = code.index("static void wgl_error (", start)
+    wgl.write_text(code[:start] + code[end:])
+    patch(wgl, "static WNDPROC hWNDOldProc;", "static DWORD rsDeviceThread;")
+    patch(wgl, "   WNDPROC oldProc;\n", "")
+    patch(wgl, """   if ((oldProc = (WNDPROC) GetWindowLong(hWnd, GWL_WNDPROC)) != __wglMonitor) {
+      hWNDOldProc = oldProc;
+      SetWindowLong(hWnd, GWL_WNDPROC, (LONG) __wglMonitor);
+   }
+""", "")
+    patch(wgl, """   hDC = hdc;
+   hWND = hWnd;
+
+   /* Required by the OpenGL Optimizer 1.1 (is it a Optimizer bug ?) */
+   wglMakeCurrent(hdc, (HGLRC) 1);""", """   hWND = hWnd;
+   rsDeviceThread = GetCurrentThreadId();""")
+    patch(wgl, """      fxMesaDestroyContext(ctx);
+
+      SetWindowLong(WindowFromDC(hDC), GWL_WNDPROC, (LONG) hWNDOldProc);""",
+          """      if (GetCurrentThreadId() != rsDeviceThread) {
+         SetLastError(ERROR_BUSY);
+         return FALSE;
+      }
+      if (hDC) wglMakeCurrent(NULL, NULL);
+      fxMesaDestroyContext(ctx);
+      rsDeviceThread = 0;
+      hWND = NULL;""")
+    patch(wgl, "   if (ctx)\n      return ((HGLRC) 1);",
+          "   if (ctx && hDC && rsDeviceThread == GetCurrentThreadId())\n      return ((HGLRC) 1);")
+    patch(wgl, "   if (ctx)\n      return (hDC);",
+          "   if (ctx && rsDeviceThread == GetCurrentThreadId())\n      return (hDC);")
+    patch(wgl, """   if ((hdc == NULL) && (hglrc == NULL))
+      return (TRUE);
+
+   if (!ctx || hglrc != (HGLRC) 1 || WindowFromDC(hdc) != hWND) {
+      SetLastError(0);
+      return (FALSE);
+   }""", """   if (ctx && rsDeviceThread != GetCurrentThreadId()) {
+      if (!hglrc) return TRUE;
+      SetLastError(ERROR_BUSY);
+      return FALSE;
+   }
+   if (!hglrc || !ctx || !hdc || hglrc != (HGLRC) 1 || WindowFromDC(hdc) != hWND) {
+      if (hDC) {
+         glFlush();
+         fxMesaMakeCurrent(NULL);
+         hDC = NULL;
+      }
+      if (!hglrc) return TRUE;
+      SetLastError(ERROR_INVALID_HANDLE);
+      return FALSE;
+   }""")
+    # Swapping without a current drawable used to report success.
+    patch(wgl, """wglSwapBuffers(HDC hdc)
+{
+   if (!ctx) {
+      SetLastError(0);""", """wglSwapBuffers(HDC hdc)
+{
+   if (!ctx || rsDeviceThread != GetCurrentThreadId() || !hDC ||
+       !hdc || WindowFromDC(hdc) != hWND) {
+      SetLastError(ERROR_INVALID_HANDLE);""")
+
+def enable_desktop_resize(fx):
+    """Synchronise the window, the D3D back buffer and the Mesa drawable."""
+    wgl = fx / "fxwgl.c"
+    # An explicitly windowed program may open a borderless popup or
+    # switch to one after creating the context. Honour the same request.
+    patch(wgl, """if (env_check("MESA_GLX_FX", 'w') && !(GetWindowLong (hWnd, GWL_STYLE) & WS_POPUP))""",
+          """if (env_check("MESA_GLX_FX", 'w'))""")
+    # A Win32 program can resize while its context is detached. There
+    # is no current context in the window procedure for that case.
+    patch(wgl, "static DWORD rsDeviceThread;", """static DWORD rsDeviceThread;
+static BOOL rsWindowed;
+#include "buffers.h"
+""")
+    patch(wgl, """        error = !(ctx = fxMesaCreateContext((GLuint) hWnd, GR_RESOLUTION_NONE, GR_REFRESH_NONE, pix[curPFD - 1].mesaAttr));""",
+          """        error = !(ctx = fxMesaCreateContext((GLuint) hWnd, GR_RESOLUTION_NONE, GR_REFRESH_NONE, pix[curPFD - 1].mesaAttr));
+        rsWindowed = !error;""")
+    patch(wgl, "      rsDeviceThread = 0;",
+          "      rsDeviceThread = 0;\n      rsWindowed = FALSE;")
+    patch(wgl, "static HWND hWND;", """static HWND hWND;
+
+GLboolean rsUpdateWindow(fxMesaContext current)
+{
+   typedef BOOL (WINAPI *ResizeWindow)(HWND, DWORD, DWORD);
+   ResizeWindow resize;
+   RECT area;
+   if (!rsWindowed || current != ctx) return GL_TRUE;
+   if (!hDC || GetCurrentThreadId() != rsDeviceThread ||
+       !GetClientRect(hWND, &area)) return GL_FALSE;
+   /* An iconified window can have no client area. Keep its last
+      drawable and recheck it on the next viewport or context bind. */
+   if (!area.right || !area.bottom ||
+       (area.right == current->width && area.bottom == current->height))
+      return GL_TRUE;
+   resize = (ResizeWindow) grGetProcAddress("grNP2AResizeWindow");
+   if (!resize || !resize(hWND, area.right, area.bottom)) return GL_FALSE;
+   current->width = current->screen_width = area.right;
+   current->height = current->screen_height = area.bottom;
+   fxSetScissorValues(current->glCtx);
+   current->new_state |= FX_NEW_SCISSOR;
+   return GL_TRUE;
+}""")
+    patch(wgl, "   fxMesaMakeCurrent(ctx);", """   fxMesaMakeCurrent(ctx);
+   if (rsWindowed) {
+      if (!rsUpdateWindow(ctx)) {
+         fxMesaMakeCurrent(NULL);
+         hDC = NULL;
+         SetLastError(ERROR_INVALID_PARAMETER);
+         return FALSE;
+      }
+      _mesa_ResizeBuffersMESA();
+   }""")
+    # glViewport asks this driver hook for the current framebuffer size.
+    # Keep the app's viewport and scissor independent of that size.
+    patch(fx / "fxdd.c", "      *width = fxMesa->width;", """      {
+         extern GLboolean rsUpdateWindow(fxMesaContext);
+         rsUpdateWindow(fxMesa);
+      }
+      *width = fxMesa->width;""")
 
 
 def enable_compression(fx):
@@ -585,15 +721,16 @@ def build_dll(work, llvm, root):
     return dll
 
 
-def probe(work, llvm):
+def probe(work, llvm, *, application=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32/lib"
-    obj, exe = work / "RSGL.obj", work / "RSGL.EXE"
+    name, source = ("RSWGL", "application.c") if application else ("RSGL", "probe.c")
+    obj, exe = work / (name + ".obj"), work / (name + ".EXE")
     subprocess.run([tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
                     "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-O2", "-Wall",
                     "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
-                    "-DNTDDI_VERSION=0x05000000", "-c", SOURCE / "probe.c", "-o", obj], check=True)
-    libraries = ("kernel32", "user32", "setupapi")
+                    "-DNTDDI_VERSION=0x05000000", "-c", SOURCE / source, "-o", obj], check=True)
+    libraries = ("kernel32", "user32") + (("gdi32", "opengl32", "glu32") if application else ("setupapi",))
     subprocess.run([tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
                     "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0", "/release",
                     "/entry:start", "/out:" + str(exe), obj,
@@ -603,7 +740,7 @@ def probe(work, llvm):
     return exe.read_bytes()
 
 
-def notices(root):
+def notices(root, *, application=False):
     # Preserve the pinned source's individual notices as well as its
     # general license. No source or third-party DLL goes into Git.
     groups = ["Private NP2A-RS Windows 2000 test. Start RSGL.EXE on drive A.",
@@ -622,6 +759,11 @@ def notices(root):
               "FXT1 uses Mesa quantization, partial tiles and the NP2A-RS decoder.",
               "YCbCr uses paired uploads, mipmap reduction and software edge sampling.",
               (ROOT / "LICENSE").read_text()]
+    if application:
+        groups[:2] = ["Private NP2A-RS Windows 2000 tests. Use SYSTEM/RSWGL.EXE for the system driver.",
+                      "Use MESA/RUN.CMD for MesaFX. Keep the DLLs with this copy of RSWGL.EXE."]
+        groups = [s for s in groups if not s.startswith("Use /")]
+        groups.insert(2, "Options /resize and /desktop test resizing and a borderless desktop window.")
     unique = set()
     for p in sorted(root.rglob("*")):
         if p.suffix not in {".c", ".h"}:
@@ -636,15 +778,23 @@ def notices(root):
     return "\n\n".join(groups).replace("\r\n", "\n").replace("\n", "\r\n").encode("latin1")
 
 
-def build(work, llvm, archive):
-    gcab = shutil.which("gcab")
-    if not gcab:
-        raise SystemExit("Install gcab to compress the temporary MesaFX DLL")
+def graphics(work, llvm, archive):
     work = work.resolve()
     root = work / "mesa"
     extract(archive, root)
     driver = GLIDE["build"](work, llvm, hold_last=True, api=3)["GLIDE3X.DLL"]
     dll = build_dll(work, llvm, root)
+    return root, driver, dll
+
+
+def build(work, llvm, archive, *, wgl_tests=None):
+    gcab = shutil.which("gcab")
+    if not gcab:
+        raise SystemExit("Install gcab to compress the temporary MesaFX DLL")
+    work = work.resolve()
+    root, driver, dll = graphics(work, llvm, archive)
+    if wgl_tests is not None:
+        application_pair(work, llvm, wgl_tests, root, driver, dll)
     # MSZIP fits on a 1.23 MB floppy and is supported by NT5 SetupAPI.
     # CAB stores a local DOS date even with a zero COFF timestamp.
     os.utime(dll, (946684800, 946684800))
@@ -656,12 +806,46 @@ def build(work, llvm, archive):
             "NOTICE.TXT": notices(root)}
 
 
+def application_pair(work, llvm, out, root, driver, dll):
+    """Stage two private copies of one ordinary OpenGL program. Never install an ICD."""
+    app = probe(work, llvm, application=True)
+    imports_gl = imports(llvm / "bin", work / "RSWGL.EXE")
+    required = {"ChoosePixelFormat", "DescribePixelFormat", "GetPixelFormat", "SetPixelFormat", "SwapBuffers"}
+    if not required <= imports_gl["gdi32.dll"] or "gluPerspective" not in imports_gl["glu32.dll"]:
+        raise SystemExit("The native GDI pixel format, presentation and GLU imports must be preserved")
+    if imports_gl["opengl32.dll"] - exports(llvm / "bin", dll):
+        raise SystemExit("MesaFX lacks an OpenGL import of the WGL test")
+    # The environment setting is process-local. SETLOCAL leaves the caller's
+    # CRT environment alone, including when the child fails at startup.
+    cmd = b'@echo off\r\nsetlocal\r\ncd /d "%~dp0" || exit /b 1\r\nset MESA_GLX_FX=w\r\nRSWGL.EXE %*\r\n'
+    files = {"SYSTEM/RSWGL.EXE": app, "MESA/RSWGL.EXE": app, "MESA/RUN.CMD": cmd,
+             "MESA/GLIDE3X.DLL": driver, "MESA/OPENGL32.DLL": dll.read_bytes(),
+             "MESA/NOTICE.TXT": notices(root, application=True),
+             "MESA/MESA.HTM": (root / "docs/license.html").read_bytes()}
+    out.mkdir(mode=0o700)
+    for subdir in ("SYSTEM", "MESA"):
+        (out / subdir).mkdir()
+    for path, data in files.items():
+        with (out / path).open("xb") as f:
+            f.write(data)
+        print(f"{path:20} {len(data):7} bytes  {hashlib.sha256(data).hexdigest()}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--llvm-mingw", required=True, type=Path)
     p.add_argument("--mesa", required=True, type=Path, help=f"MesaFX-6.2 {REVISION} .tar.gz")
-    p.add_argument("--output", required=True, type=Path, help="unused .hdm path")
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("--output", type=Path, help="unused .hdm path")
+    target.add_argument("--wgl-tests", type=Path, help="new directory for the system and MesaFX application tests")
     args = p.parse_args()
+    if args.wgl_tests:
+        if args.wgl_tests.exists() or args.wgl_tests.is_symlink():
+            p.error("--wgl-tests needs a new directory")
+        with tempfile.TemporaryDirectory(prefix="rs-wgl-") as folder:
+            work, llvm = Path(folder).resolve(), args.llvm_mingw.resolve()
+            application_pair(work, llvm, args.wgl_tests, *graphics(work, llvm, args.mesa))
+        return
     if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
         p.error("--output must be a new .hdm file")
     with tempfile.TemporaryDirectory(prefix="rs-mesafx-") as folder:

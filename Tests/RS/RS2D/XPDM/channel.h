@@ -5,6 +5,9 @@
 #include "rs3d.h"
 
 #include "xpdm.h"
+#ifdef XPDM_VARIABLE_ROWS
+#include "nd2_lfb.h"
+#endif
 #include "stream.h"
 #if defined(RS_XPDM_LAB) && !defined(RS_XPDM_DX8)
 enum { VRAM = 16 * 1024 * 1024 };
@@ -129,6 +132,19 @@ static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pit
                                 ULONG rgb565)
 {
     return targets_rows_valid(base, width, height, pitch, depth, zPitch, rgb565, YRES);
+}
+#endif
+
+#ifdef XPDM_VARIABLE_ROWS
+// The initial back buffer of a windowed device may exceed the desktop.
+// Only independent, non-MSAA XRGB heap surfaces opt in. Keep byte zero,
+// flip chains and the older ABI at the original 1024 by 768 limit.
+static inline ULONG context_rows9(ULONG w, ULONG h, ULONG base, ULONG rgb565, ULONG chain, ULONG samples,
+                                 ULONG large)
+{
+    if ((w > XRES || h > YRES) && w <= ND2_WINDOW_COLUMNS && h <= ND2_WINDOW_ROWS &&
+        base >= FB_SIZE && !rgb565 && !chain && !samples && large) return 2048;
+    return YRES;
 }
 #endif
 

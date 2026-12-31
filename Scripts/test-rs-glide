@@ -55,11 +55,22 @@ def main():
                         raise
                 else:
                     raise SystemExit("Accepted a different MesaFX source")
-                copies = []
+                copies, pairs = [], []
                 for label in ("fx", "second directory"):
                     target = work / label
                     target.mkdir()
-                    files = fx["build"](target, llvm, args.mesa)
+                    wgl = target / "WGL"
+                    files = fx["build"](target, llvm, args.mesa, wgl_tests=wgl)
+                    pair = {p.relative_to(wgl).as_posix(): p.read_bytes() for p in wgl.rglob("*") if p.is_file()}
+                    if (set(pair) != {"SYSTEM/RSWGL.EXE", "MESA/RSWGL.EXE", "MESA/GLIDE3X.DLL", "MESA/OPENGL32.DLL",
+                                     "MESA/NOTICE.TXT", "MESA/MESA.HTM", "MESA/RUN.CMD"} or
+                            pair["SYSTEM/RSWGL.EXE"] != pair["MESA/RSWGL.EXE"] or
+                            pair["MESA/GLIDE3X.DLL"] != files["GLIDE3X.DLL"] or
+                            pair["MESA/MESA.HTM"] != files["MESA.HTM"] or
+                            b"setlocal\r\n" not in pair["MESA/RUN.CMD"] or
+                            b"set MESA_GLX_FX=w\r\nRSWGL.EXE %*\r\n" not in pair["MESA/RUN.CMD"]):
+                        raise SystemExit("Unexpected WGL test pair")
+                    pairs.append(pair)
                     image = fx["MEDIA"]["floppy"](files)
                     if (set(files) != {"RSGL.EXE", "GLIDE3X.DLL", "MESA.CAB", "NOTICE.TXT", "MESA.HTM"} or
                             fx["MEDIA"]["read_disk"](image) != files):
@@ -67,7 +78,9 @@ def main():
                     copies.append(image)
                 if copies[0] != copies[1]:
                     raise SystemExit("Non-reproducible MesaFX disk")
-                print("MesaFX: source check, reproducible MSZIP and FAT12 round trip OK")
+                if pairs[0] != pairs[1]:
+                    raise SystemExit("Non-reproducible WGL application test")
+                print("MesaFX: source check, reproducible WGL pair, MSZIP and FAT12 round trip OK")
 
 
 if __name__ == "__main__":

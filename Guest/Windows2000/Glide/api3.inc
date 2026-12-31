@@ -369,6 +369,8 @@ BOOL WINAPI grSurfaceCalcTextureWHDExt(const Texture2 *info, unsigned *w, unsign
 FARPROC WINAPI grGetProcAddress(const char *name)
 {
     if (!name || *name != 'g') return NULL;
+    if (!lstrcmpA(name, "grNP2AResizeWindow"))
+        return g.dev && g.pp.Windowed ? (FARPROC)resize_window3 : NULL;
     if ((!lstrcmpA(name, "grTextureBufferExt") || !lstrcmpA(name, "grTextureAuxBufferExt") ||
          !lstrcmpA(name, "grAuxBufferExt")) && !(g.dev ? g.tb.supported : has_texture_buffers3()))
         return NULL;

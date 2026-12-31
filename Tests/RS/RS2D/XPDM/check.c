@@ -240,6 +240,28 @@ static void depth_values(void)
     f.zFunc = 2;
     f.zBias = 1;
     assert(!primitive(&f, &v, 0, 1, 2));
+    // 1280x960 requested on a 1024x768 desktop gives this NT5 client.
+    unsigned window_rows = context_rows9(1030, 755, FB_SIZE, 0, 0, 0, 1);
+    assert(window_rows == 2048);
+    // Check the separate Z allocation as well as the colour/depth pair.
+    unsigned window_z = FB_SIZE + 4128 * 755;
+    assert(!heap_valid(window_z, 1030, 755, 4128, 4));
+    assert(heap_rows_valid(window_z, 1030, 755, 4128, 4, window_rows));
+    assert(!heap_rows_valid(window_z, 1030, 755, 4096, 4, window_rows));
+    assert(!heap_rows_valid(VRAM - 4128 * 755 + 4, 1030, 755, 4128, 4, window_rows));
+    assert(targets_rows_valid(FB_SIZE, 1030, 755, 4128, window_z, 4128, 0, window_rows));
+    assert(targets_rows_valid(FB_SIZE, 1030, 755, 4120, FB_SIZE + 4120 * 755, 4120, 0, window_rows));
+    assert(!targets_rows_valid(FB_SIZE, 1030, 755, 4120, FB_SIZE + 4120 * 755 - 4, 4120, 0, window_rows));
+    assert(!targets_rows_valid(0, 1030, 755, 4120, 0, 0, 0, window_rows));
+    assert(!targets_valid(FB_SIZE, 1030, 755, 4120, 0, 0, 0));
+    assert(context_rows9(1280, 1024, FB_SIZE, 0, 0, 0, 1) == 2048);
+    assert(context_rows9(1281, 1024, FB_SIZE, 0, 0, 0, 1) == YRES);
+    assert(context_rows9(1280, 1025, FB_SIZE, 0, 0, 0, 1) == YRES);
+    assert(context_rows9(1030, 755, FB_SIZE, 0, 0, 0, 0) == YRES);
+    assert(context_rows9(1030, 755, FB_SIZE, 0, 0, 2, 1) == YRES);
+    assert(context_rows9(1030, 755, FB_SIZE, 0, 8, 0, 1) == YRES);
+    assert(context_rows9(1030, 755, FB_SIZE, 1, 0, 0, 1) == YRES);
+    assert(context_rows9(1030, 755, 0, 0, 0, 0, 1) == YRES);
     assert(targets_valid(0, 640, 480, 1280, FB_SIZE, 1280, 1));
     assert(!targets_valid(0, 640, 480, 1280, FB_SIZE, 1280, 0));
     assert(!targets_valid(0, 640, 480, 1280, FB_SIZE, 1280, 2));

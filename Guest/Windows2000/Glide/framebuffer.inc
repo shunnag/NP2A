@@ -5,14 +5,16 @@
 #include "linear.inc"
 
 #ifdef RS_GLIDE3
-enum { LFB_ROWS = 1024 }; // Texture buffers can exceed the desktop.
+// Window clients can extend beyond a desktop edge. Texture surfaces
+// retain their separate 1024 by 1024 limit in buffer3.h.
+enum { LFB_COLS = ND2_WINDOW_COLUMNS, LFB_ROWS = ND2_WINDOW_ROWS };
 #else
-enum { LFB_ROWS = 768 };
+enum { LFB_COLS = 1024, LFB_ROWS = 768 };
 #endif
 
 static union {
-    WORD narrow[1024 * LFB_ROWS];
-    uint32_t wide[1024 * LFB_ROWS];
+    WORD narrow[LFB_COLS * LFB_ROWS];
+    uint32_t wide[LFB_COLS * LFB_ROWS];
 } linear;
 
 void WINAPI grLfbWriteColorFormat(unsigned order)
@@ -39,7 +41,7 @@ static unsigned mapped_offset(unsigned y)
 static void map_linear(BOOL commit)
 {
     static LfbTable table;
-    _Alignas(16) static WORD screen[1024], depth[1024];
+    _Alignas(16) static WORD screen[LFB_COLS], depth[LFB_COLS];
     unsigned w = g.state.width, layout = g.lock_layout, format = g.lock_format;
     if (g.locked_z) lfb_prepare(&table, layout & LFB_ORDER, format - LFB_Z565);
     else if (format || layout) lfb_prepare(&table, layout, format);
@@ -163,7 +165,7 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
     if (mode > 1 || !lfb_write_format(buffer, format) || (buffer == FRONT && !g.pages) ||
         ((pair || buffer == AUX_BUFFER) && (!g.pp.EnableAutoDepthStencil ||
          g.pp.AutoDepthStencilFormat != depth_format)) ||
-        !w || !h || w > 1024 ||
+        !w || !h || w > LFB_COLS ||
 #ifdef RS_GLIDE3
         // Narrow lane swaps require a partner for the last pixel.
         ((w & 1) && (!g.pp.Windowed || (mode == WRITE_BUFFER && (format < 4 || format == LFB_ZA16) &&

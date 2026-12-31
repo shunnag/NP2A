@@ -12,8 +12,18 @@ case TEST_QUERY: {
 case TEST_BEGIN8: {
     const RS3DMode *m = in;
     if (!a->screen || !m || length != sizeof(*m) || p->OutputBufferLength ||
-        !m->width || m->width > 1024 || !m->height || m->height > 768)
+        !m->width || !m->height) return ERROR_INVALID_PARAMETER;
+    if (m->width > 1024 || m->height > 768) {
+#ifdef RS_XPDM_DDI9
+        // A window client can extend beyond either edge of the desktop.
+        // This query probes the renderer. It does not set a video mode.
+        if (m->width > ND2_WINDOW_COLUMNS || m->height > ND2_WINDOW_ROWS ||
+            !nd2_features6(VideoPortReadRegisterUlong(a->control + ND2_GPU_FEATURES6 / 4),
+                           ND2_TALL_TARGETS | ND2_LARGE_TARGETS)) return ERROR_INVALID_PARAMETER;
+#else
         return ERROR_INVALID_PARAMETER;
+#endif
+    }
     return VideoPortReadRegisterUlong(a->control + 20) == 0x31554752u ? NO_ERROR : ERROR_DEV_NOT_EXIST;
 }
 case TEST_END:

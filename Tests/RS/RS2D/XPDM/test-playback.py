@@ -16,6 +16,78 @@ root = Path(__file__).resolve().parents[4]
 app = runpy.run_path(str(root / "Scripts/test-rs-app-win2000"))
 save = app["save_timing"]
 
+def check_wgl():
+    inspect = runpy.run_path(str(root / "Scripts/check-rs-wgl"))["check"]
+    white, red, green, blue = b"\xff\xff\xff", b"\0\0\xff", b"\0\xff\0", b"\xff\0\0"
+    # Paint from GL coordinates, with one-pixel lines either side of each
+    # integer boundary. Include the texel and panel edges in the test.
+    for mode in ("normal", "resize", "desktop"):
+        for frame in range(2):
+            left = 0 if mode == "desktop" else 96
+            bottom = 767 if mode == "desktop" else 575 if mode == "resize" and frame else 335
+            desktop = [bytearray(3072) for _ in range(768)]
+
+            def rect(x, y, w, h, colour):
+                x = 3*(left+x)
+                for n in range(y, y+h):
+                    desktop[bottom-n][x:x+3*w] = colour*w
+
+            rect(0, 0, 320, 240, blue)
+            rect(40, 40, 80, 160, (red, green)[frame])
+            rect(200, 40, 80, 160, (green, red)[frame])
+            for i, colour in enumerate((b"\0\xff\xff", b"\xff\xff\0", b"\xff\0\xff", white)):
+                rect(120 + (i % 2)*40, 80 + (i//2)*40, 40, 40, colour)
+            for x in (19+frame, 299+frame):
+                rect(x, 20, 1, 200, white)
+            for y in (19+frame, 219+frame):
+                rect(20, y, 280, 1, white)
+            inspect(desktop, frame, mode)
+            for x, y in ((0, 0), (119, 138), (120, 80), (160, 120), (285, 50),
+                         (275, 219+frame), (299+frame, 68), (45, 20-frame)):
+                stale = (x, y) == (0, 0)
+                row, i = desktop[bottom-y], (left+x)*3
+                if not stale:
+                    row[i] ^= 1
+                try:
+                    inspect(desktop, frame ^ stale, mode)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError((frame, x, y))
+                if not stale:
+                    row[i] ^= 1
+            inspect(desktop, frame, mode)
+            for i, colour in enumerate((b"\0\xfe\xfe", b"\xfe\xfe\0", b"\xfe\0\xfe", b"\xfe"*3)):
+                rect(120 + (i % 2)*40, 80 + (i//2)*40, 40, 40, colour)
+            inspect(desktop, frame, mode, texture_254=True)
+            for x, y in ((0, 0), (121, 81), (160, 120), (205, 145), (299+frame, 68)):
+                row, i = desktop[bottom-y], (left+x)*3+1
+                changed = (x, y) != (0, 0)
+                if changed:
+                    row[i] ^= 1
+                try:
+                    inspect(desktop, frame, mode, texture_254=changed)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("Accepted a different texture peak or a bad pixel")
+                if changed:
+                    row[i] ^= 1
+            inspect(desktop, frame, mode, texture_254=True)
+            if bottom > 335:
+                right = 1024 if mode == "desktop" else 736
+                desktop[bottom-7][(right-8)*3] = 1
+                try:
+                    inspect(desktop, frame, mode, texture_254=True)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("Missed a stale pixel beyond the viewport")
+
+
+check_wgl()
+
+
 def check_ddkeys():
     rows = [bytearray(272*3) for _ in range(168)]
     for y in range(152):
