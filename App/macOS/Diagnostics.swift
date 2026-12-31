@@ -99,6 +99,11 @@ enum Diagnostics {
         }
 
         section("Machine settings")
+        if session.isRunning, let report = session.romLoadStatus {
+            let loaded = report.loadedSettings.joined(separator: ", ")
+            add("External ROMs at reset", report.restored ? "restored state, sources unknown" :
+                    (loaded.isEmpty ? "none" : loaded))
+        }
         if session.isRunning, let values = try? await session.settings(EmulatorCore.settingKeys(kind: session.kind)) {
             for key in EmulatorCore.settingKeys(kind: session.kind) {
                 guard let value = values[key], !value.isEmpty else { continue }

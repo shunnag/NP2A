@@ -101,6 +101,7 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.mouse_position_used = np2a_mouse_position_used,
 		.audio_fast_forward = np2a_audio_fast_forward,
 		.audio_output_epoch = np2a_audio_output_epoch,
+		.loaded_roms = np2a_loaded_roms,
 	};
 	return &api;
 }

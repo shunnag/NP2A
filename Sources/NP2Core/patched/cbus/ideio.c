@@ -1990,6 +1990,9 @@ void ideio_reset(const NP2CFG *pConfig) {
         if (image && file_read(fh, image, 0x2000) == 0x2000) {
           CopyMemory(mem + biosaddr, image, 0x2000);
           ideio.bios = IDETC_BIOS;
+#if defined(ROM_LOAD_EVENT)
+          ROM_LOAD_EVENT(IDE);
+#endif
           TRACEOUT(("load ide.rom"));
           _tcscpy(ideio.biosname, tmpbiosname);
           CPU_RAM_D000 &= ~(0x3 << 8);

@@ -1,6 +1,36 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Loaded at reset" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リセット時に読み込み済み"
+          }
+        }
+      }
+    },
+    "Not loaded at reset" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リセット時は未使用"
+          }
+        }
+      }
+    },
+    "Restored a saved state. Reset to check which ROMs are loaded." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存状態から復元しました。実機 ROM の読み込み結果は次のリセットで確認できます。"
+          }
+        }
+      }
+    },
     "Copy files from your own PC-98 here. NP2A does not include or download ROM images." : {
       "localizations" : {
         "ja" : {

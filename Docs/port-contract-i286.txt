@@ -59,6 +59,7 @@ _mousemng_getstat <- io/mouseif.c io/np2sysp.c
 _np2a_external_rom <- cbus/gpibio.c cbus/scsiio.c font/font.c sound/soundrom.c
 _np2a_port_gettick <- fdd/fdd_mtr.c keystat.c timing.c wab/wab_rly.c
 _np2a_port_msgbox <- fdd/diskdrv.c
+_np2a_rom_record <- bios/bios.c cbus/gpibio.c cbus/scsiio.c font/font.c pccore.c sound/soundrom.c
 _scrnmng_blthdc <- wab/wab.c
 _scrnmng_bltwab <- wab/wab.c
 _scrnmng_setheight <- vram/dispsync.c wab/wab.c

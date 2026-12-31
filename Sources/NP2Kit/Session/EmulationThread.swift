@@ -28,6 +28,7 @@ struct EmulationStatus: Sendable, Equatable {
     var driveStatus = DriveStatus(rawValue: 0)
     var floppies: [FloppyDriveState] = Array(repeating: FloppyDriveState(), count: 4)
     var cdDrive: Int?
+    var romLoadStatus: ROMLoadStatus?
     var cdPath: String?
     var screenWidth = 0
     var screenHeight = 0
@@ -384,6 +385,7 @@ final class EmulationThread: Sendable {
         status.driveStatus = core.driveStatus
         status.floppies = (0..<4).map { core.floppyState(drive: $0) }
         status.cdDrive = core.cdDrive
+        status.romLoadStatus = core.romLoadStatus
         status.cdPath = core.cdPath
         let size = context.frameStore.size
         status.screenWidth = size.width

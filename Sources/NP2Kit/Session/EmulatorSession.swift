@@ -55,6 +55,8 @@ public final class EmulatorSession {
     public private(set) var driveStatus = DriveStatus(rawValue: 0)
     /// IDE unit of the CD-ROM drive, nil if the machine has none.
     public private(set) var cdDrive: Int?
+    /// The latest report from this machine only.
+    public private(set) var romLoadStatus: ROMLoadStatus?
     /// Image in the CD-ROM drive.
     public private(set) var cdPath: String?
     /// Emulated speed relative to real time (1 = 100 %).
@@ -240,6 +242,7 @@ public final class EmulatorSession {
         stopAudio(thread: nil)
         audioOptions = nil
         runState = .stopped
+        romLoadStatus = nil
         speed = 0
         framesPerSecond = 0
         midi = MIDISummary()
@@ -547,6 +550,7 @@ public final class EmulatorSession {
         if floppies != status.floppies { floppies = status.floppies }
         if driveStatus != status.driveStatus { driveStatus = status.driveStatus }
         if cdDrive != status.cdDrive { cdDrive = status.cdDrive }
+        if romLoadStatus != status.romLoadStatus { romLoadStatus = status.romLoadStatus }
         if cdPath != status.cdPath { cdPath = status.cdPath }
         if speed != status.speed { speed = status.speed }
         if framesPerSecond != status.framesPerSecond { framesPerSecond = status.framesPerSecond }

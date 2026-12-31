@@ -131,7 +131,9 @@ __attribute__((visibility("default"))) int check_roms(const char *dir, const cha
     ROM_TEST(solid(mem + 0xd2000, 0x51));
     ROM_TEST(solid(fontrom + 0x80000, 0xa6));
     ROM_TEST(solid(fontrom + 0x24240, 0xa6));
+    unsigned expected = NP2A_LOADED_FONT | NP2A_LOADED_SCSI | NP2A_LOADED_GPIB;
 #if defined(SUPPORT_PCI)
+    expected |= NP2A_LOADED_PCI;
     ROM_TEST(solid(pcidev.biosrom, 0xc1));
     ROM_TEST(!strcmp(pcidev.biosname, "bank0.bin"));
 #if defined(SUPPORT_PCI_ROM_WINDOW)
@@ -146,7 +148,9 @@ __attribute__((visibility("default"))) int check_roms(const char *dir, const cha
     ROM_SET("SCSI_ROM", "false");
     ROM_SET("GPIB_ROM", "false");
     ROM_SET("FONT_ROM", "false");
+    ROM_TEST(np2a_loaded_roms() == expected);
     np2a_reset();
+    ROM_TEST(np2a_loaded_roms() == 0);
     ROM_TEST(!solid(mem + 0xd4000, 0x37));
     ROM_TEST(!solid(mem + 0xd2000, 0x51));
 #if defined(SUPPORT_PCI)
@@ -158,6 +162,7 @@ __attribute__((visibility("default"))) int check_roms(const char *dir, const cha
     np2a_reset();
     ROM_TEST(solid(mem + 0xd8000, 0x1d));
     ROM_TEST(!strcmp(ideio.biosname, "bank3.bin"));
+    ROM_TEST(np2a_loaded_roms() == NP2A_LOADED_IDE);
     ROM_SET("IDE_BIOS", "false");
     np2a_reset();
     ROM_TEST(!solid(mem + 0xd8000, 0x1d));
@@ -182,9 +187,18 @@ __attribute__((visibility("default"))) int check_roms(const char *dir, const cha
     ROM_TEST(solid(fontrom + 0x80800, 0x73) && solid(fontrom + day, 0x58));
     font_load("", TRUE, "");
     ROM_TEST(fontrom[0x21560] == 0x9e);
+    ROM_TEST(np2a_loaded_roms() == 0);
+    /* A guest reset reloads the devices and retains the font. */
+    ROM_SET("FONT_ROM", "true");
+    np2a_reset();
+    ROM_TEST(np2a_loaded_roms() == NP2A_LOADED_FONT);
+    pccore_reset();
+    ROM_TEST(np2a_loaded_roms() == NP2A_LOADED_FONT);
+    ROM_SET("FONT_ROM", "false");
     ROM_SET("GPIB_ROM", "true");
     ROM_SET("MEMswtch", "48 05 04 00 01 00 00 2e");
     np2a_reset();
+    ROM_TEST(np2a_loaded_roms() == 0);
     ROM_TEST(!solid(mem + 0xd4000, 0x37));
     /* With GP-IB disabled in memory switch 4, repeated resets must
        leave the next available descriptor unchanged (patch 0146). */
@@ -196,5 +210,6 @@ __attribute__((visibility("default"))) int check_roms(const char *dir, const cha
     ROM_TEST(after == before);
     close(after);
     np2a_terminate();
+    ROM_TEST(np2a_loaded_roms() == 0);
     return 1;
 }

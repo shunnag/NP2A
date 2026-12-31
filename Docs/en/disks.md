@@ -72,6 +72,10 @@ NP2A starts with its built-in BIOS and **NP2A Dot 16**. To use images from your 
 2. In **Settings → General**, click **Check Again** and choose the images for this machine. When a file in the shared folder is too small, the warning gives its byte count and the minimum. Loading also depends on the hardware and the format of the image.
 3. Save your work in the guest and reset the machine. Switching an image off leaves the file in place. Restoring a saved state brings back the memory from that state.
 
+**Loaded at reset** marks a group whose files the core actually used. A font can supply just some character banks. **Not loaded at reset** can mean that the hardware was inactive, or that a file was too short and there was no usable fallback. These indicators do not validate the contents of the dump or track the bank currently visible to the guest.
+
+**Check Again** scans the folder. After changing a file or a switch, reset to see the new result. Saved states have no record of the original files, so restoring one hides these indicators until the next reset.
+
 The [NP21/W FAQ](https://simk98.github.io/np21w/faq.html) informed the defaults for new settings. Existing saved values are respected.
 
 | General setting | Default | File and use |

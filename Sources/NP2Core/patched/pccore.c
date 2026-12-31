@@ -1094,6 +1094,10 @@ void pccore_reset(void) {
   int i;
   BOOL epson;
 
+#if defined(ROM_LOAD_EVENT)
+  ROM_LOAD_EVENT(RESET);
+#endif
+
 #if defined(SUPPORT_IA32_HAXM)
   if (np2hax.enable) {
     i386hax_createVM();

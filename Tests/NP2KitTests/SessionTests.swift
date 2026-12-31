@@ -60,6 +60,37 @@ extension BootTests {
             }
         }
 
+        @Test func romReportFollowsTheRunningMachine() async throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let session = EmulatorSession()
+            let font = base.appending(path: "font.rom")
+            let state = base.appending(path: "before.s0")
+            try Data(repeating: 0x24, count: 0x46800).write(to: font)
+            for kind in CoreKind.allCases {
+                try await session.start(configuration: Self.configuration(base: base), kind: kind, audio: nil, paused: true)
+                do {
+                    #expect(await Self.eventually { session.romLoadStatus?.loadedSettings == ["FONT_ROM"] })
+                    try await session.saveState(to: state)
+                    try await session.setSetting("FONT_ROM", to: "false")
+                    #expect(session.romLoadStatus?.loadedSettings == ["FONT_ROM"])
+                    try await session.reset()
+                    #expect(await Self.eventually { session.romLoadStatus?.loadedSettings.isEmpty == true })
+                    try await session.loadState(from: state)
+                    #expect(await Self.eventually { session.romLoadStatus?.restored == true })
+                    try await session.reset()
+                    #expect(await Self.eventually { session.romLoadStatus?.restored == false })
+                    #expect(session.romLoadStatus?.loadedSettings.isEmpty == true)
+                } catch {
+                    await session.stop()
+                    throw error
+                }
+                await session.stop()
+                #expect(session.romLoadStatus == nil)
+                try FileManager.default.removeItem(at: state)
+            }
+        }
+
         @Test(arguments: CoreKind.allCases) func slotRestoresDiskAndWriteProtection(kind: CoreKind) async throws {
             let base = try BootTests.makeBaseDirectory()
             defer { try? FileManager.default.removeItem(at: base) }

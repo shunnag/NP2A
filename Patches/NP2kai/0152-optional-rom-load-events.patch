@@ -1,0 +1,105 @@
+Subject: let front ends report which external ROM groups were read at reset
+Upstream-Status: optional front-end hook. No change in ports without ROM_LOAD_EVENT.
+
+A readable file in the ROM folder does not imply a successful load.
+The board can be off, the drive geometry can require the built-in
+IDE BIOS, or a short primary file can give way to a generic sound
+ROM. Report only successful reads. SCSI retains its variable length.
+
+ROM_LOAD_EVENT(RESET) starts a new set of device reads. Font loads
+are independent: an ordinary guest reset can keep the same font.
+Report FONT when at least one external bank supplied data, FONT_NONE
+otherwise, before generating missing characters. Do not store names,
+paths or additional fields in any guest or save-state structure.
+
+Check: apply after 0146-0149. Compare the recorded groups to sentinel
+bytes with each switch enabled and disabled, before executing a single
+instruction. Also cover a short primary, partial font and saved state.
+A port that restores memory from a state should not present the previous
+reset's report as the contents of that state.
+
+--- a/bios/bios.c
++++ b/bios/bios.c
+@@ -464,4 +464,7 @@
+ 	}
+ 	if (biosrom) {
++#if defined(ROM_LOAD_EVENT)
++		ROM_LOAD_EVENT(BIOS);
++#endif
+ 		TRACEOUT(("load bios.rom"));
+ 		pccore.rom |= PCROM_BIOS;
+--- a/cbus/gpibio.c
++++ b/cbus/gpibio.c
+@@ -359,4 +359,7 @@
+ 		if (size == 0x2000) {
+ 			CPU_RAM_D000 &= ~(0x3 << 4);
++#if defined(ROM_LOAD_EVENT)
++			ROM_LOAD_EVENT(GPIB);
++#endif
+ 			TRACEOUT(("load gpib.rom"));
+ 		}else{
+--- a/cbus/ideio.c
++++ b/cbus/ideio.c
+@@ -1991,4 +1991,7 @@
+           CopyMemory(mem + biosaddr, image, 0x2000);
+           ideio.bios = IDETC_BIOS;
++#if defined(ROM_LOAD_EVENT)
++          ROM_LOAD_EVENT(IDE);
++#endif
+           TRACEOUT(("load ide.rom"));
+           _tcscpy(ideio.biosname, tmpbiosname);
+--- a/cbus/scsiio.c
++++ b/cbus/scsiio.c
+@@ -733,4 +733,7 @@
+ 		}
+ 		if (r != 0) { // if (r == 0x4000) {
++#if defined(ROM_LOAD_EVENT)
++			ROM_LOAD_EVENT(SCSI);
++#endif
+ 			TRACEOUT(("load scsi.rom"));
+ 		}
+--- a/font/font.c
++++ b/font/font.c
+@@ -202,4 +202,11 @@
+ 		loading = fontpc88_read(file_getcd(pc88ankname), loading);
+ 	}
++#if defined(ROM_LOAD_EVENT)
++	if (loading != 0xff) {
++		ROM_LOAD_EVENT(FONT);
++	} else {
++		ROM_LOAD_EVENT(FONT_NONE);
++	}
++#endif
+ 	if (loading & FONTLOAD_16) {
+ #if defined(SUPPORT_MEMORY_FONT)
+--- a/io/pcidev.c
++++ b/io/pcidev.c
+@@ -357,4 +357,7 @@
+ 		// PCI BIOS
+ 		if (file_read(fh, pcidev.biosrom, 0x8000) == 0x8000) {
++#if defined(ROM_LOAD_EVENT)
++			ROM_LOAD_EVENT(PCI);
++#endif
+ 			TRACEOUT(("load pci.rom"));
+ 			_tcscpy(pcidev.biosname, tmpbiosname);
+--- a/pccore.c
++++ b/pccore.c
+@@ -1094,4 +1094,8 @@
+   int i;
+   BOOL epson;
++
++#if defined(ROM_LOAD_EVENT)
++  ROM_LOAD_EVENT(RESET);
++#endif
+ 
+ #if defined(SUPPORT_IA32_HAXM)
+--- a/sound/soundrom.c
++++ b/sound/soundrom.c
+@@ -265,4 +265,7 @@
+ 	CopyMemory(mem + address, image, 0x4000);
+ 	_MFREE(image);
++#if defined(ROM_LOAD_EVENT)
++	ROM_LOAD_EVENT(SOUND);
++#endif
+ 	file_cpyname(soundrom.name, romname, NELEMENTS(soundrom.name));
+ 	soundrom.address = address;

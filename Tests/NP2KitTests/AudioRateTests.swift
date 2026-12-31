@@ -471,6 +471,7 @@ extension BootTests {
             do {
                 let core = try BootTests.makeCore(base: base, kind: kind)
                 withoutFont = try boot(core)
+                #expect(core.romLoadStatus.loadedSettings.isEmpty)
 
                 let cache = base.appending(path: "font.tmp")
                 #expect(!FileManager.default.fileExists(atPath: cache.path))
@@ -479,6 +480,7 @@ extension BootTests {
                 try writeFont(0xff)
                 core.reset()
                 afterReset = try boot(core)
+                #expect(core.romLoadStatus.loadedSettings == ["FONT_ROM"])
                 #expect(afterReset != withoutFont, "the reset did not pick up the new font.rom")
 
                 try writeFont(0xaa)
@@ -488,12 +490,15 @@ extension BootTests {
 
                 try core.setSetting("fontfile", to: fontROM.path)
                 try core.setSetting("FONT_ROM", to: "false")
+                #expect(core.romLoadStatus.loadedSettings == ["FONT_ROM"])
                 core.reset()
+                #expect(core.romLoadStatus.loadedSettings.isEmpty)
                 #expect(try boot(core) == withoutFont)
                 #expect(core.setting("fontfile") == fontROM.path)
                 #expect(try Data(contentsOf: cache) == oldCache)
                 try core.setSetting("FONT_ROM", to: "true")
                 core.reset()
+                #expect(core.romLoadStatus.loadedSettings == ["FONT_ROM"])
                 #expect(try boot(core) == replaced)
 
                 // bios.rom (0x18000 bytes at E8000h) and sound.rom (the

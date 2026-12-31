@@ -28,3 +28,13 @@ System and IDE BIOS already have controls. The system switch must allow external
 4. On NP2A run `Scripts/test-core-devices` for the [reset checks](../../Tests/CoreBench/Devices/rom.inc). The [Swift tests](../../Tests/NP2KitTests/AudioRateTests.swift) also exercise sound ROM lookup. Run [the font boot test](../../Scripts/test-font) with each core to check display output.
 
 These checks separate loading an image from running original firmware. They cannot demonstrate compatibility with a particular physical board.
+
+## Optional loader notifications
+
+[0152](../../Patches/NP2kai/0152-optional-rom-load-events.patch) reports accepted reads where the loader already knows their length and destination. Test it after 0146, 0147, 0148 and 0149 with `Scripts/test-patch-order 0152`. A port can define `ROM_LOAD_EVENT(kind)` in its own `dosio.h`. Leaving it undefined introduces no calls. No fields are added to PCCORE, NP2CFG or the state file.
+
+- Clear BIOS, IDE, SOUND, SCSI, GPIB and PCI on RESET. Set a group only on its success event. A short primary sound image can still be followed by a successful generic one. SCSI accepts variable lengths.
+- Track FONT and FONT_NONE independently. Font loading precedes the device reset at startup. A guest reset can keep the font. Sample the mask before generating missing banks so that a built-in fallback alone does not count as an external font.
+- Suppress the report after a state restore until reset. Pending settings, files present on disk and the active bank at a particular address answer different questions.
+
+Compare the events with the [reset and bank tests](../../Tests/NP2KitTests/ExternalROMTests.swift) and the [font framebuffer test](../../Tests/NP2KitTests/AudioRateTests.swift). The public report carries only group flags. No dumped bytes or file paths cross this interface.

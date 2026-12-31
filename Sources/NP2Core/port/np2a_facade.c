@@ -67,6 +67,32 @@ extern OEMCHAR cdchange_fname[MAX_PATH];
 #endif
 
 BOOL np2a_initialized;
+
+/* Per core. Neither the settings dictionary nor the ROM directory can tell
+   us which images passed the device and size checks at the last reset. */
+static uint32_t s_loaded_roms;
+
+void np2a_rom_record(enum np2a_rom_event event)
+{
+	switch (event) {
+	case NP2A_EVENT_RESET: s_loaded_roms &= NP2A_LOADED_FONT; break;
+	case NP2A_EVENT_BIOS: s_loaded_roms |= NP2A_LOADED_BIOS; break;
+	case NP2A_EVENT_IDE: s_loaded_roms |= NP2A_LOADED_IDE; break;
+	case NP2A_EVENT_SOUND: s_loaded_roms |= NP2A_LOADED_SOUND; break;
+	case NP2A_EVENT_SCSI: s_loaded_roms |= NP2A_LOADED_SCSI; break;
+	case NP2A_EVENT_GPIB: s_loaded_roms |= NP2A_LOADED_GPIB; break;
+	case NP2A_EVENT_PCI: s_loaded_roms |= NP2A_LOADED_PCI; break;
+	case NP2A_EVENT_FONT: s_loaded_roms |= NP2A_LOADED_FONT; break;
+	case NP2A_EVENT_FONT_NONE: s_loaded_roms &= ~NP2A_LOADED_FONT; break;
+	}
+}
+
+uint32_t np2a_loaded_roms(void)
+{
+	if (!np2a_initialized) return 0;
+	if (s_loaded_roms & NP2A_LOADED_RESTORED) return NP2A_LOADED_RESTORED;
+	return s_loaded_roms;
+}
 UINT32 np2a_msgbox_count;
 
 static void clear_exit_requests(void);
@@ -1364,6 +1390,9 @@ np2a_result np2a_state_load(const char *path)
 	/* statsave_load() only records the request; see np2a_state_save(). */
 	statsave_load(path);
 	ret = statsave_load_d();
+	/* Memory may already have changed even when the restore fails. A
+	   recovery reset, if needed, starts a new report. */
+	s_loaded_roms |= NP2A_LOADED_RESTORED;
 	/* The boards' latched switches are the state's now. */
 	np2a_midi_sync();
 	np2a_sound_bind_host_streams();

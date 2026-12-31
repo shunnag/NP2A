@@ -264,6 +264,9 @@ static BRESULT loadsoundrom(UINT address, const OEMCHAR *name)
 	file_close(fh);
 	CopyMemory(mem + address, image, 0x4000);
 	_MFREE(image);
+#if defined(ROM_LOAD_EVENT)
+	ROM_LOAD_EVENT(SOUND);
+#endif
 	file_cpyname(soundrom.name, romname, NELEMENTS(soundrom.name));
 	soundrom.address = address;
 	if (address == 0xd0000) {

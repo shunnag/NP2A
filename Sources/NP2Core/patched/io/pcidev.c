@@ -356,6 +356,9 @@ static void pci_reset_registers(void) {
 	if (fh != FILEH_INVALID) {
 		// PCI BIOS
 		if (file_read(fh, pcidev.biosrom, 0x8000) == 0x8000) {
+#if defined(ROM_LOAD_EVENT)
+			ROM_LOAD_EVENT(PCI);
+#endif
 			TRACEOUT(("load pci.rom"));
 			_tcscpy(pcidev.biosname, tmpbiosname);
 		}else{

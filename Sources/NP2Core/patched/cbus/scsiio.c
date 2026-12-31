@@ -732,6 +732,9 @@ void scsiio_reset(const NP2CFG *pConfig) {
 			file_close(fh);
 		}
 		if (r != 0) { // if (r == 0x4000) {
+#if defined(ROM_LOAD_EVENT)
+			ROM_LOAD_EVENT(SCSI);
+#endif
 			TRACEOUT(("load scsi.rom"));
 		}
 		else {

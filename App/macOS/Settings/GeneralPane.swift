@@ -16,6 +16,11 @@ struct GeneralPane: View {
     @Bindable var editor: MachineSettingsEditor
     @State private var status: [EmulatorLibrary.ROMFile] = []
 
+    private var loads: ROMLoadStatus? {
+        guard model.session.isRunning, model.session.kind == editor.kind else { return nil }
+        return model.session.romLoadStatus
+    }
+
     var body: some View {
         @Bindable var preferences = model.preferences
         Form {
@@ -58,6 +63,13 @@ struct GeneralPane: View {
                 }
             }
             Section("Use external ROMs", scope: .machine(editor.kind)) {
+                if loads?.restored == true {
+                    Label("Restored a saved state. Reset to check which ROMs are loaded.",
+                          systemImage: "clock.arrow.circlepath")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 rom("USE_BIOS", "System BIOS", "Needed for N88-BASIC and some software that checks the BIOS.")
                 rom("IDE_BIOS", "IDE BIOS", "Model-specific. The built-in IDE BIOS is recommended.")
                     .dependentRow(on: "System BIOS", isOn: !editor.catalog.ideTypeKeys.isEmpty
@@ -123,7 +135,21 @@ struct GeneralPane: View {
             let names = candidates.map(\.name).joined(separator: ", ")
             Toggle(isOn: editor.bool(key)) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(title)
+                        if let loads, !loads.restored {
+                            if loads.loadedSettings.contains(key) {
+                                Label("Loaded at reset", systemImage: "memorychip")
+                                    .font(.caption)
+                                    .foregroundStyle(.tint)
+                            } else if !found.isEmpty || !short.isEmpty ||
+                                      (key == "FONT_ROM" && !editor.settings[text: "fontfile"].isEmpty) {
+                                Text("Not loaded at reset")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                     Text(detail).font(.callout).foregroundStyle(.secondary)
                     if !found.isEmpty || short.isEmpty {
                         HStack(spacing: 6) {

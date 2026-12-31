@@ -119,7 +119,7 @@
  *   np2a_soundfont_close, np2a_midi_install_soundfont,
  *   np2a_debug_midi_state (with np2a_debug_midi_state_unit),
  *   np2a_debug_midi_state_get, np2a_initialize_with_soundfont,
- *   np2a_neirokit_version.
+ *   np2a_neirokit_version, np2a_loaded_roms.
  *   State files hold a section per MIDI port
  *   with a SoundFont (CMMPU98, CMSMPUA, CMSMPUB): programs, controllers
  *   and the keys sounding. Builds without it load such files and ignore the
@@ -1096,6 +1096,25 @@ NP2A_API bool np2a_mouse_position_used(void);
 NP2A_API uint64_t np2a_audio_fast_forward(bool enabled);
 /** [audio thread] Changes at each transition, odd while silently advancing. */
 NP2A_API uint32_t np2a_audio_output_epoch(void) NP2A_NONBLOCKING;
+
+/**
+ * [core thread] External images actually read at the last reset. Independent
+ * of pending settings and later changes to files. FONT means at least one
+ * character bank was read from a font file, including an explicit selection.
+ * A warm guest reset can retain that font. After loading a state, return only
+ * NP2A_LOADED_RESTORED until reset. The state does not record the sources.
+ */
+enum {
+	NP2A_LOADED_BIOS = 1 << 0,
+	NP2A_LOADED_IDE = 1 << 1,
+	NP2A_LOADED_SOUND = 1 << 2,
+	NP2A_LOADED_SCSI = 1 << 3,
+	NP2A_LOADED_GPIB = 1 << 4,
+	NP2A_LOADED_PCI = 1 << 5,
+	NP2A_LOADED_FONT = 1 << 6,
+	NP2A_LOADED_RESTORED = 1 << 7
+};
+NP2A_API uint32_t np2a_loaded_roms(void);
 
 #ifdef __cplusplus
 }

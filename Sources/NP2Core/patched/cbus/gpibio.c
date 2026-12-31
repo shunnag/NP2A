@@ -358,6 +358,9 @@ void gpibio_reset(const NP2CFG *pConfig) {
 		}
 		if (size == 0x2000) {
 			CPU_RAM_D000 &= ~(0x3 << 4);
+#if defined(ROM_LOAD_EVENT)
+			ROM_LOAD_EVENT(GPIB);
+#endif
 			TRACEOUT(("load gpib.rom"));
 		}else{
 			//CopyMemory(mem + 0x0d4000, gpibbios, sizeof(gpibbios));

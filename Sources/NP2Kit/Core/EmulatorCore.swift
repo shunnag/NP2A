@@ -264,6 +264,25 @@ public enum DiskSlot: Sendable, Hashable {
     public static let imagePathKeys = (1...4).map { "HDD\($0)FILE" } + (0...3).map { "SCSIHDD\($0)" }
 }
 
+/// Files accepted by the running core. The pending settings and the shared
+/// folder can both change independently of this snapshot.
+public struct ROMLoadStatus: Sendable, Equatable {
+    fileprivate let flags: UInt32
+
+    /// A state carries guest memory without a record of the original files.
+    public var restored: Bool { flags & UInt32(NP2A_LOADED_RESTORED) != 0 }
+
+    /// Setting keys in the same order as the ROM switches. A font can
+    /// combine characters from several files and the built-in glyphs.
+    public var loadedSettings: [String] {
+        let groups = [("USE_BIOS", NP2A_LOADED_BIOS), ("IDE_BIOS", NP2A_LOADED_IDE),
+                      ("SND_ROM", NP2A_LOADED_SOUND), ("SCSI_ROM", NP2A_LOADED_SCSI),
+                      ("GPIB_ROM", NP2A_LOADED_GPIB), ("PCI_ROM", NP2A_LOADED_PCI),
+                      ("FONT_ROM", NP2A_LOADED_FONT)]
+        return groups.compactMap { key, mask in flags & UInt32(mask) == 0 ? nil : key }
+    }
+}
+
 /// Drive indicator state.
 public struct DriveStatus: Sendable, Equatable {
     public var rawValue: UInt32
@@ -1061,6 +1080,10 @@ public final class EmulatorCore {
         let result = buffer.withUnsafeMutableBufferPointer { api.pointee.hdd_get(cslot, $0.baseAddress, $0.count) }
         let path = Self.string(buffer)
         return (result == NP2A_OK && !path.isEmpty) ? path : nil
+    }
+
+    public var romLoadStatus: ROMLoadStatus {
+        ROMLoadStatus(flags: api.pointee.loaded_roms())
     }
 
     /// IDE unit of the CD-ROM drive, or nil when the machine has none.

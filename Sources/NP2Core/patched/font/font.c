@@ -201,6 +201,13 @@ const UINT8	*p;
 		loading = fontv98_read(file_getcd(v98fontname_s), loading);
 		loading = fontpc88_read(file_getcd(pc88ankname), loading);
 	}
+#if defined(ROM_LOAD_EVENT)
+	if (loading != 0xff) {
+		ROM_LOAD_EVENT(FONT);
+	} else {
+		ROM_LOAD_EVENT(FONT_NONE);
+	}
+#endif
 	if (loading & FONTLOAD_16) {
 #if defined(SUPPORT_MEMORY_FONT)
 		loading = fontmake_memory(loading, defaultfontface);

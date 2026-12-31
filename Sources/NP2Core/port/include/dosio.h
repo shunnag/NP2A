@@ -78,6 +78,14 @@ enum {
 extern UINT8 np2a_external_rom[NP2A_ROM_COUNT];
 #define ROM_ENABLED(kind) (np2a_external_rom[NP2A_ROM_##kind] != 0)
 
+enum np2a_rom_event {
+	NP2A_EVENT_RESET, NP2A_EVENT_BIOS, NP2A_EVENT_IDE, NP2A_EVENT_SOUND,
+	NP2A_EVENT_SCSI, NP2A_EVENT_GPIB, NP2A_EVENT_PCI,
+	NP2A_EVENT_FONT, NP2A_EVENT_FONT_NONE
+};
+void np2a_rom_record(enum np2a_rom_event event);
+#define ROM_LOAD_EVENT(event) np2a_rom_record(NP2A_EVENT_##event)
+
 #define SUPPORT_MEMORY_FONT 1
 UINT8 fontmake_memory(UINT8 loading, const OEMCHAR *fontface);
 UINT8 fontpc98_apply(const UINT8 *bmpdata, UINT8 loading);

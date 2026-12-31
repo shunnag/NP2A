@@ -463,6 +463,9 @@ void bios_initialize(void) {
 		}
 	}
 	if (biosrom) {
+#if defined(ROM_LOAD_EVENT)
+		ROM_LOAD_EVENT(BIOS);
+#endif
 		TRACEOUT(("load bios.rom"));
 		pccore.rom |= PCROM_BIOS;
 		// PnP BIOSを潰す
