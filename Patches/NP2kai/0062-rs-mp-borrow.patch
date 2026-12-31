@@ -1,0 +1,53 @@
+Subject: ia32: preflight a private CPU's warm RAM page for RS
+Upstream-Status: port-specific
+
+What: Allow the board scheduler to look up a single, already translated
+direct page in a specific DTLB or ITLB, using that CPU's permissions.
+This never updates guest state, takes a fault or borrows device memory.
+
+Why: Parallel RS jobs cannot touch the emulated bus or fill TLBs from
+a worker. Resolve aliases and snapshot ordinary RAM on the owning thread
+before any host dispatch. The helper is absent in non-RS builds.
+
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -512,12 +512,39 @@
+ 	    tlb_data_write_fast_flags[1] == TLBF_USER_WRITE)
+ 		return tlb[0].entry;
+ #endif
+ 	return NULL;
+ }
+ 
++UINT8 * MEMCALL
++cpu_rs_mp_page(unsigned id, UINT32 addr, int access, int wp)
++{
++#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
++	const int code = (access & CPU_PAGE_CODE) != 0;
++	const int user = (access & CPU_PAGE_USER_MODE) != 0;
++	const int write = (access & CPU_PAGE_WRITE) != 0;
++	const int index = (addr >> TLB_ENTRY_SHIFT) & TLB_ENTRY_MASK;
++	const struct tlb_entry *ep;
++	UINT32 flags;
++	if (id >= rs_mp_count) return NULL;
++	ep = &rs_tlb[id][code].entry[index];
++	if (!TLB_IS_VALID(ep) || TLB_GET_TAG_ADDR(ep) != TLB_PAGE_BASE(addr) ||
++	    !ep->host_page || ep->paddr < CPU_PAGE_SIZE) return NULL;
++	if (code)
++		flags = TLBF_DIRECT_READ | (user ? TLBF_CODE_USER : TLBF_CODE_SUPER);
++	else if (write)
++		flags = TLBF_DIRECT_WRITE | (user ? TLBF_USER_WRITE :
++		    wp ? TLBF_SUPER_WRITE_WP : TLBF_SUPER_WRITE);
++	else
++		flags = TLBF_DIRECT_READ | (user ? TLBF_USER_READ : TLBF_SUPER_READ);
++	if ((ep->fast_flags & flags) == flags)
++		return ep->host_page + TLB_PAGE_OFFSET(addr);
++#endif
++	return NULL;
++}
++
+ /* RS may borrow exactly one warm page, with the same access key as
+  * the real instruction. Never walk, set accessed/dirty bits, or hold
+  * pointers to banked memory in the TLB. */
+ UINT8 * MEMCALL
+ cpu_rs_page(UINT32 addr, int access)
+ {

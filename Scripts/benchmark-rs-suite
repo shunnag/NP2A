@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Measure PC-9821 workloads in order using one fresh pair of temporary Release builds.
+No automatic downloads, installed apps, user settings or private disk images.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from contextlib import redirect_stdout
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
+B = W["BENCH"]
+SMP = (*W["CASES"], "table", "sparse", "stream", "graph", "tree")
+SYSTEMS = {"freedos": "fd98_2hd.img", "elks": "fd1232-pc98.img", "freedos_hdi": "fd98_hd_250m.hdi"}
+FILTERS = {"median": "Linux98-Median.hdm", "limiter": "Linux98-Limiter.hdm", "fir": "Linux98-PCM.hdm"}
+
+
+def output(*cmd):
+    return subprocess.check_output(cmd, cwd=ROOT, text=True).strip().splitlines()[0]
+
+
+def inputs(directory, files):
+    if not directory:
+        return {}
+    result = {key: (directory / name).resolve() for key, name in files.items()}
+    for path in result.values():
+        if not path.is_file():
+            raise SystemExit(f"Missing {path.name} in {directory}")
+    return result
+
+
+def measure(opts, work, before, after, systems, pcm):
+    repeats = 1 if opts.quick else 5
+    common = ["--binary", after, "--show-samples"]
+    pair = [*common, "--baseline", before, "--repeat", "1" if opts.quick else "7"]
+    compare = ["--mode", "auto", "--mode", "portable"]
+    if opts.qemu:
+        compare.append("--qemu")
+    if opts.dosbox_x:
+        compare.extend(("--dosbox-x", opts.dosbox_x.resolve()))
+
+    def record(name, program, *args):
+        print(name, flush=True)
+        with (opts.output / (name + ".txt")).open("x") as log:
+            subprocess.run([ROOT / "Scripts" / program, *args], stdout=log, cwd=ROOT, check=True)
+
+    single = [*pair, "--groups", "4" if opts.quick else "64"]
+    record("loops", "benchmark-rs", *single, *compare, *(["--rosetta"] if opts.rosetta else []))
+    if opts.vm:
+        record("hvf", "benchmark-rs", *single, "--mode", "auto", "--mode", "hvf", "--mode", "tso")
+    if opts.zlib:
+        streams = [*pair, "--source", opts.zlib.resolve(), "--groups", "2" if opts.quick else "32"]
+        record("zlib", "benchmark-rs-zlib", *streams, *compare)
+        for mode in ("user", "kernel", "super"):
+            record("zlib-" + mode, "benchmark-rs-zlib", *streams, "--paging", mode,
+                   *(["--qemu"] if opts.qemu else []))
+
+    for name in ("core", "video", "systems"):
+        if name == "systems" and not systems:
+            continue
+        print(name, flush=True)
+        folder = work / name
+        folder.mkdir()
+        args = SimpleNamespace(cores=["pc9821"], rate=44100, multiplier=8, show_samples=True,
+                               stress=100 if opts.quick else 12800, repeat=repeats,
+                               frames=120 if opts.quick else 1200, video_waits=name == "video",
+                               systems=systems if name == "systems" else {},
+                               cases=["mixed", "pg-copy", "alu"] if opts.quick else
+                               [*B["NP2A_CASES"], "score", "video-check"])
+        with (opts.output / (name + ".txt")).open("x") as log, redirect_stdout(log):
+            B["compare_suite"]([before, after], folder, args)
+
+    sched = [*common, "--groups", "32", "--repeat", str(repeats)]
+    if opts.quick:
+        sched.extend(("--cpus", "2"))
+    cases = ["integer"] if opts.quick else SMP
+    record("smp", "benchmark-rs-smp", *sched, "--fixed", *(s for c in cases for s in ("--case", c)))
+    record("boost", "benchmark-rs-boost", *sched, *(["--case", "integer"] if opts.quick else []))
+    for kind, disk in pcm.items():
+        record("pcm-" + kind, "test-rs-linux98", "--binary", after, "--schedulers",
+               "--repeat", str(repeats), "--disk", disk, "--pcm", kind)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", required=True, type=Path, help="new directory for samples and manifest")
+    p.add_argument("--quick", action="store_true", help="check the workflow with one short run")
+    p.add_argument("--systems", type=Path, help="directory with the three pinned FreeDOS(98) and ELKS images")
+    p.add_argument("--pcm", type=Path, help="directory with the three Linux98 PCM disks from test-rs-linux98")
+    p.add_argument("--zlib", type=Path, help="local zlib-1.4.tar.gz (also needs lld)")
+    p.add_argument("--vm", action="store_true", help="also require both Hypervisor modes and TSO")
+    p.add_argument("--rosetta", action="store_true", help="add Rosetta x86 loop results")
+    p.add_argument("--qemu", action="store_true", help="add QEMU TCG results")
+    p.add_argument("--dosbox-x", type=Path, help="local instrumented binary from Tests/RS/Work/dosbox.py")
+    opts = p.parse_args()
+    if opts.output.exists():
+        p.error("choose a new output directory")
+    for name in list(os.environ):
+        if name.startswith(("NP2A_RS_", "NP2A_TEST_")):
+            del os.environ[name]
+    os.environ.update(NP2A_FMGEN="0", NP2A_MIDI="1", NP2A_SB16="1")
+    disks = inputs(opts.systems, SYSTEMS)
+    pcm = inputs(opts.pcm, FILTERS)
+    files = [*disks.values(), *pcm.values(), *filter(None, (opts.zlib, opts.dosbox_x))]
+    for key, path in disks.items():
+        if B["disk_hash"](path) != B["SYSTEMS"][key]:
+            p.error("wrong version of " + path.name)
+    if disks:
+        disks["hdd"] = disks["scsi"] = disks.pop("freedos_hdi")
+    subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+    opts.output.mkdir(parents=True)
+    changed = subprocess.check_output(["git", "status", "--porcelain", "--ignore-submodules=untracked",
+                                       "--", "Package.swift", "Patches", "Scripts", "Sources", "Tests", "Vendor"],
+                                      cwd=ROOT)
+    info = dict(revision=output("git", "rev-parse", "HEAD"), modified=bool(changed),
+                dependencies={p: output("git", "-C", "Vendor/" + p, "rev-parse", "HEAD")
+                              for p in ("NP2kai", "NeiroKit", "ymfm-fix")},
+                host=output("sysctl", "-n", "machdep.cpu.brand_string"),
+                cores=int(output("sysctl", "-n", "hw.physicalcpu")),
+                macOS=output("sw_vers", "-productVersion"), clang=output("xcrun", "clang", "--version"),
+                swift=output("swift", "--version"), inputs={f.name: B["disk_hash"](f) for f in files},
+                options={k: bool(v) for k, v in vars(opts).items() if k != "output"})
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-measure-") as d:
+        work = Path(d).resolve()
+        print("Building the reference and RS", flush=True)
+        before = B["build"](work / "before", False, False, rs=False)
+        after = B["build"](work / "after", False, False, rs=True)
+        measure(opts, work, before, after, disks, pcm)
+    info["results"] = {f.name: B["disk_hash"](f) for f in sorted(opts.output.glob("*.txt"))}
+    with (opts.output / "manifest.json").open("x") as manifest:
+        json.dump(info, manifest, indent=2, sort_keys=True)
+        manifest.write("\n")
+    with (opts.output / "SHA256SUMS").open("x") as hashes:
+        for name, digest in sorted(info["results"].items()):
+            hashes.write(f"{digest}  {name}\n")
+        hashes.write(B["disk_hash"](opts.output / "manifest.json") + "  manifest.json\n")
+    print("All workloads verified", flush=True)
+
+
+if __name__ == "__main__":
+    main()

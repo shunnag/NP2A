@@ -1,0 +1,19 @@
+Apple clang version 21.0.0 (clang-2100.5.3.3)
+zlib 1.4, level 6, 32 streams plus validation, 8x on PC-98
+IA-32 paging: kernel
+deflate 32 KiB -> 11542 bytes, signature 79f98323, IA-32 program SHA-256 56bb7cd69eb9e468dbdc22de89ce6c54f4330423f0534490ebafd00a2d7d6e65
+inflate 32 KiB -> 11542 bytes, signature 5bbbf79e, IA-32 program SHA-256 65e880e114c20c06eda3b9a35e0dde2485d584a3e51121a2e3905161d3a48f80
+QEMU emulator version 11.2.0
+work      backend    frames   median_ms      vs NP2A
+deflate   np2a         1459    863.974 ms    1.000x
+  ms: 866.658 866.152 868.315 863.440 861.636 863.974 862.170
+deflate   auto         1459     69.773 ms   12.383x
+  ms: 69.773 70.317 69.877 69.446 68.085 74.779 69.687
+deflate   qemu-tcg        -     61.682 ms       n/a
+  ms: 61.453 60.883 62.124 62.249 61.060 61.682 62.521
+inflate   np2a          243    148.639 ms    1.000x
+  ms: 148.639 147.542 150.989 149.068 149.724 147.090 147.660
+inflate   auto          243     12.912 ms   11.512x
+  ms: 13.147 12.935 12.883 12.774 12.753 12.946 12.912
+inflate   qemu-tcg        -      8.451 ms       n/a
+  ms: 8.451 8.280 8.512 8.440 8.669 8.453 8.441

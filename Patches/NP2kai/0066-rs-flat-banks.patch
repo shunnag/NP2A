@@ -1,0 +1,41 @@
+Subject: memory: expose live 64 KiB extended RAM bank checks to RS
+Upstream-Status: port-specific
+
+What: Provide the current MMIO counters above the HMA for the unpaged
+32-bit RS path. Expose only complete installed banks below the 15 MiB
+hole, and none at all with masked addresses.
+
+Why: A loader can use conventional, high and extended memory at the
+same time before paging. One base pointer cannot describe all three.
+A compiled block must check the current mapping on every entry and
+leave before touching a device or crossing an unchecked bank.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -115,12 +115,26 @@
+ static MEMP_ALIGN_CACHE unsigned int memp_fastmmio_high[MEMP_FASTMMIO_HIGH_COUNT];
+ 
+ /* cpu.c reads the live counter for the first 64 KiB above 1 MiB.
+  * Only a marked block goes through the fixed memfn0 code map. */
+ const unsigned int *const memp_hma_map = memp_fastmmio_mid;
+ 
++#if defined(NP2A_RS)
++const unsigned int * MEMCALL memp_rs_banks(unsigned int *count)
++{
++	_Static_assert(USE_HIMEM == 0x110000 && MEMP_FASTMMIO_MID_SHIFT == 16 &&
++	    MEMP_FASTMMIO_MID_LIMIT == 0x1000000 && MEMP_FASTMMIO_LOW_LIMIT == 0x100000 &&
++	    sizeof(memp_fastmmio_mid[0]) == 4, "review RS bank geometry");
++	*count = 0;
++	if ((CPU_ADRSMASK & 0xffffff) == 0xffffff && CPU_EXTMEMBASE &&
++	    CPU_EXTLIMIT16 > USE_HIMEM && CPU_EXTLIMIT16 <= 0xf00000)
++		*count = (CPU_EXTLIMIT16 - USE_HIMEM) >> MEMP_FASTMMIO_MID_SHIFT;
++	return memp_fastmmio_mid + 1;
++}
++#endif
++
+ MEMP_FASTMMIO_INLINE UINT32 memp_fastmmio_block_end(UINT32 address)
+ {
+ 	if (address < MEMP_FASTMMIO_LOW_LIMIT) {
+ 		return address | ((1UL << MEMP_FASTMMIO_LOW_SHIFT) - 1);
+ 	}
+ 	if (address < MEMP_FASTMMIO_MID_LIMIT) {

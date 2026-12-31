@@ -1,0 +1,410 @@
+diff --git a/Patches/NP2kai/0133-rs-user-map.patch b/Patches/NP2kai/0133-rs-user-map.patch
+--- a/Patches/NP2kai/0133-rs-user-map.patch
++++ b/Patches/NP2kai/0133-rs-user-map.patch
+@@ -2,7 +2,7 @@
+ Upstream-Status: port-specific
+ 
+ What: Mirror only existing direct user permissions as two address
+-biases. Maintain them inside the per-CPU DTLB on fill, collision,
++biases in separate read and write arrays. Update them on fill, collision,
+ INVLPG, retained global pages and complete flush. Give no mapping to
+ a device and keep the same number of live TLB entries.
+ 
+@@ -18,12 +18,12 @@
+  static tlb_t rs_tlb[RS_CPUS][NTLB];
+  #define tlb rs_tlb[rs_mp_id]
+ -#else
+-+static RSUserPage rs_user_pages[RS_CPUS][RS_USER_PAGES];
+++static RSUserMap rs_user_pages[RS_CPUS];
+ +
+ +static inline void rs_drop_user(unsigned cpu, UINT32 tag)
+ +{
+ +	if (tag & rs_user_bits())
+-+		rs_user_pages[cpu][tag >> TLB_ENTRY_SHIFT] = (RSUserPage){0};
+++		rs_user_revoke(&rs_user_pages[cpu], tag >> TLB_ENTRY_SHIFT);
+ +}
+ +
+ +static void rs_drop_all_user(unsigned cpu)
+@@ -63,7 +63,7 @@
+ + * entry in this processor's data TLB authorizes the direct access. */
+ +const void * MEMCALL cpu_rs_user_map(void)
+ +{
+-+	return cpu_rs_data_tlb() ? rs_user_pages[rs_mp_id] : NULL;
+++	return cpu_rs_data_tlb() ? &rs_user_pages[rs_mp_id] : NULL;
+ +}
+ +
+  #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
+@@ -139,7 +139,7 @@
+  #if defined(NP2A_RS)
+  	ep->tag |= rs_direct_permissions(ep->fast_flags);
+ +	if (!n && (ep->tag & rs_user_bits()))
+-+		rs_user_grant(rs_user_pages[rs_mp_id], ep->tag, ep->host_page);
+++		rs_user_grant(&rs_user_pages[rs_mp_id], ep->tag, ep->host_page);
+  #endif
+  #endif
+  	return ep;
+diff --git a/Sources/NP2Core/rs/arm64_chain.h b/Sources/NP2Core/rs/arm64_chain.h
+--- a/Sources/NP2Core/rs/arm64_chain.h
++++ b/Sources/NP2Core/rs/arm64_chain.h
+@@ -269,10 +269,10 @@
+             access_reg(e, false, 4, b, frame, CHAIN_SLOT(user_fs));
+             op2(e, 0x0b000000, a, a, b);
+         }
+-        _Static_assert(sizeof(RSUserPage) == 16 && offsetof(RSUserPage, write) == 8, "user translations");
++        _Static_assert(offsetof(RSUserMap, write) == (1u<<23), "user translations");
+         extract(e, b, a, 12, 20, false);
+-        op2(e, 0x8b001000, ptr, ram, b); // base + (linear >> 12) * 16
+-        access_reg(e, false, 8, ptr, ptr, write ? 8 : 0);
++        if (write) put(e, 0x11440000 | (b << 5) | b); // ADD Wb,Wb,#256,LSL #12
++        op2(e, 0xf8605800, ptr, ram, b); // LDR Xptr,[Xram,Wb,UXTW #3]
+         // Check the offset while the user map load is pending.
+         // Preserve the full linear address until the last add.
+         if (width != 1 || write) {
+diff --git a/Sources/NP2Core/rs/parallel.c b/Sources/NP2Core/rs/parallel.c
+--- a/Sources/NP2Core/rs/parallel.c
++++ b/Sources/NP2Core/rs/parallel.c
+@@ -31,7 +31,7 @@
+ _Static_assert(PRIVATE_SIZE - 1 <= UINT16_MAX, "worker offsets must fit");
+ static _Alignas(128) uint8_t scratch[RS_CPUS][PRIVATE_SIZE];
+ static _Alignas(128) RSEdgePage private_pages[RS_CPUS][RS_TLB_COUNT];
+-static RSUserPage private_map[RS_CPUS][RS_USER_PAGES];
++static RSUserMap private_map[RS_CPUS];
+ static unsigned prior_page[RS_CPUS][RS_MAX_MEMORY], prior_pages[RS_CPUS];
+ static unsigned policy;
+ static RSBlock tails[TAILS];
+@@ -293,10 +293,10 @@
+     const RSRegion *g = j->graph;
+     if (g->path < RS_USER || (rs_flat_blocked(c) & g->ram)) return false;
+     RSEdgePage *pages = private_pages[j->cpu];
+-    RSUserPage *bank = private_map[j->cpu];
++    RSUserMap *bank = &private_map[j->cpu];
+     if (g->path == RS_USER) {
+         for (unsigned i = 0; i < prior_pages[j->cpu]; ++i)
+-            bank[prior_page[j->cpu][i]] = (RSUserPage){0};
++            rs_user_revoke(bank, prior_page[j->cpu][i]);
+         prior_pages[j->cpu] = 0;
+     } else memset(pages, 0, sizeof(private_pages[0]));
+     unsigned read = 1u << rs_direct_bit(rs_page_key(g->path, false));
+diff --git a/Sources/NP2Core/rs/region_edge.h b/Sources/NP2Core/rs/region_edge.h
+--- a/Sources/NP2Core/rs/region_edge.h
++++ b/Sources/NP2Core/rs/region_edge.h
+@@ -25,8 +25,8 @@
+ {
+     if (!x->ram || path < RS_USER) return NULL;
+     if (path == RS_USER) {
+-        const RSUserPage *p = (const RSUserPage *)x->ram + (a >> 12);
+-        uintptr_t bias = store ? p->write : p->read;
++        const RSUserMap *p = x->ram;
++        uintptr_t bias = (store ? p->write : p->read)[a >> 12];
+         unsigned off = a & 4095;
+         if (!bias || off > 4096 - width || (store && width == 1 && off == 0x457)) return NULL;
+         return (uint8_t *)(bias + a);
+diff --git a/Sources/NP2Core/rs/rs_page.h b/Sources/NP2Core/rs/rs_page.h
+--- a/Sources/NP2Core/rs/rs_page.h
++++ b/Sources/NP2Core/rs/rs_page.h
+@@ -37,16 +37,20 @@
+ // always means retry. Keep read and write authorization independent.
+ // Only update these offsets from the TLB fill and invalidation paths.
+ enum { RS_USER_PAGES = 1u << 20 };
+-typedef struct { uintptr_t read, write; } RSUserPage;
++typedef struct { uintptr_t read[RS_USER_PAGES], write[RS_USER_PAGES]; } RSUserMap;
++static inline void rs_user_revoke(RSUserMap *base, unsigned page)
++{
++    base->read[page] = base->write[page] = 0;
++}
+ static inline uint32_t rs_user_bits(void)
+ {
+     return (1u << rs_direct_bit(1)) | (1u << rs_direct_bit(4));
+ }
+-static inline void rs_user_grant(RSUserPage *base, uint32_t tag, const void *host)
++static inline void rs_user_grant(RSUserMap *base, uint32_t tag, const void *host)
+ {
+     uintptr_t offset = (uintptr_t)host - (tag & ~4095u);
+-    RSUserPage *p = base + (tag >> 12);
+-    p->read = (host && (tag & (1u << rs_direct_bit(1)))) ? offset : 0;
+-    p->write = (host && (tag & (1u << rs_direct_bit(4)))) ? offset : 0;
++    unsigned page = tag >> 12;
++    base->read[page] = (host && (tag & (1u << rs_direct_bit(1)))) ? offset : 0;
++    base->write[page] = (host && (tag & (1u << rs_direct_bit(4)))) ? offset : 0;
+ }
+ #endif
+diff --git a/Sources/NP2Core/patched/i386c/ia32/paging.c b/Sources/NP2Core/patched/i386c/ia32/paging.c
+--- a/Sources/NP2Core/patched/i386c/ia32/paging.c
++++ b/Sources/NP2Core/patched/i386c/ia32/paging.c
+@@ -280,12 +280,12 @@
+ #include <rs_voodoo2.h>
+ static tlb_t rs_tlb[RS_CPUS][NTLB];
+ #define tlb rs_tlb[rs_mp_id]
+-static RSUserPage rs_user_pages[RS_CPUS][RS_USER_PAGES];
++static RSUserMap rs_user_pages[RS_CPUS];
+ 
+ static inline void rs_drop_user(unsigned cpu, UINT32 tag)
+ {
+ 	if (tag & rs_user_bits())
+-		rs_user_pages[cpu][tag >> TLB_ENTRY_SHIFT] = (RSUserPage){0};
++		rs_user_revoke(&rs_user_pages[cpu], tag >> TLB_ENTRY_SHIFT);
+ }
+ 
+ static void rs_drop_all_user(unsigned cpu)
+@@ -559,7 +559,7 @@
+  * entry in this processor's data TLB authorizes the direct access. */
+ const void * MEMCALL cpu_rs_user_map(void)
+ {
+-	return cpu_rs_data_tlb() ? rs_user_pages[rs_mp_id] : NULL;
++	return cpu_rs_data_tlb() ? &rs_user_pages[rs_mp_id] : NULL;
+ }
+ 
+ #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
+@@ -2076,7 +2076,7 @@
+ #if defined(NP2A_RS)
+ 	ep->tag |= rs_direct_permissions(ep->fast_flags);
+ 	if (!n && (ep->tag & rs_user_bits()))
+-		rs_user_grant(rs_user_pages[rs_mp_id], ep->tag, ep->host_page);
++		rs_user_grant(&rs_user_pages[rs_mp_id], ep->tag, ep->host_page);
+ #endif
+ #endif
+ 	return ep;
+diff --git a/Tests/RS/translate.c b/Tests/RS/translate.c
+--- a/Tests/RS/translate.c
++++ b/Tests/RS/translate.c
+@@ -1036,7 +1036,7 @@
+ // The restricted byte at 0457h must still take the device-aware path.
+ static void user_spans(void)
+ {
+-    static RSUserPage pages[RS_USER_PAGES];
++    static RSUserMap pages;
+     static const uint32_t bases[] = {0, 0x7ffff000, 0x80000000, 0xfffff000};
+     // MOVLPS and MOVHPS replace just one lane. MOVSS and MOVSD from
+     // memory clear the upper bytes even when the source ends at 0xfff.
+@@ -1075,13 +1075,14 @@
+         for (unsigned j = 0; j < 4; ++j) for (unsigned allow = 0; allow < 2; ++allow) {
+             uint32_t base = bases[j];
+             uintptr_t offset = (uintptr_t)page - base;
+-            pages[base >> 12] = (RSUserPage){(allow || write) ? offset : 0, allow ? offset : 0};
++            pages.read[base >> 12] = (allow || write) ? offset : 0;
++            pages.write[base >> 12] = allow ? offset : 0;
+             for (unsigned pos = 0; pos < 4096; ++pos) {
+                 const unsigned pc = 0x199;
+                 memset(page, 0x56, sizeof page);
+                 memcpy(page + pc, bytes, n);
+                 memcpy(expected, page, sizeof page);
+-                RSChain x = {.ram = pages, .code = page + pc};
++                RSChain x = {.ram = &pages, .code = page + pc};
+                 x.frame.r[RS_DI] = base + pos;
+                 x.frame.r[RS_AX] = 0x89abcdef;
+                 memset(x.frame.vectors, 0x82, sizeof x.frame.vectors);
+@@ -1108,7 +1109,7 @@
+                 assert(!memcmp(page, expected, sizeof page));
+                 ++cases;
+             }
+-            pages[base >> 12] = (RSUserPage){0};
++            rs_user_revoke(&pages, base >> 12);
+         }
+     }
+     printf("User mappings: %u exact spans, code aliases, permissions and address wraps OK\n", cases);
+@@ -2368,14 +2369,14 @@
+     assert((b.plan.chain_ram & RS_USER_FS) && !rs_region_node(&b));
+     RSNative fn = rs_host_publish(out.words, out.bytes);
+     assert(fn);
+-    RSUserPage pages[6] = {0};
++    static RSUserMap pages;
+     uint8_t ram[3][4096] = {0}, original[4096] = {0};
+     for (unsigned i = 0; i < 3; ++i)
+-        rs_user_grant(pages, (i+1) * 4096 | rs_user_bits(), ram[i]);
+-    rs_user_grant(pages, 0x5000 | rs_user_bits(), original);
++        rs_user_grant(&pages, (i+1) * 4096 | rs_user_bits(), ram[i]);
++    rs_user_grant(&pages, 0x5000 | rs_user_bits(), original);
+     for (unsigned i = 0; i < 1024; ++i) {
+         unsigned slot = i % 3;
+-        RSChain x = {.ram = pages, .user_fs = (slot + 1) * 4096, .code = original};
++        RSChain x = {.ram = &pages, .user_fs = (slot + 1) * 4096, .code = original};
+         x.frame.r[RS_CX] = 0x32100000 + i;
+         x.frame.budget = 500;
+         uint32_t a = 0x11110000 + i, z = 0;
+diff --git a/Tests/RS/user-map.h b/Tests/RS/user-map.h
+--- a/Tests/RS/user-map.h
++++ b/Tests/RS/user-map.h
+@@ -5,16 +5,16 @@
+ #pragma once
+ static const void *test_user_view(const void *entries)
+ {
+-    static RSUserPage pages[RS_USER_PAGES];
++    static RSUserMap pages;
+     static unsigned used[RS_TLB_COUNT], count;
+-    while (count) pages[used[--count]] = (RSUserPage){0};
++    while (count) rs_user_revoke(&pages, used[--count]);
+     for (unsigned i = 0; i < RS_TLB_COUNT; ++i) {
+         RSEdgePage p;
+         memcpy(&p, (const uint8_t *)entries + sizeof p * i, sizeof p);
+         unsigned vpn = p.tag >> 12;
+         if ((vpn & RS_TLB_MASK) != i || !(p.tag & 1) || !(p.tag & rs_user_bits())) continue;
+         used[count++] = vpn;
+-        rs_user_grant(pages, p.tag, p.host);
++        rs_user_grant(&pages, p.tag, p.host);
+     }
+-    return pages;
++    return &pages;
+ }
+diff --git a/Tests/RS/floating.c b/Tests/RS/floating.c
+--- a/Tests/RS/floating.c
++++ b/Tests/RS/floating.c
+@@ -323,9 +323,9 @@
+         0x7fffffff,0x80000000,0x01000001,0xfeffffff,0x3fc00000,0xbfc00000
+     };
+     unsigned saved = seed, runs = 0, exits = 0;
+-    RSUserPage pages[3] = {0};
++    static RSUserMap pages;
+     _Alignas(16) uint8_t data[4096];
+-    rs_user_grant(pages, 0x1000 | rs_user_bits(), data);
++    rs_user_grant(&pages, 0x1000 | rs_user_bits(), data);
+     for (unsigned form = 0; form < 3; ++form)
+     for (unsigned src = 0; src < 3; ++src) {
+         uint8_t code[] = {form == 1 ? 0x66 : 0xf3,0x0f,0x5b,src == 2 ? 0x06 : 0xc0 + src,0x43,0x41};
+@@ -349,7 +349,7 @@
+             bool miss = src == 2 && (t & 32);
+             uint32_t csr = RSF_MASKS | ((mode & 3) << 13) |
+                            (mode & 4 ? RSF_DAZ : 0) | (mode & 8 ? RSF_FTZ : 0);
+-            RSChain x = {.pc = b.tag, .ram = pages};
++            RSChain x = {.pc = b.tag, .ram = &pages};
+             x.frame.budget = 512;
+             x.frame.guest_fpsr = 4;
+             x.frame.guest_fpcr = rs_fp_control(csr);
+diff --git a/Tests/RS/ND2/x87.inc b/Tests/RS/ND2/x87.inc
+--- a/Tests/RS/ND2/x87.inc
++++ b/Tests/RS/ND2/x87.inc
+@@ -1548,10 +1548,10 @@
+     rs_region_build(head);
+     XCHECK(head->plan.visits == RS_LINKED && rs_region_cached(head));
+     unsigned page = linear >> 12;
+-    RSUserPage *map = calloc(page + 1, sizeof(*map));
++    RSUserMap *map = calloc(1, sizeof(*map));
+     XCHECK(map);
+     uintptr_t bias = (uintptr_t)(mem + physical) - linear;
+-    map[page].read = map[page].write = bias;
++    map->read[page] = map->write[page] = bias;
+     uint32_t operands[] = {0x3f800000, 0x33800000};
+     memcpy(code+32, operands, sizeof operands);
+     for (unsigned i = 0; i <= 4096; ++i, ++id) {
+@@ -1564,7 +1564,7 @@
+         FPU_CTRLWORD = (i & 1) ? 0x37f : 0x7f;
+         if ((i & 7) == 2) FPU_CTRLWORD = 0x27f; // third precision
+         if ((i & 7) == 3) FPU_CTRLWORD |= 0x400; // rounding down
+-        map[page].write = (i & 7) == 4 ? 0 : bias;
++        map->write[page] = (i & 7) == 4 ? 0 : bias;
+         rs_x87_select();
+         memset(code+48, 0, 8);
+         const RSOp *op = rs_region_run(head, &x, code, &pc, &prev, &flags);
+@@ -1814,9 +1814,9 @@
+     uint32_t values[] = {0x13579,0x2468a};
+     memcpy(mem + physical + 4088, values, sizeof values);
+     unsigned page = linear >> 12;
+-    RSUserPage *map = calloc(page + 2, sizeof(*map));
++    RSUserMap *map = calloc(1, sizeof(*map));
+     XCHECK(map);
+-    map[page].read = (uintptr_t)(mem + physical) - linear;
++    map->read[page] = (uintptr_t)(mem + physical) - linear;
+     for (unsigned i = 0; i < RS_SLOT_RETRY + 3; ++i, ++id) {
+         RSChain x = {.ram=map};
+         RSFlags flags = {0};
+@@ -1845,7 +1845,7 @@
+         x.frame.r[RS_CX] = i & 1;
+         x.frame.r[RS_BX] = 0x55;
+         x.frame.budget = (i & 4) ? 100 : h->plan.minimum - 1;
+-        map[page].read = i & 2 ? (uintptr_t)(mem + physical) - linear : 0;
++        map->read[page] = i & 2 ? (uintptr_t)(mem + physical) - linear : 0;
+         const RSOp *op = rs_region_run(h, &x, code, &pc, &prev, &flags);
+         if ((i & 6) == 6) {
+             XCHECK(op && prev == h->tag + 8 && pc == h->tag + ((i & 1) ? 15 : 10));
+@@ -1871,7 +1871,7 @@
+     XCHECK(rs_region_cached(h)->graph.slot_hint == h->plan.slot_hint);
+     uint32_t right[] = {0x3344,0x789a,0xacce};
+     memcpy(mem + physical + 1920, right, sizeof right);
+-    map[page].read = (uintptr_t)(mem + physical) - linear;
++    map->read[page] = (uintptr_t)(mem + physical) - linear;
+     for (unsigned i = 0; i < 2048; ++i, ++id) {
+         RSChain x = {.ram=map};
+         RSFlags flags = {0};
+@@ -1879,7 +1879,7 @@
+         x.frame.budget = 80;
+         unsigned pos = i % 3;
+         x.frame.r[RS_BP] = linear + 4092 + (pos == 1 ? 4 : pos == 2 ? -4 : 0);
+-        map[page+1].read = i & 8 ? (uintptr_t)(mem + physical + 1920) - linear - 4096 : 0;
++        map->read[page+1] = i & 8 ? (uintptr_t)(mem + physical + 1920) - linear - 4096 : 0;
+         const RSOp *op = rs_region_run(h, &x, code, &pc, &prev, &flags);
+         if (pos == 1) {
+             XCHECK(!op && !prev && pc == h->tag && !x.frame.r[RS_AX]);
+@@ -2094,53 +2094,53 @@
+     const unsigned u = R >> 12, v = C >> 12;
+     rs_mp_id = 0;
+     rs_mp_tlb_clear();
+-    const RSUserPage *a = cpu_rs_user_map();
+-    XCHECK(a && !a[u].read && !a[u].write && !a[v].read && !a[v].write);
++    const RSUserMap *a = cpu_rs_user_map();
++    XCHECK(a && !a->read[u] && !a->write[u] && !a->read[v] && !a->write[v]);
+     memp_write32(0x60000 + (C >> 22) * 4, 0x61007);
+     XCHECK(laddr2paddr(R, read) == P);
+-    XCHECK(a[u].read + R == (uintptr_t)(mem + P) && !a[u].write);
+-    XCHECK(laddr2paddr(R, write) == P && a[u].write == a[u].read);
++    XCHECK(a->read[u] + R == (uintptr_t)(mem + P) && !a->write[u]);
++    XCHECK(laddr2paddr(R, write) == P && a->write[u] == a->read[u]);
+     XCHECK(laddr2paddr(C, CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE) == P);
+-    XCHECK(a[u].read && a[u].write && !a[v].read && !a[v].write);
++    XCHECK(a->read[u] && a->write[u] && !a->read[v] && !a->write[v]);
+     XCHECK(laddr2paddr(C, read) == P);
+-    XCHECK(!a[u].read && !a[u].write && a[v].read && a[v].write);
++    XCHECK(!a->read[u] && !a->write[u] && a->read[v] && a->write[v]);
+     rs_mp_id = 1;
+     rs_mp_tlb_select();
+-    const RSUserPage *b = cpu_rs_user_map();
+-    XCHECK(b && a != b && !b[v].read && !b[v].write);
++    const RSUserMap *b = cpu_rs_user_map();
++    XCHECK(b && a != b && !b->read[v] && !b->write[v]);
+     memp_write32(0x61008, (P+4096) | 5);
+     XCHECK(laddr2paddr(C, read) == P+4096);
+-    XCHECK(b[v].read + C == (uintptr_t)(mem + P+4096) && !b[v].write);
+-    XCHECK(a[v].read + C == (uintptr_t)(mem + P) && a[v].write);
++    XCHECK(b->read[v] + C == (uintptr_t)(mem + P+4096) && !b->write[v]);
++    XCHECK(a->read[v] + C == (uintptr_t)(mem + P) && a->write[v]);
+     tlb_flush_page(C);
+-    XCHECK(!b[v].read && !b[v].write && a[v].read && a[v].write);
++    XCHECK(!b->read[v] && !b->write[v] && a->read[v] && a->write[v]);
+     memp_write32(0x61008, P | 3);
+-    XCHECK(laddr2paddr(R, CPU_PAGE_READ_DATA) == P && !b[u].read && !b[u].write);
++    XCHECK(laddr2paddr(R, CPU_PAGE_READ_DATA) == P && !b->read[u] && !b->write[u]);
+     tlb_flush_all();
+     memp_write32(0x61008, ND2_BASE | 7);
+-    XCHECK(laddr2paddr(R, write) == ND2_BASE && !b[u].read && !b[u].write);
++    XCHECK(laddr2paddr(R, write) == ND2_BASE && !b->read[u] && !b->write[u]);
+     tlb_flush_page(R);
+     CPU_CR4 |= CPU_CR4_PGE;
+     memp_write32(0x61008, P | CPU_PTE_GLOBAL_PAGE | 7);
+-    XCHECK(laddr2paddr(R, write) == P && b[u].read && b[u].write);
++    XCHECK(laddr2paddr(R, write) == P && b->read[u] && b->write[u]);
+     tlb_flush();
+-    XCHECK(b[u].read && b[u].write);
++    XCHECK(b->read[u] && b->write[u]);
+     CPU_CR4 &= ~CPU_CR4_PGE;
+     tlb_flush();
+-    XCHECK(!b[u].read && !b[u].write && a[v].read && a[v].write);
++    XCHECK(!b->read[u] && !b->write[u] && a->read[v] && a->write[v]);
+     // Populate two different 4 KiB slots through one 4 MiB mapping.
+     // INVLPG at a third offset must revoke both, on this CPU only.
+     CPU_CR4 |= CPU_CR4_PSE;
+     memp_write32(0x60000 + (C >> 22) * 4, CPU_PDE_PAGE_SIZE | 7);
+-    XCHECK(laddr2paddr(C, write) == 0x2000 && b[v].read && b[v].write);
+-    XCHECK(laddr2paddr(C + 4096, read) == 0x3000 && b[v+1].read && b[v+1].write);
++    XCHECK(laddr2paddr(C, write) == 0x2000 && b->read[v] && b->write[v]);
++    XCHECK(laddr2paddr(C + 4096, read) == 0x3000 && b->read[v+1] && b->write[v+1]);
+     tlb_flush_page(C + 8192);
+-    XCHECK(!b[v].read && !b[v].write && !b[v+1].read && !b[v+1].write);
+-    XCHECK(a[v].read && a[v].write);
++    XCHECK(!b->read[v] && !b->write[v] && !b->read[v+1] && !b->write[v+1]);
++    XCHECK(a->read[v] && a->write[v]);
+     CPU_CR4 &= ~CPU_CR4_PSE;
+     rs_mp_tlb_clear();
+     i386cpuid = identity;
+-    XCHECK(!a[v].read && !a[v].write);
++    XCHECK(!a->read[v] && !a->write[v]);
+     rs_mp_id = saved;
+     rs_mp_tlb_select();
+     memp_write32(0x60000 + (C >> 22) * 4, 0);

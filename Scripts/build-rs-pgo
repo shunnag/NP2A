@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Build a local RS Release app using a private Windows 2000 workload.
+
+Pass test-rs-app-win2000 options after --. Only the optimized, uninstrumented
+app is retained. A new output path is required. This is an RS-only experiment.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+TEST = runpy.run_path(str(ROOT / "Scripts/test-rs-app-win2000"))
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def prepare(project):
+    # Use the same absolute path in both builds. Clang includes the
+    # compilation unit in the profile names of internal C functions.
+    manifest = BENCH["prepare_project"](project, False, rs=True, xcode=True)
+    for folder in ("App", "NP2A.xcodeproj", "Notices", "Patches", "Scripts/lib"):
+        shutil.copytree(ROOT / folder, project / folder,
+                        ignore=shutil.ignore_patterns("xcuserdata", ".DS_Store"))
+    for name in ("app-version", "build-mac", "gen-core-api", "patch-upstream", "check-core-isolation"):
+        shutil.copy2(ROOT / "Scripts" / name, project / "Scripts")
+    shutil.copy2(ROOT / "THIRD-PARTY-NOTICES.md", project)
+    return manifest
+
+
+def training_link(project):
+    # The core's partial link localizes its profile header too. A tiny
+    # object in the final link selects the correct IR version for the
+    # runtime. The executable itself needs no Swift instrumentation.
+    runtime = subprocess.check_output(
+        ["xcrun", "clang", "-print-file-name=libclang_rt.profile_osx.a"], text=True).strip()
+    check(Path(runtime).is_file() and Path(runtime).is_absolute(), "Missing Apple Clang profile runtime")
+    library = project / "rs-profile.a"
+    if not library.is_symlink():
+        library.symlink_to(runtime)
+    check(library.samefile(runtime), "Unexpected Clang profile runtime")
+    subprocess.run(["xcrun", "clang", "-arch", "arm64", "-O3", "-fprofile-generate",
+                    "-c", "-x", "c", "-", "-o", project / "rs-profile.o"],
+                   input=b"void rs_profile_format(void) {}\n", check=True)
+
+
+def build(project, manifest, *, record):
+    key = '"-O3", "-flto=full"'
+    check(manifest.count(key) == 1, "Review the RS-only Release flags in Package.swift")
+    extra = ('"-fprofile-generate"' if record else
+             '"-Werror=profile-instr-out-of-date", "-fprofile-use=" + Context.packageDirectory + "/rs.profdata"')
+    (project / "Package.swift").write_text(manifest.replace(key, key + ", " + extra))
+    version = Path("App/Version.xcconfig")
+    settings = (ROOT / version).read_text()
+    if record:
+        training_link(project)
+        settings += '\nOTHER_LDFLAGS = $(inherited) "$(SRCROOT)/rs-profile.o" "$(SRCROOT)/rs-profile.a"\n'
+    (project / version).write_text(settings)
+    product = project / "out" / "NP2A-RS.app"
+    env = dict(os.environ, NP2A_FMGEN="0")
+    env.pop("LLVM_PROFILE_FILE", None)
+    subprocess.run(["Scripts/build-mac"], cwd=project, env=env, check=True)
+    binary, _, _ = TEST["checked_app"](product)
+    # Reject Xcode reusing the package settings from the other phase.
+    sections = subprocess.check_output(["otool", "-l", binary], text=True)
+    check(("__llvm_prf_cnts" in sections) == record, "Unexpected profile instrumentation in app")
+    return product
+
+
+def merge(project, raw):
+    check(raw.is_file() and raw.stat().st_size > 0, "Missing profile from training run")
+    out = project / "rs.profdata"
+    subprocess.run(["xcrun", "llvm-profdata", "merge", raw, "-output", out], check=True)
+    report = subprocess.check_output(
+        ["xcrun", "llvm-profdata", "show", "--counts", "--function=rs_chain_execute", out], text=True)
+    counts = re.search(r"\brs_chain_execute:\s+Hash:[^\n]+\s+Counters: \d+\s+Block counts: \[([^\]]+)\]", report)
+    check("Instrumentation level: IR" in report and counts and any(map(int, counts[1].split(","))),
+          "Missing RS instruction profile or wrong Clang instrumentation")
+    print("Collected the RS-CPU IR profile", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True, help="new local .app path")
+    parser.add_argument("workload", nargs=argparse.REMAINDER, help="-- followed by Windows test options")
+    args = parser.parse_args()
+    dest = args.output.expanduser().absolute()
+    if dest.suffix != ".app" or os.path.lexists(dest):
+        parser.error("--output requires a new .app path")
+    if not args.workload or args.workload[0] != "--" or len(args.workload) < 2:
+        parser.error("supply -- followed by test-rs-app-win2000 options")
+    os.umask(0o077)
+    workload = TEST["options"](args.workload[1:], training=True)
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-pgo-") as work:
+        project = Path(work).resolve() / "RS"
+        manifest = prepare(project)
+        workload.app = build(project, manifest, record=True)
+        raw = project / "rs.profraw"
+        print("Training only. Do not measure frame rates in this build.", flush=True)
+        TEST["run"](workload, profile=raw)
+        merge(project, raw)
+        product = build(project, manifest, record=False)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".rs-pgo-") as stage:
+            staged = Path(stage) / "NP2A-RS.app"
+            subprocess.run(["ditto", product, staged], check=True)
+            TEST["checked_app"](staged)
+            check(not os.path.lexists(dest), "Output appeared during build")
+            staged.rename(dest)
+    print(dest)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,165 @@
+diff --git a/Sources/NP2Core/rs/arm64_chain.h b/Sources/NP2Core/rs/arm64_chain.h
+--- a/Sources/NP2Core/rs/arm64_chain.h
++++ b/Sources/NP2Core/rs/arm64_chain.h
+@@ -30,6 +30,8 @@
+         if (k == RS_CMOV || k == RS_SET) return o->cc >= 2 && o->cc <= 7;
+         return true;
+     }
++    if (k == RS_WIDE)
++        return path >= RS_USER && o->width == 4 && o->extra == 6 && !(o->mode & RS_386);
+     if (rs_variable_shift(o)) return !prior->writer || replaces_flags(next);
+     if (rs_is_shift(k))
+         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
+@@ -64,7 +66,8 @@
+ typedef struct {
+     unsigned count, reads, writes, incoming;
+     uint8_t ram;
+-    bool alias, requires_if;
++    bool alias;
++    uint8_t checks;
+     bool save[RS_MAX_OPS];
+     uint8_t need[RS_MAX_OPS];
+ } ChainFlow;
+@@ -81,9 +84,14 @@
+         if (!chain_supported(o, &pos, path, i + 1 < block->count ? o + 1 : NULL)) break;
+         // These forms require a live privilege guard before entry.
+         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
+-            flow->requires_if = true;
++            flow->checks |= RS_CHECK_IF;
+         flow->count++;
+         if (k == RS_READ_CR || k == RS_WRITE_CR) flow->ram |= RS_PRIVILEGED;
++        if (k == RS_WIDE) {
++            flow->checks |= RS_CHECK_DIV;
++            flow->writes |= (1u << RS_AX) | (1u << RS_DX);
++            if (pos.writer) flow->save[pos.writer - 1] = true;
++        }
+         if (k == RS_INVLPG) {
+             flow->ram |= RS_PRIVILEGED | rs_access(o->seg, false);
+             flow->reads |= rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
+@@ -123,7 +131,7 @@
+         if (rs_sets(o)) pos.writer = i + 1;
+         if (k == RS_FLAG && o->opcode == 0xfa) {
+             pos.cli = true;
+-            if (path != RS_REAL) flow->requires_if = true;
++            if (path != RS_REAL) flow->checks |= RS_CHECK_IF;
+         } else if (k == RS_FLAG) pos.direction = RS_DF_SET; // PUSHF can no longer use the entry value
+         if (k >= RS_CALL && !push) break;
+     }
+@@ -488,6 +496,24 @@
+         chain_registers(e, block, o, side, out);
+         return;
+     }
++    if (k == RS_WIDE) {
++        // Unsigned DIV r/m32. Zero and quotient overflow are the same
++        // unsigned comparison. Side-exit before changing either register
++        // so the precise handler delivers #DE at the dividing instruction.
++        const unsigned ax = RS_AX + 1, dx = RS_DX + 1;
++        if (o->src == RS_MEM) {
++            address(e, o);
++            low_pointer(e, block, side, o->seg, 4, false, false);
++            access_reg(e, false, 4, b, ptr, 0);
++        } else mov(e, b, o->src + 1);
++        op2(e, 0x6b000000, zr, dx, b);
++        guard_branch(e, side, CS);
++        op2(e, 0xaa008000, a, ax, dx); // ORR x12, x1, x3, LSL #32
++        op2(e, 0x9ac00800, r, a, b);  // UDIV x14, x12, x13
++        op2(e, 0x1b008000 | (ax << 10), dx, r, b); // MSUB w3, w14, w13, w1
++        mov(e, ax, r);
++        return;
++    }
+     if (k == RS_READ_CR) {
+         access_reg(e, false, 4, o->dst + 1, frame, CHAIN_SLOT(control) + o->extra * 4);
+         return;
+@@ -596,7 +622,7 @@
+     }
+     if (e->failed) return false;
+     block->plan = (RSPlan){.path = path, .chain_ram = flow.ram, .count = pos.count, .size = pos.size,
+-                           .minimum = clocks + extra - last->cycles + 1, .requires_if = flow.requires_if};
++                           .minimum = clocks + extra - last->cycles + 1, .checks = flow.checks};
+     out->bytes = 4 * e->n;
+     return true;
+ }
+diff --git a/Sources/NP2Core/rs/block.h b/Sources/NP2Core/rs/block.h
+--- a/Sources/NP2Core/rs/block.h
++++ b/Sources/NP2Core/rs/block.h
+@@ -13,7 +13,9 @@
+     uint16_t minimum, bytes;
+     uint8_t count, size, writer, loop;
+     uint8_t nmem, memory[RS_MAX_MEMORY];
+-    bool video, conditional, requires_if, locked;
++    bool video, conditional;
++    uint8_t checks;
++    bool locked;
+     uint8_t chain_ram; // required access mask (rs_access)
+     uint8_t path; // RSPath for linked fragments, zero for loop traces
+     uint8_t bank, vector_inputs, vector_outputs, extensions;
+diff --git a/Sources/NP2Core/rs/chain.c b/Sources/NP2Core/rs/chain.c
+--- a/Sources/NP2Core/rs/chain.c
++++ b/Sources/NP2Core/rs/chain.c
+@@ -47,6 +47,13 @@
+     return cpu_rs_data_tlb();
+ }
+ 
++static inline bool rs_chain_allowed(unsigned checks)
++{
++    // The 486 preset toggles AF on a successful divide.
++    return (!(checks & RS_CHECK_IF) || rs_can_set_if()) &&
++           (!(checks & RS_CHECK_DIV) || i386cpuid.cpu_family != 4);
++}
++
+ // Only the unchecked legacy presets wrap the fetch between the last
+ // opcode byte and its operands. The code is not a contiguous window:
+ // validate both bytes against live RAM, even on a direct cache hit.
+@@ -82,7 +89,7 @@
+     bool flat = path >= RS_FLAT;
+     uint32_t mask = flat ? UINT32_MAX : UINT16_MAX;
+     uint32_t advance = path == RS_REAL && rs_checked() ? UINT32_MAX : mask;
+-    if (rs_path() != path || (b->plan.requires_if && !rs_can_set_if()) ||
++    if (rs_path() != path || (b->plan.checks && !rs_chain_allowed(b->plan.checks)) ||
+         (!flat && (CPU_STAT_SS32 || CPU_STAT_CS_LIMIT < 0xffff)))
+         return false;
+     RSChain x;
+@@ -245,7 +252,7 @@
+         b = rs_slot(key);
+         if (b->mode != mode || b->plan.path != path || b->tag != key || b->plan.generation != generation ||
+             (x.blocked & b->plan.chain_ram) ||
+-            (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||
++            (b->plan.checks && !rs_chain_allowed(b->plan.checks)) || !b->plan.native ||
+             s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
+         if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
+         else if (path >= RS_USER && (key ^ prior) < CPU_PAGE_SIZE && o->kind != RS_INVLPG &&
+diff --git a/Sources/NP2Core/rs/chain.h b/Sources/NP2Core/rs/chain.h
+--- a/Sources/NP2Core/rs/chain.h
++++ b/Sources/NP2Core/rs/chain.h
+@@ -52,6 +52,7 @@
+     return o->kind == RS_FRAME && o->width == 2 &&
+            (o->opcode == 0x9a || o->opcode == 0xcb || o->opcode == 0xca);
+ }
++enum { RS_CHECK_IF = 1, RS_CHECK_DIV = 2 };
+ enum { RS_FAR_STACK = 16, RS_LOW_IVT = 32, RS_PRIVILEGED = 64 };
+ enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
+ typedef struct {
+diff --git a/Tests/RS/translate.c b/Tests/RS/translate.c
+--- a/Tests/RS/translate.c
++++ b/Tests/RS/translate.c
+@@ -1218,16 +1218,16 @@
+     const uint8_t privileged[] = {0x9c, 0x9d, 0xc3};
+     for (unsigned i = 0; i < 2; ++i) {
+         rs_decode_block(&b, privileged+i, sizeof(privileged)-i, 0);
+-        assert(rs_lower_chain(&b, &out, RS_V86) && b.plan.requires_if);
++        assert(rs_lower_chain(&b, &out, RS_V86) && (b.plan.checks & RS_CHECK_IF));
+     }
+     const uint8_t disable[] = {0x40,0xfa,0xfc,0x9c,0xc3};
+     rs_decode_block(&b, disable, sizeof(disable), 0);
+-    assert(rs_lower_chain(&b, &out, RS_V86) && b.plan.requires_if && b.plan.count == 3);
+-    assert(rs_lower_chain(&b, &out, RS_REAL) && !b.plan.requires_if && b.plan.count == 3);
++    assert(rs_lower_chain(&b, &out, RS_V86) && (b.plan.checks & RS_CHECK_IF) && b.plan.count == 3);
++    assert(rs_lower_chain(&b, &out, RS_REAL) && !(b.plan.checks & RS_CHECK_IF) && b.plan.count == 3);
+     assert(rs_lower_chain(&b, &out, RS_SUPER) == false);
+     const uint8_t popfd[] = {0x5a,0x9d,0x42};
+     rs_decode_block(&b, popfd, sizeof(popfd), RS_OP32 | RS_AS32);
+-    assert(rs_lower_chain(&b, &out, RS_USER) && !b.plan.requires_if && b.plan.count == 2);
++    assert(rs_lower_chain(&b, &out, RS_USER) && !(b.plan.checks & RS_CHECK_IF) && b.plan.count == 2);
+     puts("V86: 32768 guarded stack, descriptor, physical alias and page cases OK");
+ }
+ 

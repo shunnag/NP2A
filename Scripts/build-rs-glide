@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Build the optional application-local Glide adapter for PC-98 Windows 2000.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import struct
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/Glide"
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+
+
+def samples_3df(glide3=True):
+    """Original solid-colour strips, independent of the guest reader."""
+    palette = bytearray(1024)
+    struct.pack_into(">I", palette, 13 * 4, 0x1200ffff)
+    struct.pack_into(">I", palette, 26 * 4, 0x34ff00ff)
+    # Y[10] + I[1] + Q[2]. Both negative coefficients are required.
+    vectors = [0] * 40
+    vectors[10] = 64
+    vectors[19:22] = (191, -32, 88)
+    vectors[34:37] = (0, -32, 103)
+    ncc = struct.pack(">40h", *vectors)
+    vectors[19:22] = (-32, 191, -32)
+    vectors[34:37] = (-32, 0, -32)
+    green = struct.pack(">40h", *vectors)
+    samples = {
+        "RSRGB.3DF": (b"3df v1.4\r\nrgb565\r\nlod range: 1 4\r\naspect ratio: 2 1\r\n" +
+                      struct.pack(">11H", 0xf800, 0xf800, 0x7e0, 0x7e0, 31, 31, 0xffff, 0xffff,
+                                  0x7ff, 0xf81f, 0xffe0)),
+        # CR and DOS EOF are ordinary texels, including after the fourth LF.
+        "RSPAL.3DF": b"3df v1.1\np8\nlod range: 2 2\naspect ratio: 1 2\n" + palette + b"\r\x1a",
+        "RSAP.3DF": b"3df v1.1\nAP88\nlod range: 1 1\naspect ratio: 1 1\n" + palette + b"\x7f\x1a",
+        "RSYIQ.3DF": b"3df v1.0\nyiq\nlod range: 1 1\naspect ratio: 1 1\n" + ncc + b"\xa6",
+        "RSAYIQ.3DF": b"3df v1.1\nayiq8422\nlod range: 1 1\naspect ratio: 1 1\n" + green + b"\x80\xa6",
+    }
+    if glide3:
+        # Two tightly packed levels. A low alpha on magenta is checked by the GPU.
+        stripes = (0xffff0000, 0xff00ff00, 0xff0000ff, 0x7fff00ff,
+                   0xff00ffff, 0xffff00ff, 0xffffff00, 0xffffffff)
+        top = stripes[:4] + (0, 0, 0, 0x000d0a1a)
+        samples["RS8888.3DF"] = (
+            b"3df v1.1\nARGB8888\nlod range: 256 512\naspect ratio: 8 1\n" +
+            b"".join(b"".join(struct.pack(">I", pixel) * n for pixel in row) * n
+                     for row, n in ((top, 64), (stripes, 32))))
+    return samples
+
+
+def build(tmp, llvm, *, hold_last=False, api=2, samples=False):
+    if api not in (2, 3, 21):
+        raise ValueError("Choose 21 (early Glide 2.1), 2 or 3")
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32"
+    if not (sdk / "include/d3d8.h").is_file():
+        raise SystemExit("Pass the root of LLVM-MinGW with x86 Direct3D 8 headers.")
+    flags = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
+             "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-O2",
+             "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
+             "-DNTDDI_VERSION=0x05000000"]
+    link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+            "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0", "/release"]
+    files = {}
+
+    def program(name, source, libraries, definition=None, *, local=(), glide3=False, glide21=False):
+        obj, target = tmp / (name + ".obj"), tmp / name
+        mode = (["/dll", "/noentry", "/def:" + str(SOURCE / definition),
+                 "/implib:" + str(tmp / (target.stem + ".lib"))]
+                if definition else ["/entry:start"])
+        options = ["-DRS_GLIDE_HOLD"] if local and hold_last else []
+        if glide3:
+            options += ["-DRS_GLIDE3", "-I", tmp]
+        if glide21:
+            options.append("-DRS_GLIDE21")
+        if glide3 and definition:
+            exports = (SOURCE / definition).read_text().split("EXPORTS\n", 1)[1].split()
+            if not all(re.fullmatch(r"_g[ru]\w+@\d+", name) for name in exports):
+                raise SystemExit("Invalid Glide 3 export")
+            (tmp / "glide3-symbols.inc").write_text(
+                "".join('{"%s", "%s"},\n' % (sym[1:].split("@")[0], sym) for sym in exports))
+        subprocess.run([*flags, *options, "-c", SOURCE / source, "-o", obj], check=True)
+        # The application owns the utility mip chain. Use one allocator
+        # from Windows 2000 in both Glide 2 and its independent caller.
+        allocator = None
+        if not glide3 and (definition or local):
+            allocator = "malloc" if definition else "free"
+        runtime = [sdk / "lib/libmsvcrt-os.a"] if allocator else []
+        subprocess.run([*link, *mode, "/out:" + str(target), obj, *runtime,
+                        *(tmp / (lib + ".lib") for lib in local),
+                        *(sdk / f"lib/lib{lib}.a" for lib in libraries)], check=True)
+        read = [tools / "llvm-readobj", "--coff-imports", target]
+        imports = subprocess.check_output(read, text=True)
+        deps = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", imports, re.M)}
+        required = {lib.lower() + ".dll" for lib in local}
+        if allocator:
+            required.add("msvcrt.dll")
+            crt = next((block for block in imports.split("Import {")
+                        if "name: msvcrt.dll" in block.lower()), "")
+            if re.findall(r"Symbol: (\S+)", crt) != [allocator]:
+                raise SystemExit(f"{name}: unexpected CRT imports")
+        if not deps or not required <= deps or deps - required - {lib + ".dll" for lib in libraries}:
+            raise SystemExit(f"{name}: unexpected dependencies {sorted(deps)}")
+        if name == "RSGTA2.EXE" and ("winmm.dll" not in deps or
+                                     not all(symbol in imports for symbol in ("timeBeginPeriod", "timeEndPeriod"))):
+            raise SystemExit("RSGTA2.EXE must import both timer period functions")
+        if definition:
+            # A load/unload cycle around each hardware query or window can
+            # leave callbacks dangling when the application exits.
+            if "d3d8.dll" not in deps or "Direct3DCreate8" not in imports:
+                raise SystemExit(f"{name} must import Direct3DCreate8")
+            raw = subprocess.check_output([tools / "llvm-readobj", "--coff-exports", target], text=True)
+            exported = re.findall(r"^\s+Name: (\S+)", raw, re.M)
+            expected = (SOURCE / definition).read_text().split("EXPORTS\n", 1)[1].split()
+            if (sorted(exported) != sorted(expected) or len(set(expected)) != len(expected) or
+                    not all(re.fullmatch(r"_g[ru]\w+@\d+", sym) for sym in exported)):
+                raise SystemExit(f"{name}: wrong stdcall exports")
+        files[name] = target.read_bytes()
+
+    if not hold_last or api == 2:
+        program("GLIDE2X.DLL", "glide.c", ("kernel32", "user32", "gdi32", "d3d8"), "glide2x.def")
+        program("RSGLTEST.EXE", "check.c", ("kernel32", "user32", "gdi32"), local=("GLIDE2X",))
+    if not hold_last or api == 3:
+        program("GLIDE3X.DLL", "glide.c", ("kernel32", "user32", "gdi32", "advapi32", "d3d8"),
+                "glide3x.def", glide3=True)
+        program("RSGL3TST.EXE", "check.c", ("kernel32", "user32", "gdi32"), local=("GLIDE3X",), glide3=True)
+    if not hold_last or api == 21:
+        program("GLIDE.DLL", "glide.c", ("kernel32", "user32", "gdi32", "d3d8"), "glide.def", glide21=True)
+        program("RSGL21.EXE", "check21.c", ("kernel32", "user32"), local=("GLIDE",))
+    if samples or not hold_last:
+        files.update(samples_3df(not hold_last or api == 3))
+    if hold_last:
+        return files
+    program("RSGTA2.EXE", "rsgta2.c", ("kernel32", "user32", "advapi32", "winmm"))
+    files["README.TXT"] = (SOURCE / "readme-ja.txt").read_text().replace("\n", "\r\n").encode("cp932")
+    return files
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", required=True, type=Path)
+    p.add_argument("--output", required=True, type=Path, help="unused .hdm path")
+    args = p.parse_args()
+    if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
+        p.error("--output must be a new .hdm file")
+    with tempfile.TemporaryDirectory(prefix="rs-glide-") as work:
+        files = build(Path(work), args.llvm_mingw.resolve())
+        data = MEDIA["floppy"](files)
+        if MEDIA["read_disk"](data) != files:
+            raise SystemExit("Glide disk verification failed")
+        for name, contents in files.items():
+            print(f"{name:12} {len(contents):6} bytes  {hashlib.sha256(contents).hexdigest()}")
+        with args.output.open("xb") as f:
+            f.write(data)
+        print(f"{args.output}  SHA-256 {hashlib.sha256(data).hexdigest()}")
+
+
+if __name__ == "__main__":
+    main()

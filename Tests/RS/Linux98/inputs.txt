@@ -1,0 +1,22 @@
+# SHA-256, local name, source URL. Only for the optional Linux/98 test.
+26b5666ee514fd8a03d645075b3d1b22ae5507097537372257559e74f30ed9ac bash.deb https://archive.debian.org/debian/pool/main/b/bash/bash_2.05a-11_i386.deb
+290b762278a030d059a1c5ee77e955bf16e7c59915a9e71e296048f09d6c604b bin86.deb https://archive.debian.org/debian/pool/main/l/linux86/bin86_0.16.0-2_i386.deb
+9f27991120304adf81e10ef83d73ed2e3d58b3ee7a9adcb45a5f9ccd50237f6c binutils.deb https://archive.debian.org/debian/pool/main/b/binutils/binutils_2.12.90.0.1-4_i386.deb
+725ef9e6fbac4ab79b353165b05005e8c140d6e42177ebbc202ff1e13ded8b7c busybox.deb https://deb.debian.org/debian/pool/main/b/busybox/busybox-static_1.35.0-4+deb12u1+b1_i386.deb
+aad0389269cef40525b6dee84c9d4ae0d7b45e3941a7e80e8929b5f6e2822345 cpp-2.95.deb https://archive.debian.org/debian/pool/main/g/gcc-2.95/cpp-2.95_2.95.4-11woody1_i386.deb
+303ed49306ae37c109f0b66c162a63bda89d4c5996a66957522cef55494bbea5 cpp.deb https://archive.debian.org/debian/pool/main/g/gcc-defaults/cpp_2.95.4-14_i386.deb
+a7e5a77a9ac7b96700868eebdc2b61946b5add301357a89cc280e85303724b05 gcc-2.95.deb https://archive.debian.org/debian/pool/main/g/gcc-2.95/gcc-2.95_2.95.4-11woody1_i386.deb
+09bd1cf4519623dfba1a19ce1597eb1cfb70b29404a62f4918c2fca3ccf8d01a gcc.deb https://archive.debian.org/debian/pool/main/g/gcc-defaults/gcc_2.95.4-14_i386.deb
+714a063351ebcf6625f6c8cf7f2e08558990379ba84fb57ac2495691a64acfbb genromfs.deb https://archive.debian.org/debian/pool/main/g/genromfs/genromfs_0.5.1-1_i386.deb
+8a3de3168bfeb8ed2c96b349725ce64651ef325c3acd01a87cac94eed9393785 gzip.deb https://archive.debian.org/debian/pool/main/g/gzip/gzip_1.3.2-3woody3_i386.deb
+d69a253b131c5b0c2297c90fce45060f1e155f597961c733c80b6095986c7406 libc6-dev.deb https://archive.debian.org/debian/pool/main/g/glibc/libc6-dev_2.2.5-11.8_i386.deb
+a80c7a95b437ca2ffe2504573e5fa4b4a03e2dfdf42c60da5e5cdb32f26bacb6 libc6.deb https://archive.debian.org/debian/pool/main/g/glibc/libc6_2.2.5-11.8_i386.deb
+6061920a0d2ffbfbd2375135735dcc3eee0f54409a86c951d01727d07dfd6b10 libncurses5.deb https://archive.debian.org/debian/pool/main/n/ncurses/libncurses5_5.2.20020112a-7_i386.deb
+48dd43a4f5fe8880169fe042a84250e5966daefc70860c0a0f3917a1bef999c2 linux-2.4.7.tar.bz2 https://cdn.kernel.org/pub/linux/kernel/v2.4/linux-2.4.7.tar.bz2
+2060ec29d645355aca241befcb88eae702bc08a933e328639863a376a0a89c51 make.deb https://archive.debian.org/debian/pool/main/m/make/make_3.79.1-14_i386.deb
+29dbc9346d7c4b4ef67b5de5f85199b8c8673ee9fe80d15da46fd85a78309ffd mawk.deb https://archive.debian.org/debian/pool/main/m/mawk/mawk_1.3.3-8_i386.deb
+a6c4219d755260c562f4883c4fa67e087ffa5a17f19328442dc74e0fbbcad81a patch-2.4.7.gz https://www.kmc.gr.jp/projects/linux98/v2.4/linux-pc9800-2.4.7.diff.gz
+8e386ba665926c83507338fb85f73bb3177229e7f1523e9aff47c6b082e442e2 patch.deb https://archive.debian.org/debian/pool/main/p/patch/patch_2.5.4-11_i386.deb
+5440f903ca5c7ba2888b091de769f2f78fdc8e4133f8a7024f112564fc423bdc perl-base.deb https://archive.debian.org/debian/pool/main/p/perl/perl-base_5.6.1-8.9_i386.deb
+1560d8cec5bcd6ddfcd433309d9e8f0eb3188f33688a62d389e28e9b75a05848 sed.deb https://archive.debian.org/debian/pool/main/s/sed/sed_3.02-8_i386.deb
+597c9f83cc4245924ac885102ad93d4e7271e0473f1d54a92c228c0fe4c6cf0f vmlinuz https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86/netboot-3.22.0/vmlinuz-lts

@@ -1,0 +1,35 @@
+diff --git a/wab/npdisp2k/npdisp_w2k_stretch.cpp b/wab/npdisp2k/npdisp_w2k_stretch.cpp
+--- a/wab/npdisp2k/npdisp_w2k_stretch.cpp
++++ b/wab/npdisp2k/npdisp_w2k_stretch.cpp
+@@ -285,6 +285,13 @@
+ {
+ 	npdisp_w2k_traceStretchReject(reason);
+ 	return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++}
++
++// COLORONCOLOR chooses the source pixel under the destination centre.
++// Use the original rectangles even when GDI supplies a smaller clip.
++static UINT32 npdisp_w2k_stretchSample(UINT32 offset, UINT32 source, UINT32 target)
++{
++	return (UINT32)((((UINT64)offset * 2 + 1) * source) / ((UINT64)target * 2));
+ }
+ 
+ UINT32 npdisp_w2k_hostCallStretch(UINT32 requestAddr, const NPDISP_W2K_HOSTCALL_GDI_REQUEST *request)
+@@ -354,7 +361,7 @@
+ 		for (i = 0; i < (size_t)npdisp.width; ++i) {
+ 			SINT64 dx = (SINT64)i - (SINT64)dstRect.left;
+ 			if (dx >= 0 && dx < dstWidth)
+-				xMap[i] = (UINT32)(((UINT64)dx * (UINT32)srcWidth) / (UINT32)dstWidth);
++				xMap[i] = npdisp_w2k_stretchSample((UINT32)dx, (UINT32)srcWidth, (UINT32)dstWidth);
+ 		}
+ 	}
+ 	memset(&dirty, 0, sizeof(dirty));
+@@ -379,7 +386,7 @@
+ 			UINT8 *dst = (UINT8 *)npdispwin.pBits + (UINT32)y * npdispwin.stride + (UINT32)clip->left * bytesPerPixel;
+ 			UINT32 sy = 0;
+ 			int x;
+-			if (usesSource) sy = (UINT32)(((UINT64)(UINT32)(y - dstRect.top) * (UINT32)srcHeight) / (UINT32)dstHeight);
++			if (usesSource) sy = npdisp_w2k_stretchSample((UINT32)(y - dstRect.top), (UINT32)srcHeight, (UINT32)dstHeight);
+ 			for (x = clip->left; x < clip->right; ++x) {
+ 				UINT32 srcPixel = 0;
+ 				UINT32 dstPixel;

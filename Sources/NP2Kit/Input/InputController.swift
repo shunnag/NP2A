@@ -11,6 +11,8 @@ import Observation
 /// WM_MOUSEWHEEL in windows/np2.cpp).
 public enum WheelAction: String, CaseIterable, Sendable, Identifiable {
     case none
+    /// Native vertical scrolling with the optional Windows 2000 filter.
+    case seamlessWheel
     /// Turns NP2A's volume up or down.
     case volume
     /// Makes the mouse faster or slower.
@@ -21,6 +23,13 @@ public enum WheelAction: String, CaseIterable, Sendable, Identifiable {
     case rollKeys
 
     public var id: String { rawValue }
+
+    /// AppKit has already applied the Mac's scrolling direction. Use it
+    /// for native document scrolling. Keep the physical wheel direction
+    /// for the existing key, volume and mouse-speed shortcuts.
+    func scrollingDelta(_ delta: Double, invertedFromDevice: Bool) -> Double {
+        self == .seamlessWheel || !invertedFromDevice ? delta : -delta
+    }
 }
 
 /// Input state shared by the screen view (which receives the host events)
@@ -52,6 +61,7 @@ public final class InputController {
     /// of wheel steps (positive: away from the user).
     @ObservationIgnored public var wheelAdjustHandler: ((WheelAction, Int) -> Void)?
     @ObservationIgnored private var wheelResidual = 0.0
+    @ObservationIgnored private var residualAction = WheelAction.none
 
     /// Called when F12 is set to a No Wait choice and pressed or released;
     /// the app sets the speed.
@@ -119,6 +129,7 @@ public final class InputController {
     /// releases keys, buttons and the mouse.
     public func focusLost() {
         keyboard.releaseAll()
+        wheelResidual = 0
         leaveGuestImage()
         setMouseCaptured(false)
         setMouseButtons(left: false, right: false)
@@ -131,6 +142,7 @@ public final class InputController {
     }
 
     func leaveGuestImage() {
+        if residualAction == .seamlessWheel { wheelResidual = 0 }
         guard pointingAtGuest else { return }
         pointingAtGuest = false
         EmulatorCore.mousePosition(nil)
@@ -152,18 +164,28 @@ public final class InputController {
         }
     }
 
-    /// Scroll wheel movement over the screen, in lines (positive: away
-    /// from the user); precise deltas (trackpads) count ten points a line.
+    /// Vertical movement in lines after applying the action's direction.
+    /// Precise deltas (trackpads) count ten points a line.
     public func scrollWheel(delta: Double, precise: Bool, modified: Bool) {
         let action = modified ? modifiedWheelAction : wheelAction
-        guard action != .none else {
+        if residualAction != action {
+            wheelResidual = 0
+            residualAction = action
+        }
+        guard action != .none, delta.isFinite,
+              action != .seamlessWheel || (usesSeamlessMouse && pointingAtGuest) else {
             wheelResidual = 0
             return
         }
         wheelResidual += precise ? delta / 10 : delta
-        let steps = Int(wheelResidual.rounded(.towardZero))
+        let steps = Int(max(-32767, min(32767, wheelResidual)))
         guard steps != 0 else { return }
-        wheelResidual -= Double(steps)
+        wheelResidual.formTruncatingRemainder(dividingBy: 1)
+        if action == .seamlessWheel {
+            interactionHandler?()
+            EmulatorCore.mouseWheel(steps: Int32(steps))
+            return
+        }
         let keys = Self.wheelKeys(action, steps: steps)
         if keys.isEmpty {
             wheelAdjustHandler?(action, steps)
@@ -184,10 +206,10 @@ public final class InputController {
         let code: UInt8? = switch action {
         case .cursorKeys: steps > 0 ? PC98Key.up : PC98Key.down
         case .rollKeys: steps > 0 ? PC98Key.rollDown : PC98Key.rollUp
-        case .none, .volume, .mouseSpeed: nil
+        case .none, .seamlessWheel, .volume, .mouseSpeed: nil
         }
         guard let code, steps != 0 else { return [] }
-        return Array(repeating: code, count: min(abs(steps), 8))
+        return Array(repeating: code, count: Int(min(steps.magnitude, 8)))
     }
 
     func setMouseButtons(left: Bool, right: Bool) {

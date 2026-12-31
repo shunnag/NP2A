@@ -1,0 +1,270 @@
+Subject: ia32: attach the RS port's optional Windows 2000 linear display
+Upstream-Status: port-specific
+
+What: Route the framebuffer and control page to the opt-in PC-9821
+display. Save the live guest-visible state before the end marker and
+validate its size, version, uniqueness and integrity before detaching
+media. Keep the PC-9801 and non-RS data paths unchanged.
+
+Why: NP21/W's Windows 2000 driver uses a distinct MMIO protocol. The
+older NPDISP interface and a Cirrus relay alone cannot serve this driver.
+Keep host graphics, guest address translation and device logic outside
+upstream and never persist a host pointer.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -27,6 +27,7 @@
+ #include	<cpucore.h>
+ #if defined(NP2A_RS)
+ #include <rs_mp.h>
++#include <rs_display.h>
+ /* The caller checks that the access fits in the low dword of a 16-byte
+    slot. Sample once, even for the running timer register. */
+ static inline UINT32 rs_mp_read_lane(UINT32 address) {
+@@ -916,6 +917,8 @@
+ 
+ static REG8 MEMCALL memp_read8_slow(UINT32 address) {
+ #if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK))
++		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 1);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+ 		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+@@ -1018,6 +1021,8 @@
+ 
+ static REG16 MEMCALL memp_read16_slow(UINT32 address) {
+ #if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK))
++		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 2);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+ 		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+@@ -1129,6 +1134,8 @@
+ 
+ static UINT32 MEMCALL memp_read32_slow(UINT32 address) {
+ #if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK))
++		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 4);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
+ 		return rs_mp_read(address);
+ #endif
+@@ -1367,6 +1374,12 @@
+ }
+ 
+ static void MEMCALL memp_write8_slow(UINT32 address, REG8 value) {
++#if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
++		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 1, value);
++		return;
++	}
++#endif
+ 	if (hma_plain(address)) {
+ 		mem[address] = (UINT8)value;
+ 		return;
+@@ -1483,6 +1496,12 @@
+ }
+ 
+ static void MEMCALL memp_write16_slow(UINT32 address, REG16 value) {
++#if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
++		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 2, value);
++		return;
++	}
++#endif
+ 	if ((address + 1) & 0x7fff) {			// non 32kb boundary
+ 		if (hma_plain(address)) {
+ 			STOREINTELWORD(mem + address, value);
+@@ -1606,6 +1625,10 @@
+ 
+ static void MEMCALL memp_write32_slow(UINT32 address, UINT32 value) {
+ #if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
++		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 4, value);
++		return;
++	}
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK)) {
+ 		rs_mp_write(address, value);
+ 		return;
+@@ -1848,6 +1871,8 @@
+ // ---- 通常メモリ読み込み関数
+ REG8 MEMCALL memp_read8(UINT32 address) {
+ #if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK))
++		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 1);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
+ 		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+@@ -1975,6 +2000,8 @@
+ 
+ REG16 MEMCALL memp_read16(UINT32 address) {
+ #if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK))
++		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 2);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
+ 		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
+ #endif
+@@ -2108,6 +2135,8 @@
+ 
+ UINT32 MEMCALL memp_read32(UINT32 address) {
+ #if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK))
++		return nd2_read(&rs_nd2, address & CPU_ADRSMASK, 4);
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK))
+ 		return rs_mp_read(address);
+ #endif
+@@ -2483,6 +2512,12 @@
+ 
+ // ---- 通常メモリ書き込み関数
+ void MEMCALL memp_write8(UINT32 address, REG8 value) {
++#if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
++		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 1, value);
++		return;
++	}
++#endif
+ 	
+ #ifdef MEM_BDA_TRACEOUT
+ 	if(0x400 <= address && address < 0x600){
+@@ -2629,6 +2664,12 @@
+ }
+ 
+ void MEMCALL memp_write16(UINT32 address, REG16 value) {
++#if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
++		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 2, value);
++		return;
++	}
++#endif
+ 
+ 	
+ #ifdef MEM_BDA_TRACEOUT
+@@ -2792,6 +2833,10 @@
+ 
+ void MEMCALL memp_write32(UINT32 address, UINT32 value) {
+ #if defined(NP2A_RS)
++	if (rs_nd2_mmio(address & CPU_ADRSMASK)) {
++		nd2_write(&rs_nd2, address & CPU_ADRSMASK, 4, value);
++		return;
++	}
+ 	if (rs_apic_active && rs_mp_mmio(address & CPU_ADRSMASK)) {
+ 		rs_mp_write(address, value);
+ 		return;
+--- a/pccore.c
++++ b/pccore.c
+@@ -15,6 +15,7 @@
+ #include <cpucore.h>
+ #if defined(NP2A_RS)
+ #include <rs_mp.h>
++#include <rs_display.h>
+ #endif
+ #include <pccore.h>
+ #include <io/iocore.h>
+@@ -1393,6 +1394,7 @@
+   bios_initialize();
+ #if defined(NP2A_RS)
+   rs_mp_reset();
++  rs_nd2_reset();
+ #endif
+ 
+   CS_BASE = 0xf0000;
+--- a/statsave.c
++++ b/statsave.c
+@@ -25,6 +25,7 @@
+ #include <statsave.h>
+ #if defined(NP2A_RS)
+ #include <rs_mp.h>
++#include <rs_display.h>
+ #endif
+ #if defined(SUPPORT_YMFM_FIX)
+ #include <np2_ymfm.h>
+@@ -1738,6 +1739,14 @@
+   tblterm = tbl + NELEMENTS(np2tbl);
+   while (tbl < tblterm) {
+ #if defined(NP2A_RS)
++    if (rs_nd2.pixels && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
++      static const SFENTRY display = {"NPDISP2K", 1, STATFLAG_BIN, NULL, 0};
++      ret |= statflag_createsection(sffh, &display);
++      if (ret == STATFLAG_FAILURE || !rs_nd2_save(&sffh->sfh)) {
++        ret = STATFLAG_FAILURE;
++        break;
++      }
++    }
+     if (rs_apic_active && (tbl->type & STATFLAG_MASK) == STATFLAG_TERM) {
+       static const SFENTRY mp = {"RS-MP", 1, STATFLAG_BIN, NULL, 0};
+       ret |= statflag_createsection(sffh, &mp);
+@@ -1844,7 +1853,7 @@
+   int ret;
+   BOOL done;
+ #if defined(NP2A_RS)
+-  BOOL rs_mp_seen = FALSE;
++  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE;
+ #endif
+   const SFENTRY *tbl;
+   const SFENTRY *tblterm;
+@@ -1858,6 +1867,18 @@
+   ret = STATFLAG_SUCCESS;
+   while ((!done) && (ret != STATFLAG_FAILURE)) {
+     ret |= statflag_readsection(sffh);
++    if (ret != STATFLAG_FAILURE &&
++        !memcmp(sffh->sfh.hdr.index, "NPDISP2K\0", 10)) {
++#if defined(NP2A_RS)
++      if (rs_nd2_seen || sffh->sfh.hdr.ver != 1 ||
++          !rs_nd2_load(&sffh->sfh, sffh->sfh.hdr.size, false))
++        ret = STATFLAG_FAILURE;
++      rs_nd2_seen = TRUE;
++#else
++      ret = STATFLAG_FAILURE;
++#endif
++      continue;
++    }
+     if (ret != STATFLAG_FAILURE &&
+         !memcmp(sffh->sfh.hdr.index, "RS-MP\0\0\0\0", 10)) {
+ #if defined(NP2A_RS)
+@@ -1887,6 +1908,9 @@
+         break;
+ 
+       case STATFLAG_TERM:
++#if defined(NP2A_RS)
++        if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
++#endif
+         done = TRUE;
+         break;
+ 
+@@ -1975,7 +1999,7 @@
+   int ret;
+   BOOL done;
+ #if defined(NP2A_RS)
+-  BOOL rs_mp_seen = FALSE;
++  BOOL rs_mp_seen = FALSE, rs_nd2_seen = FALSE;
+ #endif
+   const SFENTRY *tbl;
+   const SFENTRY *tblterm;
+@@ -2032,6 +2056,18 @@
+   done = FALSE;
+   while ((!done) && (ret != STATFLAG_FAILURE)) {
+     ret |= statflag_readsection(sffh);
++    if (ret != STATFLAG_FAILURE &&
++        !memcmp(sffh->sfh.hdr.index, "NPDISP2K\0", 10)) {
++#if defined(NP2A_RS)
++      if (rs_nd2_seen || sffh->sfh.hdr.ver != 1 ||
++          !rs_nd2_load(&sffh->sfh, sffh->sfh.hdr.size, true))
++        ret = STATFLAG_FAILURE;
++      rs_nd2_seen = TRUE;
++#else
++      ret = STATFLAG_FAILURE;
++#endif
++      continue;
++    }
+     if (ret != STATFLAG_FAILURE &&
+         !memcmp(sffh->sfh.hdr.index, "RS-MP\0\0\0\0", 10)) {
+ #if defined(NP2A_RS)
+@@ -2060,6 +2096,9 @@
+         break;
+ 
+       case STATFLAG_TERM:
++#if defined(NP2A_RS)
++        if (!!rs_nd2.pixels != !!rs_nd2_seen) ret = STATFLAG_FAILURE;
++#endif
+         done = TRUE;
+         break;
+ 
