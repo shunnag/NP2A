@@ -327,6 +327,11 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         if (lod_test && !level) scale = .125f; // 128 texels / 64 pixels at 1/8 scale, LOD -2
         p->u = (aniso_test ? (aniso16 ? 8.f : 4.f) : scale) * x / SIDE;
         p->v = (aniso_test ? .5f : scale) * y / SIDE;
+        if (dxt_tail && bits == 32 && !level && n < 2) {
+            // Keep the short coordinate negative across the whole tile.
+            if (n) p->u -= 8.125f;
+            else p->v -= 8.125f;
+        }
         if (wrap_test) {
             // Six texels per pixel across the image, two across the
             // seam. Alternate directions on the shared indexed grid.
@@ -513,7 +518,10 @@ static BOOL pixels(unsigned level)
                 if (dxt_tail && !level && !transparent(n, level)) {
                     // Both blocks of 8x2, and both rows of blocks of 2x8.
                     unsigned along = n & 1 ? y : x - left(n);
-                    expected = colors[(n + ((along & 4) ? 3 : 0)) % IMAGES];
+                    if (bits == 32 && n < 2) {
+                        exact = TRUE;
+                        expected = tail_color(along, n ? x - left(n) : y);
+                    } else expected = colors[(n + ((along & 4) ? 3 : 0)) % IMAGES];
                 }
                 if (dynamic_test) {
                     BOOL inside = x - left(n) - 16 < 32 && y - 16 < 32;

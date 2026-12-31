@@ -110,7 +110,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                 docs = docs.replace("DirectX 8.1b", "DirectX 9.0c")
                 docs += ("\nDDI 9 実験版（頂点・ピクセルシェーダー 2.0）\n"
                          "DDI 9 対応の NP2A-RS が必要です。旧版では DDI 8 に戻ります。\n"
-                         "A:\\RSDX8.EXE /dxttail  横長と縦長のDXT1～5を8×2、2×8から1×1まで検査（ソフトウェア頂点処理は /swdxttail）\n"
+                         "A:\\RSDX8.EXE /dxttail  横長と縦長のDXT1～5で8×2、2×8の境界補間と1×1までの縮小を検査（ソフトウェア頂点処理は /swdxttail）\n"
                          "A:\\RSDX8.EXE /channels  輝度、アルファ、圧縮なしの RGB など7形式を検査\n"
                          "A:\\RSDX9.EXE         ハードウェア頂点処理\n"
                          "A:\\RSDX9.EXE /sw     ソフトウェア頂点処理\n"
@@ -242,7 +242,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /autogensw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /volfmt 立体テクスチャ 21 形式の色、透明度と各縮小段階を確認\n"
                          "A:\\RSDX9.EXE /volfmtsw 同じ試験をソフトウェア頂点処理で実行\n"
-                         "A:\\RSDX9.EXE /blocks DXT1～5 の平面と立方体の転送と部分更新を確認\n"
+                         "A:\\RSDX9.EXE /blocks DXT1～5 の平面と立方体の部分更新、3×2 の平面の色と透明度を確認\n"
                          "A:\\RSDX9.EXE /blockssw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /vs2x 頂点ごとの条件分岐、書き込み条件とループ脱出を検査\n"
                          "A:\\RSDX9.EXE /vs2xsw 同じ試験をソフトウェア頂点処理で実行\n"

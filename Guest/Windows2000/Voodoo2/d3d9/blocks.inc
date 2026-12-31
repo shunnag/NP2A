@@ -16,6 +16,50 @@ static void release_blocks(void)
     block_source = block_local = NULL;
 }
 
+// At level 2 the rectangle is 3x2. Leave one column and two rows
+// unused. Put different values there on the UpdateTexture path.
+static void block_pattern(BYTE *p, D3DFORMAT format)
+{
+    // Red endpoints and colour indices. DXT1 uses 013 / 130, with
+    // transparent black at 3. DXT2-5 use 012 / 321, red 123 to black.
+    BOOL one = format == D3DFMT_DXT1;
+    DWORD data[4] = {0, 0, one ? 0xf8000000 : 0x7800, one ? 0x0d34 : 0x1b24};
+    if (format == D3DFMT_DXT2 || format == D3DFMT_DXT3)
+        data[0] = 0x0eda09cf; // Four-bit alpha, low nibble first.
+    if (format == D3DFMT_DXT4) {
+        data[0] = 0xb08887f0; // 240 to 135, selectors 012 / 357.
+        data[1] = 0x1e;
+    }
+    if (format == D3DFMT_DXT5) {
+        data[0] = 0x90f7e61e; // 30 to 230, selectors 763 / 150.
+        data[1] = 2;
+    }
+    if (block_source) {
+        data[3] |= 0xffffc0c0;
+        BOOL explicit_alpha = format == D3DFMT_DXT2 || format == D3DFMT_DXT3;
+        data[0] |= explicit_alpha ? 0xf000f000 : 0x0e000000;
+        data[1] |= explicit_alpha ? 0xffffffff : 0xffffffe0;
+    }
+    for (unsigned i = one ? 8 : 0; i < 16; ++i) *p++ = (BYTE)(data[i/4] >> (8*(i%4)));
+}
+
+static DWORD filtered_block(unsigned row, unsigned x, BOOL alpha)
+{
+    // Decoded texels, independent of the compressed layout. At V=-1/16
+    // the sample lies 3/8 of the way from the last row to the first.
+    static const BYTE red[][6] = {{0,255,0, 255,0,0}, {123,0,82, 41,82,0}};
+    static const BYTE opacity[][6] = {
+        {255,255,0, 255,0,255}, {255,204,153, 170,221,238},
+        {240,135,225, 210,180,150}, {255,0,110, 230,190,30}
+    };
+    const BYTE *t = alpha ? opacity[row > 1 ? row-1 : row] : red[row != 0];
+    // U runs from -1 to 0. Add two periods before taking the remainder.
+    unsigned pos = 6*x + 83, i = (pos/32)%3, j = (i+1)%3, w = pos%32;
+    unsigned a = 3*t[i] + 5*t[i+3], b = 3*t[j] + 5*t[j+3];
+    unsigned c = (a*(32-w) + b*w + 128)/256;
+    return alpha ? c*0x010101 : c << 16;
+}
+
 static unsigned block_color(unsigned pass, unsigned x, unsigned y)
 {
     unsigned faces = pass >= BLOCK_FIRST+3 ? 6 : 1;
@@ -28,6 +72,7 @@ static unsigned block_color(unsigned pass, unsigned x, unsigned y)
     // The modified block lies in the middle third of a 12x8 texture
     // and in the right half of the sampled span on a cube face.
     unsigned u = x%16;
+    if (faces == 1 && bits == 32 && level == 2) return filtered_block(row, u, x >= 64);
     if (!level && (faces == 1 ? u >= 5 && u <= 10 : u >= 8)) code = (code+2)%3;
     DWORD argb = code == 0 ? c->zero : code == 1 ? c->argb : c->ones;
     return x >= 64 ? (argb >> 24)*0x010101 : argb & 0xffffff;
@@ -75,7 +120,8 @@ static BOOL block_fill(BOOL cube, const TextureCase *c, IDirect3DBaseTexture9 *t
             unsigned value = partial ? f+2 : f + level + (f >= 3 && (level&1));
             for (unsigned y = 0; ok && y < rows; ++y) for (unsigned x = 0; x < columns; ++x) {
                 BYTE *p = (BYTE *)r.pBits + y*r.Pitch + x*c->bytes;
-                texture_unit(p, c, value%3);
+                if (!cube && bits == 32 && level == 2) block_pattern(p, c->format);
+                else texture_unit(p, c, value%3);
             }
             if (cube) {
                 TRY(c->name, IDirect3DCubeTexture9_UnlockRect((IDirect3DCubeTexture9 *)t,f,level));
@@ -109,6 +155,12 @@ static BOOL draw_blocks(unsigned pass)
         }
         TRY("DXT bind", IDirect3DDevice9_SetTexture(dev,0,block_local));
         for (unsigned col = 0; col < 8; ++col) {
+            BOOL pattern = !cube && bits == 32 && col%4 == 2;
+            if (!cube && bits == 32 && col%4 >= 2) {
+                DWORD filter = pattern ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+                TRY("DXT mag", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_MAGFILTER,filter));
+                TRY("DXT min", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_MINFILTER,filter));
+            }
             TRY("DXT channel", IDirect3DDevice9_SetTextureStageState(dev,0,D3DTSS_COLORARG1,
                 D3DTA_TEXTURE | (col >= 4 ? D3DTA_ALPHAREPLICATE : 0)));
             TRY("DXT level", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_MAXMIPLEVEL,col%4));
@@ -130,8 +182,8 @@ static BOOL draw_blocks(unsigned pass)
                         v[j].t[1] = f/2 == 1 ? sign : -.5f;
                         v[j].t[2] = f < 2 ? -sign*u : f < 4 ? sign*.5f : sign;
                     } else {
-                        v[j].t[0] = (float)(j&1);
-                        v[j].t[1] = .75f;
+                        v[j].t[0] = (float)(j&1) - (pattern ? 1.f : 0.f);
+                        v[j].t[1] = pattern ? -.0625f : .75f;
                         v[j].t[2] = 0.f;
                     }
                 }
