@@ -1076,6 +1076,41 @@ typedef struct {
     unsigned start, end, written, cost, capacity;
 } RS8Span;
 
+// A conservative box (or area estimate) is normally sufficient. If it
+// would reject the draw, count the covered centres on the existing
+// snapped grid instead. Never rescan a prefix already accounted for.
+static bool rs8_span_recount(const RS8Packet *q, const RS8Vertex *v, unsigned count,
+                             unsigned *next, unsigned *remaining)
+{
+    if ((q->preserve_winding & 2) || rs8_is_line(q->primitive)) return false;
+    for (unsigned i = *next; i < count; ++i) {
+        V2Point grid[3];
+        int top = (int)q->height, bottom = 0;
+        for (unsigned k = 0; k < 3; ++k) {
+            const RS8Vertex *p = v + 3 * i + k;
+            grid[k] = (V2Point){(int)(p->x * RS8_GRID), (int)(p->y * RS8_GRID)};
+            int y = grid[k].y;
+            if (y / RS8_GRID < top) top = y / RS8_GRID;
+            if ((y + RS8_GRID - 1) / RS8_GRID > bottom) bottom = (y + RS8_GRID - 1) / RS8_GRID;
+        }
+        if (v2_side(grid[0], grid[1], grid[2]) < 0) {
+            V2Point tmp = grid[1];
+            grid[1] = grid[2];
+            grid[2] = tmp;
+        }
+        if (top < 0) top = 0;
+        if (bottom > (int)q->height) bottom = (int)q->height;
+        for (int y = top; y < bottom; ++y) {
+            unsigned x0 = 0, x1 = q->width;
+            if (!v2_span_grid(grid, (V2Point){0, y * RS8_GRID}, RS8_GRID, &x0, &x1)) continue;
+            if (x1 - x0 > *remaining) return false;
+            *remaining -= x1 - x0;
+        }
+    }
+    *next = count;
+    return true;
+}
+
 static void rs8_wrap_clip(unsigned mask, RS8Clip *v)
 {
     // The first two layers occupy xy and zw of the same vector.
@@ -1108,7 +1143,11 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
     RS8Vertex screen[CACHE];
     bool reuse = !ctx->wrap && q->style.shade != 1 && (ix || q->primitive != RS8_SINGLE);
     RS8Reader reader = {.d = d};
-    unsigned budget = RS8_AREA_LIMIT, visible = 0, capacity = span->end - span->start;
+    // Reserve one box so the face which crosses the limit is fully
+    // validated and snapped before rechecking its actual coverage.
+    const unsigned reserve = q->width * q->height;
+    unsigned next = 0, remaining = RS8_AREA_LIMIT;
+    unsigned budget = RS8_AREA_LIMIT + reserve, visible = 0, capacity = span->end - span->start;
     if (span->capacity) capacity = span->capacity;
     const unsigned available = q->bytes / q->stride;
     for (unsigned j = span->start; j < span->end; ++j) {
@@ -1156,6 +1195,10 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             rs8_legacy_positions(ctx, temp[0], v);
             if (!rs8_face(q, v, &budget, &keep)) goto bad;
             visible += keep;
+            if (budget < reserve) {
+                if (!rs8_span_recount(q, vertices, visible, &next, &remaining)) goto bad;
+                budget = remaining + reserve;
+            }
             continue;
         }
         bool precise = mask && span->clipped;
@@ -1193,10 +1236,14 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
                                       temp[shape.side], index)) goto bad;
             }
             visible += keep;
+            if (budget < reserve) {
+                if (!rs8_span_recount(q, vertices, visible, &next, &remaining)) goto bad;
+                budget = remaining + reserve;
+            }
         }
     }
     span->written = visible;
-    span->cost = RS8_AREA_LIMIT - budget;
+    span->cost = RS8_AREA_LIMIT + reserve - budget;
     return true;
 bad:
     return false;

@@ -934,7 +934,8 @@ static void model_spans(RS8Model model)
     m.deny = 0;
     ix[room/3] = 9;
     assert(!rs8_distribute(&b, &d) && !rs8_project_span(&a, &d));
-    // Each worker stays below the area limit. The complete draw must fail.
+    // The bounding boxes exceed the whole budget. A serial retry
+    // counts just the centres covered by these 4096 triangles.
     q->primitive = RS8_SINGLE;
     q->index_stride = 6;
     q->count = a.end = b.end = 4096;
@@ -945,6 +946,16 @@ static void model_spans(RS8Model model)
     q->width = q->height = model.tl.width = model.tl.height = 256;
     model.tl.x = model.tl.y = 0;
     assert(rs8_camera(&ctx, &model.tl, q, NULL, NULL));
+    assert(!rs8_distribute(&b, &d) && rs8_project_span(&a, &d));
+    assert(a.written == a.end && a.cost <= RS8_AREA_LIMIT);
+    // Offset samples cannot be bounded by a centre-only count.
+    q->preserve_winding = 2;
+    assert(!rs8_project_span(&a, &d));
+    q->preserve_winding = 0;
+    // The larger draw exceeds the limit even at exact coverage.
+    // Each worker individually still fits.
+    q->count = a.end = b.end = 8192;
+    memcpy(ix + 4096 * 6, ix, 4096 * 6);
     assert(!rs8_distribute(&b, &d) && !rs8_project_span(&a, &d));
     free(a.out);
     free(b.out);
@@ -970,6 +981,23 @@ static void model_triangle_budget(void)
     for (unsigned i = 0; i < RS8_AREA_LIMIT / (2048 * 2048); ++i)
         assert(rs8_face(&q, full, &budget, &keep) && keep);
     assert(!budget && !rs8_face(&q, full, &budget, &keep));
+
+    // Opposite windings and a shared diagonal, clipped at all four
+    // edges. The second count must not include the first face again.
+    RS8Vertex pair[6] = {
+        {.x = -1, .y = -1}, {.x = 2049, .y = -1}, {.x = -1, .y = 2049},
+        {.x = 2049, .y = 2049}, {.x = 2049, .y = -1}, {.x = -1, .y = 2049}
+    };
+    q.preserve_winding = 1;
+    unsigned next = 0;
+    budget = q.width * q.height;
+    assert(rs8_span_recount(&q, pair, 1, &next, &budget));
+    assert(next == 1 && budget && budget < q.width * q.height);
+    assert(rs8_span_recount(&q, pair, 2, &next, &budget));
+    assert(next == 2 && !budget);
+    next = 0;
+    budget = q.width * q.height - 1;
+    assert(!rs8_span_recount(&q, pair, 2, &next, &budget));
 
     // Count the union of every sample pattern on clipped, nearly
     // collinear triangles in both windings and on both vertex grids.
