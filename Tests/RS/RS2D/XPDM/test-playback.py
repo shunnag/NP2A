@@ -231,6 +231,23 @@ def d3d9_pixels(software):
         else:
             raise AssertionError((x, y))
 
+    check = app["check_shadow_rows"]
+    rows = list(app["shadow_rows"](software))
+    check(rows, software)
+    assert rows[0][:3] == bytes([48 if software else 175])*3
+    assert rows[192][384:387] == bytes([64 if software else 191])*3
+    assert rows[767][-3:] == bytes([32 if software else 159])*3
+    for x, y in ((0,0), (127,191), (128,192), (255,383), (256,384), (1023,767)):
+        bad = rows.copy()
+        bad[y] = bytearray(bad[y])
+        bad[y][3*x] ^= 1
+        try:
+            check(bad, software)
+        except SystemExit as error:
+            assert f"line {y} " in str(error)
+        else:
+            raise AssertionError((x, y))
+
     check = app["check_square_rows"]
     rows = list(app["square_rows"](software))
     bottom = bytes.fromhex("00ff00" if software else "ff00ff")
@@ -465,19 +482,20 @@ with TemporaryDirectory() as folder:
                 assert (de or dd or df) and "Incomplete" in str(error)
             else:
                 assert not (de or dd or df)
-    for renderer in ("metal", "cpu"):
-        for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
-            gpu = renderer == "metal"
-            faces = 60 + df
-            (path / "log").write_text(f"RS8 ends={12+de} draws={30+dd} batches={30 if gpu else 0} "
-                                      f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
-                                      "replays=0 replayed=0 refused=0\n")
-            try:
-                app["check_raster"](path, 0, renderer, d3d9=True, square=True)
-            except SystemExit as error:
-                assert (de or dd or df) and "Incomplete" in str(error)
-            else:
-                assert not (de or dd or df)
+    for probe, count in (("square", 30), ("shadow", 192)):
+        for renderer in ("metal", "cpu"):
+            for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
+                gpu = renderer == "metal"
+                faces = 2*count + df
+                (path / "log").write_text(f"RS8 ends={12+de} draws={count+dd} batches={count if gpu else 0} "
+                                          f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
+                                          "replays=0 replayed=0 refused=0\n")
+                try:
+                    app["check_raster"](path, 0, renderer, d3d9=True, **{probe: True})
+                except SystemExit as error:
+                    assert (de or dd or df) and "Incomplete" in str(error)
+                else:
+                    assert not (de or dd or df)
     for renderer in ("metal", "cpu"):
         for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
             gpu = renderer == "metal"
@@ -1671,6 +1689,7 @@ with TemporaryDirectory() as folder:
     assert not default.texture_heap
     assert app["options"]([*window_args, "--texture-heap"]).texture_heap
     for invalid in (["--disk", str(dummy), "--display", "native", "--texture-heap"],
+                    [*window_args, "--rsdx9-shadow"],
                     [*window_args, "--rsdx9-heap"],
                     [*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
                      "--rsdx9-heap", "--rsdx9-tide"]):
@@ -1838,6 +1857,9 @@ with TemporaryDirectory() as folder:
     heap = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                           "--rsdx9-heap", "--rsdx9-sw"])
     assert heap.texture_heap and heap.rsdx9_mode == "heap" and heap.rsdx9_sw and not heap.rsdx9_aa
+    shadow = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                            "--rsdx9-shadow", "--rsdx9-sw"])
+    assert shadow.texture_heap and shadow.rsdx9_mode == "shadow" and shadow.rsdx9_sw and not shadow.rsdx9_aa
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa

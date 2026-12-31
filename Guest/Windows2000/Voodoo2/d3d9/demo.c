@@ -351,6 +351,7 @@ static BOOL check(unsigned pass)
 #include "xrgb.inc"
 #include "rtmip.inc"
 #include "square.inc"
+#include "shadow.inc"
 #include "heap.inc"
 
 static BOOL mode(IDirect3D9 *api)
@@ -461,6 +462,7 @@ static BOOL mode(IDirect3D9 *api)
     if (xrgb_test && bits == 32 && !xrgb_mode(api)) return FALSE;
     if (rtmip_test) return rtmip_mode();
     if (heap_test) return heap_mode();
+    if (shadow_test) return shadow_mode();
     if (square_test) return square_mode();
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
@@ -846,6 +848,12 @@ static BOOL run(IDirect3D9 *api)
         pump(TRUE);
 #endif
     }
+    if (shadow_test) {
+        if (frames != 6 || samples != 62916096) return fail("Incomplete shadow maps");
+#ifdef RS9_HOLD_LAST
+        pump(TRUE);
+#endif
+    }
     if (square_test) {
         if (frames != 6 || samples != 9438720) return fail("Incomplete square targets");
 #ifdef RS9_HOLD_LAST
@@ -1104,6 +1112,10 @@ void start(void)
             heap_test = TRUE;
             software = !lstrcmpiA(p+1, "/heapsw");
         }
+        if (!lstrcmpiA(p+1, "/shadow") || !lstrcmpiA(p+1, "/shadowsw")) {
+            shadow_test = TRUE;
+            software = !lstrcmpiA(p+1, "/shadowsw");
+        }
         if (!lstrcmpiA(p+1, "/square") || !lstrcmpiA(p+1, "/squaresw")) {
             square_test = TRUE;
             software = !lstrcmpiA(p+1, "/squaresw");
@@ -1194,6 +1206,7 @@ void start(void)
     release_stamps();
     release_events();
     release_surfaces();
+    shadow_release();
     if (rtmip_cube) IDirect3DCubeTexture9_Release(rtmip_cube);
     if (back) IDirect3DSurface9_Release(back);
     if (ps) IDirect3DPixelShader9_Release(ps);
@@ -1235,6 +1248,8 @@ void start(void)
     if (heap_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "128 and 160 MiB, dynamic textures, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");
+    else if (shadow_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+        "R32F shadow maps, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (square_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "1024 x 1024, D16 and D24S8, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");

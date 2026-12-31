@@ -388,6 +388,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/rtmip.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/square.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/heap.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/shadow.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/output.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/multipass.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/stencil.inc",
