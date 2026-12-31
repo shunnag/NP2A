@@ -1,10 +1,8 @@
-Subject: [PATCH] gpib: balance ROM opens and closes on reset
+Subject: [PATCH] gpib: balance ROM opens and keep partial reads out of RAM
 
-When memory switch 4 bit 5 is clear a reset still opens gpib.rom.
-It returns without closing it. A short read on an enabled board
-also skips the close. Test the switch before opening and close
-immediately after the read. Keep the enabled mapping at D4000h
-and the board configuration unchanged.
+Check memory switch 4 bit 5 before opening gpib.rom and close the
+handle before returning on every path. Copy a full image only, so a
+short read leaves D4000h untouched just like a missing file.
 
 Applies to rev108 beta 7 and 8. Test with test-gpib.py.
 
@@ -30,18 +28,25 @@ Applies to rev108 beta 7 and 8. Test with test-gpib.py.
  	gpib.enable = 1;
  	gpib.irq = np2cfg.gpibirq;
  	gpib.mode = np2cfg.gpibmode;
-@@ -341,7 +341,9 @@
+@@ -341,7 +341,16 @@
  	
  	if (fh != FILEH_INVALID) {
  		// GP-IB BIOS
 -		if (file_read(fh, mem + 0x0d4000, 0x2000) == 0x2000) {
-+		UINT size = file_read(fh, mem + 0x0d4000, 0x2000);
++		UINT8 *image = (UINT8 *)_MALLOC(0x2000, "gpib.rom");
++		UINT size = image ? file_read(fh, image, 0x2000) : 0;
++		if (image != NULL) {
++			if (size == 0x2000) {
++				CopyMemory(mem + 0x0d4000, image, 0x2000);
++			}
++			_MFREE(image);
++		}
 +		file_close(fh);
 +		if (size == 0x2000) {
  			CPU_RAM_D000 &= ~(0x3 << 4);
  			TRACEOUT(("load gpib.rom"));
  		}else{
-@@ -350,7 +352,6 @@
+@@ -350,7 +359,6 @@
  			gpib.enable = 0;
  			return;
  		}

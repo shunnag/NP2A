@@ -2,7 +2,7 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β8 および β7 の本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
-[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。19件の共通の差分に加えて、β8は3件、β7は1件を選びます。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
+[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。共通の20件に版ごとの修正を加え、β8には計23件、β7には計21件を使用します。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
 
 | 版 | その版だけで使う差分 | ソースZIPのSHA-256 |
 | --- | --- | --- |
@@ -17,7 +17,8 @@
 | [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
 | [MMXとSSE2のシフト](rev108b7-packed-shift.patch) | PSRADの上位2要素、シフト量と境界値 | [test-sse-alias.py](test-sse-alias.py) |
 | [MOVSS](rev108b7-movss.patch) | 32ビットの転送で宛先上位を保持するレジスタ形と消去するメモリ読み込み | [test-sse-alias.py](test-sse-alias.py) |
-| [GP-IB BIOS](rev108b7-gpib-reset.patch) | 無効時と読み出し不足時のファイルの閉じ忘れ | [test-gpib.py](test-gpib.py) |
+| [システム・IDE・サウンドのBIOS](rev108b7-rom-complete.patch) | 短いROMから一部のデータがメモリに残る | [test-rom.py](test-rom.py) |
+| [GP-IB BIOS](rev108b7-gpib-reset.patch) | ファイルの閉じ忘れと短いROMの一部がメモリに残る問題 | [test-gpib.py](test-gpib.py) |
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
 | [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
@@ -40,6 +41,7 @@
 src="/path/to/np21w-src-rev108-scanlines-v2.zip"
 python3 Patches/NP21W/test-sep-clock.py "$src"
 python3 Patches/NP21W/test-pit-tsc.py "$src"
+python3 Patches/NP21W/test-rom.py "$src"
 python3 Patches/NP21W/test-gpib.py "$src"
 python3 Patches/NP21W/test-state.py "$src"
 python3 Patches/NP21W/test-hostdrive.py "$src"
@@ -136,7 +138,7 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 
 ## エミュレータ本体の変更対象をWindows向けにコンパイルする
 
-ホイール関係を除く本体用の差分を対象にします。β8は18件で17ファイル、β7は16件で15ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+ホイール関係を除く本体用の差分を対象にします。β8は19件で20ファイル、β7は17件で18ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -148,12 +150,15 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 
 β8の `exception.c` では、最適化により分岐表の第1ベクタの飛び先だけが変わり、命令列が同じになりました。命令列を比較するため、このファイルだけ前後とも `-fno-jump-tables` を指定します。
 
-β8ではWin32・x64計34組で新しい警告はなく、既存の外部関数名もすべて維持しました。`npdisp_w2k_effects.cpp` と `npdisp_w2k_output.cpp` は個別に検査し、どちらのファイルも警告数は変更前後ともWin32で0件、x64で1件です。
+β8ではWin32・x64計40組で新しい警告はなく、既存の外部関数名もすべて維持しました。`npdisp_w2k_effects.cpp` と `npdisp_w2k_output.cpp` は個別に検査し、どちらのファイルも警告数は変更前後ともWin32で0件、x64で1件です。
 
 次はβ7の結果です。
 
 | ファイル | Win32の警告数 | x64の警告数 | 外部関数名の数（各対象） |
 | --- | ---: | ---: | ---: |
+| `bios/bios.c` | 4 → 4 | 5 → 5 | 15 |
+| `cbus/ideio.c` | 74 → 74 | 75 → 75 | 12 |
+| `sound/soundrom.c` | 0 → 0 | 1 → 1 | 6 |
 | `cbus/gpibio.c` | 0 → 0 | 1 → 1 | 7 |
 | `statsave.c` | 6 → 6 | 7 → 7 | 6 |
 | `generic/hostdrvnt.c` | 11 → 11 | 12 → 12 | 11 |
@@ -170,7 +175,7 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 | `i386c/ia32/instructions/system_inst.c` | 0 → 0 | 1 → 1 | 36 |
 | `pccore.c` | 4 → 4 | 5 → 5 | 15 → 16 |
 
-30組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIが呼ぶ `npdisp_w2k_hostCallEffects` と、RDTSCが呼ぶ `pccore_tsc_now` です。後者は `system_inst.c` からの参照名と `pccore.c` が定義する名前がWin32とx64の両方で一致することも検査しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+36組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIが呼ぶ `npdisp_w2k_hostCallEffects` と、RDTSCが呼ぶ `pccore_tsc_now` です。後者は `system_inst.c` からの参照名と `pccore.c` が定義する名前がWin32とx64の両方で一致することも検査しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
 
 ## 複数の可視領域をまたぐスクロール
 
@@ -312,12 +317,29 @@ python3 Patches/NP21W/test-effects.py "$src" --sanitize --hdi "/path/to/NPDISP.h
 
 [NP2kai版](../NP2kai/0127-pci-function.patch)では同じ問題を[通常コアの機器試験](../../Tests/CoreBench/Devices/cirrus.inc)で確認できます。NP21/W用の変更は仮想カードを追加せず、上記の2枚目検索と構成ヘッダーの差分から独立して適用できます。
 
-## GP-IB BIOSを無効にしたときのファイルの閉じ忘れ
+## システム・IDE・サウンドのBIOSを最後まで読めなかったとき
+
+元の処理はゲストメモリへ直接読み込み、後からバイト数を調べます。
+例えば8,191バイトの `ide.rom` を渡すと、先頭に内蔵BIOSを配置しても、
+その末尾から読み込みの終わりまではファイルの内容が残ります。
+[差分](rev108b7-rom-complete.patch)は読み出し先を一時領域に変更します。
+システムは96 KiB、IDEは8 KiB、サウンドは16 KiBがそろったときだけ反映します。
+領域を確保できなかった場合もファイルを閉じ、従来の読み出し失敗時の処理に進みます。
+候補名の探索順、内蔵IDE BIOS、正常時のマッピングは維持します。可変長のSCSI ROMには適用しません。
+
+[試験](test-rom.py)は各版の読み込み処理と内蔵IDE BIOSのデータを使います。
+[模擬ファイル](test-rom.c)で、ファイルなし、0バイト、1バイト、半分、1バイト不足、ちょうど、1バイト超過を試します。
+システムのE8000h、IDEのD8000h、サウンドのD0000hとD4000hで、範囲内の全バイト、両端の外側、割り当てビット、開閉と一時領域の解放を確認します。
+β7・β8とも、変更前は28件中11件で一部のデータが残りました。システムが3件、IDEが2件、サウンドが各3件です。
+変更後は一時領域を確保できない条件も加えた各56件で残留は0件でした。
+AddressSanitizerとUndefinedBehaviorSanitizerを有効にしています。実機ROMやWindowsの起動はこの試験には不要です。
+
+## GP-IB BIOSのファイルの閉じ忘れと短い読み出し
 
 [差分](rev108b7-gpib-reset.patch)は `cbus/gpibio.c` の `gpibio_reset` だけを変えます。
 元の処理はメモリスイッチ4のビット5を見る前に `gpib.rom` を開きます。
 無効の場合と、有効でも読み出しが8,192バイトに満たない場合に、ファイルを開いたまま戻ります。
-スイッチを先に確認し、有効なら読み出した直後に閉じます。
+スイッチを先に確認し、有効なら一時領域に読み出してファイルを閉じます。全量がそろったときだけゲストメモリに転送します。
 読み込みに成功した場合の D4000h～D5FFFh の割り当て、IRQ、モード、アドレスの扱いは従来どおりです。
 機器のコマンド処理は追加しません。
 
@@ -325,10 +347,11 @@ python3 Patches/NP21W/test-effects.py "$src" --sanitize --hdi "/path/to/NPDISP.h
 ファイルなし、0・1・8,191・8,192・8,193バイトの6条件とスイッチのオン・オフを
 組み合わせ、各32回、計384回リセットします。β7・β8のどちらも、開いたままの件数は
 256件（無効時160件、短い読み出し96件）から0件になりました。無効時にはファイルを開く処理を呼び出しません。
-有効な場合のメモリと割り当てビット、両端の隣のバイトも確認します。
+有効時に1または8,191バイトだけ残るケースも各64件から0件になりました。全8,192バイトと割り当てビット、両端の隣のバイトも確認します。
+さらに一時領域の確保失敗時にメモリが変化せず、ファイルを閉じることも別途確認します。
 実機ROMを配布物に含める必要はありません。
 
-NP2kaiには[同じ修正](../NP2kai/0146-gpib-reset-open.patch)を単独で適用できます。
+NP2kaiでは[開閉の修正](../NP2kai/0146-gpib-reset-open.patch)と、システム・IDE・サウンド・GP-IBに共通する読み込みの修正（0149）に分けています。
 NP2A独自のROM選択設定には依存しません。
 
 ## 保存中のホストアドレスをなくす
