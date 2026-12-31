@@ -261,11 +261,11 @@ static const INITBL s_items[] = {
 	   4 SC-88 (SC-88), 5 SC-88Pro (none), 6 XG (XG),
 	   7 MT-32 / CM-32L / CM-64 LA part (MT-32, CM-32L, CM-64, CM-500(LA),
 	   LA): NeiroKit's SoundFont approximation; uploaded timbres are
-	   ignored. 8 XGlite, 9 XGlite Extended. */
+	   ignored. 8 XGlite, 9 XGlite Extended, 10 GM2 tone selection. */
 	STR("sf2_file", np2a_midicfg.sf2_file, LIVE, HOOK(SOUNDFONT), FLAGS(PATH)),
-	U8("mpu98mod", INITYPE_UINT8, np2a_midicfg.mpu98mod, 0, LIVE, RANGE(0, 9), HOOK(MIDIMOD)),
-	U8("smpuAmod", INITYPE_UINT8, np2a_midicfg.smpuAmod, 0, LIVE, RANGE(0, 9), HOOK(MIDIMOD)),
-	U8("smpuBmod", INITYPE_UINT8, np2a_midicfg.smpuBmod, 0, LIVE, RANGE(0, 9), HOOK(MIDIMOD)),
+	U8("mpu98mod", INITYPE_UINT8, np2a_midicfg.mpu98mod, 0, LIVE, RANGE(0, 10), HOOK(MIDIMOD)),
+	U8("smpuAmod", INITYPE_UINT8, np2a_midicfg.smpuAmod, 0, LIVE, RANGE(0, 10), HOOK(MIDIMOD)),
+	U8("smpuBmod", INITYPE_UINT8, np2a_midicfg.smpuBmod, 0, LIVE, RANGE(0, 10), HOOK(MIDIMOD)),
 #endif
 	U16("opt118io", INITYPE_HEX16, np2cfg.snd118io, 0, RESET),
 	U8("opt118id", INITYPE_HEX8, np2cfg.snd118id, 0, RESET),

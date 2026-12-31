@@ -185,7 +185,7 @@ void np2a_ini_sanitize(void);
  */
 typedef struct {
 	char sf2_file[MAX_PATH];	/* SoundFont: absolute, or relative to the base directory */
-	UINT8 mpu98mod;			/* module (NeiroProfile 0..9) of the MPU-PC98II */
+	UINT8 mpu98mod;			/* module (NeiroProfile 0..10) of the MPU-PC98II */
 	UINT8 smpuAmod;			/* ... of S-MPU port A */
 	UINT8 smpuBmod;			/* ... of S-MPU port B */
 } NP2AMIDICFG;

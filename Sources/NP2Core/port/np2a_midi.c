@@ -55,10 +55,10 @@ NP2AMIDICFG np2a_midicfg;
 #include <NeiroCore.h>
 
 /* Each emulated UART sends a byte stream on the emulation thread.
-   NeiroKit 0.9 adds the two XGlite profiles and variable-size snapshots. */
+   NeiroKit 0.51 adds the GM2 profile and preserves it in snapshots. */
 #if !defined(NEIRO_VERSION_MAJOR) || !defined(NEIRO_VERSION_MINOR) || !defined(NEIRO_VERSION_PATCH) || \
-    ((NEIRO_VERSION_MAJOR == 0) && (NEIRO_VERSION_MINOR < 9))
-#error "np2a_midi.c needs NeiroKit 0.9.0 or later (Vendor/NeiroKit)"
+    ((NEIRO_VERSION_MAJOR == 0) && (NEIRO_VERSION_MINOR < 51))
+#error "np2a_midi.c needs NeiroKit 0.51.0 or later (Vendor/NeiroKit)"
 #endif
 
 #define NP2A_STRINGIFY_IMPL(x) #x
@@ -74,7 +74,7 @@ const char *np2a_neirokit_version(void)
    NeiroProfile must not change what a saved value means. */
 _Static_assert((NEIRO_AUTO == 0) && (NEIRO_GM == 1) && (NEIRO_SC55 == 2) && (NEIRO_SC55_MAP == 3) &&
 	       (NEIRO_SC88 == 4) && (NEIRO_SC88_PRO == 5) && (NEIRO_XG == 6) && (NEIRO_MT32 == 7) &&
-	       (NEIRO_XG_LITE == 8) && (NEIRO_XG_LITE_EXTENDED == 9),
+	       (NEIRO_XG_LITE == 8) && (NEIRO_XG_LITE_EXTENDED == 9) && (NEIRO_GM2 == 10),
 	       "np2a_midi.c: the module settings are NeiroProfile values");
 
 #define NP2A_MIDI_UNITS		3
@@ -233,7 +233,7 @@ static BOOL unit_wanted(UINT n)
 static UINT8 module_setting(UINT n)
 {
 	const UINT8 v = (n == 0) ? np2a_midicfg.mpu98mod : (n == 1) ? np2a_midicfg.smpuAmod : np2a_midicfg.smpuBmod;
-	return (v <= NEIRO_XG_LITE_EXTENDED) ? v : NEIRO_AUTO;
+	return (v <= NEIRO_GM2) ? v : NEIRO_AUTO;
 }
 
 static float midi_gain(void)

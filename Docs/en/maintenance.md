@@ -86,6 +86,8 @@ With [0.48.0](https://github.com/shunnag/NeiroKit/releases/tag/0.48.0), GS and X
 
 [0.50.0](https://github.com/shunnag/NeiroKit/releases/tag/0.50.0) updates SoundFont sample interpolation, reuse of filtered pairs and the processing of early reflections in XG. For build 19, check the preset and restored pitch in ten states produced by 0.48.0 across the two machine types.
 
+[0.51.0](https://github.com/shunnag/NeiroKit/releases/tag/0.51.0) adds GM2 tone selection. Value 10 is available on the MPU-PC98II and each S-MPU port. Values 0–9 keep their meanings. Run `gm2ToneSelection` on both machines to check automatic and explicit selection, fallback to the GM program, independent drum selection and the pitch after loading a state. For build 20, also load states saved with 0.48.0 and 0.50.0.
+
 Use these commands with the same directory to save a held note with a generated test SoundFont before an update and load it afterwards.
 
 ```sh

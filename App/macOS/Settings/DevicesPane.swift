@@ -114,7 +114,7 @@ struct DevicesPane: View {
 
     /// The MIDI module a port's synthesizer starts as: how it reads program
     /// and bank numbers until the music chooses a mode itself (NeiroKit's
-    /// profile, np2a.ini 0...9).
+    /// profile, np2a.ini 0...10).
     @ViewBuilder
     private func modulePicker(_ title: LocalizedStringKey, key: String) -> some View {
         if editor.catalog.has(key) {
@@ -123,9 +123,7 @@ struct DevicesPane: View {
                     Text(module.name).tag(module.value)
                 }
             }
-            .settingsHelp(editor.settings[number: key] >= 8
-                ? Text("XGlite maps 339 voices. XGlite Extended maps 458. The instruments you hear depend on the SoundFont.")
-                : Text("Music written for the MT-32 or CM-64 needs the module “MT-32 / CM-64”. It plays the SoundFont’s instruments in their place: sounds that a program sends to the module itself are not heard."))
+            .settingsHelp(moduleHelp(editor.settings[number: key]))
         } else {
             Picker(title, selection: .constant(0)) {
                 Text("Automatic").tag(0)
@@ -134,10 +132,22 @@ struct DevicesPane: View {
         }
     }
 
+    private func moduleHelp(_ value: Int) -> Text {
+        switch value {
+        case 10:
+            Text("GM2 uses the SoundFont’s instrument variations and drum kits. Automatic also recognises GM2 System On.")
+        case 8, 9:
+            Text("XGlite maps 339 voices. XGlite Extended maps 458. The instruments you hear depend on the SoundFont.")
+        default:
+            Text("Music written for the MT-32 or CM-64 needs the module “MT-32 / CM-64”. It plays the SoundFont’s instruments in their place: sounds that a program sends to the module itself are not heard.")
+        }
+    }
+
     /// The modules, as np2a.ini numbers them (NeiroKit's profiles).
     private static let modules: [(value: Int, name: LocalizedStringResource)] = [
         (0, "Automatic"), (1, "GM"), (2, "SC-55"), (3, "SC-55 map (GS)"), (4, "SC-88"), (5, "SC-88Pro"),
         (6, "XG"), (7, "MT-32 / CM-64"), (8, "XGlite"), (9, "XGlite Extended"),
+        (10, "GM2 (tone selection)"),
     ]
 
     /// The SoundFont the MIDI boards play through (one for both machine

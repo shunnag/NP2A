@@ -86,6 +86,8 @@ NeiroKit [0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)への更新�
 
 [0.50.0](https://github.com/shunnag/NeiroKit/releases/tag/0.50.0) では、SoundFont のサンプル補間、フィルター処理を共有する発音、XG の初期反射音の処理が変わりました。ビルド19では 0.48.0 で作成した両機種の計10件のステートを読み込み、音色と復元後の音程を検査します。
 
+[0.51.0](https://github.com/shunnag/NeiroKit/releases/tag/0.51.0) では GM2 の音色選択に対応しました。既存の設定値 0〜9 はそのままに、MPU-PC98II と S-MPU の各ポートに 10 を追加しました。両機種で `gm2ToneSelection` を実行し、自動認識と手動指定、音色がないときの GM への切り替え、ドラムの独立性と復元後の音程を確認します。ビルド20への更新時は 0.48.0 と 0.50.0 のステートも読み込みます。
+
 次のコマンドでテスト用のSoundFontと演奏中のステートを作れます。更新前に保存し、同じフォルダを指定して更新後に読み込みます。
 
 ```sh

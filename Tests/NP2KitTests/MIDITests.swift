@@ -125,7 +125,7 @@ extension BootTests {
             #expect(EmulatorCore.settingDefault("sf2_file", kind: kind) == "")
             for key in ["mpu98mod", "smpuAmod", "smpuBmod"] {
                 #expect(EmulatorCore.settingDefault(key, kind: kind) == "0", "\(key)")
-                #expect(EmulatorCore.settingInfo(key, kind: kind)?.maximum == 9, "\(key)")
+                #expect(EmulatorCore.settingInfo(key, kind: kind)?.maximum == 10, "\(key)")
             }
         }
 
@@ -488,12 +488,48 @@ extension BootTests {
             let gm = try selection(module: 1)
             let xg = try selection(module: 6)
             #expect(gm.map != xg.map, "GM \(gm), XG \(xg)")
-            // XGlite and XGlite Extended follow MT-32, preserving the original numbers.
-            for module in 0...9 {
+            // GM2 follows both XGlite profiles, preserving all earlier numbers.
+            for module in 0...10 {
                 try core.setSetting("mpu98mod", to: String(module))
                 #expect(try core.debugMIDI().units[0].profile == module, "\(module)")
             }
-            #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("mpu98mod", to: "10") }
+            #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("mpu98mod", to: "11") }
+        }
+
+        /// Exercise both ways to select GM2 at the MPU-PC98II UART.
+        /// The test bank lacks the requested variation. The same GM
+        /// program should still sound, independently of the drum channel.
+        @Test(arguments: CoreKind.allCases)
+        func gm2ToneSelection(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: kind)
+            let state = base.appending(path: "gm2.s0")
+            for mode in [0, 10] {
+                try core.setSetting("mpu98mod", to: String(mode))
+                if mode == 0 {
+                    try Self.send(core, [0xf0, 0x7e, 0x7f, 9, 3, 0xf7]) // GM2 System On
+                }
+                try Self.send(core, [0xb0, 0, 121, 0xb0, 32, 1, 0xc0, 1,
+                                     0xb9, 0, 120, 0xb9, 32, 0, 0xc9, 0])
+                let unit = try core.debugMIDI().units[0]
+                #expect(unit.profile == mode)
+                let melody = unit.parts[0], kit = unit.parts[9]
+                #expect(melody.map == 10 && melody.msb == 121 && melody.lsb == 1)
+                #expect(melody.hasPreset && melody.bank == 0 && melody.preset == 1)
+                #expect(kit.kind != melody.kind && kit.hasPreset && kit.bank == 128)
+                try Self.send(core, Self.noteOn)
+                _ = AudioRateTests.capture(core, frames: 3)
+                try core.saveState(to: state)
+                try Self.send(core, [0xf0, 0x7e, 0x7f, 9, 1, 0xf7]) // GM System On
+                #expect(try core.debugMIDI().units[0].parts[0].map == 1)
+                try core.loadState(from: state)
+                let restored = try core.debugMIDI().units[0]
+                #expect(restored.parts[0] == melody && restored.parts[9] == kit)
+                #expect(try core.debugMIDIState().units[0].restruck == 1)
+                let hz = AudioRateTests.capture(core, frames: 20).frequency(from: 2, to: 19)
+                #expect(hz.map { Self.near($0, 2 * Self.a4Frequency, within: 0.02) } == true)
+            }
         }
 
         /// RPN 0 sets the bend range. GM honours CC38's cents, while
@@ -665,6 +701,16 @@ extension BootTests {
                 _ = AudioRateTests.capture(core, frames: 10)
             }
             try playOnce("after the live choice")
+            // Changing one S-MPU port must not switch the other.
+            try core.setSetting("smpuBmod", to: "10")
+            debug = try core.debugMIDI()
+            #expect(debug.units[1].profile == 0 && debug.units[2].profile == 10)
+            try core.setSetting("smpuAmod", to: "10")
+            try core.setSetting("smpuBmod", to: "0")
+            debug = try core.debugMIDI()
+            #expect(debug.units[1].profile == 10 && debug.units[2].profile == 0)
+            try playOnce("GM2 on port A")
+            try core.setSetting("smpuAmod", to: "0")
 
             // A state round trip, and a state saved without a SoundFont
             // (muteB 0, port B not ready), loaded with one.
