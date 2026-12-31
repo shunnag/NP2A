@@ -337,6 +337,7 @@ GDI_PROBES = {
     "lines": (0x52534c4e, 2048, 18, "EFFECTS", "integer lines in eight directions and split clips"),
     "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
     "oval": (0x52534f56, 768, 96, "EFFECTS", "GDI ellipses, pen widths and split clips"),
+    "box": (0x52534258, 1152, 96, "EFFECTS", "GDI rectangles, polygons and split clips"),
 }
 
 
@@ -2476,6 +2477,7 @@ def gdi_traffic(stream, scale_limits=None):
     totals = {}
     limits = re.compile(rb"RS-SCALE limit=(xlate|surface|source|mask|adjustment|rop|blackonwhite|"
                         rb"whiteonblack|halftone|other|extent|snapshot) count=([0-9]{1,20})\n?")
+    output = re.compile(rb"RS-OUTPUT accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
     pattern = re.compile(rb"RS-GDI op=([12346789]) accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
     for line in stream:
         match = pattern.fullmatch(line)
@@ -2484,6 +2486,10 @@ def gdi_traffic(stream, scale_limits=None):
             key = names[op]
             a, d = totals.get(key, (0, 0))
             totals[key] = a + accepted, d + declined
+        elif (match := output.fullmatch(line)):
+            accepted, declined = map(int, match.groups())
+            a, d = totals.get("output", (0, 0))
+            totals["output"] = a + accepted, d + declined
         elif scale_limits is not None and (reason := limits.fullmatch(line)):
             key = reason[1].decode("ascii")
             scale_limits[key] = scale_limits.get(key, 0) + int(reason[2])

@@ -106,6 +106,13 @@ static const uint8_t *output_round(unsigned width)
     return radius[width];
 }
 
+// Private RS-GPU capability. Use the existing NPDISP 0.4 OUTPUT
+// layout on the desktop page, without changing NPDISP's feature bits.
+static bool box_enabled(const ND2 *d)
+{
+    return oval_enabled(d) && d->state.active == ND2_XRGB && !d->scan_base;
+}
+
 static unsigned output_rect(ND2 *d)
 {
     enum { STROKE = 1, FILL = 2, RECT = 4, GEOMETRIC = 8, ROUND = 16, BEVEL = 32, COPY = 0x0d0d };
@@ -117,6 +124,8 @@ static unsigned output_rect(ND2 *d)
         q.size < sizeof q || q.size-1 > UINT32_MAX-address) return INVALID;
     // Defer paths, patterned brushes and raster operations
     // other than copy to Windows. No partial work before a fallback.
+    if (nd2_paged(d->state.active) && (q.operation != STROKE || q.flags != RECT ||
+        q.origin.x || q.origin.y)) return UNSUPPORTED;
     bool fill = (q.operation & FILL) != 0;
     if (q.surfaces != DST_SCREEN || (q.operation != STROKE && q.operation != (STROKE | FILL)) ||
         q.clip_type > 2 || q.records || q.points ||

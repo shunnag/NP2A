@@ -1,4 +1,4 @@
-# Windows 2000の拡大縮小、合成、直線、楕円を照合する
+# Windows 2000の拡大縮小、合成、直線、矩形、楕円を照合する
 
 [RS-GPUの導入](rs-gpu.md#導入手順) · [DDI 9のFD](windows2000-dx9.md#ddi-9の実験版) · [文字の照合](windows2000-text.md)
 
@@ -23,7 +23,7 @@ RS-GPU 0.8.129で、32ビットのデスクトップ用に次の6つの処理を
 ```sh
 Scripts/test-rs-xpdm --check --verify-metal
 Scripts/test-rs-nd2 --sanitize
-for probe in fx scale text lines index oval
+for probe in fx scale text lines index oval box
 do
     Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
         --display rs-gpu --pci --memory-mb 256 --cpus 2 --cpu-multiplier 96 --mode auto \
@@ -32,7 +32,43 @@ do
 done
 ```
 
-それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。無効時に試験が終わらなければフレーム数を延ばしてください。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+
+## 矩形の輪郭を照合する
+
+DDI 9 版の RS-GPU 0.8.133 では、1024×768 の 32 ビット画面で、閉じた矩形の細い輪郭を Mac に送ります。
+色は単色で、幅は 1 画素、描画方法はコピーに限ります。塗り、太線、破線、排他的論理和はこの処理に含めません。
+
+- Windows 2000 で `Rectangle` を実行すると、整数座標の四隅でも
+  [PATHOBJ](https://learn.microsoft.com/en-us/windows/win32/api/winddi/ns-winddi-pathobj) の
+  `PO_ALL_INTEGERS` が付かない場合がありました。[パスの列挙](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-pathobj_benum)では
+  戻り値が FALSE の回にもデータがあります。最後の 1 レコードに 4 点があり、閉じたパスで、
+  座標の小数部がすべて 0 であることを[Windows 側](../../Tests/RS/RS2D/box.h)で確認します。
+  向きと始点は自由です。台形、自己交差、開いた線、多重のパスは Windows に戻し、列挙位置も戻します。
+- [Mac 側](../../Sources/NP2Core/rs/nd2_output.h)は NPDISP 0.4 の `OUTPUT` 形式を使います。
+  RS-GPU 専用の対応ビットを確認し、元の輪郭と各可視領域の共通部分だけを描きます。
+  切り取った境界に線を足しません。純正 NPDISP に通知する機能と DDI 8 版の動作は変わりません。
+- 画面切替の予約中に先頭ページを描けてしまう条件を[回帰試験](../../Tests/RS/nd2.c)で再現しました。
+  先頭の赤い画素が `112233` に変わっていたため、切替待ちでは画素に触る前に要求を断ります。
+  先頭ページに戻ったあと、同じ要求が通ることも確認します。
+
+[RSBOX](../../Tests/RS/Work/win32-box.c) は 16 種類の描き方、6 通りの配置と切り取り、
+12 個の図形で 1,152 回描きます。各段階の DIB との比較が 3,253,536 画素、最後の Mac の表示と
+ゲストの比較が 33,891 画素です。結果は各構成で不一致 0、全段階の比較値 `aa724b43`、
+表示の比較値 `17b5591d` でした。
+
+| ドライバ | CPU 数 | Mac で受理した OUTPUT | ゲストの描画時間 | 切替待ち修正後の再測 |
+| --- | ---: | ---: | ---: | ---: |
+| 純正 NPDISP 0.4 | 1 | 0 | 90 ms | 未測定 |
+| RS-GPU 0.8.133 | 1 | 464 | 80 ms | 140 ms |
+| RS-GPU 0.8.133 | 2 | 464 | 142 ms | 298 ms |
+| RS-GPU 0.8.133、転送オフ | 2 | 0 | 140 ms | 186 ms |
+
+署名した通常版で各条件を 1 回ずつ測りました。描画時間は 96 区間分の `GetTickCount` の和です。
+OUTPUT は起動全体の受理件数です。切替待ちを修正した版の再測でも件数と画素は一致しました。
+この試験ではページの切替を使いません。短い試験では並行作業や計時の粒度によるばらつきが大きいため、
+この表から速度差は判断できません。長く繰り返す場合の差は
+[HDBENCH と CrystalMark Retro の測定記録](windows2000-benchmarks.md)にまとめました。
 
 ## 楕円と塗りの照合
 

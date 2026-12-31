@@ -2273,6 +2273,17 @@ static void scheduled_pages(unsigned bits, unsigned lines, unsigned total)
     assert(get(ND2_GPU_STATE) == ND2_GPU_FLIP && !scan_polls);
     assert(get(ND2_FLIP_POLL) == ND2_GPU_FLIP && scan_polls == 1);
     assert(command(ND2_RECT) == ND2_INVALID);
+    // Even on the desktop page a queued flip owns both surfaces.
+    // This is a valid cosmetic rectangle that would overwrite pixel 0.
+    if (bits == 32) {
+        const uint32_t outline[] = {0x10000,116,0x11,1,1, 0,0, 0,0, 0,0,0,0, 4,0,0,
+                                    0,0,16*8,16*8, 0x112233,0,0x0d0d,0,1,1,0,0,0};
+        assert(sizeof outline == 116);
+        memcpy(ram + PACKET, outline, sizeof outline);
+        assert(command(0x11) == ND2_INVALID);
+        assert(device.swap.request == last && device.swap.target == back);
+        assert((nd2_scanout(&device)[0] & 0xffffff) == 0xff0000);
+    }
     nd2_frame_end(&device);
     assert(!device.dirty && !page_count && !events[ND2_DISPLAY_FLIP]);
     assert((nd2_scanout(&device)[0] & 0xffffff) == 0xff0000);
@@ -2316,6 +2327,11 @@ static void scheduled_pages(unsigned bits, unsigned lines, unsigned total)
     assert(device.swap.request);
     put(24, device.state.active);
     assert(!device.swap.request && !device.scan_base && events[ND2_DISPLAY_FLIP] == 5);
+    if (bits == 32) {
+        // The same request can draw after returning to page zero.
+        assert(command(0x11) == ND2_OK);
+        assert((nd2_scanout(&device)[0] & 0xffffff) == 0x112233);
+    }
     device.display_event = NULL;
     device.present = NULL;
     device.present_context = NULL;

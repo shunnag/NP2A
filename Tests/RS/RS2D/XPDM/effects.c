@@ -95,9 +95,27 @@ static void put(unsigned offset, ULONG value)
 /* Substitute guest addresses only after identifying each actual argument.
  * Cross a page in the command prefix, SURFOBJ, rectangle and bitmap data. */
 #define ID(p) ((ULONG)(uintptr_t)(p))
+static int box_error;
 static void wire_rows(GdiPacket *);
 static BOOL send_gdi(Display *d, const void *packet, ULONG command)
 {
+    if (command == 0x11) {
+        ULONG q[29+4*MAX_RECTS];
+        assert(lock && d == primary);
+        memcpy(q,packet,116);
+        assert(q[1] == 116 + 16*q[8] && q[1] <= sizeof q && q[2] == command);
+        assert(q[3] == 1 && q[4] == 1 && q[13] == 4 && q[24] == 1);
+        memcpy(q,packet,q[1]);
+        if (box_error == 1) q[3] = 3;
+        if (box_error == 2) q[5] = 1;
+        if (box_error == 3) q[13] |= 8;
+        if (box_error == 4) q[1]--;
+        memcpy(ram+GUEST,q,q[1]);
+        requests++;
+        put(0x34,GUEST);
+        put(0x38,command);
+        return nd2_read(&device,ND2_CONTROL+0x3c,4) == ND2_OK;
+    }
     assert(lock && d == primary && command == 0x12);
     GdiPacket q = *(const GdiPacket *)packet;
     assert(q.arg[0] == ID(&screen) && q.count <= MAX_RECTS);
@@ -172,6 +190,19 @@ static SURFOBJ scratch = {NULL,NULL,sample,0,6,{W,H},W*4};
 static int created, allocations, pinned, sampled, invalid;
 enum { PO_BEZIERS = 1 };
 static int cubic;
+typedef POINTL POINTFIX;
+typedef struct { ULONG flags, count; POINTFIX *pptfx; } PATHDATA;
+enum { PD_BEGINSUBPATH = 1, PD_ENDSUBPATH = 2, PD_RESETSTYLE = 4, PD_CLOSEFIGURE = 8 };
+static PATHDATA record;
+static BOOL enumerated, extra_record;
+static void PATHOBJ_vEnumStart(PATHOBJ *p) { assert(!lock && p); enumerated = FALSE; }
+static BOOL PATHOBJ_bEnum(PATHOBJ *p, PATHDATA *data)
+{
+    assert(!lock && p && !enumerated);
+    enumerated = TRUE;
+    *data = record;
+    return extra_record;
+}
 static void PATHOBJ_vGetBounds(PATHOBJ *p, RECTFX *r) { *r = p->box; }
 static HSURF EngCreateBitmap(SIZEL size, LONG pitch, ULONG fmt, ULONG flags, void *bits)
 {
@@ -452,6 +483,69 @@ static void check_oval(int x, int y, int w, int h, int kind, ULONG complexity, i
         assert(device.pixels[n] == expected);
     }
 }
+static void boxes(void)
+{
+    const unsigned reg = ND2_GPU_FEATURES7 / 4;
+    assert(nd2_features7(regs[reg], ND2_BOX_STROKE));
+    PATHOBJ path = {PO_ALL_INTEGERS,4,{0}};
+    POINTFIX p[4];
+    LINEATTRS attrs = {0,{1}};
+    #define STROKE() DrvStrokePath(&screen,&path,&clip,NULL,&pen,NULL,&attrs,0xd0d)
+    unsigned total = 0;
+    // Every start point and both directions. Boundaries are inclusive,
+    // and a clip must not add new edges to the original stroke.
+    for (unsigned n=0; n<48; ++n) {
+        reset(n<16 ? DC_TRIVIAL : n<32 ? DC_RECT : DC_COMPLEX);
+        int l = (n&8) ? -7 : 12, t = (n&8) ? -8 : 9, r = 27, b = 15;
+        POINTFIX corners[] = {{l*16,t*16},{r*16,t*16},{r*16,b*16},{l*16,b*16}};
+        for (int i=0; i<4; ++i) p[i] = corners[(n + (n&4 ? -i : i)) & 3];
+        path.fl = n&2 ? PO_ALL_INTEGERS : 0;
+        record = (PATHDATA){(n&1) ? 15u : 11u,4,p};
+        assert(STROKE() && !lock && !fallback && requests == 1 && !enumerated);
+        for (int y=0; y<H; ++y) for (int x=0; x<W; ++x) {
+            unsigned i = y*W+x;
+            BOOL visible = n<16 || (n<32 ? (x>=8 && x<31 && y>=7 && y<16)
+                                         : (x<7*clips && x%7<5 && y>=2 && y<21));
+            BOOL edge = ((x==l || x==r) && y>=t && y<=b) ||
+                        ((y==t || y==b) && x>=l && x<=r);
+            assert(device.pixels[i] == (visible && edge ? 0x112233 : before[i]));
+        }
+        total++;
+    }
+    assert(device.output_calls.accepted == total && !device.output_calls.declined);
+    #define MISS(packets) do { reset(DC_RECT); assert(!STROKE() && !lock && !enumerated && \
+        requests == (packets) && fallback == 9); } while(0)
+    extra_record = 1; MISS(0); extra_record = 0;
+    record.flags = 3; MISS(0);
+    record.flags = 27; MISS(0); record.flags = 11;
+    record.count = 3; MISS(0); record.count = 4;
+    record.pptfx = NULL; MISS(0); record.pptfx = p;
+    path.fl = 0;
+    p[2].x++; MISS(0); p[2].x--;
+    // A genuine four-sided rectangle with fractional corners is not
+    // covered by the integer transport, even without a flag hint.
+    for (int i=0; i<4; ++i) ++p[i].y;
+    MISS(0);
+    for (int i=0; i<4; ++i) --p[i].y;
+    p[3].x += 16; MISS(0); p[3].x -= 16;
+    POINTFIX temp = p[0]; p[0] = p[1]; p[1] = temp; MISS(0); p[1] = p[0]; p[0] = temp;
+    attrs.fl = 1; MISS(0); attrs.fl = 0;
+    attrs.elWidth.l = 2; MISS(0); attrs.elWidth.l = 1;
+    path.fl = 12; MISS(0); path.fl = PO_ALL_INTEGERS;
+    regs[reg] ^= ND2_BOX_STROKE; MISS(0); regs[reg] ^= ND2_BOX_STROKE;
+    for (box_error=1; box_error<=4; ++box_error) MISS(1);
+    box_error = 0;
+    assert(device.output_calls.declined == 4);
+    device.scan_base = W*H*4; MISS(1); device.scan_base = 0;
+    put(16,16); put(20,W*2); put(24,ND2_RGB565); MISS(1);
+    put(16,32); put(20,W*4); put(24,ND2_XRGB);
+    device.effects = false; MISS(1); device.effects = true;
+    assert(device.output_calls.accepted == total && device.output_calls.declined == 4);
+    #undef MISS
+    #undef STROKE
+    printf("NT5 rectangle strokes: %u pixels, both windings, clips, rollback and old hosts OK\n", total*W*H);
+}
+
 static void ovals(void)
 {
     assert(!device.gpu);
@@ -467,6 +561,7 @@ static void ovals(void)
     assert(device.state.active == ND2_XRGB && !device.scan_base);
     regs[reg] = nd2_read(&device, ND2_CONTROL+4*reg, 4);
     assert(nd2_features7(regs[reg], ND2_OVAL_ROWS));
+    boxes();
     for (int k=0; k<4; ++k) {
         int n = sampled;
         check_oval(3,4,31,20,k,DC_TRIVIAL,0,0);

@@ -109,6 +109,10 @@ void nd2_destroy(ND2 *d)
                         (unsigned long long)d->gdi_calls[i].declined);
         }
     }
+    if (d->track_gdi && (d->output_calls.accepted || d->output_calls.declined))
+        fprintf(stderr, "RS-OUTPUT accepted=%llu declined=%llu\n",
+                (unsigned long long)d->output_calls.accepted,
+                (unsigned long long)d->output_calls.declined);
     if (d->stats_starts && getenv("NP2A_RS_STATS"))
         fprintf(stderr, "RS8 Glide counters starts=%u reads=%u\n", d->stats_starts, d->stats_reads);
     if ((d->yuy2_blits || d->uyvy_blits) && getenv("NP2A_RS_STATS"))
@@ -1248,7 +1252,8 @@ static unsigned command(ND2 *d, unsigned op)
         nd2_check_swap(d);
         // The driver waits before reusing the front/back pair. A raw
         // submission must not race the scheduled page or its render ID.
-        if (d->swap.request && (op == ND2_RECT || op == BLIT || op == GDI)) return INVALID;
+        if (d->swap.request && (op == ND2_RECT || op == BLIT || op == GDI || op == OUTPUT))
+            return INVALID;
     }
     if (op == ND2_SET_POINTER) {
         // A pointer packet lives in guest RAM. It does not read or write
@@ -1271,7 +1276,7 @@ static unsigned command(ND2 *d, unsigned op)
         return OK;
     }
     if (op == ND2_LFB_BEGIN || op == ND2_LFB_END) return nd2_lfb_command(d, op);
-    if (op == OUTPUT && !output_enabled(d)) return UNSUPPORTED;
+    if (op == OUTPUT && !output_enabled(d) && !box_enabled(d)) return UNSUPPORTED;
     if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI || op == OUTPUT)
         nd2_sync(d);
     if (op == ND2_RECT) return dd_rectangle(d);
@@ -1290,7 +1295,14 @@ static unsigned command(ND2 *d, unsigned op)
         }
         return result;
     }
-    if (op == OUTPUT) return output_rect(d);
+    if (op == OUTPUT) {
+        unsigned result = output_rect(d);
+        if (d->track_gdi) {
+            if (result == OK) ++d->output_calls.accepted;
+            else ++d->output_calls.declined;
+        }
+        return result;
+    }
     if (op == POINTER) return pointer_command(d, op);
     unsigned size;
     switch (op) {
@@ -1440,7 +1452,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES |
-                                           (oval_enabled(d) ? ND2_OVAL_ROWS : 0) |
+                                           (oval_enabled(d) ? ND2_OVAL_ROWS | ND2_BOX_STROKE : 0) |
                                            (d->accelerate ? ND2_DD_SOURCE_KEY : 0) |
                                            (d->text ? ND2_TEXT_ADVANCE : 0) : 0;
     case ND2_GPU_FEATURES6: {

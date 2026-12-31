@@ -189,11 +189,13 @@ static BOOL try_oval(const Stroke *s)
     return done;
 }
 
+#include "box.h"
+
 BOOL APIENTRY DrvStrokePath(SURFOBJ *dst, PATHOBJ *path, CLIPOBJ *clip, XFORMOBJ *transform,
     BRUSHOBJ *pen, POINTL *origin, LINEATTRS *attrs, MIX mix)
 {
     Stroke s = {dst, path, clip, transform, pen, attrs, NULL, origin, mix, 0, FALSE};
-    return try_oval(&s) || stroke_bitmap(dst, &s, attrs);
+    return try_box(&s) || try_oval(&s) || stroke_bitmap(dst, &s, attrs);
 }
 
 BOOL APIENTRY DrvFillPath(SURFOBJ *dst, PATHOBJ *path, CLIPOBJ *clip, BRUSHOBJ *fill,
