@@ -2048,6 +2048,98 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
     return 1;
 }
 
+// A linked FS load must use the current descriptor, the selected CPU's
+// data TLB and the same clock charge as a direct entry. A blocked load
+// cannot warm either the descriptor or the translation on its own.
+static int cache_supervisor_fs(uint32_t linear, unsigned physical, RSPath path, bool issue)
+{
+    const I386STAT saved = CPU_STATSAVE;
+    const unsigned cpu = rs_mp_id;
+    unsigned id = 350000;
+    const uint8_t code[] = {
+        0x42, 0x89,0xd1, 0xeb,0,        // INC EDX, MOV ECX,EDX, JMP next
+        0x64,0xa1,0x20,0,0,0,          // MOV EAX,FS:[20h]
+        0x89,0xc3, 0xeb,0x1d            // MOV EBX,EAX, JMP out
+    };
+    const uint32_t pc = linear + 2816, page = linear + 4096;
+    uint8_t *p = mem + physical + 2816;
+    memcpy(p, code, sizeof code);
+    CPU_STAT_CPL = CPU_STAT_USER_MODE = 0;
+    if (path == RS_SUPER_WP) CPU_CR0 |= CPU_CR0_WP;
+    else CPU_CR0 &= ~CPU_CR0_WP;
+    CPU_STAT_WP = (CPU_CR0 & CPU_CR0_WP) ? 0x10 : 0;
+    rs_mp_tlb_clear();
+    XCHECK(rs_path() == path && laddr2paddr(linear, CPU_PAGE_READ_CODE) == physical);
+    RSBlock *a = cache_leaf_profile(pc, p, 5, issue, path);
+    RSBlock *b = cache_leaf_profile(pc + 5, p + 5, sizeof code - 5, issue, path);
+    XCHECK(a && b && a != b && b->plan.chain_ram == RS_PAGED_FS_R && !rs_region_node(b));
+    a->plan.visits = b->plan.visits = RS_DECLINED;
+    uint32_t entry = 0x61000 + ((page >> 12) & 1023) * 4;
+    const uint32_t slot = memp_read32(entry);
+    for (unsigned i = 0; i < 1024; ++i, ++id) {
+        const unsigned kind = i & 7;
+        rs_mp_id = (i >> 3) & 1;
+        rs_mp_tlb_select();
+        uint32_t pa = 0x64000 + ((i >> 4) & 1) * 4096;
+        uint32_t off = (i >> 5) * 4 + 0x20;
+        memp_write32(entry, pa | 1); // supervisor read-only
+        memp_write32(pa + off, 0x75310000 + i);
+        tlb_flush_page(page);
+        XCHECK(laddr2paddr(page, CPU_PAGE_READ_DATA) == pa);
+        descriptor_t *fs = &CPU_STAT_SREG(RS_FS);
+        *fs = CPU_STAT_SREG(RS_DS);
+        fs->flag = CPU_DESC_FLAG_READABLE;
+        fs->u.seg.limit = 4095;
+        fs->u.seg.segbase = page + off - 0x20;
+        switch (kind) {
+        case 0: fs->flag = 0; break;
+        case 1: fs->u.seg.limit = 4094; break;
+        case 2: fs->u.seg.segbase = page + 4094 - 0x20; break;
+        case 3: tlb_flush_page(page); break;
+        case 4:
+            rs_mp_id ^= 1;
+            rs_mp_tlb_select();
+            tlb_flush_page(page);
+            break;
+        case 5: fs->p = 0; break;
+        case 6: fs->flag |= CPU_DESC_FLAG_WRITABLE; break;
+        }
+        bool hit = kind >= 6;
+        const unsigned flags = fs->flag;
+        const uint32_t pte = memp_read32(entry);
+        int load_clocks = 0;
+        for (unsigned link = 0; link <= 1; ++link) {
+            RSBlock *head = link ? a : b;
+            CPU_EAX = CPU_EBX = 0x98765432;
+            CPU_EDX = i;
+            CPU_EIP = head->tag;
+            CPU_BASECLOCK = CPU_REMCLOCK = 100;
+            XCHECK(rs_chain_execute(head, head->tag, link ? p : p + 5) == (link || hit));
+            XCHECK(CPU_EIP == (hit ? pc + sizeof code + 0x1d : pc + 5));
+            XCHECK(CPU_EDX == i + link);
+            XCHECK(CPU_EAX == (hit ? 0x75310000 + i : 0x98765432));
+            XCHECK(CPU_EBX == CPU_EAX && fs->flag == flags && memp_read32(entry) == pte);
+            XCHECK((cpu_rs_page(page, CPU_PAGE_READ_DATA) != NULL) == (kind != 3 && kind != 4));
+            if (!link) {
+                load_clocks = 100 - CPU_REMCLOCK;
+                XCHECK(hit ? load_clocks > 0 : !load_clocks);
+            } else {
+                int head_clocks = a->op[0].cycles + a->op[1].cycles + rs_branch_cost(&a->op[2]);
+                XCHECK(100 - CPU_REMCLOCK == head_clocks + load_clocks);
+            }
+        }
+    }
+    rs_mp_id = cpu;
+    memp_write32(entry, slot);
+    CPU_STATSAVE = saved;
+    rs_mp_tlb_clear();
+    a->plan = b->plan = (RSPlan){0};
+    XCHECK(laddr2paddr(linear, CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE) == physical);
+    XCHECK(laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_PAGE_USER_MODE) == physical);
+    printf("RS chain: 2048 direct/linked FS checks path %u issue %u OK\n", path, issue);
+    return 1;
+}
+
 static int cache_sets(uint32_t linear, unsigned physical)
 {
     unsigned id = 98000;
@@ -2108,6 +2200,10 @@ static int cache_sets(uint32_t linear, unsigned physical)
         XCHECK(cache_itlb(linear, physical, linear + 4096, 33, path));
         XCHECK(cache_itlb(linear, physical, 0xfffff000, 4, path));
         XCHECK(cache_itlb(linear, physical, 0xfffff000, 5, path));
+    }
+    for (RSPath path = RS_SUPER; path <= RS_SUPER_WP; ++path) {
+        XCHECK(cache_supervisor_fs(linear, physical, path, false));
+        XCHECK(cache_supervisor_fs(linear, physical, path, true));
     }
     XCHECK(cache_prefetch(linear, physical));
     XCHECK(cache_mmx(linear, physical));

@@ -60,8 +60,8 @@ static inline bool rs_far_link(const RSOp *o)
 }
 enum {
     RS_FAR_STACK = 16, RS_LOW_IVT = 32, RS_PRIVILEGED = 64, RS_FS_SHIFT = 7,
-    RS_USER_FS_R = RS_DATA_R << RS_FS_SHIFT, RS_USER_FS_W = RS_DATA_W << RS_FS_SHIFT,
-    RS_USER_FS = RS_USER_FS_R | RS_USER_FS_W
+    RS_PAGED_FS_R = RS_DATA_R << RS_FS_SHIFT, RS_PAGED_FS_W = RS_DATA_W << RS_FS_SHIFT,
+    RS_PAGED_FS = RS_PAGED_FS_R | RS_PAGED_FS_W
 };
 enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
 typedef struct {
@@ -72,7 +72,7 @@ typedef struct {
     // instead read this snapshot until a control write ends the chain.
     union {
         uint32_t base[6];
-        struct { uint32_t control[4], user_fs; };
+        struct { uint32_t control[4], fs_base; };
     };
     uint16_t selector[6];
     uint32_t pc, push_flags, prev_sp, recorded;

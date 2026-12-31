@@ -144,7 +144,7 @@ static inline unsigned rs_flat_permissions(const CPU_STAT *c, unsigned seg)
 }
 
 // Direct access to constant offsets in the first page of a paged
-// user's FS segment. Loads must not require a previous store, e.g.
+// FS segment. Loads must not require a previous store, e.g.
 // after a context switch. Keep the full read/write check for stores.
 // No descriptor access or fault on speculative use.
 static inline unsigned rs_fs_permissions(const CPU_STAT *c)

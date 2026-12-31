@@ -108,10 +108,12 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
         x.control[1] = CPU_CR1;
         x.control[2] = CPU_CR2;
         x.control[3] = CPU_CR3;
-        if (path == RS_USER) {
+        // A segment load or CPU switch ends a chain. Check the current
+        // FS descriptor once, then guard each linked access with its mask.
+        if (path >= RS_USER) {
             unsigned fs = x.ram ? rs_fs_permissions(&CPU_STATSAVE.cpu_stat) : 0;
-            x.blocked |= RS_USER_FS & ~(fs << RS_FS_SHIFT);
-            x.user_fs = CPU_STAT_SREGBASE(RS_FS);
+            x.blocked |= RS_PAGED_FS & ~(fs << RS_FS_SHIFT);
+            x.fs_base = CPU_STAT_SREGBASE(RS_FS);
         }
     }
     if (path == RS_REAL) {
@@ -169,7 +171,7 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
     for (;;) {
 #if defined(__aarch64__) && defined(__clang__)
         _Static_assert(RS_ENTRIES == 65536, "all hint values must select a slot");
-        if (path == RS_USER) {
+        if (path == RS_USER || path == RS_SUPER_WP) {
             const RSBlock *hint = &rs_blocks[b->next_slot];
             __builtin_prefetch(&hint->tag, 0, 3);
             __builtin_prefetch(&hint->plan.generation, 0, 3);
@@ -301,7 +303,7 @@ follow:
 #if defined(__aarch64__) && defined(__clang__)
         // Only warm the decoder's metadata, never guest memory. The
         // actual target and every permission/byte guard remain live.
-        if (path == RS_USER) b->next_slot = (uint16_t)(next - rs_blocks);
+        if (path == RS_USER || path == RS_SUPER_WP) b->next_slot = (uint16_t)(next - rs_blocks);
 #endif
         b = next;
         if (b->mode != mode || b->plan.path != path || b->tag != key || b->plan.generation != generation ||
@@ -326,8 +328,8 @@ follow:
             code = rs_fetch_window(pc, &available);
             if (!code) break;
         }
-        bool same = path == RS_USER ? rs_same_window(b, code, available) :
-                    b->size <= available && rs_same(b, code);
+        bool same = (path == RS_USER || path == RS_SUPER_WP) ?
+                    rs_same_window(b, code, available) : b->size <= available && rs_same(b, code);
         if (!same || (b->padding && !rs_padding_safe(pc, b->size))) break;
     }
 
@@ -375,11 +377,11 @@ follow:
     return true;
 }
 
-// A flat paged CPL3 chain never enters far real-mode gates or executes
-// privileged control-register writes. Keep that hot loop separate while
-// sharing every mapping, instruction identity, timer and exit guard.
+// Specialize the hot flat user and write-protected supervisor loops.
+// Both retain the same mapping, instruction, timer and exit guards.
 bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
 {
     if (b->plan.path == RS_USER) return run_path(b, pc, code, RS_USER);
+    if (b->plan.path == RS_SUPER_WP) return run_path(b, pc, code, RS_SUPER_WP);
     return run_path(b, pc, code, b->plan.path);
 }

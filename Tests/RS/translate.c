@@ -2488,6 +2488,77 @@ static void flat_hma(void)
     printf("PM32: %u A20, HMA, XMS, device and code-alias guards OK\n", count);
 }
 
+// Only paged supervisor loads can borrow a direct kernel FS page.
+// Keep a completed register move on a miss, but never retire the load
+// or use the user mapping or the CPU-local ID in place of ordinary RAM.
+static void supervisor_segment(void)
+{
+    const uint8_t code[] = {
+        0x89,0xca, 0x64,0xa1,0x20,0,0,0, 0x89,0xc3
+    };
+    TestTLB map[RS_TLB_COUNT] = {0};
+    uint8_t data[4096] = {0};
+    RSBlock block = {.tag = 0x5000};
+    RSCode out;
+    for (unsigned path = RS_SUPER; path <= RS_SUPER_WP; ++path) {
+        rs_decode_block(&block, code, sizeof code, RS_OP32 | RS_AS32);
+        assert(block.count == 3 && rs_lower_chain(&block, &out, path));
+        assert(block.plan.count == 3 && block.plan.chain_ram == RS_PAGED_FS_R);
+        assert(!rs_region_node(&block));
+        RSNative run = rs_host_publish(out.words, out.bytes);
+        assert(run);
+        unsigned clocks = 0;
+        for (unsigned j = 0; j < 3; ++j) clocks += block.op[j].cycles;
+        for (unsigned i = 0; i < 4096; ++i) {
+            uint32_t addr = (i * 181u << 12) + 0x20;
+            switch (i & 15) {
+            case 1: addr += 1; break;
+            case 2: addr += 4092 - 0x20; break;
+            case 3: addr = 4; break; // linear sum wraps to the first page
+            case 4: addr += 4093 - 0x20; break;
+            case 5: addr = 0xffffffff; break;
+            }
+            TestTLB *p = &map[(addr >> 12) & RS_TLB_MASK];
+            *p = (TestTLB){(addr & ~4095u) | 1, 0, data, 0x101};
+            bool hit = (i & 15) < 4 || (i & 15) >= 10;
+            switch (i & 15) {
+            case 6: p->tag ^= 0x80000000; break;
+            case 7: p->tag = 0; break;
+            case 8: p->flags = 0x102; break; // user only
+            case 9: p->flags = 1; p->physical = 0xfee00000; p->page = NULL; break;
+            }
+            page_tag(p);
+            RSChain x = { .ram = map, .fs_base = addr - 0x20,
+                          .local_address = 0xfee00020, .local_value = 0xa5000000 };
+            RSFrame *s = &x.frame;
+            uint32_t v = 0x32100000 + i;
+            if (hit) memcpy(data + (addr & 4095), &v, 4);
+            s->budget = 100;
+            s->r[RS_CX] = i + 1;
+            s->r[RS_AX] = 0x6789;
+            s->r[RS_BX] = 0x9876;
+            run(&x);
+            assert(rs_unpack(s->iterations).count == (hit ? 3 : 1));
+            assert(s->r[RS_DX] == i + 1);
+            assert(s->r[RS_AX] == (hit ? v : 0x6789));
+            assert(s->r[RS_BX] == (hit ? v : 0x9876));
+            assert(s->budget == 100 - (int)(hit ? clocks : block.op[0].cycles));
+        }
+        block.op[1].disp = 4092;
+        assert(rs_lower_chain(&block, &out, path));
+        block.op[1].disp = 4093;
+        assert(!rs_lower_chain(&block, &out, path));
+        block.op[1].disp = 0;
+        block.op[1].base = RS_SI;
+        assert(!rs_lower_chain(&block, &out, path));
+        block.op[1].base = RS_NONE;
+        block.op[1].src = RS_AX;
+        block.op[1].dst = RS_MEM;
+        assert(!rs_lower_chain(&block, &out, path));
+    }
+    puts("chain: 8192 paged supervisor FS reads, MMIO and partial exits");
+}
+
 // Read-only, write-only and mixed chains need distinct FS guards.
 static void user_segment(void)
 {
@@ -2503,13 +2574,13 @@ static void user_segment(void)
         // The modern user path links two-instruction fragments.
         assert(b.count == 2 && rs_lower_chain_target(&b, &out, RS_USER, RS_CHAIN_XMM));
         assert(b.plan.count == 2);
-        assert(b.plan.chain_ram == (write ? RS_USER_FS_W : RS_USER_FS_R));
+        assert(b.plan.chain_ram == (write ? RS_PAGED_FS_W : RS_PAGED_FS_R));
         assert(!rs_region_node(&b));
     }
     rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
     assert(b.count == 4 && !rs_lower_chain(&b, &out, RS_SUPER));
     assert(rs_lower_chain(&b, &out, RS_USER) && b.plan.count == 4);
-    assert(b.plan.chain_ram == RS_USER_FS && !rs_region_node(&b));
+    assert(b.plan.chain_ram == RS_PAGED_FS && !rs_region_node(&b));
     RSNative fn = rs_host_publish(out.words, out.bytes);
     assert(fn);
     static RSUserMap pages;
@@ -2519,17 +2590,17 @@ static void user_segment(void)
     rs_user_grant(&pages, 0x5000 | rs_user_bits(), original);
     for (unsigned i = 0; i < 1024; ++i) {
         unsigned slot = i % 3;
-        RSChain x = {.ram = &pages, .user_fs = (slot + 1) * 4096, .code = original};
+        RSChain x = {.ram = &pages, .fs_base = (slot + 1) * 4096, .code = original};
         x.frame.r[RS_CX] = 0x32100000 + i;
         x.frame.budget = 500;
         uint32_t a = 0x11110000 + i, z = 0;
         memcpy(ram[slot], &a, 4);
         memset(ram[slot] + 4092, 0, 4);
-        if (i & 4) x.user_fs += 1;
-        if (i & 8) x.user_fs = 0x4000; // no read permission
-        if (i & 16) x.user_fs = 0x1ffe; // initial read crosses the page
+        if (i & 4) x.fs_base += 1;
+        if (i & 8) x.fs_base = 0x4000; // no read permission
+        if (i & 16) x.fs_base = 0x1ffe; // initial read crosses the page
         if (i & 32) {
-            x.user_fs = (slot + 1) * 4096;
+            x.fs_base = (slot + 1) * 4096;
             x.code = ram[slot] + 4092; // exact alias of the destination
         }
         fn(&x);
@@ -2766,6 +2837,7 @@ int main(int argc, char **argv)
     }
     count_shifts();
     user_segment();
+    supervisor_segment();
     {
         // IMUL leaves the incoming ZF alone on the baseline path.
         // An Intel 386 must supply its own ZF or leave the trace.

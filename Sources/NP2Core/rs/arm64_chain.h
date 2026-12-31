@@ -49,8 +49,11 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
     unsigned k = o->kind;
     bool flat = path >= RS_FLAT;
     if (rs_locked(o)) return false;
+    // The paged supervisor path only accepts a constant FS load. Its
+    // page and access rights come from the current CPU's data TLB.
     if (flat && rs_memory(o) && o->seg != RS_SS && o->seg != RS_DS)
-        return path == RS_USER && k == RS_MOV && o->seg == RS_FS && o->width == 4 &&
+        return path >= RS_USER && k == RS_MOV && o->seg == RS_FS && o->width == 4 &&
+               (path == RS_USER || !rs_stores(o)) &&
                (o->mode & RS_AS32) && o->base == RS_NONE && o->index == RS_NONE && o->disp <= 4092;
     if (path == RS_USER && level >= RS_CHAIN_XMM && rs_chain_vector(o)) {
         unsigned cc = o->cc;
@@ -168,7 +171,7 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
             if (stack) flow->ram |= rs_access(RS_SS, push || call);
             if (rs_memory(o)) {
                 unsigned access = rs_access(o->seg, rs_stores(o));
-                flow->ram |= path == RS_USER && o->seg == RS_FS ? access << RS_FS_SHIFT : access;
+                flow->ram |= path >= RS_USER && o->seg == RS_FS ? access << RS_FS_SHIFT : access;
             }
             if (pos.writer) flow->save[pos.writer - 1] = true;
             if (rs_stores(o) || push || call) flow->alias = true;
@@ -266,11 +269,11 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
         op2(e, 0x0b000000, a, a, b);
     }
 
+    if (e->path >= RS_USER && seg == RS_FS) {
+        access_reg(e, false, 4, b, frame, CHAIN_SLOT(fs_base));
+        op2(e, 0x0b000000, a, a, b);
+    }
     if (e->path == RS_USER) {
-        if (seg == RS_FS) {
-            access_reg(e, false, 4, b, frame, CHAIN_SLOT(user_fs));
-            op2(e, 0x0b000000, a, a, b);
-        }
         // Select the write array in parallel with extracting the page.
         // Both paths use the same unmodified 20-bit page number.
         _Static_assert(sizeof(uintptr_t) == 8 && RS_USER_PAGES == (1u << 20) &&
@@ -304,7 +307,7 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
     access_reg(e, false, 4, b, ptr, 0);
     bool super = e->path == RS_SUPER || e->path == RS_SUPER_WP;
     unsigned permission = rs_page_key(e->path, write);
-    bool io = local && super && !write && width == 4;
+    bool io = local && super && seg != RS_FS && !write && width == 4;
     if (io) {
         access_reg(e, false, 4, r, ptr, 16);
         require_bit(e, side, b, 0);
