@@ -665,7 +665,7 @@ int MEMCALL cpu_rs_display_movsd(UINT32 dst, UINT32 src, UINT bytes)
 		if (!r->host_page || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
 		source = r->host_page;
 	} else {
-		if (r->host_page || r->paddr - ND2_BASE > ND2_SIZE - CPU_PAGE_SIZE) return 0;
+		if (r->host_page || r->paddr - ND2_BASE > nd2_texture_end(&rs_nd2) - CPU_PAGE_SIZE) return 0;
 		source = (const UINT8 *)rs_nd2.pixels + (r->paddr - ND2_BASE);
 		if (w->fast_flags & TLBF_DIRECT_WRITE) {
 			if (!w->host_page || w->paddr < CPU_PAGE_SIZE) return 0;
@@ -675,7 +675,7 @@ int MEMCALL cpu_rs_display_movsd(UINT32 dst, UINT32 src, UINT bytes)
 			return 1;
 		}
 	}
-	if (w->host_page || w->paddr - ND2_BASE > ND2_SIZE - CPU_PAGE_SIZE) return 0;
+	if (w->host_page || w->paddr - ND2_BASE > nd2_texture_end(&rs_nd2) - CPU_PAGE_SIZE) return 0;
 	return nd2_copy_forward(&rs_nd2, w->paddr + TLB_PAGE_OFFSET(dst),
 	                     source + TLB_PAGE_OFFSET(src), bytes);
 #else

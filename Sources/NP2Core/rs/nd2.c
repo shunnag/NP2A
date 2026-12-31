@@ -340,23 +340,36 @@ static void touched(ND2 *d, unsigned start, unsigned end)
 
 #include "nd2_lfb_store.h"
 
+// Both scalar and string stores retire the same cached textures. Only
+// the part in the original 64 MiB can affect scanout or an LFB lock.
+static void stored(ND2 *d, unsigned off, unsigned end)
+{
+    if (end > ND2_SIZE) {
+        if (off < ND2_TEXTURE_END) d->texture_epoch = 0;
+        nd2_mark_vram(d, off < ND2_SIZE ? ND2_SIZE : off, end);
+        if (off >= ND2_SIZE) return;
+        end = ND2_SIZE;
+    }
+    touched(d, off, end);
+    if (d->lfb.window) nd2_lfb_store(d, off, end);
+}
+
 bool nd2_copy_forward(ND2 *d, uint32_t addr, const uint8_t *source, unsigned bytes)
 {
     uint32_t off = addr - ND2_BASE;
     if (!d->pixels || !source || !bytes || bytes > ND2_PAGE || ((bytes | off) & 3) ||
-        off > ND2_SIZE - bytes || (off & (ND2_PAGE - 1)) > ND2_PAGE - bytes) return false;
+        off > nd2_texture_end(d) - bytes || (off & (ND2_PAGE - 1)) > ND2_PAGE - bytes) return false;
     uint8_t *out = (uint8_t *)d->pixels + off;
     // Forward MOVS into its own source repeats the preceding pattern.
     // Never turn that case into a memmove.
     if ((uintptr_t)out > (uintptr_t)source && (uintptr_t)out - (uintptr_t)source < bytes) return false;
     // A fragment can affect a subsequent source read on the same bus.
     // Preserve that ordering for VRAM-to-window copies via scalar MMIO.
-    if (d->lfb.window && (uintptr_t)source - (uintptr_t)d->pixels < ND2_SIZE &&
+    if (d->lfb.window && (uintptr_t)source - (uintptr_t)d->pixels < nd2_texture_end(d) &&
         nd2_lfb_overlap(&d->lfb, off, off + bytes)) return false;
     nd2_sync(d); // either end can alias a pending copy
     memmove(out, source, bytes);
-    touched(d, off, off + bytes);
-    if (d->lfb.window) nd2_lfb_store(d, off, off + bytes);
+    stored(d, off, off + bytes);
     return true;
 }
 
@@ -1598,15 +1611,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     if (off <= ND2_SIZE - n || (d->vram && off <= ND2_APERTURE - n)) {
         nd2_sync(d);
         memcpy((uint8_t *)d->pixels + off, &value, n);
-        unsigned end = off + n;
-        if (end > ND2_SIZE) {
-            if (off < ND2_TEXTURE_END) d->texture_epoch = 0;
-            nd2_mark_vram(d, off < ND2_SIZE ? ND2_SIZE : off, end);
-            if (off >= ND2_SIZE) return;
-            end = ND2_SIZE;
-        }
-        touched(d, off, end);
-        if (d->lfb.window) nd2_lfb_store(d, off, end);
+        stored(d, off, off + n);
         return;
     }
     off = addr - ND2_CONTROL;

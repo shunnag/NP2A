@@ -91,9 +91,56 @@ static int span_guards(void)
     CPU_STAT_CPL = CPU_STAT_USER_MODE = 0;
     return 1;
 }
+
+// First and last texture pages can be copied only on the expanded GPU.
+// Neither the unused gap nor the device bitmap heap participates.
+static int span_texture_guards(int heap)
+{
+    enum { RAM = 0x62000, R = 0x80402000, D = 0x80404000, A = 0x80406000 };
+    static const unsigned offsets[] = {
+        ND2_SIZE, ND2_TEXTURE_END - ND2_PAGE, ND2_TEXTURE_END,
+        ND2_DDB_FIRST, ND2_APERTURE - ND2_PAGE, ND2_APERTURE
+    };
+    VERIFY(rs_nd2.gpu && !!rs_nd2.vram == heap);
+    rs_nd2.written = rs_nd2.changed_end = 0;
+    rs_nd2.changed_start = ND2_SIZE;
+    rs_nd2.dirty = false;
+    for (unsigned i = 0; i < sizeof offsets / sizeof *offsets; ++i) {
+        unsigned off = offsets[i];
+        uint32_t addr = ND2_BASE + off;
+        memp_write32(0x61010, addr | 7);
+        memp_write32(0x61018, addr | 7);
+        tlb_flush_all();
+        VERIFY(warm(D, R, addr, RAM) && warm(R, A, RAM, addr));
+        rs_nd2.texture_epoch = 55;
+        if (!heap || off >= ND2_TEXTURE_END) {
+            VERIFY(!cpu_rs_display_movsd(D, R, ND2_PAGE));
+            VERIFY(!cpu_rs_display_movsd(R, A, ND2_PAGE));
+            VERIFY(!nd2_copy_forward(&rs_nd2, addr, mem + RAM, ND2_PAGE));
+            VERIFY(rs_nd2.texture_epoch == 55);
+            continue;
+        }
+        uint8_t *vram = (uint8_t *)rs_nd2.pixels + off;
+        memset(rs_nd2.vram, 0, sizeof *rs_nd2.vram);
+        memset(mem + RAM, 0x3b + i, ND2_PAGE);
+        VERIFY(!cpu_rs_display_movsd(D + 4, A, 32) && rs_nd2.texture_epoch == 55);
+        VERIFY(cpu_rs_display_movsd(D, R, ND2_PAGE));
+        VERIFY(!memcmp(mem + RAM, vram, ND2_PAGE) && !rs_nd2.texture_epoch);
+        ND2VramPages bits = {0};
+        unsigned page = (off - ND2_SIZE) / ND2_PAGE;
+        bits.bits[page/64] = UINT64_C(1) << (page%64);
+        VERIFY(!memcmp(rs_nd2.vram, &bits, sizeof bits));
+        rs_nd2.texture_epoch = 77;
+        memset(mem + RAM, 0, ND2_PAGE);
+        VERIFY(cpu_rs_display_movsd(R, A, ND2_PAGE));
+        VERIFY(!memcmp(mem + RAM, vram, ND2_PAGE) && rs_nd2.texture_epoch == 77);
+        VERIFY(!rs_nd2.dirty && !rs_nd2.written && !rs_nd2.changed_end && rs_nd2.changed_start == ND2_SIZE);
+    }
+    return 1;
+}
 #endif
 
-__attribute__((visibility("default"))) int nd2_span_test(void)
+__attribute__((visibility("default"))) int nd2_span_test(int heap)
 {
 #if defined(__aarch64__)
     enum { R = 0x80402000, D = 0x80404000, A = 0x80406000 };
@@ -118,7 +165,11 @@ __attribute__((visibility("default"))) int nd2_span_test(void)
     for (unsigned i = 0; i < 6; ++i)
         memp_write32(0x61008 + i * 4, (i < 2 ? 0x62000u : ND2_BASE) + (i & 1) * 4096 + 7);
     tlb_flush_all();
-    VERIFY(span_guards());
+    VERIFY(span_guards() && span_texture_guards(heap));
+    /* With the optional heap the second page is a texture. Test the
+       boundary with the same short counts, faults and alias patterns. */
+    unsigned base = heap ? ND2_SIZE - ND2_PAGE : 0;
+    uint8_t *video = (uint8_t *)rs_nd2.pixels + base;
 
     /* Compare the complete register file, remaining cycles, A/D bits,
        physical bytes, dirty bounds and DTLB after each partial REP. */
@@ -137,6 +188,7 @@ __attribute__((visibility("default"))) int nd2_span_test(void)
     I386STAT expected = {0};
     unsigned changed = 0, end = 0, written = 0, cases = 0;
     bool dirty = false;
+    uint64_t epoch = 0, pages = 0;
     for (unsigned i = 0; i < sizeof(pairs)/sizeof(*pairs); ++i)
     for (unsigned flags = 0; flags < 8; ++flags)
     for (unsigned j = 0; j < sizeof(counts)/sizeof(*counts); ++j)
@@ -155,11 +207,13 @@ __attribute__((visibility("default"))) int nd2_span_test(void)
             memset(mem + 0x60000, 0, 0x2000);
             memp_write32(0x60000 + (R >> 22) * 4, 0x61007);
             for (unsigned n = 0; n < 6; ++n)
-                memp_write32(0x61008 + n * 4, (n < 2 ? 0x62000u : ND2_BASE) + (n & 1) * 4096 + 7);
+                memp_write32(0x61008 + n * 4, (n < 2 ? 0x62000u : ND2_BASE + base) + (n & 1) * 4096 + 7);
             for (unsigned n = 0; n < 8192; ++n) {
                 mem[0x62000+n] = (uint8_t)(n*113 ^ (n>>7));
-                ((uint8_t *)rs_nd2.pixels)[n] = (uint8_t)(n*29 + (n>>3) + 2);
+                video[n] = (uint8_t)(n*29 + (n>>3) + 2);
             }
+            if (heap) rs_nd2.vram->bits[0] = 0;
+            rs_nd2.texture_epoch = 1;
             rs_nd2.movsd = fast;
             rs_nd2.dirty = false;
             rs_nd2.written = rs_nd2.changed_end = 0;
@@ -174,17 +228,20 @@ __attribute__((visibility("default"))) int nd2_span_test(void)
             VERIFY(entries);
             if (!fast) {
                 expected = CPU_STATSAVE;
-                memcpy(frame, rs_nd2.pixels, sizeof(frame));
+                memcpy(frame, video, sizeof(frame));
                 memcpy(saved, mem + 0x60000, sizeof(saved));
                 memcpy(tlb, entries, sizeof(tlb));
                 changed = rs_nd2.changed_start;
                 end = rs_nd2.changed_end;
                 written = rs_nd2.written;
                 dirty = rs_nd2.dirty;
+                epoch = rs_nd2.texture_epoch;
+                if (heap) pages = rs_nd2.vram->bits[0];
             } else {
+                VERIFY(epoch == rs_nd2.texture_epoch && (!heap || pages == rs_nd2.vram->bits[0]));
                 VERIFY(!memcmp(&expected, &CPU_STATSAVE, sizeof(expected)));
                 VERIFY(!memcmp(saved, mem + 0x60000, sizeof(saved)));
-                VERIFY(!memcmp(frame, rs_nd2.pixels, sizeof(frame)));
+                VERIFY(!memcmp(frame, video, sizeof(frame)));
                 VERIFY(!memcmp(tlb, entries, sizeof(tlb)));
                 VERIFY(changed == rs_nd2.changed_start && end == rs_nd2.changed_end &&
                        written == rs_nd2.written && dirty == rs_nd2.dirty);
@@ -192,7 +249,10 @@ __attribute__((visibility("default"))) int nd2_span_test(void)
         }
         ++cases;
     }
-    printf("NPDISP: %u REP MOVSD comparisons, RAM, VRAM, aliases, page permissions and timing OK\n", cases);
+    printf("NPDISP: %u REP MOVSD comparisons, RAM, VRAM, aliases, page permissions and timing OK%s\n",
+           cases, heap ? " (texture boundary)" : "");
+#else
+    (void)heap;
 #endif
     return 1;
 }

@@ -507,6 +507,8 @@ static void offscreen_bitmaps(void)
     assert(get(0x30) == ND2_APERTURE && (get(0x28) & 0xe0000) == 0x60000);
     put(24, 1);
     device.dirty = false;
+    // DDB expansion alone must not grant bulk access to the texture heap.
+    assert(!nd2_copy_forward(&device, ND2_BASE + ND2_SIZE, ram, 16));
     enum { W = 6, H = 4, STEP = ND2_PAGE, FIRST = ND2_DDB_FIRST, LAST = ND2_APERTURE - H*STEP };
     uint32_t q[25] = {0x10000, 100, 16, 0x78, SURFACE, SURFACE, 0, 0, 0, RECT, POINT,
                        0, BRUSH, 0, 0xcccc, FIRST};
