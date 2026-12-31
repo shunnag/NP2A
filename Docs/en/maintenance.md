@@ -84,6 +84,8 @@ The update to [NeiroKit 0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)
 
 With [0.48.0](https://github.com/shunnag/NeiroKit/releases/tag/0.48.0), GS and XG use whole semitones for pitch bend range. `guestBendRange` measures the output frequency, including cents in GM. `sgPartAssignmentAcrossBankAndState` changes the SG part assignment in XG and checks bank switches and state restoration on each machine, including explicitly disabling all slots.
 
+[0.50.0](https://github.com/shunnag/NeiroKit/releases/tag/0.50.0) updates SoundFont sample interpolation, reuse of filtered pairs and the processing of early reflections in XG. For build 19, check the preset and restored pitch in ten states produced by 0.48.0 across the two machine types.
+
 Use these commands with the same directory to save a held note with a generated test SoundFont before an update and load it afterwards.
 
 ```sh

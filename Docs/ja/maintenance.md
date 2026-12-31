@@ -84,6 +84,8 @@ NeiroKit [0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)への更新�
 
 [0.48.0](https://github.com/shunnag/NeiroKit/releases/tag/0.48.0)では、GS・XGのピッチベンド幅に半音単位の値を使います。`guestBendRange` はGMのセント指定も含めて実際の出力周波数を測ります。`sgPartAssignmentAcrossBankAndState` はXGでSGのパート割り当てを変更し、全スロットをオフにした場合も含めてSoundFontの切り替えとステート復元を両機種で検査します。
 
+[0.50.0](https://github.com/shunnag/NeiroKit/releases/tag/0.50.0) では、SoundFont のサンプル補間、フィルター処理を共有する発音、XG の初期反射音の処理が変わりました。ビルド19では 0.48.0 で作成した両機種の計10件のステートを読み込み、音色と復元後の音程を検査します。
+
 次のコマンドでテスト用のSoundFontと演奏中のステートを作れます。更新前に保存し、同じフォルダを指定して更新後に読み込みます。
 
 ```sh

@@ -1,6 +1,6 @@
 Subject: sound: use ymfm-fix for OPN, OPNA, OPN3L, OPN2C and OPL3
 Upstream-Status: not reported
-Dependency: madscient/ymfm-fix eda2226b07c931233e52b6c1ce38f2edc64c3f6d
+Dependency: madscient/ymfm-fix 0c9a187b58107c31a29ca3e06d7267585e2bca02
 
 What: Build with SUPPORT_YMFM_FIX and the NP2 adapter. Leave board I/O,
 ADPCM, PCM86, WAV rhythm, the S98 logger and IRQ scheduling with NP2.
