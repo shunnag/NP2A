@@ -51,18 +51,21 @@ typedef struct {
     float fraction;
 } RS8Mip;
 
-// Bias the signed footprint (including TEXLDB) before any clamp. With
-// MIPFILTER disabled MAXMIPLEVEL is ignored, even on a full chain.
-static inline RS8Mip rs8_choose_mip(unsigned u, unsigned v, unsigned mip, unsigned min_filter, unsigned mag,
+// Bias the signed footprint (including TEXLDB) before any clamp.
+static inline float rs8_biased_lod(unsigned u, unsigned mip, float lod)
+{
+    if (!(u & RS8_MIP_EXT)) return lod;
+    unsigned bits = rs8_bias_word(u, mip);
+    return lod + RS8_MIP_FLOAT(bits);
+}
+
+// With MIPFILTER disabled MAXMIPLEVEL is ignored, even on a full chain.
+static inline RS8Mip rs8_select_mip(unsigned u, unsigned v, unsigned mip, unsigned min_filter, unsigned mag,
                                    unsigned last, float lod)
 {
-    unsigned first = 0, mode = mip & 3u;
-    if (u & RS8_MIP_EXT) {
-        unsigned bits = rs8_bias_word(u, mip);
-        lod += RS8_MIP_FLOAT(bits);
-        if (mode > 1) first = rs8_max_mip(u);
-        if (first > last) first = last;
-    }
+    unsigned mode = mip & 3u;
+    unsigned first = (u & RS8_MIP_EXT) && mode > 1 ? rs8_max_mip(u) : 0;
+    if (first > last) first = last;
     RS8Mip result = {first, (lod > (float)first ? min_filter : mag) >= 2, 0.f};
     if (!(lod > (float)first) || !last || mode <= 1) return result;
     if (lod >= (float)last) result.level = last;
@@ -72,6 +75,12 @@ static inline RS8Mip rs8_choose_mip(unsigned u, unsigned v, unsigned mip, unsign
         result.fraction = lod - (float)result.level;
     }
     return result;
+}
+
+static inline RS8Mip rs8_choose_mip(unsigned u, unsigned v, unsigned mip, unsigned min_filter, unsigned mag,
+                                   unsigned last, float lod)
+{
+    return rs8_select_mip(u, v, mip, min_filter, mag, last, rs8_biased_lod(u, mip, lod));
 }
 
 // The fixed colour op is idle during a programmable ps_1_4 draw.
@@ -126,12 +135,8 @@ static inline RS8TmuSample rs8_tmu_sample(unsigned word, unsigned u, unsigned v,
     // multiplying or converting it to an integer on either renderer.
     unsigned detail = !(d > 0.f) ? 0 : d >= 255.f ? 255u : (unsigned)(d * (float)scale);
     if (detail > cap) detail = cap;
-    float lod = rs8_mip_lod(v, raw, phase);
-    RS8Mip p = rs8_choose_mip(u, v, mip, min_filter, mag, last, lod);
-    if (u & RS8_MIP_EXT) {
-        unsigned bits = rs8_bias_word(u, mip);
-        lod += RS8_MIP_FLOAT(bits);
-    }
+    float lod = rs8_biased_lod(u, mip, rs8_mip_lod(v, raw, phase));
+    RS8Mip p = rs8_select_mip(u, v, mip, min_filter, mag, last, lod);
     if ((mip & 3u) <= 1 || !(lod > 0.f)) lod = 0.f;
     if (lod > (float)last) lod = (float)last;
     unsigned fixed = (unsigned)(lod * 256.f);

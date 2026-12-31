@@ -100,10 +100,8 @@ static double signed_reference(unsigned value, unsigned mask)
     return v < -maximum ? -1. : (double)v / maximum;
 }
 
-// CxV8U8 stores the first two components only. Project after all
-// filtering, including the last pair of slices and anisotropic taps.
-// Vertex textures on Windows 2000 use five-bit linear weights on each
-// spatial axis. The ordinary pixel path keeps its own filter precision.
+// Vertex textures on Windows 2000 use five-bit weights on each axis,
+// including LOD. The pixel path keeps its own filter precision.
 static void check_vertex_filter_grid(void)
 {
     uint32_t texels[9];
@@ -131,14 +129,49 @@ static void check_vertex_filter_grid(void)
         assert(mix.x == .75f*w && mix.y == .75f*(1.f-w) && mix.z == .75f*w);
         RS8Color pixel = rs8_ps_filter(ram, &volume, 0, uv, uv.x, 0, (RS8Color)0, 0);
         assert(pixel.x == f && pixel.y == 1.f-f && pixel.z == f);
+        // The mip coordinate uses the same grid, including carry into
+        // the last level. The pixel sampler retains the exact fraction.
+        RS8UV corner = {.75f,.75f};
+        a = rs8_vs_filter(ram, &plane, 0, corner, 0, f);
+        b = rs8_vs_filter(ram, &plane, 5, corner, 0, f);
+        c = rs8_vs_filter(ram, &volume, 0, corner, .75f, f);
+        assert(a.x == 1.f-w && b.y == a.x && c.z == a.x && c.w == 1.f);
+        pixel = rs8_ps_filter(ram, &volume, 0, corner, .75f, f, (RS8Color)0, 0);
+        assert(pixel.z == 1.f-f);
+        RS8Stage nearest = stage;
+        nearest.mip = 2;
+        RS8Mip sample = rs8_vs_mip(&nearest, 2, f);
+        assert(sample.level == (j >= 16) && !sample.fraction);
     }
     // Point samples on opposite sides of a texel boundary must not merge.
     plane.stage.mag = plane.stage.min = 1;
     RS8Color point = rs8_vs_filter(ram, &plane, 0, (RS8UV){.499f,.501f}, 0, 0);
     assert(!point.x && point.y == 1.f);
+    // A half-step bias must be added before rounding. MAXMIPLEVEL
+    // limits the levels but cannot turn a minifying sample into MAG.
+    stage.u |= RS8_MIP_EXT | (2u << 11);
+    stage.mip |= 0x3c800000u; // +1/64
+    stage.mag = 1;
+    RS8Mip m = rs8_vs_mip(&stage, 8, 0);
+    assert(m.level == 2 && !m.linear && !m.fraction);
+    m = rs8_vs_mip(&stage, 8, 1.f/128.f);
+    assert(m.level == 2 && m.linear && !m.fraction);
+    m = rs8_vs_mip(&stage, 8, 2.f + 1.f/32.f);
+    assert(m.level == 2 && m.linear && m.fraction == 2.f/32.f);
+    m = rs8_vs_mip(&stage, 8, 0x1.fffffep127f);
+    assert(m.level == 7 && m.linear && !m.fraction);
+    m = rs8_vs_mip(&stage, 8, -4.f);
+    assert(m.level == 2 && !m.linear && !m.fraction);
+    stage.mip = 1; // MIPFILTER = NONE
+    m = rs8_vs_mip(&stage, 8, 1.f);
+    assert(!m.level && m.linear && !m.fraction);
+    assert(!rs8_vs_mip(&stage, 1, 1.f/64.f).linear);
+    assert(rs8_vs_mip(&stage, 1, 3.f/128.f).linear);
     puts("RS-GPU: vertex filter weights, plane, cube, volume, mip and pixel isolation OK");
 }
 
+// CxV8U8 stores the first two components only. Project after all
+// filtering, including the last pair of slices and anisotropic taps.
 static void check_cxv8u8(void)
 {
     const unsigned fmt = RS8_CXV8U8;

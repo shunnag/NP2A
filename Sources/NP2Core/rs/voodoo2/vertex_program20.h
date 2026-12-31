@@ -68,16 +68,26 @@ static inline bool rs8_vs20_cond(const RS8VS20 *vs, unsigned selector)
     return ((vs->control.booleans >> (selector & 15)) & 1) != (selector >> 4);
 }
 
-// Match Windows D3D9 software VP. TEXLDL uses five-bit spatial weights
-// at the selected mip, independently of the pixel raster profile. Decode
-// CxV8U8 per texel so opposite horizontal normals still give zero Z.
+// Windows D3D9 software VP rounds the biased TEXLDL level before point
+// selection or blending. MIN versus MAG uses that signed level before
+// MAXMIPLEVEL. Only positive levels below the chain length need rounding.
+static inline RS8Mip rs8_vs_mip(const RS8Stage *s, unsigned levels, float lod)
+{
+    lod = rs8_biased_lod(s->u, s->mip, lod);
+    if (lod > 0.f && lod < (float)levels) lod = rs8_five_bit_position(lod);
+    unsigned filter = lod > 0.f ? s->min : s->mag;
+    return rs8_select_mip(s->u, s->v, s->mip, filter, filter, levels - 1, lod);
+}
+
+// Use five-bit spatial weights independently of the pixel raster profile.
+// Decode CxV8U8 per texel so opposite horizontal normals still give zero Z.
 static inline RS8Color rs8_vs_filter(const uint8_t *ram, const RS8PSMap *m, unsigned face,
                                       RS8UV uv, float z, float lod)
 {
     const RS8Image *im = &m->face[face];
     if (!im->levels) return (RS8Color)0;
     const RS8Stage *s = &m->stage;
-    RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, im->levels - 1, lod);
+    RS8Mip p = rs8_vs_mip(s, im->levels, lod);
     return m->depth ? rs8_volume_mip(ram, m, uv, z, p, 1)
                     : rs8_filter_levels(ram, im, s, uv, p, true, im->format == RS8_CXV8U8);
 }
