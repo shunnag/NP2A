@@ -2542,6 +2542,10 @@ def playback(args, binary, path, cpu_profile=None):
         elapsed = last[-1][0] - last[0][0]
         print(f"Last {elapsed:.1f} s: {100 * (last[-1][1] - last[0][1]) / elapsed:.2f}% of one Mac core")
     print(f"Muted playback: {r['audio']['underruns']} underruns, {r['audio']['droppedFrames']} frames dropped")
+    audio = r["audio"]
+    if "underrunFrames" in audio and audio.get("sampleRate", 0) > 0:
+        missing = audio["underrunFrames"]
+        print(f"Padded audio: {missing} frames, {1000 * missing / audio['sampleRate']:.3f} ms total")
     if args.compare_app:
         require(len(last) > 1 and 55 <= elapsed <= 60, "Not enough final-minute CPU samples")
         require(98 <= r["speedPercent"] <= 102, "Playback could not keep up with the guest clock")
@@ -2568,8 +2572,9 @@ def playback(args, binary, path, cpu_profile=None):
         publication_times(log, pacing)
     for row in rows:
         if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
+            missing = ("padded", row["audioUnderrunFrames"]) if "audioUnderrunFrames" in row else ()
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
-                  "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
+                  "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"], *missing)
     if frame and args.rsinfo is None:
         fd = r["floppy"]
         require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and

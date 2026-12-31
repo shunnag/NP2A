@@ -238,6 +238,7 @@ extension BootTests {
             #expect(stats.renderedFrames == 2560)
             #expect(stats.pulledFrames == UInt64(min(2560, target)))
             #expect(stats.underruns == (buffer == .standard ? 2 : 0))
+            #expect(stats.underrunFrames == UInt64(max(0, 2560 - target)))
             #expect(stats.droppedFrames == 0)
             #expect(EmulatorCore.audioAvailable == max(0, target - 2560))
         }

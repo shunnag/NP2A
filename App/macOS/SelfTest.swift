@@ -885,6 +885,7 @@ enum SelfTest {
                     "skippedAudioFrames": skipped ?? 0,
                     "seconds": seconds(pausedAt - runStart - pausedTime),
                     "processCPUSeconds": Double(processCPU) / 1e9,
+                    "underrunFrames": stats?.underrunFrames ?? 0,
                     "underruns": stats?.underruns ?? 0, "droppedFrames": stats?.droppedFrames ?? 0
                 ] as [String: Any]
             }
