@@ -2,7 +2,7 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β8 および β7 の本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
-[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。共通の20件に版ごとの修正を加え、β8には計23件、β7には計21件を使用します。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
+[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。共通の21件に版ごとの修正を加え、β8には計24件、β7には計22件を使用します。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
 
 | 版 | その版だけで使う差分 | ソースZIPのSHA-256 |
 | --- | --- | --- |
@@ -17,6 +17,7 @@
 | [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
 | [MMXとSSE2のシフト](rev108b7-packed-shift.patch) | PSRADの上位2要素、シフト量と境界値 | [test-sse-alias.py](test-sse-alias.py) |
 | [MOVSS](rev108b7-movss.patch) | 32ビットの転送で宛先上位を保持するレジスタ形と消去するメモリ読み込み | [test-sse-alias.py](test-sse-alias.py) |
+| [80286のLOCK](rev108b7-i286-lock.patch) | NP2 x64で先行するセグメント指定と反復指定を維持 | [test-i286-lock.py](test-i286-lock.py) |
 | [システム・IDE・サウンドのBIOS](rev108b7-rom-complete.patch) | 短いROMから一部のデータがメモリに残る | [test-rom.py](test-rom.py) |
 | [GP-IB BIOS](rev108b7-gpib-reset.patch) | ファイルの閉じ忘れと短いROMの一部がメモリに残る問題 | [test-gpib.py](test-gpib.py) |
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
@@ -43,6 +44,7 @@ NP2A-RSの作業ツリーからレビュー用のZIPを作るには、下記の 
 src="/path/to/np21w-src-rev108-scanlines-v2.zip"
 python3 Patches/NP21W/test-sep-clock.py "$src"
 python3 Patches/NP21W/test-pit-tsc.py "$src"
+python3 Patches/NP21W/test-i286-lock.py "$src"
 python3 Patches/NP21W/test-rom.py "$src"
 python3 Patches/NP21W/test-gpib.py "$src"
 python3 Patches/NP21W/test-state.py "$src"
@@ -59,6 +61,24 @@ python3 Patches/NP21W/test-pci-function.py "$src"
 python3 Patches/NP21W/test-npmouse.py "$src"
 python3 Patches/NP21W/test-wheel.py "$src"
 ```
+
+## NP2 x64でLOCKより前の指定が消える
+
+β7・β8の `win9x/np2vs2019.vcxproj` のRelease x64は、80286に `i286c` を使います。Win32側は `i286x`、NP21側はIA-32なので、この変更の対象外です。
+
+- ESとSSを別のセグメントにして、BP=8、AX=57B3hから `26 F0 89 46 00` を実行します。修正前はF0で一度処理が切れ、続行するとSS:8に書き込みます。修正後は1命令でES:8に書き込み、次の命令で通常のセグメントに戻ります。
+- DF=0、CX=3から `F2 F0 AA` を実行します。修正前は反復が外れ、1回しか書き込みません。修正後は3回書き込みます。途中で実行時間を使い切った場合は、次の実行区間の先頭から続けられるよう、命令開始位置を先頭の接頭辞に戻します。
+- F0を現在の命令表の中で処理します。2クロックの消費と接頭辞の上限は維持します。V30は初期化時に80286の表をコピーするため、3表とも従来のF0処理を明示します。F1の動作も保ちます。
+
+[単独試験](test-i286-lock.py)では実際の接頭辞処理と命令表を読み、オペランドの代わりに実行時の状態を記録します。両版で修正前の分断を再現し、修正後は10通りの命令列、セグメントの復帰、接頭辞7個と8個の境界、F1、V30の3表を確認しました。アドレス検査と未定義動作の検査を有効にしています。
+
+```sh
+python3 Patches/NP21W/test-i286-lock.py "$src" --bin /path/to/llvm-mingw/bin
+```
+
+`--bin` を指定すると、公式のRelease x64設定を読み、修正前後の `i286c_mn.c` と `v30patch.c` をLLVM-MinGWでコンパイルします。両版の計4組とも命令列が変わり、公開する命令表と関数名は同じで、警告の増加はありませんでした。
+
+実際のメモリ書き込み、反復再開と[実機記録](https://github.com/SingleStepTests/80286/tree/9cfe9fa10a10738dc41c9c3f7c3402ec052d6642)の照合は、同じ修正を施した[NP2kaiベースのNP2Aで実施](https://github.com/shunnag/NP2A/blob/0d7d2bc726ab565362fbe238c76e379a0af5ffd4/Docs/upstream-reports/15-i286-lock-prefix.md)しました。80286の対象113,743件で記録との差が17件から0件になりました。NP2 x64実行ファイル全体の動作や外部バスの排他制御は未検証です。
 
 ## β8で命令を再開するときのRF
 
@@ -140,7 +160,7 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 
 ## エミュレータ本体の変更対象をWindows向けにコンパイルする
 
-ホイール関係を除く本体用の差分を対象にします。β8は19件で20ファイル、β7は17件で18ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+ホイール関係とNP2 x64の80286を除くNP21本体用の差分を対象にします。β8は19件で20ファイル、β7は17件で18ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \

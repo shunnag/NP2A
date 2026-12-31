@@ -137,7 +137,13 @@ def build(root, tools, platform, source, params, *, tsc_call=None):
         symbol = ("_" if platform == "Win32" else "") + "pccore_tsc_now"
         if (symbol in used) != tsc_call:
             raise SystemExit(f"{platform} {source}: unexpected reference to {symbol}")
-    if not functions:
+    if source == "i286c/i286c_mn.c":
+        # These handlers are static. Only the three opcode tables are public.
+        tables = {name for name in re.findall(r"^\S+\s+[RD]\s+(\S+)$", nm, re.M)
+                  if not name.startswith(".refptr.")}
+        if tables != {"i286op", "i286op_repe", "i286op_repne"}:
+            raise SystemExit(f"{source}: unexpected opcode tables: {tables}")
+    elif not functions:
         raise SystemExit(f"{source}: no external functions found")
     return code(obj, machine), functions, warnings
 
