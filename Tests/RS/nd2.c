@@ -2255,6 +2255,58 @@ static unsigned bind_linear(ND2Lfb p)
     return command(ND2_LFB_BEGIN);
 }
 
+static void linear_texture_heap(void)
+{
+    assert(nd2_create(&device, page, ram));
+    device.ddb = true;
+    assert(nd2_expand_vram(&device));
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu);
+    pixels = device.pixels;
+    enum { W = 640, H = 480, ROW = 2 * ND2_LFB_PITCH21, SIZE = ROW * H,
+           TOP = ND2_TEXTURE_END - SIZE, RGB = 4 << 20 };
+    put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
+    ND2Lfb p = {.version=ND2_LFB_RAW, .window=TOP, .stride=ROW, .width=W, .height=H,
+                .color=RGB, .pitch=2*W, .right=W, .bottom=H, .test=7, .src=4, .write_rgb=1};
+    for (unsigned i = 0; i < 6; ++i) {
+        ND2Lfb bad = p;
+        if (i == 0) bad.window += 4;
+        if (i == 1) bad.window = ND2_SIZE - 4;
+        if (i == 2) bad.window = ND2_DDB_FIRST;
+        if (i == 3) bad.color = ND2_SIZE;
+        if (i == 4) { bad.version = ND2_LFB_READ_RGB; bad.readback = TOP + 4; }
+        if (i == 5) { bad.version = ND2_LFB_READ_RGB; bad.readback = TOP - 4; }
+        assert(bind_linear(bad) == ND2_INVALID && !device.lfb.window);
+    }
+    uint16_t *rgb = (uint16_t *)((uint8_t *)pixels + RGB);
+    rgb[0] = 0x07e0;
+    rgb[W*H-1] = 0xf800;
+    unsigned last = (H-1)*ROW + (W-1)*2;
+    assert(bind_linear(p) == ND2_OK);
+    assert(nd2_read(&device, ND2_BASE + TOP, 2) == 0x07e0);
+    assert(nd2_read(&device, ND2_BASE + TOP + last, 2) == 0xf800);
+    uint32_t pair = 0x001ff800;
+    assert(nd2_copy_forward(&device, ND2_BASE + TOP, (const uint8_t *)&pair, 4));
+    assert(rgb[0] == 0xf800 && rgb[1] == 31);
+    assert(!nd2_copy_forward(&device, ND2_BASE + TOP, (const uint8_t *)rgb, 4));
+    assert(command(ND2_LFB_END) == ND2_OK);
+    p.version = ND2_LFB_READ_RGB;
+    p.window = ND2_SIZE;
+    p.readback = TOP - SIZE;
+    assert(bind_linear(p) == ND2_OK);
+    nd2_write(&device, ND2_BASE + p.window + last, 2, 31);
+    assert(rgb[W*H-1] == 31 && nd2_read(&device, ND2_BASE + p.readback + last, 2) == 31);
+    assert(device.written <= ND2_SIZE && command(ND2_LFB_END) == ND2_OK);
+    for (unsigned i = 0; i < ND2_EXTRA_PAGES; ++i) {
+        unsigned at = ND2_SIZE + i * ND2_PAGE;
+        bool expected = (at >= TOP && at < ND2_TEXTURE_END) ||
+                        i == last / ND2_PAGE || i == (p.readback + last - ND2_SIZE) / ND2_PAGE;
+        assert(((device.vram->bits[i / 64] >> (i % 64)) & 1) == expected);
+    }
+    nd2_destroy(&device);
+    puts("RS-GPU LFB: sparse seeds, paired readback, heap boundaries and ordered copies OK");
+}
+
 static void linear_1555(void)
 {
     enum { W = 640, H = 480, WIN = 16 << 20, RGB = 4 << 20, Z = 8 << 20 };
@@ -2268,9 +2320,9 @@ static void linear_1555(void)
     put(24, 2);
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
     assert(bind_linear(p) == ND2_INVALID);
-    assert(!nd2_lfb_active_valid(&device.state, 0, false, &p));
+    assert(!nd2_lfb_active_valid(&device, &device.state, 0, false, &p));
     assert(command(ND2_1555_ON) == ND2_OK);
-    assert(nd2_lfb_active_valid(&device.state, 0, true, &p));
+    assert(nd2_lfb_active_valid(&device, &device.state, 0, true, &p));
     for (unsigned i = 0; i < 6; ++i) {
         ND2Lfb q = p;
         if (!i) q.version = ND2_LFB_REPLY;
@@ -2280,9 +2332,9 @@ static void linear_1555(void)
         if (i == 4 || i == 5) {
             q.version = i == 4 ? ND2_LFB_READ_RGB : ND2_LFB_READ_Z;
             q.readback = WIN + 4096 * H;
-            assert(nd2_lfb_active_valid(&device.state, 0, false, &q));
+            assert(nd2_lfb_active_valid(&device, &device.state, 0, false, &q));
         }
-        assert(!nd2_lfb_active_valid(&device.state, 0, true, &q));
+        assert(!nd2_lfb_active_valid(&device, &device.state, 0, true, &q));
         assert(bind_linear(q) == ND2_INVALID);
     }
     assert(bind_linear(p) == ND2_OK);
@@ -2366,12 +2418,12 @@ static void linear_argb(void)
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_LFB32, ND2_D24X4S4));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_Z24, ND2_GLIDE_LFB32));
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
-    assert(bind_linear(p) == ND2_INVALID && !nd2_lfb_active_valid(&device.state, 0, false, &p));
+    assert(bind_linear(p) == ND2_INVALID && !nd2_lfb_active_valid(&device, &device.state, 0, false, &p));
     put(16, 32); put(20, W*4); put(24, ND2_XRGB);
-    assert(nd2_lfb_active_valid(&device.state, RGB, false, &p));
-    assert(!nd2_lfb_active_valid(&device.state, RGB + 4, false, &p));
-    assert(!nd2_lfb_active_valid(&device.state, Z, false, &p));
-    assert(!nd2_lfb_active_valid(&device.state, WIN, false, &p));
+    assert(nd2_lfb_active_valid(&device, &device.state, RGB, false, &p));
+    assert(!nd2_lfb_active_valid(&device, &device.state, RGB + 4, false, &p));
+    assert(!nd2_lfb_active_valid(&device, &device.state, Z, false, &p));
+    assert(!nd2_lfb_active_valid(&device, &device.state, WIN, false, &p));
     for (unsigned i = 0; i < 32; ++i) {
         ND2Lfb q = p;
         switch (i) {
@@ -2408,7 +2460,7 @@ static void linear_argb(void)
         case 30: q.wide.stencil = 2; break;
         case 31: q.width = 0; break;
         }
-        assert(!nd2_lfb_active_valid(&device.state, 0, false, &q));
+        assert(!nd2_lfb_active_valid(&device, &device.state, 0, false, &q));
         assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
     }
 
@@ -3094,6 +3146,7 @@ int main(void)
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
+    linear_texture_heap();
     offscreen_bitmaps();
     shape_commands();
     submit_commands();

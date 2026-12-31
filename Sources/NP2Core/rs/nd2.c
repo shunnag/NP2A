@@ -160,12 +160,13 @@ bool nd2_swap_valid(const ND2State *s, uint32_t visible, ND2Swap swap)
            (swap.request & ND2_LINE) < modes[s->mode].height;
 }
 
-bool nd2_lfb_active_valid(const ND2State *s, uint32_t visible, bool argb1555, const ND2Lfb *p)
+bool nd2_lfb_active_valid(const ND2 *d, const ND2State *s, uint32_t visible, bool argb1555, const ND2Lfb *p)
 {
     if (!nd2_scan_valid(s, visible)) return false;
     Size m = modes[s->mode];
-    if (s->active == ND2_XRGB) return !argb1555 && nd2_lfb_valid32(p, m.width, m.height, visible);
-    return nd2_lfb_valid(p, m.width, m.height, visible, argb1555);
+    unsigned limit = nd2_texture_end(d);
+    if (s->active == ND2_XRGB) return !argb1555 && nd2_lfb_valid32(p, m.width, m.height, visible, limit);
+    return nd2_lfb_valid(p, m.width, m.height, visible, argb1555, limit);
 }
 
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
@@ -338,11 +339,10 @@ static void touched(ND2 *d, unsigned start, unsigned end)
     d->dirty = true;
 }
 
-#include "nd2_lfb_store.h"
-
-// Both scalar and string stores retire the same cached textures. Only
-// the part in the original 64 MiB can affect scanout or an LFB lock.
-static void stored(ND2 *d, unsigned off, unsigned end)
+// A lock texture, unlike its colour and depth destinations, may use
+// sparse pages. Seeding a lock or reflecting a readback must mark them
+// without recursively feeding the lock's own pixel pipeline.
+static void nd2_record_write(ND2 *d, unsigned off, unsigned end)
 {
     if (end > ND2_SIZE) {
         if (off < ND2_TEXTURE_END) d->texture_epoch = 0;
@@ -351,6 +351,13 @@ static void stored(ND2 *d, unsigned off, unsigned end)
         end = ND2_SIZE;
     }
     touched(d, off, end);
+}
+
+#include "nd2_lfb_store.h"
+
+static void stored(ND2 *d, unsigned off, unsigned end)
+{
+    nd2_record_write(d, off, end);
     if (d->lfb.window) nd2_lfb_store(d, off, end);
 }
 

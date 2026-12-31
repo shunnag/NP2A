@@ -134,6 +134,21 @@ static inline int nd2_lfb_span(uint32_t base, uint32_t pitch, unsigned line, uns
            base <= 64u * 1024 * 1024 - rows * pitch;
 }
 
+#if defined(RS_XPDM_GUEST) && !defined(RS_XPDM_DDI9)
+#define nd2_lfb_texture(b, p, w, h, end) ((void)(end), nd2_lfb_span(b, p, w, h))
+#else
+// Only unbound lock textures can occupy the upper DirectDraw heap.
+// A single allocation cannot straddle the boundary between heaps.
+static inline int nd2_lfb_texture(uint32_t base, uint32_t pitch, unsigned line, unsigned rows,
+                                  unsigned texture_end)
+{
+    const unsigned split = 64u * 1024 * 1024;
+    if (base < split) return nd2_lfb_span(base, pitch, line, rows);
+    return texture_end == 192u * 1024 * 1024 && base <= texture_end &&
+           !((base | pitch) & 3) && pitch >= line && pitch <= 4096 && pitch * rows <= texture_end - base;
+}
+#endif
+
 static inline int nd2_lfb_blend(unsigned f)
 {
     return f <= 7 || f == 15;
@@ -157,7 +172,7 @@ static inline int nd2_rgb_in_range(uint32_t rgb, uint32_t low, uint32_t high)
 // Use the same checks at bind and when restoring an in-progress lock.
 // All additions below are bounded by the span tests and the mode.
 static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan,
-                                int argb1555)
+                                int argb1555, unsigned texture_end)
 {
     enum { HEAP = 3 * 1024 * 1024 };
     unsigned bytes = nd2_lfb_size(p->format);
@@ -178,7 +193,7 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
         (p->fog & ~(ND2_LFB_MULT2 | ND2_LFB_ADD2)) > 4 ||
         (p->fog && !(p->fog & 255)) || p->fog_color > 0xffffff) return 0;
     unsigned stride = nd2_lfb_stride(p);
-    if (!nd2_lfb_span(p->window, stride, width * bytes, height) || p->window < HEAP ||
+    if (!nd2_lfb_texture(p->window, stride, width * bytes, height, texture_end) || p->window < HEAP ||
         !nd2_lfb_span(scan, width * 2, width * 2, height)) return 0;
     unsigned end = p->window + stride * height, visible = scan + width * 2 * height;
     if (p->window < visible && end > scan) return 0;
@@ -205,7 +220,7 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
         if (!p->pitch) return 0;
     } else if (p->version != ND2_LFB_READ_Z || !p->z) return 0;
     unsigned r = p->readback, pitch = ND2_LFB_PITCH21 * 2;
-    if (r < HEAP || !nd2_lfb_span(r, pitch, width * 2, height)) return 0;
+    if (r < HEAP || !nd2_lfb_texture(r, pitch, width * 2, height, texture_end)) return 0;
     unsigned limit = r + pitch * height;
     return (r >= end || limit <= p->window) && (r >= visible || limit <= scan) &&
            (r >= rgb || limit <= p->color) && (r >= z_end || limit <= p->z);
@@ -229,7 +244,8 @@ static inline int nd2_lfb_alpha_factor(unsigned f)
 // The source window is always private. AUX formats use color1 and
 // zaColor and can still paint on the selected colour page. The
 // colour surface may coincide with scanout but may not straddle it.
-static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan)
+static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan,
+                                  unsigned texture_end)
 {
     enum { HEAP = 3 * 1024 * 1024 };
     const ND2Lfb32 *a = &p->wide;
@@ -249,7 +265,7 @@ static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned heig
         (p->fog & ~(ND2_LFB_MULT2 | ND2_LFB_ADD2)) > 4 ||
         (p->fog && !(p->fog & 255)) || p->fog_color > 0xffffff) return 0;
     unsigned row = width * 4;
-    if (p->window < HEAP || !nd2_lfb_span(p->window, p->stride, width * bytes, height) ||
+    if (p->window < HEAP || !nd2_lfb_texture(p->window, p->stride, width * bytes, height, texture_end) ||
         !nd2_lfb_span(scan, row, row, height) || (scan && scan < HEAP) ||
         !nd2_lfb_span(p->color, p->pitch, row, height) ||
         (p->color < HEAP && (p->color || p->pitch != row))) return 0;

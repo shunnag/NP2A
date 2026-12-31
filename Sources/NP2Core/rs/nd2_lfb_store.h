@@ -17,7 +17,7 @@ static inline void nd2_lfb_publish(ND2 *d, unsigned row, unsigned x, uint16_t va
     const ND2Lfb *p = &d->lfb;
     unsigned at = p->readback + 2 * (row * ND2_LFB_PITCH21 + x);
     memcpy((uint8_t *)d->pixels + at, &value, 2);
-    touched(d, at, at + 2);
+    nd2_record_write(d, at, at + 2);
 }
 
 // A raw write lock can still be read by the application. A discarded
@@ -58,7 +58,7 @@ static void nd2_lfb_seed(ND2 *d, const ND2Lfb *p)
             }
         }
     }
-    touched(d, p->window, p->window + p->height * p->stride);
+    nd2_record_write(d, p->window, p->window + p->height * p->stride);
 }
 
 // Share the triangle stencil tests, including write masks and the
@@ -193,7 +193,7 @@ static unsigned nd2_lfb_command(ND2 *d, unsigned op)
     unsigned w, h;
     if (d->lfb.window || d->swap.request || !nd2_geometry(d, &w, &h) ||
         !nd2_request(d, &next, sizeof next) ||
-        !nd2_lfb_active_valid(&d->state, d->scan_base, d->argb1555, &next)) return ND2_INVALID;
+        !nd2_lfb_active_valid(d, &d->state, d->scan_base, d->argb1555, &next)) return ND2_INVALID;
     nd2_sync(d);
     if (next.version == ND2_LFB_RAW || next.version == ND2_LFB_RAW1555) nd2_lfb_seed(d, &next);
     d->lfb = next;

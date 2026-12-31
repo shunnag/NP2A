@@ -311,7 +311,7 @@ static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWO
         p.z = r->depth;
         p.z_pitch = r->zPitch;
     } else if (f->packed_depth || f->zHandle || r->zPitch) return FALSE;
-    if (!nd2_lfb_valid32(&p, width, height, scan)) return FALSE;
+    if (!nd2_lfb_valid32(&p, width, height, scan, texture_end9())) return FALSE;
     DWORD format = nd2_lfb_size32(p.format) == 4 ? RS8_8888 : RS8_565;
     for (unsigned i = 0; i < f->used; ++i) {
         const RS8Image *image = f->images + i;

@@ -535,7 +535,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                       request.version == ND2_LFB_REPLY || readback)) &&
                      (request.mode <= 4 || primary->glide_alpha) && (request.chroma <= 1 || range) &&
                      nd2_lfb_valid(&request, primary->width, primary->height,
-                                   primary->registers[ND2_SCAN / 4], argb1555) &&
+                                   primary->registers[ND2_SCAN / 4], argb1555, texture_end9()) &&
                      packet8(primary->registers, escape, &request);
             }
             if (ok) primary->lfb_window = request.window;

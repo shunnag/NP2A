@@ -148,6 +148,7 @@ static int nd2_lfb_argb_test(int resume)
         .wide = {.alpha_func = 7, .stencil = 1, .st_func = 7, .st_pass = 6,
                  .st_write = 255, .rgb_src = 1, .rgb_dst = 5, .alpha_src = 4}
     };
+    if (rs_nd2.vram) lfb.window = ND2_TEXTURE_END - lfb.stride * lfb.height;
     uint32_t rgb = ND2_BASE + lfb.color + 4, z = ND2_BASE + lfb.z + 4;
     uint32_t src = ND2_BASE + lfb.window + 4;
     if (!resume) {
@@ -194,6 +195,10 @@ __attribute__((visibility("default"))) int nd2_lfb_test(int resume, int paired)
     if (paired) {
         lfb.version = ND2_LFB_READ_RGB;
         lfb.readback = 0x600000;
+    }
+    if (rs_nd2.vram) {
+        lfb.window += ND2_SIZE;
+        if (paired) lfb.readback = ND2_TEXTURE_END - 2 * ND2_LFB_PITCH21 * lfb.height;
     }
     if (!resume) {
         memp_write16(ND2_BASE + lfb.color + 2, 31);

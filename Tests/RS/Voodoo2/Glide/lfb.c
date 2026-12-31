@@ -32,6 +32,16 @@ static void check_mapping(void)
     assert(!lfb_mapping(&m, BASE, BASE, LFB_LIMIT, END-2, 4));
     assert(!lfb_mapping(&m, 0xff000000, 0xff000000, LFB_LIMIT, 0xff000000, 4));
     assert(!m.base && !m.first);
+    enum { TOP = BASE + LFB_EXTENDED };
+    assert(!lfb_mapping(&m, BASE, END, TOP - END - 4096, END, 4096));
+    assert(!lfb_mapping(&m, BASE, END, UINT32_MAX, END, 4096));
+    assert(lfb_mapping(&m, BASE, END, TOP - END, TOP - 4096, 4096));
+    assert(!lfb_contains(&m, COLOR, 4) && !lfb_contains(&m, TOP-3, 4));
+    assert(!lfb_mapping(&m, BASE, COLOR, END - COLOR, COLOR, 4));
+    assert(lfb_mapping(&m, BASE, COLOR, TOP - COLOR, COLOR, 4));
+    assert(lfb_contains(&m, END, 4) && lfb_contains(&m, TOP-4, 4));
+    m = (LfbMapping){0};
+    assert(!lfb_mapping(&m, 0xf5000000, 0xf5000000, LFB_EXTENDED, 0xf5000000, 4));
 }
 
 static void check_channels(void)

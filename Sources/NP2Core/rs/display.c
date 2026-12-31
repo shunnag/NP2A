@@ -290,7 +290,7 @@ bool rs_nd2_save(STFLAGH file)
     }
     if (rs_nd2.lfb.window) {
         if (!rs_nd2.gpu || rs_nd2.swap.request ||
-            !nd2_lfb_active_valid(&header.state, rs_nd2.scan_base, rs_nd2.argb1555, &rs_nd2.lfb)) return false;
+            !nd2_lfb_active_valid(&rs_nd2, &header.state, rs_nd2.scan_base, rs_nd2.argb1555, &rs_nd2.lfb)) return false;
         header.size |= LFB_IMAGE;
     }
     if (tall) header.state.mode |= GPU_TALL_MODE;
@@ -560,7 +560,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         }
         if (linear) {
             if (queued || statflag_read(file, &lfb, sizeof lfb) ||
-                !nd2_lfb_active_valid(&header.state, base, argb1555, &lfb)) return false;
+                !nd2_lfb_active_valid(&rs_nd2, &header.state, base, argb1555, &lfb)) return false;
             sum = update_crc(sum, &lfb, sizeof lfb);
         }
         extra = pointer_bytes;

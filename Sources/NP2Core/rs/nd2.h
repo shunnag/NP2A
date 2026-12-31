@@ -323,7 +323,7 @@ static inline void nd2_sync(ND2 *d)
 }
 
 bool nd2_swap_valid(const ND2State *, uint32_t visible, ND2Swap);
-bool nd2_lfb_active_valid(const ND2State *, uint32_t visible, bool argb1555, const ND2Lfb *);
+bool nd2_lfb_active_valid(const ND2 *, const ND2State *, uint32_t visible, bool argb1555, const ND2Lfb *);
 void nd2_check_swap(ND2 *);
 void nd2_record_flip(ND2 *);
 

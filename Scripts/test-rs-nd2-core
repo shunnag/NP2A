@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             env["NP2A_RS_NPDISP_EFFECTS"] = "1"
         if mode == "submit-save":
             env["NP2A_RS_NPDISP_SUBMIT"] = "1"
-        if mode in ("vram-save", "vram-restore", "movsd-heap"):
+        if mode in ("vram-save", "vram-restore", "movsd-heap") or mode.endswith("-lfb-heap") or mode.endswith("-lfb-read-heap"):
             env["NP2A_RS_NPDISP_DDB"] = "vram"
         subprocess.run([exe, machine, mode, state, *extra, *malformed], check=True, env=env)
         # These disposable corrupt copies are used by a single invocation.
@@ -467,6 +467,13 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     # Validate the active lock before adding the private tall-plane tag.
     run("save-xrgb-gpu1-tall-lfb")
     run("restore-xrgb-gpu1-tall-lfb")
+
+    # Restore a lock whose unbound texture and optional paired readback
+    # are in sparse video memory. Keep scanout and both destinations low.
+    for mode in ("565-lfb-heap", "565-1555-lfb-heap", "565-lfb-read-heap", "xrgb-lfb-heap"):
+        run(f"save-{mode}")
+        run(f"restore-{mode}")
+    print("RS-GPU: Glide RGB565/1555/8888 locks and paired readback in the upper texture heap OK")
 
     # Exercise an active lock with and without a gamma ramp. Check
     # offsets and compare modes even on images with a valid checksum.
