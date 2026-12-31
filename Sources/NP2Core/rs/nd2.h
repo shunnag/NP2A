@@ -332,6 +332,10 @@ typedef struct ND2 {
     // Host diagnostics only. Never part of the saved state or guest counters.
     bool track_gdi;
     uint64_t dd_keyed_blits;
+    struct {
+        uint64_t xlate, surface, source, mask, adjustment, rop;
+        uint64_t blackonwhite, whiteonblack, halftone, other, extent, snapshot;
+    } scale_limits;
     struct { uint64_t accepted, declined; } gdi_calls[9];
 } ND2;
 

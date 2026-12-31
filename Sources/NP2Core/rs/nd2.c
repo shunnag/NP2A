@@ -83,6 +83,23 @@ void nd2_destroy(ND2 *d)
 {
     if (d->gpu_finish) d->gpu_finish();
     if (d->track_gdi) {
+        const struct { const char *name; uint64_t value; } limits[] = {
+            {"xlate", d->scale_limits.xlate},
+            {"surface", d->scale_limits.surface},
+            {"source", d->scale_limits.source},
+            {"mask", d->scale_limits.mask},
+            {"adjustment", d->scale_limits.adjustment},
+            {"rop", d->scale_limits.rop},
+            {"blackonwhite", d->scale_limits.blackonwhite},
+            {"whiteonblack", d->scale_limits.whiteonblack},
+            {"halftone", d->scale_limits.halftone},
+            {"other", d->scale_limits.other},
+            {"extent", d->scale_limits.extent},
+            {"snapshot", d->scale_limits.snapshot},
+        };
+        for (unsigned i = 0; i < sizeof limits / sizeof *limits; ++i)
+            if (limits[i].value) fprintf(stderr, "RS-SCALE limit=%s count=%llu\n", limits[i].name,
+                                         (unsigned long long)limits[i].value);
         if (d->dd_keyed_blits)
             fprintf(stderr, "RS-DD source-key=%llu\n", (unsigned long long)d->dd_keyed_blits);
         for (unsigned i = 1; i < sizeof d->gdi_calls / sizeof d->gdi_calls[0]; ++i) {

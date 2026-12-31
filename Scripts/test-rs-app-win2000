@@ -334,6 +334,7 @@ GDI_PROBES = {
     "text": (0x52535458, 8192, 7, "TEXT", "Japanese and Latin text"),
     "fx": (0x52534658, 1024, 8, "EFFECTS", "gradients, alpha, colour keys and lines"),
     "scale": (0x52535343, 1024, 8, "SCALE", "clipped and overlapping stretches"),
+    "lines": (0x52534c4e, 2048, 18, "EFFECTS", "integer lines in eight directions and split clips"),
 }
 
 
@@ -2465,12 +2466,14 @@ def playback_log(log, timed, capacity=32 * 1024 * 1024):
                     drain.result()
 
 
-def gdi_traffic(stream):
+def gdi_traffic(stream, scale_limits=None):
     # A mode change or reset can close a device. Aggregate the numeric
     # diagnostics across all devices without copying arbitrary log lines.
     names = {1: "text", 2: "stretch", 3: "stretch-rop", 4: "line", 6: "colour-key",
              7: "alpha", 8: "gradient"}
     totals = {}
+    limits = re.compile(rb"RS-SCALE limit=(xlate|surface|source|mask|adjustment|rop|blackonwhite|"
+                        rb"whiteonblack|halftone|other|extent|snapshot) count=([0-9]{1,20})\n?")
     pattern = re.compile(rb"RS-GDI op=([1234678]) accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
     for line in stream:
         match = pattern.fullmatch(line)
@@ -2479,6 +2482,9 @@ def gdi_traffic(stream):
             key = names[op]
             a, d = totals.get(key, (0, 0))
             totals[key] = a + accepted, d + declined
+        elif scale_limits is not None and (reason := limits.fullmatch(line)):
+            key = reason[1].decode("ascii")
+            scale_limits[key] = scale_limits.get(key, 0) + int(reason[2])
     return totals
 
 
@@ -2693,11 +2699,14 @@ def playback(args, binary, path, cpu_profile=None):
     check_raster_options(path / "log", args)
     if args.gdi_counts or args.gdi_probe:
         with (path / "log").open("rb") as stream:
-            totals = gdi_traffic(stream)
+            limits = {}
+            totals = gdi_traffic(stream, limits)
         if args.gdi_counts:
             require(totals, "No GDI packet counters found in the app log")
         for name, (accepted, declined) in totals.items():
             print(f"GDI packets (whole boot): {name} accepted={accepted} declined={declined}")
+        for name, count in sorted(limits.items()):
+            print(f"GDI stretch constraint (whole boot): {name}={count}")
     if args.texture_heap:
         check_gpu_option(path / "log", "texture_end_mb", 192, "texture heap")
         print("RS-GPU host: 64 MiB general and 128 MiB texture memory")

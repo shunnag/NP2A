@@ -22,19 +22,77 @@ static bool line_steps(int64_t p, int dir, int low, int high, int64_t *first, in
     return *first < *end;
 }
 
-// DrvLineTo omits the last pixel. Limit this to the three cases
-// without rounding ties, which include the Windows 2000 desktop bevels.
+// Each integer coordinate on the longer axis selects one pixel. On the
+// Windows 2000 DIB, a tie chooses the smaller coordinate on the other
+// axis (above for shallow lines, left for steep ones). Reverse the tie
+// bias when walking towards smaller coordinates. Exclude the last point.
+static void sloped_line(ND2 *d, unsigned w, Rect r, uint32_t colour,
+                        int64_t x, int64_t y, int sx, int sy, int64_t ax, int64_t ay)
+{
+    bool steep = ay > ax;
+    int64_t run = steep ? ay : ax, rise = steep ? ax : ay;
+    int64_t bias = (run - ((steep ? sx : sy) > 0)) / 2;
+    int64_t first = 0, end = run;
+    // Clip along the major axis first. Keep the original phase even if
+    // the start lies outside the surface or a hole cuts the line in two.
+    if (!(steep ? line_steps(y, sy, r.top, r.bottom, &first, &end)
+                : line_steps(x, sx, r.left, r.right, &first, &end))) return;
+    int64_t low = 0, high = rise + 1;
+    if (!(steep ? line_steps(x, sx, r.left, r.right, &low, &high)
+                : line_steps(y, sy, r.top, r.bottom, &low, &high))) return;
+    // Minor displacement at step n is floor((n*rise + bias) / run).
+    // Invert it to intersect the minor clip with [first,end).
+    if (low > 0) {
+        int64_t a = (low * run - bias + rise - 1) / rise;
+        if (first < a) first = a;
+    }
+    if (high <= rise) {
+        int64_t b = (high * run - bias + rise - 1) / rise;
+        if (end > b) end = b;
+    }
+    if (first >= end) return;
+    int64_t phase = first * rise + bias;
+    int64_t minor = phase / run;
+    phase %= run;
+    x += sx * (steep ? minor : first);
+    y += sy * (steep ? first : minor);
+    int pos = (int)(y * w + x);
+    int step = steep ? sy * (int)w : sx;
+    int carry = steep ? sx : sy * (int)w;
+    int a = pos, b = pos;
+    for (int64_t n = first; n < end; ++n) {
+        d->pixels[pos] = colour;
+        if (a > pos) a = pos;
+        if (b < pos) b = pos;
+        pos += step;
+        phase += rise;
+        if (phase >= run) {
+            phase -= run;
+            pos += carry;
+        }
+    }
+    touched(d, (unsigned)a * 4, (unsigned)(b + 1) * 4);
+}
+
+// Keep the constant-stride path for axes and 45-degree lines.
 static unsigned solid_line(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, unsigned count)
 {
     if (q->surfaces != 9 || !q->arg[1] || q->value[4] != 0x0d0d || q->value[5] > 0xffffff)
         return UNSUPPORTED;
     int64_t x = (int32_t)q->value[0], y = (int32_t)q->value[1];
     int64_t dx = (int32_t)q->value[2] - x, dy = (int32_t)q->value[3] - y;
-    if (dx && dy && dx != dy && dx != -dy) return UNSUPPORTED;
     x += q->dst_origin.x;
     y += q->dst_origin.y;
     int sx = (dx > 0) - (dx < 0), sy = (dy > 0) - (dy < 0);
-    int64_t length = dx ? sx * dx : sy * dy;
+    int64_t ax = sx * dx, ay = sy * dy;
+    if (ax && ay && ax != ay) {
+        // Bound signed products in phase and inverse clipping before any store.
+        if (ax > INT32_MAX || ay > INT32_MAX) return UNSUPPORTED;
+        for (unsigned i = 0; i < count; ++i)
+            sloped_line(d, w, clip[i], q->value[5], x, y, sx, sy, ax, ay);
+        return OK;
+    }
+    int64_t length = dx ? ax : ay;
     if (!length) return OK;
     for (unsigned i = 0; i < count; ++i) {
         Rect r = clip[i];
@@ -194,25 +252,53 @@ static uint64_t scale_step(unsigned src, unsigned dst)
     return (((uint64_t)src << 32) + dst - 1) / dst;
 }
 
+// Count constraints independently. One declined request can e.g. need both
+// colour translation and halftoning. Never include addresses or pixel data.
+static void scale_limits(ND2 *d, const Gdi *q)
+{
+    if (!(q->surfaces & TRIVIAL_XLATE)) ++d->scale_limits.xlate;
+    if ((q->surfaces & ~TRIVIAL_XLATE) != DST_SCREEN &&
+        (q->surfaces & ~TRIVIAL_XLATE) != (DST_SCREEN | SRC_SCREEN))
+        ++d->scale_limits.surface;
+    if (!q->arg[1]) ++d->scale_limits.source;
+    if (q->arg[2]) ++d->scale_limits.mask;
+    if (q->arg[4]) ++d->scale_limits.adjustment;
+    if (q->operation == STRETCH_ROP && q->value[1] != 0xcccc) ++d->scale_limits.rop;
+    switch (q->value[0]) {
+    case 1: ++d->scale_limits.blackonwhite; break;
+    case 2: ++d->scale_limits.whiteonblack; break;
+    case 3: break;
+    case 4: ++d->scale_limits.halftone; break;
+    default: ++d->scale_limits.other; break;
+    }
+}
+
 static unsigned stretch(ND2 *d, const Gdi *q, unsigned w, unsigned h,
                         const Rect *clip, unsigned count)
 {
     // Unmasked, trivial colour translation, no colour adjustment,
     // positive extents and SRCCOPY only. Windows handles other ROPs.
     if ((q->surfaces != 9 && q->surfaces != 11) || !q->arg[1] || q->arg[2] || q->arg[4] ||
-        q->value[0] != 3 || (q->operation == STRETCH_ROP && q->value[1] != 0xcccc))
+        q->value[0] != 3 || (q->operation == STRETCH_ROP && q->value[1] != 0xcccc)) {
+        if (d->track_gdi) scale_limits(d, q);
         return UNSUPPORTED;
+    }
     Rect dst, src;
     if (!fetch(d, q->arg[6], &dst, sizeof dst) || !fetch(d, q->arg[7], &src, sizeof src))
         return INVALID;
     int64_t dw = (int64_t)dst.right - dst.left, dh = (int64_t)dst.bottom - dst.top;
     int64_t sw = (int64_t)src.right - src.left, sh = (int64_t)src.bottom - src.top;
     if (dw <= 0 || dh <= 0 || dw > 32768 || dh > 32768 ||
-        sw <= 0 || sh <= 0 || sw > 8192 || sh > 8192 || sw*sh > ND2_SIZE / 4)
+        sw <= 0 || sh <= 0 || sw > 8192 || sh > 8192 || sw*sh > ND2_SIZE / 4) {
+        if (d->track_gdi) ++d->scale_limits.extent;
         return UNSUPPORTED;
+    }
     Rect bounds = visible(dst, q->dst_origin, w, h);
     if (bounds.left >= bounds.right || bounds.top >= bounds.bottom) return OK;
-    if (!snapshot(d, q, w, h, src, sw, sh)) return UNSUPPORTED;
+    if (!snapshot(d, q, w, h, src, sw, sh)) {
+        if (d->track_gdi) ++d->scale_limits.snapshot;
+        return UNSUPPORTED;
+    }
     int64_t dx = (int64_t)dst.left + q->dst_origin.x, dy = (int64_t)dst.top + q->dst_origin.y;
     uint64_t step_x = scale_step(sw, dw), step_y = scale_step(sh, dh);
     for (unsigned n = 0; n < count; ++n) {

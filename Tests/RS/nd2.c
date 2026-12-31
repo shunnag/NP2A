@@ -796,6 +796,61 @@ static void pointer(void)
     puts("NPDISP pointer: masks, colour, alpha, clipping, unaligned updates and clean VRAM OK");
 }
 
+// Round a signed rational in screen space, independently of the direction
+// of traversal. Exact half pixels belong to the row above / column at left.
+static int line_sample(int numerator, int denominator)
+{
+    int lo = numerator / denominator - (numerator % denominator < 0);
+    return lo + (2 * (numerator - lo * denominator) > denominator);
+}
+
+static void clipped_lines(void)
+{
+    enum { W = 640, COLOR = 0x62755a };
+    uint32_t q[47] = {0x10000, 188, 0x12, 4, 9, 2, 3};
+    uint32_t want[20 * W];
+    q[16] = SURFACE; q[17] = BRUSH; q[32] = 0x0d0d; q[33] = COLOR;
+    q[9] = 2; q[10] = 2; q[11] = 156;
+    const int32_t regions[8] = {1, 0, 8, 15, 12, 3, 22, 17};
+    memcpy(&q[39], regions, sizeof regions);
+    for (int dx = -36; dx <= 36; ++dx) for (int dy = -36; dy <= 36; ++dy) {
+        int x = 13 - dx / 2, y = 10 - dy / 2;
+        int steps = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+        q[28] = x - 2; q[29] = y - 3;
+        q[30] = x - 2 + dx; q[31] = y - 3 + dy;
+        bool visible = false;
+        memset(want, 0, sizeof want);
+        for (int i = 0; i < steps; ++i) {
+            int u = line_sample(x * steps + dx * i, steps);
+            int v = line_sample(y * steps + dy * i, steps);
+            if ((u >= 3 && u < 10 && v >= 3 && v < 18) ||
+                (u >= 14 && u < 24 && v >= 6 && v < 20)) {
+                want[v * W + u] = COLOR;
+                visible = true;
+            }
+        }
+        memset(pixels, 0, sizeof want);
+        memcpy(ram + PACKET, q, sizeof q);
+        device.dirty = false;
+        assert(command(0x12) == 1 && device.dirty == visible);
+        assert(!memcmp(want, pixels, sizeof want));
+    }
+    // The visible interval is tiny even with a two-billion-pixel span.
+    for (int dir = -1; dir <= 1; dir += 2) {
+        q[28] = -1000000000 * dir; q[29] = -500000000 * dir;
+        q[30] = 1000000000 * dir; q[31] = 500000000 * dir;
+        memset(want, 0, sizeof want);
+        for (int x = 3; x < 24; ++x) if (x < 10 || x >= 14)
+            want[(x / 2 + 2) * W + x] = COLOR;
+        memset(pixels, 0, sizeof want);
+        memcpy(ram + PACKET, q, sizeof q);
+        device.dirty = false;
+        assert(command(0x12) == 1 && device.dirty);
+        assert(!memcmp(want, pixels, sizeof want));
+    }
+    puts("GDI lines: 5,329 spans across two clips, tie breaks and both long directions OK");
+}
+
 static void lines(void)
 {
     enum { W = 640, COLOR = 0x672b75 };
@@ -969,13 +1024,15 @@ static void scaling(void)
         assert(pixels[y*W+x] == value);
     }
     // No partial result on inaccessible last row or unsupported packets.
+    bool tracking = device.track_gdi;
+    device.track_gdi = true;
     device.dirty = false;
     pixels[0] = BG;
     blocked = IMAGE;
     assert(command(0x12) == 3 && pixels[0] == BG && !device.dirty);
     blocked = UINT32_MAX;
     static const unsigned bad[][2] = {
-        {4,1}, {4,13}, {16,0}, {17,0}, {18,1}, {20,1}, {28,4}
+        {4,1}, {4,13}, {16,0}, {17,0}, {18,1}, {20,1}, {28,4}, {28,1}, {28,2}, {28,0}
     };
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
         unsigned off = bad[i][0];
@@ -990,6 +1047,17 @@ static void scaling(void)
     assert(command(0x12) == 3 && !device.dirty);
     store(PACKET+92, 0xfffffffcu);
     assert(command(0x12) == 2 && !device.dirty);
+
+    assert(device.scale_limits.snapshot == 1 && device.scale_limits.extent == 1);
+    assert(device.scale_limits.xlate == 1 && device.scale_limits.surface == 1);
+    assert(device.scale_limits.source == 1 && device.scale_limits.mask == 1);
+    assert(device.scale_limits.adjustment == 1 && device.scale_limits.rop == 1);
+    assert(device.scale_limits.blackonwhite == 1 && device.scale_limits.whiteonblack == 1);
+    assert(device.scale_limits.halftone == 1 && device.scale_limits.other == 1);
+    device.track_gdi = false;
+    store(PACKET+28*4, 1);
+    assert(command(0x12) == 3 && !device.dirty && device.scale_limits.blackonwhite == 1);
+    device.track_gdi = tracking;
 
     // The first band overwrites input needed by the second.
     q[4] = 11; q[5] = q[6] = 0; q[7] = q[8] = 1;
@@ -3252,6 +3320,7 @@ int main(void)
     text();
     pointer();
     lines();
+    clipped_lines();
     effects();
     scaling();
     forward_copy();

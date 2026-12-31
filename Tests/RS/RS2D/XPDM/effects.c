@@ -250,7 +250,7 @@ static void declined(void)
     bad_source = 1;
     EXPECT_GDI(2,1,STRETCH(&memory,NULL,NULL,NULL,3));
     EXPECT_GDI(3,0,DrvStretchBltROP(&screen,&memory,NULL,&clip,NULL,NULL,NULL,&target,&source,NULL,3,NULL,0x6666));
-    EXPECT_GDI(4,1,DrvLineTo(&screen,&clip,&pen,0,0,10,31,NULL,0x0d0d));
+    EXPECT_GDI(4,1,DrvLineTo(&screen,&clip,&pen,INT32_MIN,0,INT32_MAX,31,NULL,0x0d0d));
     EXPECT_GDI(4,0,DrvLineTo(&screen,&clip,&pen,0,0,10,0,NULL,0x0707));
     EXPECT_GDI(6,0,DrvTransparentBlt(&screen,&memory,&clip,NULL,&target,&source,0,1));
     blend.BlendFunction.alpha = 1;

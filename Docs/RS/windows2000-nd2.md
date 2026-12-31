@@ -72,7 +72,7 @@ Scripts/benchmark-rs-win2000 --hdi "$disk" --display npdisp --audio 86 --cpus 2 
 ## 画面に何が変わるか
 
 - **文字**　Windowsがフォント、字形、位置を決めます。RSはドライバが渡した白黒の字形を指定された色で描きます。Macのフォント設定には依存しません。背景の塗りつぶし、文字間隔、重ならない複数のクリップ領域に対応します。
-- **線と色**　細い水平線、垂直線、45度の線、横と縦のグラデーション、指定色を抜くコピー、半透明の合成を扱います。色変換が必要な場合はWindowsで処理します。
+- **線と色**　任意の傾きの細い直線、横と縦のグラデーション、指定色を抜くコピー、半透明の合成を扱います。色変換が必要な場合はWindowsで処理します。
 - **拡大縮小**　32ビットの画像を、Windowsの画素の選び方に合わせて拡大・縮小します。ウインドウの一部が隠れても画像の位置をずらさず、転送元と転送先が重なる場合は先に元の画像を退避します。
 - **マウスポインタ**　Windowsから送られた画像と位置を、Macに渡す表示用バッファだけに合成します。Windowsが画面をコピーするときにポインタが混ざりません。静止した画面では直前のポインタの場所を戻し、移動先を描きます。
 - **対応外の要求**　RSで処理できない描画はWindows側に戻します。描画途中で失敗して二重に描かないよう、先に必要なゲストメモリを読み、領域と形式を検査します。
@@ -166,7 +166,7 @@ Scripts/test-rs-mouse --pointer --hdi "$disk"
 
 - **画面の一部が隠れている場合**　最大64個の重ならない可視領域をまとめた画面転送にも対応します。公開版0.3がこの形式を使わなかった条件を、[試作ドライバRS2Dで検証](windows2000-rs2d.md)しました。環境変数 `NP2A_RS_NPDISP_REGIONS=0` でこの機能だけを無効にできます。
 - [DrvTextOut](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvtextout)のうち単色のコピーを対象にします。1要求に最大256字、各256×256以内、最大64個のクリップ矩形を処理し、ゲストのアドレスを処理後まで保持しません。
-- [DrvLineTo](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvlineto)は細い単色のコピーに限定し、終点を含めません。Windowsの起動、標準のデスクトップ試験と文字試験で届いた直線の711要求はすべて水平、垂直、45度のいずれかでした。ほかの傾きの丸めや模様付きの線はWindowsに任せます。
+- [DrvLineTo](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvlineto)は細い単色のコピーに限定し、終点を含めません。[Windows 2000との直線の照合](windows2000-effects.md#windows-2000の直線を1画素ずつ照合する)で、横長の線は上、縦長の線は左へ半画素を丸めることを確認しました。模様付きの線はWindowsに任せます。
 - [DrvGradientFill](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvgradientfill)は頂点2個、左上から右下の矩形1個、長さ65,535以内に限定します。16ビットの色から1画素あたりの変化量を小数部32ビットで求め、負の値も負方向に丸めます。例えば青を202から97に変える125画素の縦方向の帯で、先頭から25画素進んだ位置の青は180です。位置ごとに有理数から計算すると181になり、Windows 2000のメモリ上の描画と一致しません。
 - [透明色](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-transparentblt)と[半透明の合成](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-blendfunction)は等倍の32ビット画像に限定します。一定濃度では前景と背景に重みを掛けて足してから1回丸めます。画素ごとに濃度を持つ場合は乗算済みの画像を使います。両方の濃度を組み合わせる場合はWindowsが担当します。
 - [DrvStretchBlt](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvstretchblt) と [DrvStretchBltROP](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvstretchbltrop)のうち、同じ色形式で正方向の `COLORONCOLOR` と `SRCCOPY` を組み合わせた要求を処理します。出力画素の中心から転送元を選び、内側の繰り返しは小数部32ビットの加算で進めます。転送元の各辺は8,192以内、転送元全体は64 MiB以内、転送先の各辺は32,768以内に限定します。反転、マスク、色調整、ハーフトーンなどはWindowsが担当します。
