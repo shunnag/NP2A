@@ -1,0 +1,117 @@
+Subject: npmouse/w2k: receive optional mw1 wheel packets
+Upstream-Status: proposed
+
+Probe the extension once. Keep getmpos and the device information
+on earlier hosts unchanged. The capability request and all samples
+are serialized on the existing I/O lock. No extra polling thread.
+Apply the KdPrint and failed-probe fixes separately.
+
+--- a/np2tool/npmouse/w2k/npmouse.c
++++ b/np2tool/npmouse/w2k/npmouse.c
+@@ -105,6 +105,58 @@
+ 	KeReleaseSpinLock(&g_IOSpinLock, oldIrql);
+ }
+ 
++/* mw1 is a self-contained position + wheel packet. The original getmpos
++ * transaction remains available on hosts without this extension. */
++#ifndef MOUSE_HWHEEL
++#define MOUSE_HWHEEL 0x0800
++#endif
++static BOOLEAN np2Wheel;
++
++static BOOLEAN NP2ReadWheel(PUSHORT x, PUSHORT y, PSHORT steps)
++{
++    UCHAR msg[10];
++    KIRQL saved;
++    ULONG i, sum = 0;
++    KeAcquireSpinLock(&g_IOSpinLock, &saved);
++    WRITE_PORT_UCHAR((PUCHAR)NP2_CMD_PORT, 'm');
++    WRITE_PORT_UCHAR((PUCHAR)NP2_CMD_PORT, 'w');
++    WRITE_PORT_UCHAR((PUCHAR)NP2_CMD_PORT, '1');
++    for (i = 0; i < sizeof(msg); ++i) {
++        msg[i] = READ_PORT_UCHAR((PUCHAR)NP2_CMD_PORT);
++        if (!msg[i]) break;
++    }
++    KeReleaseSpinLock(&g_IOSpinLock, saved);
++    if (i == 1 && msg[0] == 'R') return x == NULL; /* Probe, relative mode */
++    if (i != 9 || msg[0] != 'W') return FALSE;
++    for (i = 1; i <= 7; ++i) {
++        if (msg[i] < 32 || msg[i] > 95) return FALSE;
++        sum = 3 * sum + msg[i];
++    }
++    if (msg[8] != 32 + (sum & 63) || msg[3] > 47 ||
++        msg[6] > 47 || msg[7] == 32) return FALSE;
++    if (x) {
++        *x = (USHORT)((msg[1]-32) + (msg[2]-32)*64 + (msg[3]-32)*4096);
++        *y = (USHORT)((msg[4]-32) + (msg[5]-32)*64 + (msg[6]-32)*4096);
++        *steps = (SHORT)(msg[7]-64);
++    }
++    return TRUE;
++}
++
++static VOID NP2ApplyWheel(PMOUSE_INPUT_DATA data, ULONG count, SHORT steps)
++{
++    /* A single sample belongs to the entire read. Preserve any existing
++       wheel data as well as left/right button transitions. */
++    if (!steps) return;
++    while (count) {
++        PMOUSE_INPUT_DATA p = data + --count;
++        if (!(p->ButtonFlags & (MOUSE_WHEEL | MOUSE_HWHEEL))) {
++            p->ButtonFlags |= MOUSE_WHEEL;
++            p->ButtonData = (USHORT)(120 * steps);
++            break;
++        }
++    }
++}
++
+ ULONG SendNP2GetMousePos(PUSHORT x, PUSHORT y)
+ {
+     int i;
+@@ -174,8 +226,20 @@
+     PVOID Context
+ )
+ {
+-    if (NT_SUCCESS(Irp->IoStatus.Status)) {
+-        ULONG bytes = (ULONG)Irp->IoStatus.Information;
++    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(Irp);
++    PVOID buffer = Irp->AssociatedIrp.SystemBuffer;
++    ULONG bytes = (ULONG)Irp->IoStatus.Information;
++    if (NT_SUCCESS(Irp->IoStatus.Status) && buffer && bytes &&
++        sp->MajorFunction == IRP_MJ_DEVICE_CONTROL && np2Wheel &&
++        sp->Parameters.DeviceIoControl.IoControlCode == IOCTL_MOUSE_QUERY_ATTRIBUTES &&
++        sp->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(MOUSE_ATTRIBUTES) &&
++        bytes >= sizeof(MOUSE_ATTRIBUTES)) {
++        ((PMOUSE_ATTRIBUTES)buffer)->MouseIdentifier |= WHEELMOUSE_I8042_HARDWARE;
++    }
++    if (NT_SUCCESS(Irp->IoStatus.Status) && buffer && bytes &&
++        sp->MajorFunction == IRP_MJ_READ && bytes <= sp->Parameters.Read.Length &&
++        !(bytes % sizeof(MOUSE_INPUT_DATA))) {
++        SHORT steps = 0;
+         ULONG count = bytes / sizeof(MOUSE_INPUT_DATA);
+ 		USHORT x, y;
+ 		KIRQL currentIrql;
+@@ -184,12 +248,14 @@
+ 		//KdPrint("IRQL %d\n", currentIrql);
+ 
+ 		//KdPrint("FilterRead %d\n", bytes);
+-		if(count > 0 && SendNP2GetMousePos(&x, &y)){
++		if (count && (np2Wheel ? NP2ReadWheel(&x, &y, &steps)
++                               : SendNP2GetMousePos(&x, &y))) {
+         	ULONG i;
+ 	        PMOUSE_INPUT_DATA data = (PMOUSE_INPUT_DATA)Irp->AssociatedIrp.SystemBuffer;
+ 	        // WORKAROUND: 0ÇæÇ∆ñ≥éãÇ≥ÇÍÇÈÇ±Ç∆Ç™Ç†ÇÈÇÃÇ≈ç≈í·Ç≈Ç‡1Çì¸ÇÍÇƒÇ®Ç≠
+ 	        if(x < 1) x = 1;
+ 	        if(y < 1) y = 1;
++	        NP2ApplyWheel(data, count, steps);
+ 	        for (i = 0; i < count; i++) {
+ 	            data[i].LastX = x;
+ 	            data[i].LastY = y;
+@@ -428,6 +494,8 @@
+     for (i = 0; i < IRP_MJ_MAXIMUM_FUNCTION; i++) {
+         DriverObject->MajorFunction[i] = FilterOtherDispatch;
+     }
++    np2Wheel = NP2ReadWheel(NULL, NULL, NULL);
++    if (np2Wheel) DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = FilterRead;
+     DriverObject->MajorFunction[IRP_MJ_READ] = FilterRead;
+     DriverObject->MajorFunction[IRP_MJ_POWER] = FilterPower;
+     DriverObject->MajorFunction[IRP_MJ_PNP] = FilterPnP;

@@ -21,7 +21,7 @@
 #     every NP2A key a row names exists. The table is s_items in
 #     Sources/NP2Core/port/np2a_ini.c, read once per core build (ia32 and
 #     i286, Scripts/lib/lists.sh) with the optional features on (fmgen, SB16,
-#     MIDI): its #if conditions are evaluated against that build's defines in
+#     MIDI, RS for ia32): its #if conditions are evaluated against that build's defines in
 #     Package.swift (a condition on any other name is a setup error). The
 #     i286 table's keys must be a subset of the ia32 table's, and a key in
 #     both must agree on HIDDEN;
@@ -152,17 +152,17 @@ dup="$(cut -f1,2 "$TMP/windows" | LC_ALL=C uniq -d)"
 [ -z "$dup" ] || np2a_die "keys both read-only and writable: $dup"
 
 # NP2A's table per core build: "key<TAB>hidden<TAB>unused" in table order,
-# with fmgen, SB16 and MIDI on. The awk evaluates the file's #if, #ifdef,
+# with fmgen, SB16, MIDI and RS (ia32) on. The awk evaluates the file's #if, #ifdef,
 # #ifndef, #elif, #else and #endif with defined(), !, &&, || and parentheses,
 # collects the object-like #defines of the active branches, and reads each
 # active entry of s_items whole (an entry may span lines); a flag macro is
 # expanded through those #defines. It fails (exit 3) on a condition it cannot
 # evaluate: one with a name that is neither a define of Package.swift nor
 # #defined in the file, or with anything but those operators.
-for n in DEFINES IA32-DEFINES SB16-DEFINES MIDI-DEFINES FMGEN-DEFINES; do np2a_list "$n"; done \
+for n in DEFINES IA32-DEFINES SB16-DEFINES MIDI-DEFINES FMGEN-DEFINES RS-DEFINES; do np2a_list "$n"; done \
 	| sed 's/=.*//' | LC_ALL=C sort -u > "$TMP/known-defines"
 for config in $NP2A_CONFIGS; do
-	{ np2a_defines "$config"; np2a_list MIDI-DEFINES; } | sed 's/=.*//' | LC_ALL=C sort -u > "$TMP/defines.$config"
+	{ np2a_defines "$config"; np2a_list MIDI-DEFINES; if [ "$config" = ia32 ]; then np2a_list RS-DEFINES; fi; } | sed 's/=.*//' | LC_ALL=C sort -u > "$TMP/defines.$config"
 	set +e
 	LC_ALL=C awk -v known="$TMP/known-defines" -v defs="$TMP/defines.$config" -v config="$config" '
 	function die(msg) { printf "error: np2a_ini.c:%d: %s (%s build)\n", FNR, msg, config > "/dev/stderr"; failed = 1; exit 3 }

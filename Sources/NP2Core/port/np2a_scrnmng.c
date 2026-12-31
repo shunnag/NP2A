@@ -12,6 +12,10 @@
 
 #include <pccore.h>
 #include <scrnmng.h>
+#if defined(NP2A_RS)
+#include <rs_display.h>
+#include <rs_voodoo2.h>
+#endif
 
 SCRNMNG scrnmng;
 
@@ -182,16 +186,48 @@ RGB16 scrnmng_makepal16(RGB32 pal32)
 void np2a_scrn_init(void)
 {
 	invalidate_scanout();
+#if defined(NP2A_RS)
+	rs_nd2.dirty = rs_nd2.resized = true;
+	rs_v2_invalidate();
+#endif
 	s_dirty = TRUE;
 	s_size_changed = TRUE;
 }
 
 void np2a_scrn_term(void)
 {
+#if defined(NP2A_RS)
+	nd2_destroy(&rs_nd2);
+	rs_v2_destroy();
+#endif
 }
 
 void np2a_scrn_get(np2a_framebuffer *fb)
 {
+#if defined(NP2A_RS)
+	int output = rs_v2_display(fb);
+	if (output > 0) return;
+	if (output < 0) {
+		s_dirty = s_size_changed = TRUE;
+		rs_nd2.dirty = rs_nd2.resized = true;
+	}
+	unsigned width, height;
+	if (nd2_geometry(&rs_nd2, &width, &height)) {
+		fb->pixels = (const void *)nd2_scanout(&rs_nd2);
+		fb->width = width;
+		fb->height = height;
+		fb->bytes_per_row = width * 4;
+		fb->format = NP2A_PIXEL_FORMAT_BGRX8888;
+		fb->dirty = rs_nd2.dirty;
+		fb->size_changed = rs_nd2.resized;
+		rs_nd2.dirty = rs_nd2.resized = false;
+		return;
+	}
+	if (rs_nd2.resized) {
+		s_dirty = s_size_changed = TRUE;
+		rs_nd2.resized = false;
+	}
+#endif
 	fb->pixels = s_pixels;
 	fb->width = scrnmng.width;
 	fb->height = scrnmng.height;

@@ -1,0 +1,63 @@
+Subject: wab: write packed Cirrus words and dwords with one set of mode checks
+
+Some guest drivers enable the MMIO window for the whole session.
+Even a pixel transfer outside it then goes through the generic writer.
+Keep the 5446 workaround and every special or wrapping write on the
+original path. The page notification order is unchanged.
+
+--- a/wab/cirrus_vga.c
++++ b/wab/cirrus_vga.c
+@@ -3512,9 +3512,45 @@
+     }
+ }
+ 
++/* The MMIO window may be enabled while the entire write is still in
++ * ordinary packed VRAM. Keep wrapping writes, planar modes, expansion
++ * and transfers to the blitter on the byte path. */
++static int cirrus_packed_write(CirrusVGAState *s, target_phys_addr_t addr,
++                              uint32_t_ val, unsigned width)
++{
++#ifdef TARGET_WORDS_BIGENDIAN
++    return 0;
++#else
++    unsigned mask = s->cirrus_addr_mask;
++    unsigned a = addr & mask;
++    unsigned ext = s->gr[0x0b];
++    uint8_t *p;
++    unsigned i;
++    if ((mask & (mask + 1)) || mask - a < width - 1 ||
++        !(s->sr[4] & 8) || s->cirrus_srcptr != s->cirrus_srcptr_end ||
++        (ext & 2) || (ext & 0x14) == 0x14 ||
++        ((ext & 4) && (s->gr[5] & 6) == 4))
++        return 0;
++    if ((s->sr[0x17] & 0x44) == 0x44 && a + (width - 1) >= s->linear_mmio_mask)
++        return 0;
++    p = s->vram_ptr + a;
++    p[0] = (uint8_t)val;
++    p[1] = (uint8_t)(val >> 8);
++    if (width == 4) {
++        p[2] = (uint8_t)(val >> 16);
++        p[3] = (uint8_t)(val >> 24);
++    }
++    for (i = 0; i < width; ++i)
++        cpu_physical_memory_set_dirty(s->vram_offset + a + i);
++    cirrusvga_updated = 1;
++    return 1;
++#endif
++}
++
+ void cirrus_linear_writew(void *opaque, target_phys_addr_t addr,
+ 				 uint32_t_ val)
+ {
++    if (cirrus_packed_write((CirrusVGAState *)opaque, addr, val, 2)) return;
+ #ifdef TARGET_WORDS_BIGENDIAN
+     cirrus_linear_writeb(opaque, addr, (val >> 8) & 0xff);
+     cirrus_linear_writeb(opaque, addr + 1, val & 0xff);
+@@ -3538,6 +3574,7 @@
+ 		}
+ 	}
+ 
++    if (cirrus_packed_write(s, addr, val, 4)) return;
+ #ifdef TARGET_WORDS_BIGENDIAN
+     cirrus_linear_writeb(opaque, addr, (val >> 24) & 0xff);
+     cirrus_linear_writeb(opaque, addr + 1, (val >> 16) & 0xff);

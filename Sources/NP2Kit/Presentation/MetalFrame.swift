@@ -31,15 +31,25 @@ struct MetalFramePool: Sendable {
     private let device: any MTLDevice
     private let linear: Bool
     private let alignment: Int
+    private let format: MTLPixelFormat
+    private let bytesPerPixel: Int
+    private let writableByGPU: Bool
     private var width = 0
     private var height = 0
     private var unavailable = false
     private var frames: [MetalFrame] = []
 
-    init(device: any MTLDevice, linear: Bool) {
+    init(device: any MTLDevice, linear: Bool, packed: Bool = false, writableByGPU: Bool = false) {
+        format = packed ? .r16Uint : .bgra8Unorm
+        bytesPerPixel = packed ? 2 : 4
+        self.writableByGPU = writableByGPU
         self.device = device
         self.linear = linear
-        alignment = linear ? device.minimumLinearTextureAlignment(for: .bgra8Unorm) : 1
+        alignment = linear ? device.minimumLinearTextureAlignment(for: format) : 1
+    }
+
+    func rgb565Pool() -> MetalFramePool {
+        MetalFramePool(device: device, linear: true, packed: true)
     }
 
     mutating func write(width: Int, height: Int, _ fill: (UnsafeMutableRawBufferPointer) -> Void) -> MetalFrame? {
@@ -53,7 +63,7 @@ struct MetalFramePool: Sendable {
             self.width = width
             self.height = height
             frames.removeAll(keepingCapacity: true)
-            unavailable = alignment < 1 || (width * 4) % alignment != 0
+            unavailable = alignment < 1 || (width * bytesPerPixel) % alignment != 0
         }
         guard !unavailable else { return nil }
         for index in frames.indices {
@@ -63,14 +73,14 @@ struct MetalFramePool: Sendable {
         // consumer must never force a wait or an unbounded queue.
         guard frames.count < 5 else { return nil }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        descriptor.usage = .shaderRead
-        descriptor.storageMode = .shared
+            pixelFormat: format, width: width, height: height, mipmapped: false)
+        descriptor.usage = writableByGPU ? [.shaderRead, .shaderWrite] : .shaderRead
+        descriptor.storageMode = writableByGPU ? .private : .shared
         let buffer: (any MTLBuffer)?
         let texture: (any MTLTexture)?
         if linear {
-            buffer = device.makeBuffer(length: width * height * 4, options: .storageModeShared)
-            texture = buffer?.makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: width * 4)
+            buffer = device.makeBuffer(length: width * height * bytesPerPixel, options: .storageModeShared)
+            texture = buffer?.makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: width * bytesPerPixel)
         } else {
             buffer = nil
             texture = device.makeTexture(descriptor: descriptor)

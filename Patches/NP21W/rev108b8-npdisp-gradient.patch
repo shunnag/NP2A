@@ -1,0 +1,62 @@
+--- a/wab/npdisp2k/npdisp_w2k_effects.cpp
++++ b/wab/npdisp2k/npdisp_w2k_effects.cpp
+@@ -396,15 +396,23 @@
+     return NPDISP_W2K_HOSTCALL_OK;
+ }
+ 
+-static UINT32 npdisp_w2k_effectGradientColor(const NPDISP_W2K_EFFECT_VERTEX &a,
+-    const NPDISP_W2K_EFFECT_VERTEX &b, UINT32 pos, UINT32 span)
+-{
+-    UINT32 inv = span - pos;
+-    UINT32 r = (UINT32)(((UINT64)a.red * inv + (UINT64)b.red * pos) / span) >> 8;
+-    UINT32 g = (UINT32)(((UINT64)a.green * inv + (UINT64)b.green * pos) / span) >> 8;
+-    UINT32 bl = (UINT32)(((UINT64)a.blue * inv + (UINT64)b.blue * pos) / span) >> 8;
+-    return (r << 16) | (g << 8) | bl;
+-}
++// Windows 2000 advances a fixed-point ramp from the original edge.
++// Rounding once per step matters even when the exact result is integral.
++struct NPDISP_W2K_RECT_RAMP {
++    SINT64 start, step;
++
++    NPDISP_W2K_RECT_RAMP(UINT16 first, UINT16 last, UINT32 span) {
++        const SINT64 unit = (SINT64)1 << 32;
++        const SINT64 delta = ((SINT64)last - first) * unit;
++        start = first * unit;
++        step = delta / span - (delta % span < 0);
++    }
++
++    UINT32 sample(UINT32 pos) const {
++        const SINT64 value = start + step * pos;
++        return value > 0 ? (UINT32)(value >> 40) : 0;
++    }
++};
+ 
+ static void npdisp_w2k_effectGradientWrite(UINT8 *dst, UINT32 rgb)
+ {
+@@ -499,9 +507,13 @@
+     }
+     SINT32 start = vertical ? a->y : a->x;
+     UINT32 span = (UINT32)((vertical ? b->y : b->x) - start);
++    const NPDISP_W2K_RECT_RAMP red(a->red, b->red, span);
++    const NPDISP_W2K_RECT_RAMP green(a->green, b->green, span);
++    const NPDISP_W2K_RECT_RAMP blue(a->blue, b->blue, span);
+     if (vertical) {
+         for (SINT32 y = r.top; y < r.bottom; ++y) {
+-            UINT32 color = npdisp_w2k_effectGradientColor(*a, *b, (UINT32)(y - start), span);
++            const UINT32 pos = (UINT32)(y - start);
++            UINT32 color = (red.sample(pos) << 16) | (green.sample(pos) << 8) | blue.sample(pos);
+             UINT8 *dst = (UINT8 *)npdispwin.pBits + (size_t)y * npdispwin.stride + (size_t)r.left * bytes;
+             for (SINT32 x = r.left; x < r.right; ++x, dst += bytes) npdisp_w2k_effectGradientWrite(dst, color);
+         }
+@@ -509,7 +521,9 @@
+     else {
+         // Compute each column once, then write contiguous scanlines.
+-        for (SINT32 x = r.left; x < r.right; ++x)
+-            rowColors[x - r.left] = npdisp_w2k_effectGradientColor(*a, *b, (UINT32)(x - start), span);
++        for (SINT32 x = r.left; x < r.right; ++x) {
++            const UINT32 pos = (UINT32)(x - start);
++            rowColors[x - r.left] = (red.sample(pos) << 16) | (green.sample(pos) << 8) | blue.sample(pos);
++        }
+         for (SINT32 y = r.top; y < r.bottom; ++y) {
+             UINT8 *dst = (UINT8 *)npdispwin.pBits + (size_t)y * npdispwin.stride + (size_t)r.left * bytes;
+             for (SINT32 x = r.left; x < r.right; ++x, dst += bytes)

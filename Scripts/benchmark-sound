@@ -2,7 +2,8 @@
 """Check PCM and time each OPN engine before and after its own optimisations.
 
 Builds both engines in two temporary NP2A projects. Uses a generated 86
-boot disk. The CPU, board and sample rate are identical across all runs.
+boot disk. The board and sample rate are identical across all runs.
+With --rs the CPU is the only change between the two builds.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
@@ -68,6 +69,7 @@ def exercise(binaries, directory, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rs", action="store_true", help="compare CPUs with identical optimised sound engines")
     parser.add_argument("--core", dest="cores", action="append", choices=BENCH["CORES"])
     parser.add_argument("--scene", dest="scenes", action="append", choices=SCENES)
     parser.add_argument("--repeat", type=int, default=0, help="time N alternating pairs after verifying each scene")
@@ -84,12 +86,19 @@ def main():
         return
     if args.repeat < 0 or args.frames < 60:
         parser.error("specify at least 60 frames and a non-negative repeat count")
+    if args.rs:
+        for key in list(os.environ):
+            if key.startswith(("NP2A_RS_", "NP2A_TEST_")):
+                del os.environ[key]
+        print("Same optimised sound, NP2A_RS=0 vs NP2A_RS=1")
     args.multiplier = 8
     os.environ["NP2A_FMGEN"] = "1"
     subprocess.run([BENCH["ROOT"] / "Scripts/patch-upstream", "--check"], check=True)
     with tempfile.TemporaryDirectory(prefix="np2a-sound-") as path:
         directory = Path(path)
-        binaries = [BENCH["build"](directory / name, False, False, sound_reference=name == "before")
+        binaries = [BENCH["build"](directory / name, False, False,
+                                   sound_reference=not args.rs and name == "before",
+                                   rs=args.rs and name == "after")
                     for name in ("before", "after")]
         exercise(binaries, directory, args)
 

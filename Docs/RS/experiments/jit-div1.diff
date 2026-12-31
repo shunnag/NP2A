@@ -1,0 +1,82 @@
+diff --git a/Sources/NP2Core/rs/arm64_chain.h b/Sources/NP2Core/rs/arm64_chain.h
+--- a/Sources/NP2Core/rs/arm64_chain.h
++++ b/Sources/NP2Core/rs/arm64_chain.h
+@@ -30,6 +30,8 @@
+         if (k == RS_CMOV || k == RS_SET) return o->cc >= 2 && o->cc <= 7;
+         return true;
+     }
++    if (k == RS_WIDE)
++        return path >= RS_USER && o->width == 4 && o->extra == 6 && !(o->mode & RS_386);
+     if (rs_variable_shift(o)) return !prior->writer || replaces_flags(next);
+     if (rs_is_shift(k))
+         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
+@@ -84,6 +86,11 @@
+             flow->requires_if = true;
+         flow->count++;
+         if (k == RS_READ_CR || k == RS_WRITE_CR) flow->ram |= RS_PRIVILEGED;
++        if (k == RS_WIDE) {
++            flow->ram |= RS_DIV32;
++            flow->writes |= (1u << RS_AX) | (1u << RS_DX);
++            if (pos.writer) flow->save[pos.writer - 1] = true;
++        }
+         if (k == RS_INVLPG) {
+             flow->ram |= RS_PRIVILEGED | rs_access(o->seg, false);
+             flow->reads |= rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
+@@ -488,6 +495,24 @@
+         chain_registers(e, block, o, side, out);
+         return;
+     }
++    if (k == RS_WIDE) {
++        // Unsigned DIV r/m32. Zero and quotient overflow are the same
++        // unsigned comparison. Side-exit before changing either register
++        // so the precise handler delivers #DE at the dividing instruction.
++        const unsigned ax = RS_AX + 1, dx = RS_DX + 1;
++        if (o->src == RS_MEM) {
++            address(e, o);
++            low_pointer(e, block, side, o->seg, 4, false, false);
++            access_reg(e, false, 4, b, ptr, 0);
++        } else mov(e, b, o->src + 1);
++        op2(e, 0x6b000000, zr, dx, b);
++        guard_branch(e, side, CS);
++        op2(e, 0xaa008000, a, ax, dx); // ORR x12, x1, x3, LSL #32
++        op2(e, 0x9ac00800, r, a, b);  // UDIV x14, x12, x13
++        op2(e, 0x1b008000 | (ax << 10), dx, r, b); // MSUB w3, w14, w13, w1
++        mov(e, ax, r);
++        return;
++    }
+     if (k == RS_READ_CR) {
+         access_reg(e, false, 4, o->dst + 1, frame, CHAIN_SLOT(control) + o->extra * 4);
+         return;
+@@ -554,7 +579,7 @@
+         if (flow.reads & (3u << i)) pair(e, false, 4*i, i+1, i+2);
+     pair(e, false, SLOT(budget), budget, carry);
+     if (flow.incoming & NEED_Z) access_reg(e, false, 4, zero, frame, SLOT(zero_value));
+-    bool guard_ram = (flow.ram & ~RS_PRIVILEGED) != 0;
++    bool guard_ram = (flow.ram & ~(RS_PRIVILEGED | RS_DIV32)) != 0;
+     if (guard_ram) {
+         preserve(e, true);
+         access_reg(e, false, 8, ram, frame, CHAIN_SLOT(ram));
+diff --git a/Sources/NP2Core/rs/chain.c b/Sources/NP2Core/rs/chain.c
+--- a/Sources/NP2Core/rs/chain.c
++++ b/Sources/NP2Core/rs/chain.c
+@@ -100,6 +100,8 @@
+     x.blocked = !x.ram ? RS_ALL_DATA : flat ? rs_flat_blocked(&CPU_STATSAVE.cpu_stat) : 0;
+     if (flat) {
+         if (CPU_STAT_CPL) x.blocked |= RS_PRIVILEGED;
++        // The 486 preset toggles AF on a successful divide.
++        if (i386cpuid.cpu_family == 4) x.blocked |= RS_DIV32;
+         x.control[0] = CPU_CR0;
+         x.control[1] = CPU_CR1;
+         x.control[2] = CPU_CR2;
+diff --git a/Sources/NP2Core/rs/chain.h b/Sources/NP2Core/rs/chain.h
+--- a/Sources/NP2Core/rs/chain.h
++++ b/Sources/NP2Core/rs/chain.h
+@@ -52,7 +52,7 @@
+     return o->kind == RS_FRAME && o->width == 2 &&
+            (o->opcode == 0x9a || o->opcode == 0xcb || o->opcode == 0xca);
+ }
+-enum { RS_FAR_STACK = 16, RS_LOW_IVT = 32, RS_PRIVILEGED = 64 };
++enum { RS_FAR_STACK = 16, RS_LOW_IVT = 32, RS_PRIVILEGED = 64, RS_DIV32 = 128 };
+ enum { RS_LOW_SIZE = 0xa0000, RS_DF_KEEP = 0, RS_DF_CLEAR, RS_DF_SET };
+ typedef struct {
+     RSFrame frame;

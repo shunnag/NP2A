@@ -86,7 +86,11 @@ public struct GamepadButtonMapping: Sendable, Hashable, RawRepresentable {
 @MainActor
 public final class GamepadInput {
     public var mode: GamepadMode {
-        didSet { if mode != oldValue { reset() } }
+        didSet {
+            guard mode != oldValue else { return }
+            reset()
+            if let attachedPad { update(attachedPad) }
+        }
     }
     /// Stick dead zone (0...1).
     public var deadZone: Float = 0.4
@@ -97,7 +101,7 @@ public final class GamepadInput {
 
     public private(set) var controllerName: String?
     private var observers: [any NSObjectProtocol] = []
-    private var lastButtons = JoystickButtons()
+    private weak var attachedPad: GCExtendedGamepad?
     private var heldKeys = Set<UInt8>()
 
     public init(mode: GamepadMode = .joystick) {
@@ -119,7 +123,8 @@ public final class GamepadInput {
             NotificationCenter.default.removeObserver(observer)
         }
         observers.removeAll()
-        GCController.current?.extendedGamepad?.valueChangedHandler = nil
+        attachedPad?.valueChangedHandler = nil
+        attachedPad = nil
         reset()
     }
 
@@ -156,18 +161,28 @@ public final class GamepadInput {
     }
 
     private func attach() {
+        attachedPad?.valueChangedHandler = nil
         let controller = GCController.current ?? GCController.controllers().first
         controllerName = controller?.vendorName
-        guard let gamepad = controller?.extendedGamepad else {
+        attachedPad = controller?.extendedGamepad
+        guard let gamepad = attachedPad else {
             reset()
             return
         }
         gamepad.valueChangedHandler = { [weak self] pad, _ in
             MainActor.assumeIsolated {
-                self?.update(pad)
+                if self?.attachedPad === pad { self?.update(pad) }
             }
         }
         update(gamepad)
+    }
+
+    // NPJOY supplies continuous axes. Keep the digital threshold and
+    // rapid-fire mapping specific to the PC-98 sound board and key modes.
+    nonisolated static func axis(_ position: Float, minus: Bool, plus: Bool) -> UInt16 {
+        if minus != plus { return minus ? 0 : .max }
+        guard position.isFinite else { return 0x8000 }
+        return UInt16(((min(1, max(-1, position)) + 1) * 32767.5).rounded())
     }
 
     private func update(_ pad: GCExtendedGamepad) {
@@ -181,30 +196,28 @@ public final class GamepadInput {
             a: pad.buttonA.isPressed, b: pad.buttonB.isPressed,
             x: pad.buttonX.isPressed, y: pad.buttonY.isPressed,
             mapping: mode == .keys ? .standard : mapping)
-        apply(buttons)
-    }
-
-    private func apply(_ buttons: JoystickButtons) {
         switch mode {
         case .off:
             break
         case .joystick:
-            if buttons != lastButtons {
-                EmulatorCore.setJoystick(connected: true, buttons: buttons)
-            }
+            let x = Self.axis(stick.xAxis.value, minus: dpad && pad.dpad.left.isPressed,
+                              plus: dpad && pad.dpad.right.isPressed)
+            let y = Self.axis(-stick.yAxis.value, minus: dpad && pad.dpad.up.isPressed,
+                              plus: dpad && pad.dpad.down.isPressed)
+            let face: UInt8 = (pad.buttonA.isPressed ? 1 : 0) | (pad.buttonB.isPressed ? 2 : 0)
+                | (pad.buttonX.isPressed ? 4 : 0) | (pad.buttonY.isPressed ? 8 : 0)
+            EmulatorCore.sampleJoystick(buttons: buttons, x: x, y: y, face: face)
         case .keys:
             let keys = Self.keys(for: buttons)
             for code in heldKeys.subtracting(keys) { EmulatorCore.keyUp(code) }
             for code in keys.subtracting(heldKeys) { EmulatorCore.keyDown(code) }
             heldKeys = keys
         }
-        lastButtons = buttons
     }
 
     private func reset() {
         for code in heldKeys { EmulatorCore.keyUp(code) }
         heldKeys.removeAll()
-        lastButtons = []
-        EmulatorCore.setJoystick(connected: mode == .joystick && GCController.current != nil, buttons: [])
+        EmulatorCore.setJoystick(connected: false, buttons: [])
     }
 }

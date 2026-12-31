@@ -14,23 +14,41 @@ struct MachinePane: View {
     let model: AppModel
     @Bindable var editor: MachineSettingsEditor
     @State private var calendarDate = Date()
+    @State private var showWindows2000 = false
 
     /// The machine type whose settings the pane shows.
     private var catalog: CoreCatalog { editor.catalog }
+
+    private var restoreMessage: LocalizedStringResource {
+        guard catalog.hasFeature(.rs) else {
+            return "The changes take effect when the machine is reset. The machine's clock is then set to the Mac's date and time again."
+        }
+        if editor.settings[bool: "USE98PCI"] {
+            return "Restoring Machine defaults turns off PCI. If Windows was installed with PCI, cancel and use Review 2-CPU Setup to keep it enabled."
+        }
+        return "Restores Automatic, 2 CPUs, 64 MB and the built-in BIOS. Shut down Windows before resetting. The clock will follow the Mac again."
+    }
 
     var body: some View {
         Form {
             // Outside the settings, which wait for the machine: the machine
             // type can be changed after a failed start too.
             MachineTypeSection(model: model)
+            if catalog.hasFeature(.rs) {
+                RSExecutionSection(model: model)
+                    .disabled(!editor.isLoaded)
+            }
             machineSettings
                 .disabled(!editor.isLoaded)
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showWindows2000) {
+            RSWindows2000Sheet(model: model, editor: editor)
+        }
         .safeAreaBar(edge: .bottom) {
             SettingsPaneFooter(pane: .machine, model: model, editor: editor,
                                resetMessage: "Changes take effect when the machine is reset.",
-                               restoreMessage: "The changes take effect when the machine is reset. The machine's clock is then set to the Mac's date and time again.")
+                               restoreMessage: restoreMessage)
         }
         .modifier(SettingsPaneHeight())
         // The running clock, again when the mode or the offset changes
@@ -62,6 +80,15 @@ struct MachinePane: View {
                             Text("Custom (see Advanced)").tag(Int?.none)
                         }
                     }
+                    .settingsHelp(Text("The CPU type controls what PC-98 software sees after a reset. Try an older model for software that checks the CPU."))
+                }
+                if catalog.has("rs_cpus") {
+                    RSProcessorsRow(model: model, editor: editor,
+                                    supportsMP: rsProfile && editor.settings.model != .epson)
+                    LabeledContent("Windows 2000") {
+                        Button("Review 2-CPU Setup…") { showWindows2000 = true }
+                            .settingsHelp(Text("Review the configuration or restore the Windows 2000 defaults, including Xe10 graphics and PC-9801-86 sound."))
+                    }
                 }
                 Picker("Base clock", selection: $editor.settings.baseClock) {
                     Text("2.4576 MHz").tag(BaseClock.mhz2_5)
@@ -69,7 +96,7 @@ struct MachinePane: View {
                 }
                 .settingsHelp(Text("Use 2.4576 MHz for the PC-9821 and 1.9968 MHz for 8 MHz PC-9801 models. This also sets the timer frequency. Adjust CPU speed with the multiplier."))
                 Picker("Multiplier", selection: $editor.settings.multiplier) {
-                    ForEach(multipliers, id: \.self) { value in
+                    ForEach(editor.settings.multiplierChoices(rsProfile: rsProfile), id: \.self) { value in
                         Text("×\(value)").tag(value)
                     }
                 }
@@ -82,6 +109,7 @@ struct MachinePane: View {
                     Text(editor.settings.cpuMHz.formatted(.number.precision(.fractionLength(2))) + " MHz")
                         .monospacedDigit()
                 }
+                .settingsHelp(Text("This is the target clock for the guest. Lower the multiplier if sound breaks up or software runs too fast. Higher values can slow the whole machine when several CPUs are active."))
                 if catalog.fpuTypes.isEmpty {
                     LockedSetting("FPU", mode: .pc9821)
                 } else {
@@ -156,6 +184,19 @@ struct MachinePane: View {
                         Text("VLSI Wildcat").tag(2)
                     }
                     .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
+                    if catalog.has("rs_v2") {
+                        Picker("Voodoo2 (3D)", selection: editor.number("rs_v2")) {
+                            Text("None").tag(0)
+                            Text("1 card · 12 MB").tag(1)
+                            Text("2 cards · SLI").tag(2)
+                        }
+                        .accessibilityIdentifier("rs.voodoo2")
+                        .settingsHelp(Text("Adds a 12 MB 3D card alongside the 2D display. Two cards use SLI. Metal runs supported draws automatically. Test the driver on a PCI-ready copy of Windows and shut it down before resetting."))
+                        .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
+                        if editor.settings[bool: "USE98PCI"] && editor.settings[number: "rs_v2"] > 0 {
+                            RSVoodooGuide().padding(.leading, 16)
+                        }
+                    }
                     Toggle("Use BIOS32 (not recommended)", isOn: editor.bool("P_BIOS32"))
                         .dependentRow(on: "PCI bus", isOn: editor.settings[bool: "USE98PCI"])
                 }
@@ -195,9 +236,8 @@ struct MachinePane: View {
                 set: { editor.settings[number: "memckspd"] = $0 ? 8 : 1 })
     }
 
-    /// SYSIOMSK: the high byte widens the decoding of the system ports
-    /// (iocore.c). NP2kai for Windows sets FF00h or 0000h; off restores the
-    /// default, whose high byte is 0 as well.
+    /// Turning this off uses the core's original mask, even though the RS
+    /// app starts with the 16-bit setting enabled.
     private var ioDecoding: Binding<Bool> {
         Binding(get: { editor.settings[number: "SYSIOMSK"] == 0xff00 },
                 set: { on in
@@ -251,10 +291,8 @@ struct MachinePane: View {
         }
     }
 
-    private var multipliers: [UInt32] {
-        var values = MachineSettings.multiplierChoices
-        if !values.contains(editor.settings.multiplier) { values.append(editor.settings.multiplier) }
-        return values.sorted()
+    private var rsProfile: Bool {
+        catalog.hasFeature(.rs) && cpuPreset.map { catalog.cpuPresets[$0] == "RS-CPU (IA-32)" } == true
     }
 
     private var memoryChoices: [Int] {

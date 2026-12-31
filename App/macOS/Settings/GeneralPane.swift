@@ -59,6 +59,11 @@ struct GeneralPane: View {
             }
             Section("Use external ROMs", scope: .machine(editor.kind)) {
                 rom("USE_BIOS", "System BIOS", "Needed for N88-BASIC and some software that checks the BIOS.")
+                if editor.catalog.has("rs_cpus"), editor.settings[number: "rs_cpus"] > 1 {
+                    Text("For multiple CPUs, keep System BIOS off. RS needs the built-in BIOS to start the other CPUs. You can use font.rom with either BIOS.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
                 rom("IDE_BIOS", "IDE BIOS", "Model-specific. The built-in IDE BIOS is recommended.")
                     .dependentRow(on: "System BIOS", isOn: !editor.catalog.ideTypeKeys.isEmpty
                                   ? editor.settings[bool: "USE_BIOS"] : true)

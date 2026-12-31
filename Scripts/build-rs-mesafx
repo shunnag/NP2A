@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+"""Build a private MesaFX OpenGL test disk for the RS Glide 3 adapter.
+Requires the pinned source archive, llvm-mingw and gcab. No download,
+installation, system OpenGL replacement or third-party binaries.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import io
+import os
+from pathlib import Path, PurePosixPath
+import re
+import runpy
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/OpenGL"
+GLIDE = runpy.run_path(str(ROOT / "Scripts/build-rs-glide"))
+MEDIA = GLIDE["MEDIA"]
+REVISION = "f991518038ee6181ba1c9e1df2e7c6b909bbcf25"
+SHA256 = "2436cdd2bf197aa660d683c05ab7abf66f9459518480c0e0a05f44513036c5be"
+
+
+def extract(archive, dest):
+    # Use only the upstream sources and include files. In particular,
+    # skip the import libraries and never run scripts from the archive.
+    with archive.open("rb") as f:
+        data = f.read(4 * 1024 * 1024)
+    if hashlib.sha256(data).hexdigest() != SHA256:
+        raise SystemExit(f"Expected the MesaFX-6.2 source tarball at revision {REVISION}")
+    prefix = "MesaFX-6.2-" + REVISION + "/"
+    with tarfile.open(mode="r:gz", fileobj=io.BytesIO(data)) as tar:
+        for entry in tar:
+            if not entry.isfile() or not entry.name.startswith(prefix):
+                continue
+            name = entry.name[len(prefix):]
+            if name != "docs/license.html" and not name.startswith(
+                    ("src/mesa/", "include/GL/", "3dfx/glide3/include/")):
+                continue
+            path = PurePosixPath(name)
+            if ".." in path.parts or path.is_absolute():
+                raise SystemExit("Invalid MesaFX source path")
+            out = dest / path
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(entry) as src, out.open("xb") as target:
+                shutil.copyfileobj(src, target)
+    api = dest / "src/mesa/drivers/glide/fxapi.c"
+    code = api.read_bytes()
+    # A process-wide MSVCRT exit hook must never call a DLL that the
+    # caller already unloaded. The test releases each context itself.
+    hook = b"_onexit((_onexit_t) cleangraphics);"
+    if code.count(hook) != 1:
+        raise SystemExit("Unexpected MesaFX shutdown hook")
+    api.write_bytes(code.replace(hook, b"/* Explicit wglDeleteContext in RSGL.EXE. */"))
+    # Spans use the top-left origin of a locked framebuffer. Y_FLIP
+    # converts individual rows, but clip limits are half-open edges.
+    # Applying it to the edges drops the lowest row of a masked clear.
+    span = dest / "src/mesa/drivers/glide/fxddspan.c"
+    code = span.read_bytes()
+    for edge in (b"clipMinY", b"clipMaxY"):
+        pixel = b"Y_FLIP(fxMesa->" + edge + b")"
+        if code.count(pixel) != 2:
+            raise SystemExit("Unexpected MesaFX read/write span clipping")
+        code = code.replace(pixel, b"(height - fxMesa->" + edge + b")")
+    span.write_bytes(code)
+    # Integrate the local translator only in the temporary, hash-checked
+    # source tree. MesaFX otherwise leaves several GL_COMBINE input modes
+    # undefined. A nonrepresentable operation must use Mesa's span path.
+    fx = span.parent
+    shutil.copyfile(SOURCE / "env_combine.h", fx / "rs_env.h")
+    for name in ("fxsetup.c", "fxdd.c"):
+        file = fx / name
+        code = file.read_text()
+        include = '#include "fxdrv.h"'
+        if code.count(include) != 1:
+            raise SystemExit("Unexpected MesaFX driver includes")
+        code = code.replace(include, include + '\n#include "rs_env.h"')
+        if name == "fxdd.c":
+            edge = "   if (ctx->Texture.Unit[0]._ReallyEnabled & ~(TEXTURE_1D_BIT|TEXTURE_2D_BIT))"
+            if code.count(edge) != 1:
+                raise SystemExit("Unexpected MesaFX raster path selection")
+            code = code.replace(edge, """   if (fxMesa->HaveCmbExt &&
+       (!rs_env_supported(&ctx->Texture.Unit[0]) ||
+        (fxMesa->haveTwoTMUs && !rs_env_supported(&ctx->Texture.Unit[1]))))
+      return FX_FALLBACK_TEXTURE_ENV;
+""" + edge)
+        file.write_text(code)
+    file = fx / "fxsetup.h"
+    code = file.read_text()
+    label = "case GL_COMBINE_EXT:"
+    if code.count(label) != 1:
+        raise SystemExit("Unexpected MesaFX combiner switch")
+    start = code.index(label) + len(label)
+    end = code.index("fxMesa->Glide.grConstantColorValueExt(tmu,", start)
+    if "texUnit->Combine.ModeA" not in code[start:end]:
+        raise SystemExit("Unexpected MesaFX texture setup")
+    file.write_text(code[:start] + """
+      {
+         RSEnv rgb, alpha;
+         if (!rs_env_pair(&texUnit->Combine, iterated, &rgb, &alpha)) return;
+         colorComb = (struct tdfx_combine_color_ext) {
+            rgb.a, rgb.ma, rgb.b, rgb.mb, rgb.c, rgb.ci, rgb.d, rgb.di, rgb.shift, rgb.invert
+         };
+         alphaComb = (struct tdfx_combine_alpha_ext) {
+            alpha.a, alpha.ma, alpha.b, alpha.mb, alpha.c, alpha.ci, alpha.d, alpha.di, alpha.shift, alpha.invert
+         };
+      }
+      """ + code[end:])
+    enable_packed_color(fx)
+    enable_compression(fx)
+    enable_large_textures(fx)
+    enable_fog_coordinates(fx)
+    enable_blend_square(fx)
+
+
+def patch(file, old, new, count=1):
+    code = file.read_text()
+    if code.count(old) != count:
+        raise SystemExit(f"Unexpected {file.name} near {old[:40]}")
+    file.write_text(code.replace(old, new))
+
+
+def enable_blend_square(fx):
+    """Expose the four same-colour factors when the driver supports them."""
+    # A 32-bit visual can also have HavePixExt on an older pair through
+    # rs_packed_format(). Ask for blend support independently of colour
+    # depth, then use the same decision for validation and translation.
+    driver = fx / "fxdd.c"
+    hook = '#include "fxdrv.h"'
+    patch(driver, hook, hook + '\n#include "rs_glide8.h"')
+    sub = '      _mesa_enable_extension(ctx, "GL_EXT_blend_subtract");'
+    patch(driver, sub, """      FxI32 reply = 0;
+      if (grGet(RS8_GLIDE_EQ_QUERY, sizeof reply, &reply) == sizeof reply &&
+          reply == RS8_GLIDE_EQ_REPLY)
+         _mesa_enable_extension(ctx, "GL_NV_blend_square");
+""" + sub)
+    setup = fx / "fxsetup.c"
+    patch(setup, "   GLboolean isNapalm = (fxMesa->type >= GR_SSTTYPE_Voodoo4);\n", "")
+    patch(setup, "if (isNapalm) {", "if (ctx->Extensions.NV_blend_square) {", 4)
+
+
+def enable_fog_coordinates(fx):
+    """Use Mesa's vertex fog factor once for GL_EXT_fog_coord."""
+    # RS-GPU advertises capabilities separately from its board name.
+    # Check the full Glide token just as fxglidew.c does for TEXMIRROR.
+    patch(fx / "fxdd.c", "   if (fxMesa->type >= GR_SSTTYPE_Voodoo2) {",
+          """   const char *glide_ext = grGetString(GR_EXTENSION);
+   if (glide_ext && strstr(glide_ext, " FOGCOORD ")) {""")
+    setup = fx / "fxsetup.c"
+    # fxDDFogfv changes the two TNL permissions, but t_context.c only
+    # updates _DoVertexFog on a hint change. Invalidate on a source
+    # switch too, even when the GL hint stays at GL_DONT_CARE.
+    switch = "         if (p == GL_FOG_COORDINATE_EXT) {"
+    patch(setup, switch, "         ctx->NewState |= _NEW_HINT;\n" + switch)
+    # TNL passes the fraction of object colour, f, in the fog slot.
+    # Glide interpolates this as reciprocal W and wants fog coverage.
+    # Tabulate 1-f at its 64 knots. Do not replace the cached depth
+    # table: switching sources need not change mode, density or range.
+    shutil.copyfile(SOURCE / "fog_factor.h", fx / "rs_fog.h")
+    patch(setup, '#include "fxdrv.h"', '#include "fxdrv.h"\n#include "rs_fog.h"')
+    table = "      grFogTable(fxMesa->fogTable);"
+    patch(setup, table, """      if (ctx->Fog.FogCoordinateSource == GL_FOG_COORDINATE_EXT) {
+         grFogTable(rs_fog_coverage);
+      } else {
+         grFogTable(fxMesa->fogTable);
+      }""")
+
+
+def enable_large_textures(fx):
+    """Use the continuous TEXUMA store when Glide reports large textures."""
+    # MesaFX classifies an unfamiliar board as a first-generation
+    # Voodoo. Its 2 MiB banks cannot hold even one 2048x512 RGBA8
+    # image. Keep the free list and coalescing mask in this context.
+    header = fx / "fxdrv.h"
+    slot = "   GLuint freeTexMem[FX_NUM_TMU];"
+    patch(header, slot, slot + "\n   GLuint rsUmaBytes, rsTexBoundMask;")
+    decl = "extern void fxSetupFXUnits(GLcontext *);"
+    patch(header, decl, decl + """
+extern GLboolean rs_uma_evict(fxMesaContext);
+extern GLboolean rs_uma_pair_fits(GLcontext *);""")
+    manager = fx / "fxtexman.c"
+    patch(manager, "static FxU32 texBoundMask;", "")
+    patch(manager, "texBoundMask", "fxMesa->rsTexBoundMask", 3)
+    patch(manager, "(fxMesa->type >= GR_SSTTYPE_Banshee)",
+          "(fxMesa->type >= GR_SSTTYPE_Banshee || fxMesa->rsUmaBytes)", 2)
+    # grTexMaxAddress gives the last aligned base, while this
+    # allocator uses a half-open range. Reclaim the final quantum
+    # only when GR_MEMORY_TMU independently confirms the endpoint.
+    query = "   end = grTexMaxAddress(tmu);"
+    patch(manager, query, query + """
+   if (fxMesa->HaveTexUma && FX_grGetInteger(GR_MAX_TEXTURE_SIZE) > 256) {
+      FxU32 bytes = FX_grGetInteger(GR_MEMORY_TMU);
+      if (bytes > 8 && bytes - 8 == end - start) end = start + bytes;
+      fxMesa->rsUmaBytes = end - start;
+   }""")
+    manager.write_text(manager.read_text() + """
+#if defined(FX)
+GLboolean rs_uma_evict(fxMesaContext fx)
+{
+   struct gl_texture_object *old = fxTMFindOldestObject(fx, FX_TMU0);
+   /* Name zero lives outside the list of named textures. */
+   if (!old) {
+      old = fx->glCtx->Shared->Default2D;
+      if (!old || !fxTMGetTexInfo(old) || !fxTMGetTexInfo(old)->isInTM)
+         old = fx->glCtx->Shared->Default1D;
+      if (!old || !fxTMGetTexInfo(old) || !fxTMGetTexInfo(old)->isInTM)
+         return GL_FALSE;
+   }
+   fxTMMoveOutTM(fx, old);
+   texSwaps++;
+   return GL_TRUE;
+}
+#endif
+""")
+
+    # Keep the legacy limit when the application disables UMA.
+    driver = fx / "fxdd.c"
+    size = "int textureSize = FX_grGetInteger(GR_MAX_TEXTURE_SIZE);"
+    patch(driver, size, size + """
+    if (fxMesa->type < GR_SSTTYPE_Banshee && !fxMesa->HaveTexUma && textureSize > 256)
+        textureSize = 256;""")
+    # The pipeline configures Glide units even in a software fallback.
+    # Both decisions need the same check before uploading either image.
+    edge = "   if (fxMesa->HaveCmbExt &&\n       (!rs_env_supported"
+    patch(driver, edge, """   if (!rs_uma_pair_fits(ctx))
+      return FX_FALLBACK_TEXTURE_MULTI;
+""" + edge)
+    setup = fx / "fxsetup.c"
+    shutil.copyfile(SOURCE / "texuma.inc", fx / "rs_uma.inc")
+    patch(setup, "   fxSetupTexture_NoLock(ctx);",
+          "   if (rs_uma_pair_fits(ctx)) fxSetupTexture_NoLock(ctx);")
+    setup.write_text(setup.read_text() + '\n#if defined(FX)\n#include "rs_uma.inc"\n#endif\n')
+
+    # The two NEAREST branches in sample_lambda_2d assume that
+    # raw memory has GL channel order. Packed Glide images need the
+    # same format-aware fetch as the non-lambda path.
+    sample = fx.parents[1] / "swrast/s_texture.c"
+    for packed in ("RGB888", "RGBA8888", "ARGB8888"):
+        patch(sample, f"            case MESA_FORMAT_{packed}:\n", "", 2)
+
+
+def enable_packed_color(fx):
+    """Offer the 32-bit WGL formats only with the matching Glide and display driver."""
+    shutil.copyfile(ROOT / "Sources/NP2Core/rs/voodoo2/glide8.h", fx / "rs_glide8.h")
+    for name in ("fxwgl.c", "fxapi.c"):
+        path = fx / name
+        code = path.read_text()
+        hook = '#include "fxdrv.h"'
+        if code.count(hook) != 1:
+            raise SystemExit("Unexpected MesaFX WGL includes")
+        path.write_text(code.replace(hook, hook + """
+#include "rs_glide8.h"
+static int rs_packed_format(void)
+{
+   FxI32 value = 0;
+   return !getenv("MESA_FX_IGNORE_PIXEXT") &&
+          grGet(RS8_GLIDE_S8Z24_QUERY, sizeof value, &value) == sizeof value &&
+          value == RS8_GLIDE_S8Z24_REPLY;
+}
+"""))
+    wgl = fx / "fxwgl.c"
+    code = wgl.read_text()
+    # The two ARGB1555 descriptors between 565 and 8888 have no RS mode.
+    first = code.index("   /* 16bit ARGB1555 single buffer")
+    last = code.index("   /* 32bit ARGB8888 single buffer", first)
+    if code[first:last].count("FXMESA_COLORDEPTH, 15") != 2:
+        raise SystemExit("Unexpected MesaFX pixel format table")
+    code = code[:first] + code[last:]
+    start = code.index("\n{", code.index("static int pfd_tablen (void)")) + 2
+    end = code.index("\n}", start)
+    code = code[:start] + """
+   if (fxMesaSelectCurrentBoard(0) < 0) return 0;
+   return rs_packed_format() ? sizeof(pix) / sizeof(pix[0]) : 2;""" + code[end:]
+    # A NULL output requests a count. MesaFX otherwise dereferences it
+    # when nBytes is nonzero. Honour short and larger Windows structures.
+    start = code.index("   if (iPixelFormat < 1", code.index("\nwglDescribePixelFormat("))
+    end = code.index("\n}", start)
+    code = code[:start] + """   if (ppfd) {
+      PIXELFORMATDESCRIPTOR desc;
+      if (iPixelFormat < 1 || iPixelFormat > qt_valid_pix || nBytes < sizeof(desc.nSize))
+         return 0;
+      desc = pix[iPixelFormat - 1].pfd;
+      if (nBytes > sizeof desc) nBytes = sizeof desc;
+      desc.nSize = (WORD)nBytes;
+      memcpy(ppfd, &desc, nBytes);
+   }
+   return qt_valid_pix;""" + code[end:]
+    # The original setter could remember an out-of-range index, later
+    # used to select context attributes. Reject it even with a valid PFD.
+    start = code.index("   if (iPixelFormat < 1", code.index("\nwglSetPixelFormat("))
+    end = code.index("   curPFD = iPixelFormat;", start)
+    wgl.write_text(code[:start] + """   if (iPixelFormat < 1 || iPixelFormat > qt_valid_pix)
+      return FALSE;
+""" + code[end:])
+    api = fx / "fxapi.c"
+    code = api.read_text()
+    hook = 'fxMesa->HavePixExt = voodoo->HavePixExt && !getenv("MESA_FX_IGNORE_PIXEXT");'
+    if code.count(hook) != 1:
+        raise SystemExit("Unexpected MesaFX pixel extension check")
+    api.write_text(code.replace(hook, hook + """
+ if (colDepth == 32 && rs_packed_format()) fxMesa->HavePixExt = GL_TRUE;"""))
+
+
+def enable_compression(fx):
+    """Use Mesa's block stores in place of stretching compressed bytes."""
+    main = fx.parents[1] / "main"
+
+    header = fx / "fxdrv.h"
+    patch(header, "#define FX_COMPRESS_S3TC_AS_FXT1_HACK 1",
+          "#define FX_COMPRESS_S3TC_AS_FXT1_HACK 0")
+    patch(header, "   GrTextureFormat_t glideFormat;",
+          "   GLboolean rsSpan;\n   GrTextureFormat_t glideFormat;")
+    driver = fx / "fxdd.c"
+    shutil.copyfile(SOURCE / "block_formats.h", fx / "rs_formats.h")
+    edge = "void\nfxDDInitExtensions("
+    patch(driver, edge, '#include "rs_formats.h"\n\n' + edge)
+    edge = '   if (fxMesa->HaveCmbExt) {\n      _mesa_enable_extension(ctx, "GL_ARB_texture_env_combine");'
+    patch(driver, edge, "   rs_block_formats(ctx);\n" + edge)
+    edge = "   if (ctx->RenderMode != GL_RENDER) {"
+    patch(driver, edge, "   if (rs_need_spans(ctx)) return FX_FALLBACK_TEXTURE_MAP;\n" + edge)
+
+    # Preserve Mesa's unpack, compressed readback and mipmap semantics.
+    # The Glide side only needs the format, original size and invalidation.
+    tex = fx / "fxddtex.c"
+    shutil.copyfile(SOURCE / "compressed.h", fx / "rs_compressed.h")
+    anchor = "void\nfxDDTexImage2D("
+    patch(tex, anchor, '#include "rs_compressed.h"\n\n' + anchor)
+    for name, store, args in (
+        ("TexImage2D", "teximage2d", "internalFormat, width, height, border, format, type, pixels, packing"),
+        ("TexSubImage2D", "texsubimage2d", "xoffset, yoffset, width, height, format, type, pixels, packing"),
+        ("CompressedTexImage2D", "compressed_teximage2d", "internalFormat, width, height, border, imageSize, data"),
+        ("CompressedTexSubImage2D", "compressed_texsubimage2d", "xoffset, yoffset, width, height, format, imageSize, data"),
+    ):
+        code = tex.read_text()
+        start = code.index("\n{", code.index("\nfxDD" + name)) + 2
+        end = code.index("\n}", start)
+        body = f"""
+   _mesa_store_{store}(ctx, target, level, {args}, texObj, texImage);
+   rs_record_levels(ctx, texObj, level);"""
+        if name.startswith("Compressed"):
+            code = code[:start] + body + code[end:]
+        else:
+            code = code[:start] + "\n   if (texImage->IsCompressed) {" + body.replace(
+                "\n", "\n   ") + "\n      return;\n   }" + code[start:]
+        tex.write_text(code)
+
+    # The generic check has no image yet. Check the level's rectangle
+    # and the extension-specific alignment together before updating it.
+    image = main / "teximage.c"
+    code = image.read_text()
+    start = code.index("   /* XXX these tests are specific", code.index("\ncompressed_subtexture_error_check("))
+    end = code.index("   expectedSize =", start)
+    code = code[:start] + code[end:]
+    start = code.index("   assert(texImage);", code.index("\n_mesa_CompressedTexSubImage2DARB("))
+    end = code.index("   if (width == 0 || height == 0)", start)
+    code = code[:start] + """   if (!texImage || !texImage->Data || (GLint) format != texImage->IntFormat) {
+      _mesa_error(ctx, GL_INVALID_OPERATION, "glCompressedTexSubImage2D(format)");
+      return;
+   }
+   if (xoffset < 0 || yoffset < 0 ||
+       xoffset > (GLint)texImage->Width - width ||
+       yoffset > (GLint)texImage->Height - height) {
+      _mesa_error(ctx, GL_INVALID_VALUE, "glCompressedTexSubImage2D(bounds)");
+      return;
+   }
+   if (((format == GL_COMPRESSED_RGB_FXT1_3DFX || format == GL_COMPRESSED_RGBA_FXT1_3DFX) &&
+        (xoffset || yoffset || width != (GLint)texImage->Width || height != (GLint)texImage->Height)) ||
+       (xoffset & 3) || (yoffset & 3) ||
+       ((width & 3) && xoffset + width != (GLint)texImage->Width) ||
+       ((height & 3) && yoffset + height != (GLint)texImage->Height)) {
+      _mesa_error(ctx, GL_INVALID_OPERATION, "glCompressedTexSubImage2D(block)");
+      return;
+   }
+
+""" + code[end:]
+    # The FXT1 extension only guarantees replacement of a full image.
+    for name, obj in (("glTexSubImage", "texImage"), ("glCopyTexSubImage", "teximage")):
+        needle = '/* offset must be multiple of 4 */'
+        start = code.index(needle, code.index('"' + name + ('%D' if obj == 'texImage' else '%d') + '(target)"'))
+        code = code[:start] + f"""if (({obj}->IntFormat == GL_COMPRESSED_RGB_FXT1_3DFX ||
+           {obj}->IntFormat == GL_COMPRESSED_RGBA_FXT1_3DFX) &&
+          (xoffset || yoffset || width != (GLint){obj}->Width || height != (GLint){obj}->Height)) {{
+         _mesa_error(ctx, GL_INVALID_OPERATION, "{name}(FXT1)");
+         return GL_TRUE;
+      }}
+      """ + code[start:]
+    image.write_text(code)
+
+    stores = main / "texstore.c"
+    patch(stores, "   rows = height / 4;", "   rows = (height + 3) / 4;")
+    patch(stores, "      dstImage->DriverData = NULL;",
+          "      /* Reuse the driver's per-level allocation. */")
+    # The original loop releases both temporary images on reaching 1x1,
+    # but leaks them when GL_TEXTURE_MAX_LEVEL terminates it earlier.
+    anchor = "   } /* loop over mipmap levels */"
+    code = stores.read_text()
+    start = code.index("dstImage = _mesa_get_tex_image(", code.index("_mesa_generate_mipmap(GLcontext *ctx"))
+    end = code.index(anchor, start)
+    if code[start:end].count("return;") != 4:
+        raise SystemExit("Unexpected Mesa mipmap cleanup")
+    stores.write_text(code[:start] + code[start:end].replace("return;", "goto rs_finish;") + code[end:])
+    patch(stores, anchor, anchor + """
+rs_finish:
+   if (srcImage->IsCompressed) {
+      FREE((void *) srcData);
+      FREE(dstData);
+   }""")
+
+    s3 = main / "texcompress_s3tc.c"
+    patch(s3, '#include "texstore.h"', '#include "texstore.h"\n#include "s3tc.h"')
+    patch(s3, "pixels = (const GLchan *) srcAddr;",
+          "pixels = _mesa_image_address(srcPacking, srcAddr, srcWidth, srcHeight,\n"
+          "                                    srcFormat, srcType, 0, 0, 0);", 4)
+    code = s3.read_text()
+    for fmt, kind, channels in (("rgb_dxt1", 1, 3), ("rgba_dxt1", 1, 4),
+                                ("rgba_dxt3", 3, 4), ("rgba_dxt5", 5, 4)):
+        start = code.index("#if 0", code.index("texstore_" + fmt + "("))
+        end = code.index("#endif", start) + len("#endif")
+        code = code[:start] + f"""   rs_s3_compress({kind}, {channels}, srcWidth, srcHeight, pixels, srcRowStride,
+                  dst, dstRowStride);""" + code[end:]
+        start = code.index("\n{", code.index("fetch_texel_2d_" + fmt + "(")) + 2
+        end = code.index("\n}", start)
+        code = code[:start] + f"""
+   (void) k;
+   rs_s3_fetch({kind}, {channels}, texImage->Data, texImage->Width, i, j, texel);""" + code[end:]
+    s3.write_text(code)
+
+    fxt = main / "texcompress_fxt1.c"
+    patch(fxt, "pixels = (const GLchan *) srcAddr;",
+          "pixels = _mesa_image_address(srcPacking, srcAddr, srcWidth, srcHeight,\n"
+          "                                    srcFormat, srcType, 0, 0, 0);", 2)
+    code = fxt.read_text()
+    start = code.index("\nint\nfxt1_encode (", code.index("\nfxt1_quantize ("))
+    if "fxt1_decode_1 (" not in code[start:] or "width / 8" not in code[start:]:
+        raise SystemExit("Unexpected MesaFX FXT1 layout")
+    fxt.write_text(code[:start] + '\n#include "mesa_fxt1.h"\n')
+    enable_ycbcr(fx, main)
+
+
+def enable_ycbcr(fx, main):
+    """Keep input in UYVY order and bypass MesaFX's ordinary RGB rescaling."""
+    tex = fx / "fxddtex.c"
+    patch(tex, "   switch (internalFormat) {\n   case GL_COMPRESSED_RGB:",
+          "   switch (internalFormat) {\n   case GL_YCBCR_MESA:\n"
+          "      return &_mesa_texformat_ycbcr;\n   case GL_COMPRESSED_RGB:")
+    patch(tex, "   case MESA_FORMAT_I8:\n      return GR_TEXFMT_ALPHA_8;",
+          "   case MESA_FORMAT_YCBCR:\n      return GR_TEXFMT_UYVY_422;\n   case MESA_FORMAT_I8:\n      return GR_TEXFMT_ALPHA_8;")
+    patch(tex, '   if (texImage->IsCompressed) {\n      _mesa_store_tex',
+          '   if (texImage->IsCompressed || texImage->Format == GL_YCBCR_MESA) {\n      _mesa_store_tex', 2)
+    anchor = "   ti->baseLevelInternalFormat = tObj->Image[0][minl]->Format;"
+    patch(fx / "fxsetup.c", anchor, anchor + """
+   if (ti->baseLevelInternalFormat == GL_YCBCR_MESA) ti->baseLevelInternalFormat = GL_RGB;""")
+
+    image = main / "teximage.c"
+    anchor = "   /* Check incoming image format and type */"
+    patch(image, anchor, """   if (is_ycbcr_format(internalFormat) != is_ycbcr_format(format)) {
+      if (!isProxy) _mesa_error(ctx, GL_INVALID_ENUM, "glTexImage(YCbCr)");
+      return GL_TRUE;
+   }
+""" + anchor)
+    anchor = "   if (destTex->IsCompressed) {"
+    patch(image, anchor, """   if (is_ycbcr_format(destTex->IntFormat) != is_ycbcr_format(format)) {
+      _mesa_error(ctx, GL_INVALID_OPERATION, "glTexSubImage(YCbCr)");
+      return GL_TRUE;
+   }
+""" + anchor)
+    anchor = "   format = _mesa_base_tex_format(ctx, internalFormat);"
+    patch(image, anchor, anchor + """
+   if (format == GL_YCBCR_MESA) {
+      _mesa_error(ctx, GL_INVALID_ENUM, "glCopyTexImage(YCbCr)");
+      return GL_TRUE;
+   }""")
+    patch(image, """   if (!ctx->Extensions.MESA_ycbcr_texture && is_ycbcr_format(format)) {
+      _mesa_error(ctx, GL_INVALID_ENUM, "glGetTexImage(format)");
+   }""",
+          """   if (is_ycbcr_format(format) && (!ctx->Extensions.MESA_ycbcr_texture ||
+       (type != GL_UNSIGNED_SHORT_8_8_MESA && type != GL_UNSIGNED_SHORT_8_8_REV_MESA))) {
+      _mesa_error(ctx, GL_INVALID_ENUM, "glGetTexImage(YCbCr)");
+      return;
+   }""")
+    stores = main / "texstore.c"
+    # The swapping loop increments GLushort pointers by byte strides.
+    patch(stores, "pRow += dstRowStride;", "pRow += dstRowStride / sizeof(*pRow);")
+    patch(stores, "pImage += dstImageStride;", "pImage += dstImageStride / sizeof(*pImage);")
+    anchor = "GLboolean\n_mesa_texstore_ycbcr("
+    patch(stores, anchor, '#include "ycbcr.h"\n\n' + anchor)
+    anchor = "            make_2d_mipmap(convertFormat, border,"
+    patch(stores, anchor, """            if (convertFormat->MesaFormat == MESA_FORMAT_YCBCR) {
+               rs_ycbcr_mip(srcWidth, srcHeight, srcData, dstWidth, dstHeight, dstData);
+               break;
+            }
+""" + anchor)
+
+
+def source_lists(src):
+    variables = {"TOP": "../.."}
+    for line in (src / "sources").read_text().replace("\\\n", " ").splitlines():
+        match = re.fullmatch(r"([A-Z_0-9]+)\s*=\s*(.*)", line)
+        if match:
+            variables[match[1]] = match[2]
+
+    def expand(name):
+        return re.sub(r"\$\((\w+)\)", lambda m: expand(m[1]), variables[name])
+
+    files = []
+    for group in ("CORE_SOURCES", "COMMON_DRIVER_SOURCES", "GLIDE_DRIVER_SOURCES"):
+        files.extend(expand(group).split())
+    files.append("drivers/glide/fxwgl.c")
+    if (len(files) != 146 or len(set(files)) != len(files) or
+            not all(re.fullmatch(r"[\w/]+\.c", f) and (src / f).is_file() for f in files)):
+        raise SystemExit("Review the MesaFX compilation units")
+    return files, expand("INCLUDE_DIRS").split()
+
+
+def inspect(tools, path, action):
+    return subprocess.check_output([tools / "llvm-readobj", "--coff-" + action, path], text=True)
+
+
+def exports(tools, path):
+    return set(re.findall(r"^\s+Name: (\S+)", inspect(tools, path, "exports"), re.M))
+
+
+def imports(tools, path):
+    result = {}
+    for name, body in re.findall(r"^\s+Name: (\S+)\n([^}]+)", inspect(tools, path, "imports"), re.M):
+        result[name.lower()] = set(re.findall(r"Symbol: (\S+)", body))
+    return result
+
+
+def verify(tools, work, src, dll):
+    defs = (src / "drivers/glide/fxopengl.def").read_text().split("EXPORTS", 1)[1]
+    expected = {s.strip() for s in defs.splitlines() if s.strip() and not s.lstrip().startswith(";")}
+    actual = exports(tools, dll)
+    if len(expected) != 931 or expected - actual:
+        raise SystemExit(f"Missing MesaFX exports {sorted(expected - actual)}")
+    deps = imports(tools, dll)
+    if set(deps) != {"msvcrt.dll", "glide3x.dll", "gdi32.dll", "kernel32.dll", "user32.dll"}:
+        raise SystemExit(f"Unexpected MesaFX dependencies {sorted(deps)}")
+    required = deps["glide3x.dll"]
+    if len(required) != 64 or required - exports(tools, work / "GLIDE3X.DLL"):
+        raise SystemExit("Review the MesaFX Glide 3 imports, including x86 calling conventions")
+    print(f"MesaFX {len(expected)} declared exports, {len(required)} RS Glide 3 imports verified")
+
+
+def build_dll(work, llvm, root):
+    src = root / "src/mesa"
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32/lib"
+    files, includes = source_lists(src)
+    flags = [tools / "i686-w64-mingw32-clang", "-std=gnu89", "-Os", "-march=i686",
+             "-mno-sse", "-mfpmath=387", "-fno-strict-aliasing", "-fno-stack-protector",
+             "-fno-common", "-D__MSVCRT_VERSION__=0x600", "-D_WIN32_WINNT=0x0500",
+             "-DWINVER=0x0500", "-DNTDDI_VERSION=0x05000000", "-DNDEBUG", "-DBUILD_GL32",
+             "-D_OPENGL32_", "-DFX", "-I../../3dfx/glide3/include", *includes]
+
+    def compile_one(f):
+        obj = work / (f.replace("/", "_") + ".o")
+        opts = ["-std=gnu99", "-iquote", SOURCE] if f in (
+            "main/texcompress_s3tc.c", "main/texcompress_fxt1.c") else []
+        if f in ("main/texstore.c", "drivers/glide/fxddtex.c"):
+            opts = ["-iquote", SOURCE]  # Keep the NT5 CRT bindings from gnu89.
+        subprocess.run([*flags, *opts, "-c", f, "-o", obj], cwd=src, check=True)
+        return obj
+
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        objects = list(pool.map(compile_one, files))
+    legacy = work / "legacy.lib"
+    runtime = work / "runtime.o"
+    subprocess.run([tools / "llvm-dlltool", "-m", "i386", "-d", SOURCE / "legacy.def",
+                    "-l", legacy], check=True)
+    subprocess.run([*flags, "-fno-builtin", "-c", SOURCE / "runtime.c", "-o", runtime],
+                   cwd=src, check=True)
+    dll = work / "RSMESA.DLL"
+    builtins, = llvm.glob("lib/clang/*/lib/windows/libclang_rt.builtins-i386.a")
+    libraries = [sdk / ("lib" + n + ".a") for n in ("user32", "gdi32", "kernel32", "winmm")]
+    subprocess.run([tools / "lld-link", "/dll", "/noentry", "/machine:x86", "/nodefaultlib",
+                    "/fixed:no", "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0",
+                    "/release", "-lldmingw", "-kill-at", "/out:" + str(dll), *objects, runtime,
+                    legacy, work / "GLIDE3X.lib", *libraries, builtins], check=True)
+    verify(tools, work, src, dll)
+    return dll
+
+
+def probe(work, llvm):
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32/lib"
+    obj, exe = work / "RSGL.obj", work / "RSGL.EXE"
+    subprocess.run([tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
+                    "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-O2", "-Wall",
+                    "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
+                    "-DNTDDI_VERSION=0x05000000", "-c", SOURCE / "probe.c", "-o", obj], check=True)
+    libraries = ("kernel32", "user32", "setupapi")
+    subprocess.run([tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+                    "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0", "/release",
+                    "/entry:start", "/out:" + str(exe), obj,
+                    *(sdk / f"lib{lib}.a" for lib in libraries)], check=True)
+    if set(imports(tools, exe)) != {lib + ".dll" for lib in libraries}:
+        raise SystemExit("Review the Windows 2000 dependencies of the OpenGL test")
+    return exe.read_bytes()
+
+
+def notices(root):
+    # Preserve the pinned source's individual notices as well as its
+    # general license. No source or third-party DLL goes into Git.
+    groups = ["Private NP2A-RS Windows 2000 test. Start RSGL.EXE on drive A.",
+              "Leave the disk inserted. Press Enter to view the result.",
+              "Source https://github.com/sezero/MesaFX-6.2/tree/" + REVISION,
+              "The caller releases the WGL context instead of using _onexit.",
+              "Read/write spans clip to flipped edges of half-open Y intervals.",
+              "Explicit fog coordinates use Mesa vertex factors and an inverse Glide table.",
+              "Use /fog to check explicit GL_EXT_fog_coord, depth and fog modes.",
+              "Large textures use contiguous TEXUMA with format-aware software sampling.",
+              "Use /large on RS-GPU 0.8.101 or later to check transfers and texture pairs.",
+              "WGL lists RGBA8 with D24S8 on supporting RS drivers. Test with /rgba.",
+              "Use /window on a 1024x768 32-bit desktop with RS-GPU DDI 9 0.8.127 or later.",
+              "Texture environment equations use the NP2A-RS Glide 3 translator.",
+              "S3TC image compression and software sampling use the NP2A-RS codec.",
+              "FXT1 uses Mesa quantization, partial tiles and the NP2A-RS decoder.",
+              "YCbCr uses paired uploads, mipmap reduction and software edge sampling.",
+              (ROOT / "LICENSE").read_text()]
+    unique = set()
+    for p in sorted(root.rglob("*")):
+        if p.suffix not in {".c", ".h"}:
+            continue
+        text = p.read_bytes().decode("latin1")
+        for block in re.findall(r"/\*.*?\*/", text[:8192], re.S):
+            if not re.search(r"\bcopyright\b|permission is hereby granted", block, re.I):
+                continue
+            if block not in unique:
+                groups.append(block)
+                unique.add(block)
+    return "\n\n".join(groups).replace("\r\n", "\n").replace("\n", "\r\n").encode("latin1")
+
+
+def build(work, llvm, archive):
+    gcab = shutil.which("gcab")
+    if not gcab:
+        raise SystemExit("Install gcab to compress the temporary MesaFX DLL")
+    work = work.resolve()
+    root = work / "mesa"
+    extract(archive, root)
+    driver = GLIDE["build"](work, llvm, hold_last=True, api=3)["GLIDE3X.DLL"]
+    dll = build_dll(work, llvm, root)
+    # MSZIP fits on a 1.23 MB floppy and is supported by NT5 SetupAPI.
+    # CAB stores a local DOS date even with a zero COFF timestamp.
+    os.utime(dll, (946684800, 946684800))
+    subprocess.run([gcab, "-c", "-z", "MESA.CAB", dll.name], cwd=work, check=True,
+                   env={**os.environ, "TZ": "UTC"})
+    return {"RSGL.EXE": probe(work, llvm), "GLIDE3X.DLL": driver,
+            "MESA.CAB": (work / "MESA.CAB").read_bytes(),
+            "MESA.HTM": (root / "docs/license.html").read_bytes(),
+            "NOTICE.TXT": notices(root)}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", required=True, type=Path)
+    p.add_argument("--mesa", required=True, type=Path, help=f"MesaFX-6.2 {REVISION} .tar.gz")
+    p.add_argument("--output", required=True, type=Path, help="unused .hdm path")
+    args = p.parse_args()
+    if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
+        p.error("--output must be a new .hdm file")
+    with tempfile.TemporaryDirectory(prefix="rs-mesafx-") as folder:
+        files = build(Path(folder), args.llvm_mingw.resolve(), args.mesa)
+        data = MEDIA["floppy"](files)
+        if MEDIA["read_disk"](data) != files:
+            raise SystemExit("Failed to verify the MesaFX test disk")
+        for name, contents in files.items():
+            print(f"{name:12} {len(contents):7} bytes  {hashlib.sha256(contents).hexdigest()}")
+        with args.output.open("xb") as f:
+            f.write(data)
+        print(args.output, hashlib.sha256(data).hexdigest())
+
+
+if __name__ == "__main__":
+    main()

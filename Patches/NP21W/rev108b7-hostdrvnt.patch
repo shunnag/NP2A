@@ -1,0 +1,96 @@
+--- a/generic/hostdrvnt.c
++++ b/generic/hostdrvnt.c
+@@ -34,6 +34,16 @@
+ #include	"hostdrvs.h"
+ #include	"hostdrvnt.h"
+ #include	"hostdrvntdef.h"
++#include <stddef.h>
++
++/* This is the NT driver's Win32 record, independent of host MAX_PATH.
++   Keep the existing Win32 stride and alignment for successive entries. */
++enum {
++	NP2_DIR_CHARS = 260,
++	NP2_DIR_BYTES = (offsetof(NP2_FILE_BOTH_DIR_INFORMATION, FileName) +
++		NP2_DIR_CHARS * sizeof(WCHAR) + 7u) & ~7u
++};
++typedef char NP2_DIR_FITS[sizeof(NP2_FILE_BOTH_DIR_INFORMATION) >= NP2_DIR_BYTES ? 1 : -1];
+ 
+ #ifndef FILE_ATTRIBUTE_REPARSE_POINT
+ #define FILE_ATTRIBUTE_REPARSE_POINT 0x00000400
+@@ -1374,7 +1384,7 @@
+ 	// 長すぎるファイル名は拒否。ルートなら.と..は列挙除外
+ 	while (1)
+ 	{
+-		if ((!fi->isRoot || wcscmp(findFileData.cFileName, HD_W(".")) != 0 && wcscmp(findFileData.cFileName, HD_W("..")) != 0) && wcslen(findFileData.cFileName) < MAX_PATH)
++		if ((!fi->isRoot || wcscmp(findFileData.cFileName, HD_W(".")) != 0 && wcscmp(findFileData.cFileName, HD_W("..")) != 0) && wcslen(findFileData.cFileName) < NP2_DIR_CHARS)
+ 		{
+ 			break;
+ 		}
+@@ -1384,7 +1394,8 @@
+ 		}
+ 	}
+ 
+-	bytesReturned = sizeof(NP2_FILE_BOTH_DIR_INFORMATION);
++	bytesReturned = NP2_DIR_BYTES;
++	ZeroMemory(dirInfo, bytesReturned);
+ 	if (findFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+ 	{
+ 		// ディレクトリ
+@@ -2213,7 +2224,14 @@
+ 			if (fileInfoClass == FileBothDirectoryInformation)
+ 			{
+ 				NP2_FILE_BOTH_DIR_INFORMATION dirInfo = { 0 };
+-				UINT32 bytesReturned = sizeof(dirInfo);
++				UINT32 bytesReturned = NP2_DIR_BYTES;
++				// バッファが足りているか確認
++				if (length < bytesReturned)
++				{
++					cpu_kmemorywrite_d(invokeInfo->statusAddr, NP2_STATUS_BUFFER_TOO_SMALL);
++					cpu_kmemorywrite_d(invokeInfo->statusAddr + 4, 0); // Information
++					return;
++				}
+ 
+ 				// ディレクトリの読み取り
+ 				if (!hostdrvNT_getOneEntry(fi, &dirInfo, filePattern))
+@@ -2234,13 +2252,6 @@
+ 					}
+ 				}
+ 
+-				// バッファが足りているか確認
+-				if (length < bytesReturned)
+-				{
+-					cpu_kmemorywrite_d(invokeInfo->statusAddr, NP2_STATUS_BUFFER_TOO_SMALL);
+-					cpu_kmemorywrite_d(invokeInfo->statusAddr + 4, 0); // Information
+-					return;
+-				}
+ 
+ 				// 書き込み
+ 				hostdrvNT_memwrite(invokeInfo->outBufferAddr, &dirInfo, bytesReturned);
+@@ -2267,7 +2278,7 @@
+ 				UINT32 lastWriteAddr = invokeInfo->outBufferAddr;
+ 				UINT32 writeAddr = invokeInfo->outBufferAddr;
+ 				NP2_FILE_BOTH_DIR_INFORMATION dirInfo = { 0 };
+-				UINT32 bytesReturnedOne = sizeof(NP2_FILE_BOTH_DIR_INFORMATION);
++				UINT32 bytesReturnedOne = NP2_DIR_BYTES;
+ 
+ 				if (length < bytesReturnedOne)
+ 				{
+@@ -2276,7 +2287,7 @@
+ 					cpu_kmemorywrite_d(invokeInfo->statusAddr + 4, 0); // Information
+ 					return;
+ 				}
+-				while (wLength < length - bytesReturnedOne)
++				while (wLength <= length - bytesReturnedOne)
+ 				{
+ 					// ディレクトリの読み取り
+ 					if (!hostdrvNT_getOneEntry(fi, &dirInfo, filePattern))
+@@ -2320,8 +2331,7 @@
+ 					// 少なくとも1つのデータを返した
+ 
+ 					// 直前データの次データオフセットを消す
+-					dirInfo.NextEntryOffset = 0;
+-					hostdrvNT_memwrite(lastWriteAddr, &dirInfo, bytesReturnedOne);
++					cpu_kmemorywrite_d(lastWriteAddr, 0);
+ 
+ 					cpu_kmemorywrite_d(invokeInfo->statusAddr, NP2_STATUS_SUCCESS);
+ 					cpu_kmemorywrite_d(invokeInfo->statusAddr + 4, wLength); // Information
