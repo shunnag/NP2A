@@ -21,7 +21,7 @@
 #         directory-relative includes rewritten (see below), and the patched
 #         directory holds nothing else;
 #       - NP2A-PATCHED-SOURCES in Package.swift lists exactly the patched
-#         files. Only the two explicitly checked PCI headers may be
+#         files. Only the checked PCI and GDC headers may be
 #         overlaid. Only 0028/0032 may touch reviewed fmgen files.
 #         Scripts/check-licenses also checks its notices;
 #       - the copy reads the same dependencies as the original, allowing
@@ -192,9 +192,28 @@ if grep -qx 'io/pcidev.h' "$TMP/touched"; then
 	printf '%s\n' io/iocore.h io/pcidev.h >> "$TMP/compiled"
 	LC_ALL=C sort -u -o "$TMP/compiled" "$TMP/compiled"
 fi
+if grep -qx 'io/gdc_sub.h' "$TMP/touched"; then
+	# The command decoder and drawing helpers must share the declaration
+	# for RDAT. All other readers also include <io/gdc_sub.h> via -I.
+	for f in io/gdc.c io/gdc_sub.c; do
+		grep -qxF "$f" "$TMP/touched" || fail "incomplete GDC header overlay: $f"
+	done
+	for config in $NP2A_CONFIGS; do
+		np2a_header_paths "$config" | grep -Ex 'patched|upstream' > "$TMP/order"
+		[ "$(tr '\n' ' ' < "$TMP/order")" = "patched upstream " ] || fail "$config: GDC header path order"
+	done
+	for f in "$NP2A_UPSTREAM"/io/*.{c,cpp,h}; do
+		[ -f "$f" ] || continue
+		if LC_ALL=C grep -Eq '^[[:space:]]*#[[:space:]]*include[[:space:]]*"gdc_sub\.h"' "$f"; then
+			fail "check GDC header selection in io/${f##*/}"
+		fi
+	done
+	echo io/gdc_sub.h >> "$TMP/compiled"
+	LC_ALL=C sort -u -o "$TMP/compiled" "$TMP/compiled"
+fi
 LC_ALL=C comm -23 "$TMP/touched" "$TMP/compiled" > "$TMP/not-compiled"
 while IFS= read -r f; do
-	fail "$f is patched but is neither a compiled source nor a reviewed PCI header"
+	fail "$f is patched but is neither a compiled source nor a reviewed header"
 done < "$TMP/not-compiled"
 LC_ALL=C comm -23 "$TMP/touched" "$TMP/listed" | LC_ALL=C comm -23 - "$TMP/not-compiled" > "$TMP/unlisted"
 while IFS= read -r f; do

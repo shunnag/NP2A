@@ -1,0 +1,272 @@
+Subject: io/gdc: retire graphics WDAT groups in cursor order
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Accept further WDAT parameters until the next command. Apply
+the 14-bit DC to the first group only. Advance EAD by pitch and mask
+carry, rotate MASK, and keep the low and high byte lanes separate.
+Use graphics dot order on the CPU bus. Expand the pattern bit with
+WG clear, and accept raw data with WG set.
+
+Why: One masked CLEAR kept the bits meant for deletion and erased
+everything outside them, including the other byte. Additional words
+were dropped and the next command inherited the old transfer count.
+RDAT and DMA commands must not change the drawing operation.
+
+Check: N98 /G compares all four logical modes, a 19-pixel line and
+a two-group burst with a sentinel. See NEC 7220/7220A User's Manual
+(Dec 1985), pp. 4-20 and 4-25, and NEC Intelligent Peripheral Devices
+Data Book (1989), pp. 3-16 to 3-18. This handles planar writes, not
+an external DMA engine, EGC or GRCG chaining.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -272,7 +272,7 @@
+ 		if (item->fifo[i] & 0xff00) {
+ 			item->cmd = data;
+ 			item->paracb = 0;
+-			if ((data & 0x60) == 0x20) {
++			if ((data & 0xe4) == CMD_WRITE) {
+ 				item->para[GDC_WRITE] = data;
+ 				switch(data & 0x18) {
+ 					case 0x00:
+@@ -351,7 +351,9 @@
+ 			if ((!(item->rcv)) && (id == GDCWORK_SLAVE) &&
+ 				(((item->cmd) & 0xe4) == 0x20)) {
+ 				gdcsub_write();
+-				item->paracb = 0;
++				/* WDAT accepts more groups until the next command. */
++				item->ptr = GDC_CODE;
++				item->rcv = (item->cmd & 0x10) ? 1 : 2;
+ 			}
+ 		}
+ 	}
+--- a/io/gdc_sub.c
++++ b/io/gdc_sub.c
+@@ -561,123 +561,118 @@
+ 
+ // ----
+ 
++/* Graphics transfers use the same dot order as gdcpset: dAD 0 is
++ * bit 7 of the first CPU byte. Keep the mask in GDC order while
++ * stepping, including the carry into the next (or previous) word. */
++static UINT16 gdc_busword(UINT16 data) {
++
++	return (UINT16)(GDCPATREVERSE(data) |
++					(GDCPATREVERSE(data >> 8) << 8));
++}
++
++static UINT32 gdc_ead(const UINT8 *para) {
++
++	return LOADINTELWORD(para + GDC_CSRW) |
++				((UINT32)(para[GDC_CSRW+2] & 3) << 16);
++}
++
++static UINT8 *gdc_wordptr(UINT32 ead) {
++
++	return mem + (gdcs.access ? VRAM_STEP : 0) +
++			gdcplaneseg[(ead >> 14) & 3] + ((ead & 0x3fff) << 1);
++}
++
++static void gdc_stepword(UINT8 *para, UINT32 ead, UINT16 mask) {
++
++	const VECTDIR *dir;
++	UINT8 ctrl;
++
++	dir = vectdir + (para[GDC_VECTW] & 7);
++	ctrl = para[GDC_CSRW+2] & 0xfc;
++	ead += dir->y * para[GDC_PITCH];
++	if (dir->x > 0) {
++		ead += mask >> 15;
++		mask = (UINT16)((mask << 1) | (mask >> 15));
++		ctrl = (UINT8)(ctrl + 0x10);
++	}
++	else if (dir->x < 0) {
++		ead -= mask & 1;
++		mask = (UINT16)((mask >> 1) | (mask << 15));
++		ctrl = (UINT8)(ctrl - 0x10);
++	}
++	STOREINTELWORD(para + GDC_CSRW, (UINT16)ead);
++	para[GDC_CSRW+2] = ctrl | ((ead >> 16) & 3);
++	STOREINTELWORD(para + GDC_MASK, mask);
++}
++
+ void gdcsub_write(void) {
+ 
+-	UINT16	mask;
+-	UINT16	data;
+-	UINT32	adrs;
+-	UINT	leng;
+-	UINT8	*ptr;
+-	UINT16	updatebit;
+-
+-#if 0
+-	TRACEOUT(("gdcsub_write"));
+-	if (grcg.gdcwithgrcg & 0x8) {
+-		MessageBox(NULL, "!!! grcg working", "?", MB_OK);
+-	}
+-#endif
+-
+-	mask = LOADINTELWORD(gdc.s.para + GDC_MASK);
+-#if defined(BYTESEX_LITTLE)
+-	switch(gdc.s.cmd & 0x18) {
++	UINT8 *para;
++	UINT8 *ptr;
++	UINT16 lane;
++	UINT16 data;
++	UINT16 mask;
++	UINT16 bits;
++	UINT16 old;
++	UINT32 ead;
++	UINT dc;
++	UINT adrs;
++	UINT8 dirty;
++
++	para = gdc.s.para;
++	switch (gdc.s.cmd & 0x18) {
+ 		case 0x00:
+-			data = LOADINTELWORD(gdc.s.para + GDC_CODE);
++			lane = 0xffff;
++			data = LOADINTELWORD(para + GDC_CODE);
+ 			break;
+-
+ 		case 0x10:
+-			mask &= 0x00ff;
+-			data = gdc.s.para[GDC_CODE];
++			lane = 0x00ff;
++			data = para[GDC_CODE];
+ 			break;
+-
+ 		case 0x18:
+-			mask &= 0xff00;
+-			data = gdc.s.para[GDC_CODE] << 8;
++			lane = 0xff00;
++			data = (UINT16)(para[GDC_CODE] << 8);
+ 			break;
+-
+ 		default:
+ 			return;
+ 	}
+-#else
+-	switch(gdc.s.cmd & 0x18) {
+-		case 0x00:
+-			data = (gdc.s.para[GDC_CODE] << 8) + gdc.s.para[GDC_CODE + 1];
+-			break;
+-
+-		case 0x10:
+-			mask &= 0xff00;
+-			data = gdc.s.para[GDC_CODE] << 8;
+-			break;
+-
+-		case 0x18:
+-			mask &= 0x00ff;
+-			data = gdc.s.para[GDC_CODE];
+-			break;
+-
+-		default:
+-			return;
+-	}
+-#endif
+-#if 0									// これって uPD7220でも有効？
+-	if (data != 0xffff) {
+-		data = 0;
+-	}
+-#endif
+-
+-	adrs = LOADINTELDWORD(gdc.s.para + GDC_CSRW);
+-	leng = LOADINTELWORD(gdc.s.para + GDC_VECTW + 1);
+-	leng++;
+-	ptr = mem;
+-	if (!gdcs.access) {
+-		updatebit = 0x0101;
+-	}
+-	else {
+-		ptr += VRAM_STEP;
+-		updatebit = 0x0202;
+-	}
+-	gdcs.grphdisp |= (UINT8)updatebit;
+-
+-	ptr += gdcplaneseg[(adrs >> 14) & 3];
+-	adrs = (adrs & 0x3fff) << 1;
+-	calc_gdcslavewait(leng);
+-
+-	switch(gdc.s.cmd & 0x03) {
+-		case 0x00:					// replace
+-			data &= mask;
+-			mask = ~mask;
+-			do {
+-				*(UINT16 *)(ptr + adrs) &= mask;
+-				*(UINT16 *)(ptr + adrs) |= data;
+-				*(UINT16 *)(vramupdate + adrs) |= updatebit;
+-				adrs = (adrs + 2) & 0x7ffe;
+-			} while(--leng);
+-			break;
+-
+-		case 0x01:					// complement
+-			data &= mask;
+-			do {
+-				*(UINT16 *)(ptr + adrs) ^= data;
+-				*(UINT16 *)(vramupdate + adrs) |= updatebit;
+-				adrs = (adrs + 2) & 0x7ffe;
+-			} while(--leng);
+-			break;
+-
+-		case 0x02:					// clear
+-			data &= mask;
+-			do {
+-				*(UINT16 *)(ptr + adrs) &= data;
+-				*(UINT16 *)(vramupdate + adrs) |= updatebit;
+-				adrs = (adrs + 2) & 0x7ffe;
+-			} while(--leng);
+-			break;
+-
+-		case 0x03:					// set
+-			data &= mask;
+-			do {
+-				*(UINT16 *)(ptr + adrs) |= data;
+-				*(UINT16 *)(vramupdate + adrs) |= updatebit;
+-				adrs = (adrs + 2) & 0x7ffe;
+-			} while(--leng);
+-			break;
+-	}
+-}
+-
++	/* WG selects data writes. Otherwise the LSB supplies the
++	 * graphics pattern. Only the addressed lane participates. */
++	if (!(para[GDC_CSRW+2] & 8)) {
++		data = (para[GDC_CODE] & 1) ? 0xffff : 0;
++	}
++	dc = LOADINTELWORD(para + GDC_VECTW+1) & 0x3fff;
++	/* DC+1 applies only to the first parameter group. */
++	para[GDC_VECTW+1] = 0;
++	para[GDC_VECTW+2] &= 0xc0;
++	calc_gdcslavewait(dc + 1);
++	dirty = gdcs.access ? 2 : 1;
++	gdcs.grphdisp |= dirty;
++	do {
++		ead = gdc_ead(para);
++		mask = LOADINTELWORD(para + GDC_MASK);
++		ptr = gdc_wordptr(ead);
++		old = LOADINTELWORD(ptr);
++		bits = gdc_busword(data & mask & lane);
++		switch (gdc.s.cmd & 3) {
++			case GDCOPE_REPLACE:
++				old &= (UINT16)~gdc_busword(mask & lane);
++				old |= bits;
++				break;
++			case GDCOPE_COMPLEMENT:
++				old ^= bits;
++				break;
++			case GDCOPE_CLEAR:
++				old &= (UINT16)~bits;
++				break;
++			case GDCOPE_SET:
++				old |= bits;
++				break;
++		}
++		STOREINTELWORD(ptr, old);
++		adrs = (ead & 0x3fff) << 1;
++		vramupdate[adrs] |= dirty;
++		vramupdate[adrs + 1] |= dirty;
++		gdc_stepword(para, ead, mask);
++	} while (dc--);
++}

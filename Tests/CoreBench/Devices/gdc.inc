@@ -1,0 +1,291 @@
+/* Appended to the private build of io/gdc.c by test-core-devices.
+ * Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
+#include "../../port/np2a_port.h"
+#include <stdio.h>
+
+#if defined(CPUCORE_IA32)
+#define check_gdc check_gdc_ia32
+#else
+#define check_gdc check_gdc_i286
+#endif
+
+#define GDC_TEST(e) do { if (!(e)) { \
+    fprintf(stderr, "GDC line %d: %s failed\n", __LINE__, #e); return 0; \
+} } while (0)
+
+static void cursor_at(unsigned address, unsigned flags)
+{
+    gdc_oa2(0xa2, 0x49);
+    gdc_oa0(0xa0, address & 255);
+    gdc_oa0(0xa0, (address >> 8) & 255);
+    gdc_oa0(0xa0, (address >> 16) | flags);
+}
+
+static void load_mask(unsigned mask)
+{
+    gdc_oa2(0xa2, 0x4a);
+    gdc_oa0(0xa0, mask & 255);
+    gdc_oa0(0xa0, mask >> 8);
+}
+
+static void transfer(unsigned direction, unsigned count, unsigned command)
+{
+    gdc_oa2(0xa2, 0x4c);
+    gdc_oa0(0xa0, direction);
+    gdc_oa0(0xa0, count & 255);
+    gdc_oa0(0xa0, count >> 8);
+    gdc_oa2(0xa2, command);
+}
+
+static int read_cursor(unsigned address, unsigned mask)
+{
+    unsigned expected[] = { address & 255, (address >> 8) & 255, address >> 16,
+                            mask & 255, mask >> 8 };
+    gdc_oa2(0xa2, 0xe0);
+    for (int i = 0; i < 5; i++) {
+        GDC_TEST((gdc_ia0(0xa0) & 7) == 1);
+        GDC_TEST(gdc_ia2(0xa2) == expected[i]);
+    }
+    GDC_TEST((gdc_ia0(0xa0) & 7) == 4);
+    return 1;
+}
+
+static int cursor_tests(void)
+{
+    for (unsigned bit = 0; bit < 16; bit++) {
+        cursor_at(0x321ab, bit << 4);
+        GDC_TEST(read_cursor(0x321ab, 1u << bit));
+        load_mask(0x69c3);
+        GDC_TEST(read_cursor(0x321ab, 0x69c3));
+    }
+    /* A two-parameter text CURS does not load the dot address. */
+    gdc_o62(0x62, 0x4a);
+    gdc_o60(0x60, 0x62);
+    gdc_o60(0x60, 0xb1);
+    gdc_o62(0x62, 0x49);
+    gdc_o60(0x60, 0xf1);
+    gdc_o60(0x60, 5);
+    gdc_o62(0x62, 0xe0);
+    for (int i = 0; i < 5; ++i) {
+        GDC_TEST((gdc_i60(0x60) & 7) == 1);
+        unsigned b = gdc_i62(0x62);
+        if (i < 2) GDC_TEST(b == (i ? 5 : 0xf1));
+    }
+    GDC_TEST((gdc_i60(0x60) & 7) == 4);
+    GDC_TEST(LOADINTELWORD(gdc.m.para + GDC_MASK) == 0xb162);
+    return 1;
+}
+
+/* Independent pixel-by-pixel oracle. dAD=0 is the leftmost pixel
+   in the low byte. No use of the table from the implementation. */
+static unsigned pixel(unsigned i)
+{
+    return 1u << (i ^ 7);
+}
+
+static int check_logic(unsigned page, unsigned plane)
+{
+    const unsigned bases[] = { VRAM_E, VRAM_B, VRAM_R, VRAM_G };
+    UINT8 *ptr = mem + bases[plane] + page * VRAM_STEP + 0x300;
+    const unsigned types[] = { 0, 0x10, 0x18 };
+    gdc_oa6(0xa6, page);
+    for (unsigned mode = 0; mode < 4; mode++)
+    for (unsigned lane = 0; lane < 3; lane++)
+    for (unsigned wg = 0; wg < 2; wg++)
+    for (unsigned bit = 0; bit < 16; bit++) {
+        unsigned data = bit & 1 ? 0x7352 : 0x826d;
+        unsigned word = 0xa55a;
+        unsigned mask = (1u << bit) | (1u << (15 - bit));
+        STOREINTELWORD(ptr, word);
+        vramupdate[0x300] = vramupdate[0x301] = 0;
+        cursor_at((plane << 14) + 0x180, wg << 3);
+        load_mask(mask);
+        transfer(2, 0, 0x20 + types[lane] + mode);
+        if (lane != 2) gdc_oa0(0xa0, data & 255);
+        if (lane != 1) gdc_oa0(0xa0, data >> 8);
+        for (unsigned d = 0; d < 16; d++) {
+            if (!(mask & (1u << d)) || (lane == 1 && d >= 8) || (lane == 2 && d < 8)) continue;
+            unsigned one = data & (1u << (wg ? d : lane == 2 ? 8 : 0));
+            if (!mode) word = one ? word | pixel(d) : word & ~pixel(d);
+            if (mode == 1 && one) word ^= pixel(d);
+            if (mode == 2 && one) word &= ~pixel(d);
+            if (mode == 3 && one) word |= pixel(d);
+        }
+        GDC_TEST(LOADINTELWORD(ptr) == word);
+        GDC_TEST(vramupdate[0x300] == (1u << page));
+        GDC_TEST(vramupdate[0x301] == (1u << page));
+    }
+    return 1;
+}
+
+static int check_directions(void)
+{
+    const int deltas[] = { 43, 44, 1, -42, -43, -44, -1, 42 };
+    gdc_oa6(0xa6, 0);
+    gdc_oa2(0xa2, 0x47);
+    gdc_oa0(0xa0, 43);
+    for (unsigned dir = 0; dir < 8; dir++) {
+        UINT8 *ptr = mem + VRAM_B + 0x400;
+        int step = deltas[dir] * 2;
+        for (int j = 0; j < 4; j++) {
+            STOREINTELWORD(ptr + j*step, 0x1234);
+        }
+        cursor_at(0x4200, 0);
+        load_mask(0xffff);
+        transfer(dir, 0x4001, 0x20); /* GD does not extend DC */
+        gdc_oa0(0xa0, 1);
+        GDC_TEST(LOADINTELWORD(ptr) == 0x1234);
+        gdc_oa0(0xa0, 1);
+        gdc_oa0(0xa0, 0);
+        gdc_oa0(0xa0, 0);
+        GDC_TEST(LOADINTELWORD(ptr) == 0xffff);
+        GDC_TEST(LOADINTELWORD(ptr + step) == 0xffff);
+        GDC_TEST(LOADINTELWORD(ptr + 2*step) == 0);
+        GDC_TEST(LOADINTELWORD(ptr + 3*step) == 0x1234);
+        GDC_TEST(read_cursor(0x4200 + 3*deltas[dir], 0xffff));
+    }
+    cursor_at(0x7fff, 0xf0);
+    transfer(2, 1, 0x23);
+    gdc_oa0(0xa0, 1);
+    gdc_oa0(0xa0, 1);
+    GDC_TEST(read_cursor(0x8000, 2));
+    GDC_TEST((mem[VRAM_B+0x7fff] & 1) && (mem[VRAM_R] & 0x80));
+    cursor_at(0, 0);
+    transfer(6, 0, 0x20);
+    gdc_oa0(0xa0, 0);
+    gdc_oa0(0xa0, 0);
+    GDC_TEST(read_cursor(0x3ffff, 0x8000));
+    return 1;
+}
+
+static unsigned bus_byte(unsigned value)
+{
+    unsigned out = 0;
+    for (unsigned bit = 0; bit < 8; bit++) out |= ((value >> bit) & 1) << (7 - bit);
+    return out;
+}
+
+static int check_read_fifo(const char *state)
+{
+    UINT8 *ptr = mem + VRAM_B + 0x80;
+    gdc_oa6(0xa6, 0);
+    for (int i = 0; i < 80; i++) ptr[i] = (UINT8)(19 + i*73);
+    const unsigned cmd[] = { 0xa0, 0xb0, 0xb8 };
+    for (unsigned lane = 0; lane < 3; lane++) {
+        cursor_at(0x4040, 0);
+        load_mask(0xffff);
+        transfer(2, 37, cmd[lane]);
+        unsigned size = lane ? 37 : 74;
+        for (unsigned i = 0; i < size; i++) {
+            unsigned full = size - i >= 16 && (lane || !(i & 1));
+            GDC_TEST((gdc_ia0(0xa0) & 7) == (full ? 3 : 1));
+            unsigned offset = lane ? i * 2 + (lane == 2) : i;
+            GDC_TEST(gdc_ia2(0xa2) == bus_byte(ptr[offset]));
+        }
+        GDC_TEST((gdc_ia0(0xa0) & 7) == 4);
+        GDC_TEST(read_cursor(0x4040 + 37, 0xffff));
+    }
+    cursor_at(0x4040, 0);
+    load_mask(0xffff);
+    transfer(2, 0x3fff, 0xa0);
+    GDC_TEST((gdc_ia0(0xa0) & 7) == 3);
+    GDC_TEST(gdc_ia2(0xa2) == bus_byte(ptr[0]));
+    GDC_TEST(read_cursor(0x4048, 0xffff)); /* cancel unread bytes */
+    cursor_at(0x4040, 0);
+    load_mask(0xffff);
+    transfer(2, 19, 0xa0);
+    GDC_TEST(gdc_ia2(0xa2) == bus_byte(19));
+    ptr[1] ^= 255; /* High byte already in the FIFO. */
+    GDC_TEST(np2a_state_save(state) == NP2A_OK);
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) {
+            memset(ptr, 0, 80);
+            GDC_TEST(np2a_state_load(state) == NP2A_OK);
+        }
+        for (unsigned i = 1; i < 38; i++) {
+            GDC_TEST(gdc_ia0(0xa0) & 1);
+            GDC_TEST(gdc_ia2(0xa2) == bus_byte(19 + i*73));
+        }
+        GDC_TEST((gdc_ia0(0xa0) & 7) == 4);
+    }
+    return 1;
+}
+
+
+static void write_gate(unsigned mask, unsigned control)
+{
+    gdc_oa2(0xa2, 0x5a);
+    gdc_oa0(0xa0, mask & 255);
+    gdc_oa0(0xa0, mask >> 8);
+    gdc_oa0(0xa0, control);
+}
+
+static int check_72020(void)
+{
+    const UINT8 chip = np2cfg.uPD72020;
+    UINT8 *p = mem + VRAM_B + 0x80;
+    gdc_oa6(0xa6, 0);
+    for (int advanced = 0; advanced <= 1; advanced++) {
+        np2cfg.uPD72020 = advanced;
+        write_gate(0x3cc3, 0);
+        cursor_at(0x4040, 0);
+        load_mask(0xff00);
+        STOREINTELWORD(p, 0xffff);
+        transfer(0, 0, 0x22);
+        gdc_oa0(0xa0, 255);
+        gdc_oa0(0xa0, 255);
+        GDC_TEST(LOADINTELWORD(p) == (advanced ? 0xc3ff : 0x00ff));
+        GDC_TEST(read_cursor(0x4040 + 43, 0xff00));
+
+        /* With PN, P3[3:0] is address, not WG. P4 supplies WG. */
+        write_gate(0xffff, 0x80);
+        cursor_at(0xb4040, 0x30);
+        gdc_oa0(0xa0, 0);
+        GDC_TEST(read_cursor(advanced ? 0xb4040 : 0x34040, 8));
+        if (advanced) {
+            load_mask(0xffff);
+            transfer(2, 0, 0x20);
+            gdc_oa0(0xa0, 1);
+            gdc_oa0(0xa0, 0);
+            GDC_TEST(LOADINTELWORD(p) == 0xffff);
+            cursor_at(0x44040, 0);
+            gdc_oa0(0xa0, 0x80);
+            load_mask(0xffff);
+            transfer(2, 0, 0x20);
+            gdc_oa0(0xa0, 1);
+            gdc_oa0(0xa0, 0);
+            GDC_TEST(LOADINTELWORD(p) == 0x0080);
+            GDC_TEST(read_cursor(0x44041, 0xffff));
+            cursor_at(0xfffff, 0);
+            gdc_oa0(0xa0, 0);
+            load_mask(0xffff);
+            transfer(2, 1, 0xa0);
+            GDC_TEST(read_cursor(0, 0xffff));
+        }
+        write_gate(0, 0x80);
+        gdc_oa2(0xa2, 0);
+        cursor_at(0x4040, 0);
+        load_mask(0xffff);
+        transfer(2, 0, 0x20);
+        gdc_oa0(0xa0, 1);
+        gdc_oa0(0xa0, 0);
+        GDC_TEST(LOADINTELWORD(p) == 0xffff);
+        GDC_TEST(read_cursor(0x4041, 0xffff));
+    }
+    np2cfg.uPD72020 = chip;
+    return 1;
+}
+
+__attribute__((visibility("default"))) int check_gdc(const char *state)
+{
+    gdc_forceready(GDCWORK_MASTER);
+    gdc_forceready(GDCWORK_SLAVE);
+    GDC_TEST(cursor_tests());
+    for (unsigned page = 0; page < 2; page++)
+    for (unsigned plane = 0; plane < 4; plane++)
+        GDC_TEST(check_logic(page, plane));
+    GDC_TEST(check_directions());
+    GDC_TEST(check_read_fifo(state));
+    GDC_TEST(check_72020());
+    return 1;
+}

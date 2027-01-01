@@ -130,6 +130,10 @@
 | [0154](0154-i286-visible-flags.patch) · [解説](0154-i286-visible-flags.md) | バグ修正 | 80286 の FLAGS を読み出すときと割り込みで保存するときの予約ビットを修正 | Correct reserved bits in 80286 FLAGS reads and interrupt frames |
 | [0155](0155-v30-visible-flags.patch) · [解説](0155-v30-visible-flags.md) | バグ修正 | V30 でフラグを読み戻したときと割り込みで保存したときの予約ビットを修正 | Correct reserved bits in native V30 flag reads and interrupt frames |
 | [0156](0156-i286-word-pairs.patch) · [解説](0156-i286-word-pairs.md) | バグ修正 | 80286 と V30 で範囲判定、セグメント末尾の読み出し、例外時の復帰先を修正 | Check signed bounds, split V30 words at the segment limit and restart real-mode 286 faults at the first prefix |
+| [0157](0157-gdc-cursor-fifo.patch) · [解説](0157-gdc-cursor-fifo.md) | バグ修正 | GDC の応答が残る間は空を示さず、描画マスクを読み戻せるように修正 | Keep the GDC read FIFO nonempty until drained and return the current cursor mask |
+| [0158](0158-gdc-write-data.patch) · [解説](0158-gdc-write-data.md) | バグ修正 | GDC の消去でマスク外のビットを保ち、続く書き込みも指定方向に転送 | Preserve unselected graphics bits on CLEAR and advance successive WDAT groups |
+| [0159](0159-gdc-read-data.patch) · [解説](0159-gdc-read-data.md) | 機能追加 | グラフィック GDC の RDAT で指定したワードやバイトを順に読み出せるように対応 | Read graphics VRAM through the RDAT FIFO in words or selected byte lanes |
+| [0160](0160-gdc-72020-wmask.patch) · [解説](0160-gdc-72020-wmask.md) | 機能追加 | μPD72020 で WMASK による書き込み保護と描画アドレスの拡張に対応 | Apply the 72020 graphics write mask and extended cursor format |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

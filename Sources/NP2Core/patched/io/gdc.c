@@ -272,7 +272,24 @@ void gdc_work(int id) {
 		if (item->fifo[i] & 0xff00) {
 			item->cmd = data;
 			item->paracb = 0;
-			if ((data & 0x60) == 0x20) {
+			if (data == CMD_RESET) {
+				ZeroMemory(item->para + GDC_WMASK, 4);
+			}
+			if (data == GDC_CMD_WMASK && id == GDCWORK_SLAVE && np2cfg.uPD72020) {
+				item->ptr = GDC_WMASK;
+				item->rcv = 3;
+				item->snd = 0;
+				continue;
+			}
+			if (id == GDCWORK_SLAVE && (data & 0xe7) == CMD_READ &&
+					(data & 0x18) != 0x08) {
+				item->ptr = GDC_TERMDATA;
+				item->rcv = 0;
+				item->snd = 0;
+				gdcsub_prefetch();
+				continue;
+			}
+			if ((data & 0xe4) == CMD_WRITE) {
 				item->para[GDC_WRITE] = data;
 				switch(data & 0x18) {
 					case 0x00:
@@ -330,24 +347,44 @@ void gdc_work(int id) {
 					case GDC_CSRR:
 						item->para[GDC_CSRR+0] = item->para[GDC_CSRW+0];
 						item->para[GDC_CSRR+1] = item->para[GDC_CSRW+1];
-						item->para[GDC_CSRR+2] = item->para[GDC_CSRW+2] & 3;
-						item->para[GDC_CSRR+3] = 0;
-						item->para[GDC_CSRR+4] = 0;
+						item->para[GDC_CSRR+2] = item->para[GDC_CSRW+2] &
+												GDC_EAD_HIGH(item->para);
+						item->para[GDC_CSRR+3] = item->para[GDC_MASK+0];
+						item->para[GDC_CSRR+4] = item->para[GDC_MASK+1];
 						break;
 				}
 			}
 		}
 		else if (item->rcv) {
+			/* The extra registers are outside the ordinary parameter
+			 * table. Never use their offsets to index gdc_dirtyflag. */
+			if (item->ptr >= GDC_WMASK && item->ptr <= GDC_WG) {
+				if (item->ptr < GDC_WCONTROL) data ^= 0xff;
+				item->para[item->ptr++] = data;
+				item->rcv--;
+				continue;
+			}
 			if (item->para[item->ptr] != data) {
 				item->para[item->ptr] = data;
 				(*dispflag) |= gdc_dirtyflag[id][item->ptr];
 			}
 			(item->ptr)++;
 			(item->rcv)--;
+			if (!item->rcv && item->cmd == CMD_CSRW) {
+				/* Only the optional third byte loads the one-hot mask. */
+				STOREINTELWORD(item->para + GDC_MASK, 1U << (data >> 4));
+				if (GDC_EXTENDED(item->para)) {
+					/* In extended graphics mode P4 carries WG. */
+					item->ptr = GDC_WG;
+					item->rcv = 1;
+				}
+			}
 			if ((!(item->rcv)) && (id == GDCWORK_SLAVE) &&
 				(((item->cmd) & 0xe4) == 0x20)) {
 				gdcsub_write();
-				item->paracb = 0;
+				/* WDAT accepts more groups until the next command. */
+				item->ptr = GDC_CODE;
+				item->rcv = (item->cmd & 0x10) ? 1 : 2;
 			}
 		}
 	}
@@ -639,7 +676,7 @@ static REG8 IOINPCALL gdc_i60(UINT port) {
 		ret |= 0x02;
 	}
 	if (!gdc.m.cnt) {
-		ret |= 0x04;
+		if (!gdc.m.snd) ret |= 0x04;
 	}
 	else {
 		gdc_work(GDCWORK_MASTER);
@@ -764,11 +801,11 @@ static REG8 IOINPCALL gdc_ia0(UINT port) {
 	if (gdc.s.snd) {
 		ret |= 0x01;
 	}
-	if (gdc.s.cnt >= GDCCMD_MAX) {
+	if (gdc.s.cnt >= GDCCMD_MAX || gdc.s.snd == GDC_READ_FIFO) {
 		ret |= 0x02;
 	}
 	if (!gdc.s.cnt) {
-		ret |= 0x04;
+		if (!gdc.s.snd) ret |= 0x04;
 	}
 	else {
 		gdc_work(GDCWORK_SLAVE);
@@ -842,8 +879,15 @@ UINT gdc_vsync_cycles(UINT port, UINT waiting, UINT clocks)
 static REG8 IOINPCALL gdc_ia2(UINT port) {
 
 	if (gdc.s.snd) {
+		REG8 value = gdc.s.para[gdc.s.ptr++];
 		gdc.s.snd--;
-		return(gdc.s.para[gdc.s.ptr++]);
+		if ((gdc.s.cmd & 0xe7) == CMD_READ) {
+			if (gdc.s.ptr == GDC_TERMDATA + GDC_READ_FIFO) {
+				gdc.s.ptr = GDC_TERMDATA;
+			}
+			gdcsub_prefetch();
+		}
+		return(value);
 	}
 	(void)port;
 	return(0xff);

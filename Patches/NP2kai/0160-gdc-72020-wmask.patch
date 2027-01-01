@@ -1,0 +1,149 @@
+Subject: io/gdc: honour the 72020 graphics write mask and extended cursor
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: On the 72020 graphics controller, decode WMASK (5ah). Gate
+WDAT and vector pixels without changing the shape or address step.
+With PN set, use the graphics EAD high nibble and take WG from the
+fourth CSRW byte. Keep only the PC-98 board's connected VRAM bits.
+
+Why: Changing the graphics controller did not enable the independent
+write mask. A write meant to change just part of each word replaced
+the rest as well. The ordinary MASK rotates, while WMASK stays put.
+Reset clears inhibit bits. The 7220 path ignores command 5ah.
+
+Check: Compare N98 /G /X and Scripts/test-core-devices between chip
+settings. Check RESET, PN and WG separately. See the 72020 chapter
+of the NEC Intelligent Peripheral Devices Data Book (1989), pp. 3-38,
+3-42 and 3-49. No new physical VRAM, DMA, pin timing or extended
+light-pen or scroll outputs are modeled here.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -272,6 +272,15 @@
+ 		if (item->fifo[i] & 0xff00) {
+ 			item->cmd = data;
+ 			item->paracb = 0;
++			if (data == CMD_RESET) {
++				ZeroMemory(item->para + GDC_WMASK, 4);
++			}
++			if (data == GDC_CMD_WMASK && id == GDCWORK_SLAVE && np2cfg.uPD72020) {
++				item->ptr = GDC_WMASK;
++				item->rcv = 3;
++				item->snd = 0;
++				continue;
++			}
+ 			if (id == GDCWORK_SLAVE && (data & 0xe7) == CMD_READ &&
+ 					(data & 0x18) != 0x08) {
+ 				item->ptr = GDC_TERMDATA;
+@@ -338,7 +347,8 @@
+ 					case GDC_CSRR:
+ 						item->para[GDC_CSRR+0] = item->para[GDC_CSRW+0];
+ 						item->para[GDC_CSRR+1] = item->para[GDC_CSRW+1];
+-						item->para[GDC_CSRR+2] = item->para[GDC_CSRW+2] & 3;
++						item->para[GDC_CSRR+2] = item->para[GDC_CSRW+2] &
++												GDC_EAD_HIGH(item->para);
+ 						item->para[GDC_CSRR+3] = item->para[GDC_MASK+0];
+ 						item->para[GDC_CSRR+4] = item->para[GDC_MASK+1];
+ 						break;
+@@ -346,6 +356,14 @@
+ 			}
+ 		}
+ 		else if (item->rcv) {
++			/* The extra registers are outside the ordinary parameter
++			 * table. Never use their offsets to index gdc_dirtyflag. */
++			if (item->ptr >= GDC_WMASK && item->ptr <= GDC_WG) {
++				if (item->ptr < GDC_WCONTROL) data ^= 0xff;
++				item->para[item->ptr++] = data;
++				item->rcv--;
++				continue;
++			}
+ 			if (item->para[item->ptr] != data) {
+ 				item->para[item->ptr] = data;
+ 				(*dispflag) |= gdc_dirtyflag[id][item->ptr];
+@@ -355,6 +373,11 @@
+ 			if (!item->rcv && item->cmd == CMD_CSRW) {
+ 				/* Only the optional third byte loads the one-hot mask. */
+ 				STOREINTELWORD(item->para + GDC_MASK, 1U << (data >> 4));
++				if (GDC_EXTENDED(item->para)) {
++					/* In extended graphics mode P4 carries WG. */
++					item->ptr = GDC_WG;
++					item->rcv = 1;
++				}
+ 			}
+ 			if ((!(item->rcv)) && (id == GDCWORK_SLAVE) &&
+ 				(((item->cmd) & 0xe4) == 0x20)) {
+--- a/io/gdc_sub.c
++++ b/io/gdc_sub.c
+@@ -573,7 +573,7 @@
+ static UINT32 gdc_ead(const UINT8 *para) {
+ 
+ 	return LOADINTELWORD(para + GDC_CSRW) |
+-				((UINT32)(para[GDC_CSRW+2] & 3) << 16);
++				((UINT32)(para[GDC_CSRW+2] & GDC_EAD_HIGH(para)) << 16);
+ }
+ 
+ static UINT8 *gdc_wordptr(UINT32 ead) {
+@@ -588,7 +588,7 @@
+ 	UINT8 ctrl;
+ 
+ 	dir = vectdir + (para[GDC_VECTW] & 7);
+-	ctrl = para[GDC_CSRW+2] & 0xfc;
++	ctrl = para[GDC_CSRW+2] & ~GDC_EAD_HIGH(para);
+ 	ead += dir->y * para[GDC_PITCH];
+ 	if (dir->x > 0) {
+ 		ead += mask >> 15;
+@@ -601,7 +601,7 @@
+ 		ctrl = (UINT8)(ctrl - 0x10);
+ 	}
+ 	STOREINTELWORD(para + GDC_CSRW, (UINT16)ead);
+-	para[GDC_CSRW+2] = ctrl | ((ead >> 16) & 3);
++	para[GDC_CSRW+2] = ctrl | ((ead >> 16) & GDC_EAD_HIGH(para));
+ 	STOREINTELWORD(para + GDC_MASK, mask);
+ }
+ 
+@@ -676,7 +676,10 @@
+ 	}
+ 	/* WG selects data writes. Otherwise the LSB supplies the
+ 	 * graphics pattern. Only the addressed lane participates. */
+-	if (!(para[GDC_CSRW+2] & 8)) {
++	if (np2cfg.uPD72020) {
++		lane &= (UINT16)~LOADINTELWORD(para + GDC_WMASK);
++	}
++	if (!(GDC_EXTENDED(para) ? (para[GDC_WG] & 0x80) : (para[GDC_CSRW+2] & 8))) {
+ 		data = (para[GDC_CODE] & 1) ? 0xffff : 0;
+ 	}
+ 	dc = LOADINTELWORD(para + GDC_VECTW+1) & 0x3fff;
+--- a/io/gdc_sub.h
++++ b/io/gdc_sub.h
+@@ -47,7 +47,16 @@
+ void gdcsub_vectr(UINT32 csrw, const GDCVECT *vect, REG16 pat, REG8 ope);
+ 
+ void gdcsub_text(UINT32 csrw, const GDCVECT *vect, const UINT8 *pat, REG8 ope);
+-enum { GDC_READ_FIFO = 16 };
++enum { GDC_READ_FIFO = 16, GDC_CMD_WMASK = 0x5a };
++
++/* Keep the additional 72020 state after the read ring. Store the
++ * inhibit bits so a zero-initialized or pre-WMASK state allows writes. */
++#define GDC_WMASK		(GDC_TERMDATA + GDC_READ_FIFO)
++#define GDC_WCONTROL	(GDC_WMASK + 2)
++#define GDC_WG			(GDC_WMASK + 3)
++#define GDC_EXTENDED(p)	(np2cfg.uPD72020 && ((p)[GDC_WCONTROL] & 0x80))
++#define GDC_EAD_HIGH(p)	((GDC_EXTENDED(p) && ((p)[GDC_SYNC] & 0x22) == 2) ? 15 : 3)
++
+ void gdcsub_prefetch(void);
+ void gdcsub_write(void);
+ 
+--- a/io/gdc_pset.c
++++ b/io/gdc_pset.c
+@@ -169,6 +169,11 @@
+ 			return;
+ 		}
+ 	}
++	/* WMASK suppresses the write, not the pattern or drawing step. */
++	if (np2cfg.uPD72020 &&
++		(gdc.s.para[GDC_WMASK + ((x >> 3) & 1)] & (1U << (x & 7)))) {
++		return;
++	}
+ 	(*pset->func[dot])(pset, (y * 80) + (x >> 3), x & 7);
+ }
+ 

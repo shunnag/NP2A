@@ -99,6 +99,10 @@ Scripts/patch-upstream --check
 | [0110](0110-cirrus-scanout.patch) | — | Cirrusの各パックドピクセルモードでピッチと表示開始位置を変え、先頭と末尾の色を比較する。 |
 | [0111](0111-perf-disabled-cirrus.patch) | 0012 0013 0021 0022 | Cirrusを無効にしたときの旧BAR範囲のRAM読み書きと、再有効化後のデバイスアクセスを試す。 |
 | [0118](0118-perf-cirrus-packed.patch) | — | 同じワードとダブルワードをバイト単位でも書き、バンクや行をまたぐ場合の画面を照合する。 |
+| [0157](0157-gdc-cursor-fifo.patch) | — | 両 GDC の CSRR を 1 バイトずつ読み、FIFO が空になる時点と MASK の結果を確認する。 |
+| [0158](0158-gdc-write-data.patch) | — | 0157 のマスク読み出しと併せ、WDAT の 4 演算、バイト選択、方向、繰り返し後の位置を比べる。 |
+| [0159](0159-gdc-read-data.patch) | 0158 | RDAT を上下各バイトとワードで試し、次の命令での中断と未読データの保存・再開を確認する。 |
+| [0160](0160-gdc-72020-wmask.patch) | 0157 0158 0159 | WMASK と通常の MASK の組み合わせ、PN 有効時の CSRW 第 4 バイト、CSRR と RESET を両チップで比べる。 |
 
 ## タイマ・クロック
 

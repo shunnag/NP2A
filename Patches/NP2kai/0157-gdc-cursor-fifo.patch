@@ -1,0 +1,59 @@
+Subject: io/gdc: keep the read FIFO nonempty and return the cursor mask
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Count pending output when reporting FIFO empty on both GDCs.
+Load the single-dot mask on the third CURS byte. Return the current
+mask in bytes four and five of CURD (CSRR), including explicit MASK.
+A two-byte text cursor update still leaves the mask alone.
+
+Why: Reading status during a five-byte CSRR reported ready and empty
+together. A guest saving the graphics cursor then got a zero mask
+for every dot address. No controller layout or saved-state change.
+
+Check: Run N98 /G on FreeDOS(98). Low FIFO status bits must be 01
+during each read and 04 after draining. With EAD 7ec0 and dAD 3,
+expect 0008, then 3cc3 after MASK. See NEC Intelligent Peripheral
+Devices Data Book (1989), pp. 3-16, 3-18, 3-19 and 3-49.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -331,8 +331,8 @@
+ 						item->para[GDC_CSRR+0] = item->para[GDC_CSRW+0];
+ 						item->para[GDC_CSRR+1] = item->para[GDC_CSRW+1];
+ 						item->para[GDC_CSRR+2] = item->para[GDC_CSRW+2] & 3;
+-						item->para[GDC_CSRR+3] = 0;
+-						item->para[GDC_CSRR+4] = 0;
++						item->para[GDC_CSRR+3] = item->para[GDC_MASK+0];
++						item->para[GDC_CSRR+4] = item->para[GDC_MASK+1];
+ 						break;
+ 				}
+ 			}
+@@ -344,6 +344,10 @@
+ 			}
+ 			(item->ptr)++;
+ 			(item->rcv)--;
++			if (!item->rcv && item->cmd == CMD_CSRW) {
++				/* Only the optional third byte loads the one-hot mask. */
++				STOREINTELWORD(item->para + GDC_MASK, 1U << (data >> 4));
++			}
+ 			if ((!(item->rcv)) && (id == GDCWORK_SLAVE) &&
+ 				(((item->cmd) & 0xe4) == 0x20)) {
+ 				gdcsub_write();
+@@ -639,7 +643,7 @@
+ 		ret |= 0x02;
+ 	}
+ 	if (!gdc.m.cnt) {
+-		ret |= 0x04;
++		if (!gdc.m.snd) ret |= 0x04;
+ 	}
+ 	else {
+ 		gdc_work(GDCWORK_MASTER);
+@@ -768,7 +772,7 @@
+ 		ret |= 0x02;
+ 	}
+ 	if (!gdc.s.cnt) {
+-		ret |= 0x04;
++		if (!gdc.s.snd) ret |= 0x04;
+ 	}
+ 	else {
+ 		gdc_work(GDCWORK_SLAVE);

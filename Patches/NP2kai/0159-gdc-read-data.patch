@@ -1,0 +1,119 @@
+Subject: io/gdc: serve planar RDAT through the graphics read FIFO
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Preload complete transfers into a 16-byte ring. Count DC in
+words or selected bytes and retain the unread bytes on save. A new
+command drops unread results. Use the address and mask stepping
+from the WDAT patch. Only handle non-modifying graphics reads.
+
+Why: With two words requested, a guest checking DATA READY after
+RDAT never saw the first byte. Decode reads apart from WDAT and
+DMA. A FIFO stored in the unused portion of GDCDATA.para keeps
+the existing GDC1 layout and does not reference host pointers.
+
+Check: N98 /G, then Scripts/test-core-devices for both ports,
+read sizes, FIFO wrap, interruption and resume. NEC Intelligent
+Peripheral Devices Data Book (1989) pp. 3-18 to 3-19, and NEC
+7220/7220A User's Manual (Dec 1985) p. 4-26.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -272,6 +272,14 @@
+ 		if (item->fifo[i] & 0xff00) {
+ 			item->cmd = data;
+ 			item->paracb = 0;
++			if (id == GDCWORK_SLAVE && (data & 0xe7) == CMD_READ &&
++					(data & 0x18) != 0x08) {
++				item->ptr = GDC_TERMDATA;
++				item->rcv = 0;
++				item->snd = 0;
++				gdcsub_prefetch();
++				continue;
++			}
+ 			if ((data & 0xe4) == CMD_WRITE) {
+ 				item->para[GDC_WRITE] = data;
+ 				switch(data & 0x18) {
+@@ -770,7 +778,7 @@
+ 	if (gdc.s.snd) {
+ 		ret |= 0x01;
+ 	}
+-	if (gdc.s.cnt >= GDCCMD_MAX) {
++	if (gdc.s.cnt >= GDCCMD_MAX || gdc.s.snd == GDC_READ_FIFO) {
+ 		ret |= 0x02;
+ 	}
+ 	if (!gdc.s.cnt) {
+@@ -819,8 +827,15 @@
+ static REG8 IOINPCALL gdc_ia2(UINT port) {
+ 
+ 	if (gdc.s.snd) {
++		REG8 value = gdc.s.para[gdc.s.ptr++];
+ 		gdc.s.snd--;
+-		return(gdc.s.para[gdc.s.ptr++]);
++		if ((gdc.s.cmd & 0xe7) == CMD_READ) {
++			if (gdc.s.ptr == GDC_TERMDATA + GDC_READ_FIFO) {
++				gdc.s.ptr = GDC_TERMDATA;
++			}
++			gdcsub_prefetch();
++		}
++		return(value);
+ 	}
+ 	(void)port;
+ 	return(0xff);
+--- a/io/gdc_sub.c
++++ b/io/gdc_sub.c
+@@ -605,6 +605,44 @@
+ 	STOREINTELWORD(para + GDC_MASK, mask);
+ }
+ 
++/* Queue complete words (or single lanes), never more than 16 bytes.
++ * The unused tail of the saved parameter array holds the ring so a
++ * state can resume in the middle of a word without rereading VRAM. */
++void gdcsub_prefetch(void) {
++
++	UINT8 *para;
++	UINT8 *fifo;
++	UINT dc;
++	UINT pos;
++	UINT type;
++	UINT width;
++	UINT32 ead;
++	UINT16 value;
++
++	para = gdc.s.para;
++	fifo = para + GDC_TERMDATA;
++	type = gdc.s.cmd & 0x18;
++	width = type ? 1 : 2;
++	dc = LOADINTELWORD(para + GDC_VECTW+1) & 0x3fff;
++	/* For RDAT, DC is the number of transfers, not a repeat count. */
++	while (dc && gdc.s.snd + width <= GDC_READ_FIFO) {
++		ead = gdc_ead(para);
++		value = gdc_busword(LOADINTELWORD(gdc_wordptr(ead)));
++		pos = gdc.s.ptr - GDC_TERMDATA + gdc.s.snd;
++		if (type != 0x18) {
++			fifo[pos++ & (GDC_READ_FIFO - 1)] = (UINT8)value;
++		}
++		if (type != 0x10) {
++			fifo[pos & (GDC_READ_FIFO - 1)] = (UINT8)(value >> 8);
++		}
++		gdc.s.snd += width;
++		gdc_stepword(para, ead, LOADINTELWORD(para + GDC_MASK));
++		dc--;
++	}
++	para[GDC_VECTW+1] = (UINT8)dc;
++	para[GDC_VECTW+2] = (para[GDC_VECTW+2] & 0xc0) | (dc >> 8);
++}
++
+ void gdcsub_write(void) {
+ 
+ 	UINT8 *para;
+--- a/io/gdc_sub.h
++++ b/io/gdc_sub.h
+@@ -47,6 +47,8 @@
+ void gdcsub_vectr(UINT32 csrw, const GDCVECT *vect, REG16 pat, REG8 ope);
+ 
+ void gdcsub_text(UINT32 csrw, const GDCVECT *vect, const UINT8 *pat, REG8 ope);
++enum { GDC_READ_FIFO = 16 };
++void gdcsub_prefetch(void);
+ void gdcsub_write(void);
+ 
+ #ifdef __cplusplus
