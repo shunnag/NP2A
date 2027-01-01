@@ -176,12 +176,30 @@ static BOOL vertex_channel_rows(unsigned i, const D3DLOCKED_RECT *r, BOOL active
     return TRUE;
 }
 
+// Store one endpoint on each of two slices. Use the lower right texel
+// only. Reading the wrong row or column must change the result.
+static BOOL bump_volume_rows(unsigned i, const D3DLOCKED_BOX *box)
+{
+    if (!box->pBits || i >= BUMP_VERTICES) return FALSE;
+    const TextureCase *t = &bump_vertices[i].first;
+    if (box->RowPitch < (int)(2 * t->bytes)) return FALSE;
+    for (unsigned z = 0; z < 2; ++z) {
+        BYTE *p = (BYTE *)box->pBits + z * box->SlicePitch;
+        DWORD raw = z ? bump_vertices[i].second : (DWORD)t->texel;
+        for (unsigned j = 0; j < t->bytes; ++j) {
+            p[j] = p[j+t->bytes] = p[box->RowPitch+j] = 0x5a;
+            p[box->RowPitch+t->bytes+j] = (BYTE)(raw >> (8*j));
+        }
+    }
+    return TRUE;
+}
+
 static unsigned norm_vertex_color(unsigned pass, unsigned x, unsigned y)
 {
     unsigned i = y*lookup_rows() / SIDE;
     if (bump_vs) {
         i %= BUMP_VERTICES;
-        DWORD value = pass == FP_VERTEX_LINEAR ? bump_vertices[i].linear :
+        DWORD value = (pass == FP_VERTEX_LINEAR || pass == FP_LINEAR) ? bump_vertices[i].linear :
                       x & 32 ? bump_vertices[i].point : bump_vertices[i].first.argb;
         return x < 64 ? value & 0xffffff : (value >> 24) * 0x010101;
     }

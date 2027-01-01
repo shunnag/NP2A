@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.159の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.160の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で 0.8.156、16 ビット表示で 0.8.157 以降が必要です。
 0.8.154 は、[D32 を使った影](#d32-の影)に対応します。
@@ -2057,7 +2057,8 @@ Windows 2000のランタイムは、管理テクスチャの転送前に
 ### 0.8.41の立体テクスチャの形式と部分更新
 
 各辺が2の累乗で最大128の立体テクスチャに、次の21形式を使えます。Mac版が `ND2_VOLUME_FORMATS` を返すときだけ、0.8.38の2形式から拡張します。
-深度、符号付きバンプマップ、立体画像への直接描画、自動ミップ生成は対象外です。
+0.8.41では深度、符号付きバンプマップ、立体画像への直接描画、自動ミップ生成は対象外です。
+[0.8.160](#08160-の符号付き立体テクスチャ)で符号付き5形式の読み出しに対応しました。
 
 | 種類 | 形式 |
 | --- | --- |
@@ -2294,6 +2295,17 @@ DDI 9 で追加の頂点形式が使えるときに `D3DDEVCAPS2_VERTEXELEMENTSC
 Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
 通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
 Metal が 1 件と 5 件、CPU が 42 件と 73 件でした。
+
+### 0.8.160 の符号付き立体テクスチャ
+
+頂点・ピクセルシェーダーで [立体テクスチャ](https://learn.microsoft.com/en-us/windows/win32/direct3d9/volume-texture-resources)から
+符号付きの変位を読めます。対象は `V8U8`、`L6V5U5`、`X8L8V8U8`、`Q8W8V8U8`、`V16U16` です。
+[表示ドライバ](../../Tests/RS/RS2D/XPDM/ddraw.inc)は Mac 側が `ND2_VOLUME_FORMATS` と `ND2_SIGNED_VOLUMES` の両方に対応するときだけ有効にします。
+
+- Windows 2000 で `A:\RSDX9.EXE /bumpvol` を実行します。`/bumpvolsw` は DirectX 9.0c のソフトウェア頂点処理を使います。
+- [試験](../../Guest/Windows2000/Voodoo2/d3d9/fptex.inc)は隣り合う 2 層に異なる値を書き、各層の値と奥行き方向に線形補間した中間値を比べます。
+- Mac では `--rsdx9-fd` に `--rsdx9-bumpvol` を追加します。48 画面で 786,432 画素を検査します。
+  `--gpu-log` ではピクセルシェーダーの描画が 360 回、RS 側の頂点シェーダーの描画が 240 回（`--rsdx9-sw` では 0 回）になることも確認します。
 
 ### 0.8.159 の符号付きキューブテクスチャ
 

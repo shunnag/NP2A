@@ -98,16 +98,19 @@ static BOOL fp_upload(D3DFORMAT format, unsigned pass, unsigned face)
         IDirect3DBaseTexture9_AddRef(fp_image);
         return TRUE;
     }
-    if (pass == FP_VOLUME) {
+    if (pass == FP_VOLUME || bump_volume) {
+        D3DPOOL pool = pass == FP_VERTEX && software ? D3DPOOL_SCRATCH : D3DPOOL_MANAGED;
         IDirect3DVolumeTexture9 *tex;
         TRY("Create FP volume", IDirect3DDevice9_CreateVolumeTexture(dev, 2, 2, 2, 1, 0,
-                                                                   format, D3DPOOL_MANAGED, &tex, NULL));
+                                                                   format, pool, &tex, NULL));
         fp_image = (IDirect3DBaseTexture9 *)tex;
         D3DLOCKED_BOX box;
         TRY("Lock FP volume", IDirect3DVolumeTexture9_LockBox(tex, 0, &box, NULL, 0));
         BOOL ok = box.RowPitch > 0 && box.RowPitch <= 0x1fffffff && box.SlicePitch >= 2*box.RowPitch &&
-                  box.SlicePitch < 0x40000000 && fp_fill(format, box.pBits, box.RowPitch, 2, FALSE) &&
-                  fp_fill(format, (BYTE *)box.pBits + box.SlicePitch, box.RowPitch, 2, TRUE);
+                  box.SlicePitch < 0x40000000;
+        if (ok) ok = bump_volume ? bump_volume_rows(face, &box) :
+                     fp_fill(format, box.pBits, box.RowPitch, 2, FALSE) &&
+                     fp_fill(format, (BYTE *)box.pBits + box.SlicePitch, box.RowPitch, 2, TRUE);
         TRY("Unlock FP volume", IDirect3DVolumeTexture9_UnlockBox(tex, 0));
         return ok || fail("FP volume pitch");
     }
@@ -219,7 +222,7 @@ static BOOL fp_vertex(unsigned pass)
                     0x0200001f,0x80000000,0x900f0000,
                     0x0200001f,0x80000000,0xe00f0009,
                     0x0200001f,0x8000000a,0xe00f0007,
-                    0x0200001f,bump_cube ? 0x98000000 : 0x90000000,0xa00f0800,
+                    0x0200001f,bump_volume ? 0xa0000000 : bump_cube ? 0x98000000 : 0x90000000,0xa00f0800,
                     0x02000001,0xe00f0009,0x90e40000,
                     0x0300005f,0x800f0000,0xa0e4000a,0xa0e40800, // texldl r0, c10, s0
                     0x04000004,0xe00f0007,alpha ? 0x80ff0000 : 0x80e40000,0xa000000b,0xa055000b,
@@ -229,6 +232,10 @@ static BOOL fp_vertex(unsigned pass)
             }
             float constants[8] = {linear ? .5f : col & 1 ? .75f : .25f, .75f};
             if (bump_cube) cube_direction(constants, i % 6, constants[0]);
+            if (bump_volume) {
+                constants[2] = constants[0];
+                constants[0] = .75f;
+            }
             fp_gain(format, pass, alpha, constants + 4);
             TRY("FP VS bind", IDirect3DDevice9_SetVertexShader(dev, fp_vs[alpha]));
             TRY("FP VS parameters", IDirect3DDevice9_SetVertexShaderConstantF(dev, 10, constants, 2));
@@ -255,8 +262,8 @@ static BOOL draw_fp(unsigned pass)
     if (pass == FP_VERTEX || pass == FP_VERTEX_LINEAR) return fp_vertex(pass);
     BOOL linear = pass == FP_LINEAR;
     unsigned filter = linear ? D3DTEXF_LINEAR : D3DTEXF_POINT;
-    unsigned rows = bump_cube ? lookup_rows() : unorm || snorm || cxv8u8 ? channel_count() : pass == FP_SIGNED ? 2 : 6;
-    unsigned kind = pass == FP_CUBE ? 1 : pass == FP_VOLUME ? 2 : 0;
+    unsigned rows = (bump_cube || bump_volume) ? lookup_rows() : unorm || snorm || cxv8u8 ? channel_count() : pass == FP_SIGNED ? 2 : 6;
+    unsigned kind = pass == FP_CUBE ? 1 : (pass == FP_VOLUME || bump_volume) ? 2 : 0;
     typedef struct { float x, y, z, rhw, uvw[3]; } Vertex;
     TRY("FP layout", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0)));
     if (pass == FP_MIP) {
@@ -266,7 +273,7 @@ static BOOL draw_fp(unsigned pass)
     TRY("FP mag", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, filter));
     TRY("FP min", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, filter));
     for (unsigned i = 0; i < rows; ++i) {
-        D3DFORMAT format = bump_cube ? normalized_channel(i)->format :
+        D3DFORMAT format = (bump_cube || bump_volume) ? normalized_channel(i)->format :
                            unorm || snorm || cxv8u8 ? selected_channels()[i].format :
                            pass == FP_SIGNED ? (i ? D3DFMT_V16U16 : D3DFMT_V8U8) : D3DFMT_R16F + i;
         if (!fp_upload(format, pass, i)) return FALSE;
@@ -304,6 +311,10 @@ static BOOL draw_fp(unsigned pass)
                 if (pass == FP_WIDE) u = (4094.f + 2.f*u) / 4096.f;
                 v[j] = (Vertex){x,y,.5f,1,{u,.75f,.75f}};
                 if (pass == FP_CUBE) cube_direction(v[j].uvw, i % 6, u);
+                if (bump_volume) {
+                    v[j].uvw[0] = .75f;
+                    v[j].uvw[2] = u;
+                }
             }
             TRY("FP strip", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, v, sizeof *v));
         }

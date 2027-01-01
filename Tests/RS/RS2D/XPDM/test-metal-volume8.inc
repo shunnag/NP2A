@@ -113,6 +113,13 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
                         bool white = ((z+i+1)&1) && (i || (x == units*3/4 && y == units*3/4));
                         uint8_t *p = (uint8_t *)d.pixels + at + x*step;
                         memset(p, white ? 255 : 0, step);
+                        if (white && rs8_signed_uv(format)) {
+                            // Positive endpoints, with X=0 on X8L8V8U8.
+                            uint32_t one = format == RS8_V8U8 ? 0x7f7f : format == RS8_L6V5U5 ? 0xfdef :
+                                           format == RS8_X8L8V8U8 ? 0xff7f7f :
+                                           format == RS8_Q8W8V8U8 ? 0x7f7f7f7f : 0x7fff7fff;
+                            memcpy(p, &one, step);
+                        }
                         if (white && rs8_snorm_bytes(format)) {
                             uint64_t one = format == RS8_CXV8U8 ? 0x7f7f :
                                            format == RS8_A2W10V10U10 ?
@@ -196,6 +203,7 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
             bool opaque = format == RS8_565 || format == RS8_X1555 || format == RS8_X8888 ||
                           format == RS8_L8 || format == RS8_R332 || format == RS8_X4444 ||
                           format == RS8_CXV8U8 || format == RS8_L16 || format == RS8_XBGR8 || format == RS8_G16R16 ||
+                          (rs8_signed_uv(format) && format != RS8_Q8W8V8U8) ||
                           (rs8_float_bytes(format) && !rs8_float_alpha(format));
             bool white = (k+finest+1)&1;
             expected = (alpha ? (white || opaque) : (white && format != RS8_A8)) ? 255 : 0;
@@ -203,7 +211,8 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
         for (unsigned y = 0; y < H; ++y) {
             unsigned got = target.view[0].xrgb[y * ND2_GPU_PITCH + x] & 0xffffff;
             unsigned missing = format == RS8_R16F || format == RS8_R32F ? 0xffff :
-                               format == RS8_G16R16 || format == RS8_G16R16F || format == RS8_G32R32F ? 255 : 0;
+                               format == RS8_V8U8 || format == RS8_V16U16 || format == RS8_G16R16 ||
+                               format == RS8_G16R16F || format == RS8_G32R32F ? 255 : 0;
             if (format == RS8_CXV8U8 && !alpha)
                 assert(got == (expected ? 0xffff00 : 0x0000ff));
             else
@@ -218,12 +227,12 @@ static void volume_formats(void)
 {
     unsigned runs = 0;
     for (unsigned f = RS8_565; f < RS8_SNORM_END; ++f) {
-        if (!rs8_volume_format(f,1)) continue;
+        if (!rs8_volume_format(f,RS8_VOLUME_ALL)) continue;
         for (unsigned i = 0; i < 20; ++i) {
             volume_program(3, 3, 0, i >= 10, f, i%5, (i/5)&1, false);
             ++runs;
         }
     }
-    assert(runs == 680);
-    puts("RS-GPU volume formats: 696320 pixels, 34 formats, five levels, RGB, alpha and replay exact");
+    assert(runs == 780);
+    puts("RS-GPU volume formats: 798720 pixels, 39 formats, five levels, RGB, alpha and replay exact");
 }

@@ -498,7 +498,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                              format > previous ? RS8_A2B10G10R10 + args[4] - previous :
                              format > packed ? RS8_R16F + args[4] - packed :
                              format > traditional ? RS8_L8 + args[4] - traditional :
-                             format < FORMATS ? format : 0;
+                             format >= FORMATS ? 0 :
+                             // Wire ID 15 denotes an untextured stage.
+                             format > RS8_FORMATS ? RS8_Q8W8V8U8 + format - (RS8_FORMATS + 1) : format;
             // Packed channels and normalized textures share the pixel
             // sampler. Exclude depths and palette indices, even when
             // optional entries move. Older hosts filter CxV8U8 first.

@@ -23,14 +23,34 @@ static inline unsigned rs8_sampler_mask(unsigned mask)
     return mask | (mask << 16);
 }
 
-static inline int rs8_volume_format(unsigned format, int extended)
+#if defined(RS_XPDM_GUEST) && !defined(RS_XPDM_DDI9)
+// DDI 8 has only the original boolean for extended formats.
+enum { RS8_VOLUME_ALL = 1 };
+#else
+// Format sets are cumulative. A signed-volume flag alone never enables
+// sampling on a driver or host without the extended slice layout.
+enum { RS8_VOLUME_EXTENDED = 1, RS8_VOLUME_SIGNED = 2,
+       RS8_VOLUME_ALL = RS8_VOLUME_EXTENDED | RS8_VOLUME_SIGNED };
+
+static inline int rs8_signed_uv(unsigned f)
+{
+    return (f >= RS8_V8U8 && f <= RS8_X8L8V8U8) || f == RS8_Q8W8V8U8 || f == RS8_V16U16;
+}
+#endif
+
+static inline int rs8_volume_format(unsigned format, unsigned features)
 {
     if (format == RS8_X8888 || format == RS8_8888) return 1;
-    // Sampled channels only. Legacy bump stages and depth stay excluded.
+#if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+    if (!(features & RS8_VOLUME_EXTENDED)) return 0;
+    // Programmable samplers can read signed deltas without enabling
+    // legacy 2D bump operations on the volume.
+    if (rs8_signed_uv(format)) return (features & RS8_VOLUME_SIGNED) != 0;
+#endif
 #ifdef RS8_TEXTURE_PAIRS
     if (rs8_pair_format(format)) return 0;
 #endif
-    return extended && !rs8_index_bytes(format) && rs8_matches_image(2, format);
+    return features && !rs8_index_bytes(format) && rs8_matches_image(2, format);
 }
 
 static inline unsigned rs8_volume_row(unsigned format, unsigned width)
@@ -53,7 +73,7 @@ static inline unsigned rs8_volume_dim(unsigned size, unsigned level)
 static inline int rs8_volume_valid(const RS8Image *s, unsigned depth, unsigned first, unsigned end)
 {
     if (!rs8_volume_extent(s->width) || !rs8_volume_extent(s->height) || !rs8_volume_extent(depth) ||
-        !rs8_volume_format(s->format, 1) || !s->levels || s->levels > RS8_LODS) return 0;
+        !rs8_volume_format(s->format, RS8_VOLUME_ALL) || !s->levels || s->levels > RS8_LODS) return 0;
     unsigned block = rs8_block_bytes(s->format);
     unsigned align = block ? 4 : rs8_pixel_bytes(s->format);
     for (unsigned i = 0; i < s->levels; ++i) {

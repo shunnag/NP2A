@@ -276,7 +276,8 @@ typedef struct {
     DWORD border[SAMPLERS9];
     BOOL texture_inputs, has_operands;
     struct { DWORD color0, alpha0, result, argb; } operand[RS_XPDM_FIXED_COUNT];
-    BOOL volume, volume_formats;
+    BOOL volume;
+    DWORD volume_formats;
 #ifdef RS_XPDM_VOLUME_ANISO9
     BOOL volume_anisotropy;
 #endif

@@ -196,7 +196,15 @@ static void pixel_draw20(ND2 *d)
     call.pixel.cubes = 0x80000000u;
     assert(pixel_issue(d, &call) == ND2_OK);
     assert(d->gpu[3*ND2_GPU_PITCH+3] == 0x07e0);
-    for (unsigned i = 0; i < 10; ++i) {
+    // The same padded slice also describes two signed UV texels.
+    // G=0xff supplies a small negative V. Missing blue is one.
+    RS8Volume signed_uv = volume;
+    signed_uv.image.format = RS8_V8U8;
+    memcpy(ram + image, &signed_uv, sizeof signed_uv);
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[3*ND2_GPU_PITCH+3] == 0x001f);
+    memcpy(ram + image, &volume, sizeof volume);
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[3*ND2_GPU_PITCH+3] == 0x07e0);
+    for (unsigned i = 0; i < 12; ++i) {
         RS8Volume bad = volume;
         switch (i) {
         case 0: bad.image.offset[0] += 4; break;
@@ -204,11 +212,13 @@ static void pixel_draw20(ND2 *d)
         case 2: bad.depth = 256; break;
         case 3: bad.image.pitch[0] = 4; break;
         case 4: bad.address_w = 6; break;
-        case 5: bad.image.format = RS8_V8U8; break;
+        case 5: bad.image.format = RS8_COLOR_ONLY; break;
         case 6: bad.image.levels = RS8_LODS + 1; break;
         case 7: bad.depth = 0; break;
         case 8: bad.image.format = RS8_DXT1; bad.image.pitch[0] = 12; break;
         case 9: bad.image.format = RS8_DXT5; bad.image.pitch[0] = 8; break;
+        case 10: bad.image.format = RS8_V8U8; bad.image.pitch[0] = 2; break;
+        case 11: bad.image.format = RS8_Q8W8V8U8; bad.image.pitch[0] = 4; break;
         }
         memcpy(ram + image, &bad, sizeof bad);
         assert(pixel_issue(d, &call) == ND2_INVALID && d->gpu[3*ND2_GPU_PITCH+3] == 0x07e0);

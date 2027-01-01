@@ -248,6 +248,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /chanvs     頂点シェーダーで輝度・アルファ・RGB 10形式の点・線形フィルタを照合（DDI 9 版 0.8.113、ソフトウェア頂点処理は /chanvssw）\n"
                          "A:\\RSDX9.EXE /bumpvs     頂点シェーダーで符号付き UV 5 形式の点・線形フィルタを照合（DDI 9 版 0.8.158、ソフトウェア頂点処理は /bumpvssw）\n"
                          "A:\\RSDX9.EXE /bumpcube   符号付き UV 5 形式のキューブ全 6 面を頂点・ピクセルシェーダーで照合（DDI 9 版 0.8.159、ソフトウェア頂点処理は /bumpcubesw）\n"
+                         "A:\\RSDX9.EXE /bumpvol    符号付き UV 5 形式の奥行き方向の補間を頂点・ピクセルシェーダーで照合（DDI 9 版 0.8.160、ソフトウェア頂点処理は /bumpvolsw）\n"
                          "A:\\RSDX9.EXE /normvs     頂点シェーダーで正規化7形式の点・線形フィルタを照合（DDI 9 版 0.8.111、ソフトウェア頂点処理は /normvssw）\n"
                          "A:\\RSDX9.EXE /unormrt    10・16ビット正規化形式への同時描画、拡大と塗りつぶしを照合（DDI 9 版 0.8.110、ソフトウェア頂点処理は /unormrtsw）\n"
                          "A:\\RSDX9.EXE /xrgb       XRGB と ARGB 間の部分転送、拡大と透明度を照合（DDI 9 版 0.8.109、ソフトウェア頂点処理は /xrgbsw）\n"

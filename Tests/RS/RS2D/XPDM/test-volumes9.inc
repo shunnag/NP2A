@@ -59,7 +59,12 @@ static void test_volume_formats9(Frame *f)
     for (unsigned fmt = 0; fmt < RS8_SNORM_END; ++fmt) {
         int legacy = fmt == RS8_8888 || fmt == RS8_X8888;
         assert(rs8_volume_format(fmt, 0) == legacy);
-        if (!rs8_volume_format(fmt, 1)) continue;
+        if (!rs8_volume_format(fmt, RS8_VOLUME_ALL)) continue;
+        if (rs8_signed_uv(fmt)) {
+            assert(!rs8_volume_format(fmt, RS8_VOLUME_EXTENDED));
+            assert(!rs8_volume_format(fmt, RS8_VOLUME_SIGNED));
+            assert(!rs8_matches_image(2, fmt));
+        }
         ++formats;
         DWORD local = 0;
         memset(f,0,sizeof *f);
@@ -100,7 +105,11 @@ static void test_volume_formats9(Frame *f)
         f->mip_bytes[slot] = bytes;
         transfers9 = 0;
         if (!legacy) assert(!block_send8(f,full,sizeof full,0) && !transfers9 && dest->levels == 1);
-        f->volume_formats = TRUE;
+        f->volume_formats = RS8_VOLUME_EXTENDED;
+        if (rs8_signed_uv(fmt)) {
+            assert(!block_send8(f,full,sizeof full,0) && !transfers9 && dest->levels == 1);
+            f->volume_formats |= RS8_VOLUME_SIGNED;
+        }
         assert(block_send8(f,full,sizeof full,1) && transfers9 == 5 && dest->levels == 5);
         assert(copies9[0].rows == (block ? 2 : 8) && copies9[0].slices == 16);
         assert(copies9[0].out_slice == pitch * (block ? 2 : 8));
@@ -136,8 +145,8 @@ static void test_volume_formats9(Frame *f)
         forget8(f,11,OUT);
         release_staging9(&local);
     }
-    assert(formats == 34 && !staged_count9);
-    puts("Direct3D 9 volume formats: 34 padded chains, partial uploads and legacy capability OK");
+    assert(formats == 39 && !staged_count9);
+    puts("Direct3D 9 volume formats: 39 padded chains, partial uploads and legacy capability OK");
 }
 
 // Dirty the last column, row and slice of an odd-sized 3D texture.
