@@ -112,6 +112,16 @@ Metal と CPU で 16・32 ビット表示の全 86,016 画素の RGB が一致�
 [`Reset`](https://alpyne.me/archive/dx8/directx_cpp/graphics/reference/cpp/d3d/interfaces/idirect3ddevice8/reset.htm)
 を呼び、Glide の設定を使って描画を再開します。描画中の三角形ごとには調べません。
 
+Glide 3 の ARGB1555、ARGB8888、2・4・8 点描画では、`Reset` の後で色形式と
+サンプル数を設定します。ここで応答を受け取れないと、以前は復帰直後の色が
+正しくなりませんでした。新しい [GLIDE3X.DLL](../../Guest/Windows2000/Glide/recovery.inc) は
+次の描画や読み出しで設定を再試行し、確認できるまで画面を渡しません。
+デバイスが正常なら再リセットは不要です。
+
+[復帰試験](../../Tests/RS/Voodoo2/Glide/recovery.c)では応答を 2 回失わせ、
+サイズ変更、再度のデバイス喪失、設定中の再入も確認します。
+`Scripts/test-rs-glide` で実行できます。
+
 Glide 2.1 / 2.x の全画面では、`WM_MOVE` と `WM_SIZE` を受けたアプリが
 `grSstControl` に移動（4）やサイズ変更（3）を通知しても表示領域は変わりません。
 [Glide 2.4 の制御モード](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=71)
