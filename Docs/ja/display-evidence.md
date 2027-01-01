@@ -50,6 +50,32 @@ NP2A 0.86.104.260905.24 の表示関係を対象にしています。この検�
 | 0208、0210–0212 | [μPD7220A の RESET と行幅の上位ビット PH](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=112)、[μPD72020 との互換性](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=141) | [行幅の試験](../upstream-reports/27-gdc-reset-pitch.md)で描画と表示を区別。PH を描画の縦送りにも使うこと、機種ごとのリセット配線は実機未確認です。 |
 | 0213–0214、0220–0223 | [NEC の文字属性とカーソル](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=182)、[合成例](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=190) | [カーソルの形](../upstream-reports/28-text-cursor.md)や[文字・色の変更](../upstream-reports/30-attribute-scanout.md)直後の再描画を検査。単色合成の色別のしきい値や文字表示を切った場合は未確定です。 |
 
+## EGC の先読み
+
+[ReC98 の実機とエミュレータの比較](https://rec98.nmlgc.net/blog/2023-03-05)では、CPU が VRAM からワード単位で転送するとき、転送元の開始ビットが転送先より大きいと、1 回読んだだけでは先頭に書き込まれないと報告されています。各行の先頭を 1 ワード余分に読むと転送できます。記事の実機別の速度表からは、この挙動を調べた機種の範囲までは分かりません。
+
+[`N98 /E` 第8版](../../Tests/CoreBench/DOS/egc.inc)は [『PC-9801 Bible』461–462 頁](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=463)の開始位置・長さの指定を使います。次の数値は NP2A の青プレーンで得た値です。実機で同じプログラムを使った測定結果はまだありません。
+
+| 転送元 → 転送先、長さ | CPU が行う操作 | NP2A の結果 |
+| --- | --- | --- |
+| 6 → 3、29 画素 | 1 ワード読み、すぐに書く。先頭に必要な 13 画素のうち 10 画素だけが揃う | `first=C35A` と初期値が残る |
+| 6 → 3、29 画素 | 各行で 1 ワード先読みしてから読み書き 2 組。行間で設定を変えない | 1 行目 `694B 2ACF`、2 行目 `BD44 13F8` |
+| 3 → 6、23 画素 | 先読みなしで読み書き 2 組 | `ctrl=2D5A3CA7`。両端の範囲外のビットを保持 |
+
+実行条件と復元範囲は [DOS 検査の説明](dos.md)を参照してください。この試験で確認できるのは CPU のワード転送です。GDC の FIGD や WDAT による拡張モードのシフト回数は別途測定が必要です。
+
+## GDC から EGC への転送
+
+[『PC-9801 Bible』464 頁](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=466)では、EGC を通すと GDC の書き込み前の読み取り値が 0 になると説明しています。[第8版の `N98 /B`](../../Tests/CoreBench/DOS/bus.inc) はこの説明と、複数の点を含む書き込みでシフトが進む量を別々に調べます。[`/C` の実行条件](dos.md)を守り、出力全体を保存します。
+
+1. EGC を書き込みデータの転送に設定し、転送元と転送先の開始位置を 0、長さを 68 画素にします。最初のワードを各面とも `5A39`、後続を 0 にします。
+2. CPU の 1 ワード書き込みを対照に、GDC の FIGD での SET と、WDAT の 4 演算を 1 回ずつ別の試行で測ります。GDC のマスクは `9005`。4 点を有効にし、CPU から見ると `09A0` に相当します。
+3. VRAM の読み取りや EGC の再設定を挟まず、後続の 5 ワードに CPU で `FFFF` を書きます。各試行でチャージャを切って結果を読み、元の 4 面を復元・再読します。
+
+NP2A の先頭は CLEAR だけが `0000`、ほかは `09A0` でした。後続は全試行で `FFFF FFFF FFFF 00F0 FFFF` です。最初に 16 画素進むと 52 画素が残り、4 番目は 4 画素だけが書き換わります。4 点を 1 点ずつ 4 回書くと仮定した場合は 1 番目に現れます。
+
+この位置は 5 ワードで一周するため、後続の値だけでは 0 回と 5 回などを区別できません。実機でこの手順を試した記録は未取得です。実機での `N98:OK` は BUS の値の一致を保証しません。Mac 側でのみ NP2A の予測と比較します。
+
 ## 実機と照合したい結果
 
 次は NP2A での結果です。実機の記録には本体の末尾型番、GDC クロック、水平周波数、DOS、検査プログラムの版と実行引数を添えます。画面を比べる場合はテキスト出力と表示中の写真を分けて残します。

@@ -26,6 +26,8 @@ origin:
 	movb 0x80, %cl
 	jcxz 1f
 	jmp parse
+	/* Keep separator branches short. Near Jcc needs a 386. */
+next:	loop parse
 1:	jmp launch
 parse:
 	lodsb
@@ -51,8 +53,17 @@ parse:
 	jne 1f
 	movb $1, OFF(do_gdc)
 	jmp next
+1:	cmpb $'E', %al
+	jne 1f
+	movb $1, OFF(do_egc)
+	jmp next
+1:	cmpb $'B', %al
+	jne 1f
+	movb $1, OFF(do_bus)
+	jmp with_charger
 1:	cmpb $'C', %al
 	jne 1f
+with_charger:
 	movb $1, OFF(do_charger)
 	movb $1, OFF(do_gdc)
 	jmp next
@@ -75,9 +86,6 @@ parse:
 	movb $1, OFF(do_floppy)
 	jmp next
 1:	jmp bad_option
-next:	loop 1f
-	jmp launch
-1:	jmp parse
 launch:
 	/* Keep the scratch buffers and the DOS stack disjoint. */
 	cmpw $OFF(buffer_end)+1024, %sp
@@ -109,6 +117,11 @@ terminate:
 1:	cmpb $0, OFF(do_floppy)
 	je 1f
 	call floppy_check
+1:	/* /E tests CPU transfers independently of /G and /C. */
+	cmpb $0, OFF(do_egc)
+	je 1f
+	call charger
+	movb $0, OFF(do_egc)
 1:	call retrace
 	cmpb $0, OFF(do_gdc)
 	je 1f
@@ -268,9 +281,11 @@ fpu_check:
 #include "floppy.inc"
 #include "video.inc"
 #include "figures.inc"
+#include "egc.inc"
+#include "bus.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 7  hex ARTIC ticks (307200 Hz)\r\n$"
-usage: .ascii "N98 [/F 287+] [/P 387+] [/G GDC] [/L] [/C] [/X] [/D] [/R] [/W N98TEST.TMP]\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 8  hex ARTIC ticks (307200 Hz)\r\n$"
+usage: .ascii "N98 [/F 287+] [/P 387+] [/G /L /C /E /B /X] [/D] [/R] [/W N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"
 success: .ascii "N98:OK\r\n$"

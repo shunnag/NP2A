@@ -1,4 +1,4 @@
-N98 7   PC-9800 DOS 検証プログラム
+N98 8   PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -39,10 +39,23 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
   /C  16 色、EGC と 09A0h の状態読み出しに対応する PC-9821 用。
       標準のテキスト DOS で、チャージャが停止し EGC が互換モードの
       ときだけ使用します。/G と、モード変更の禁止、プレーンの保護を
-      検査します。第 7 版は拡張モード解除前に 04A0h へ FFF0h を書き、
+      検査します。第 7 版から拡張モード解除前に 04A0h へ FFF0h を書き、
       この設定を残します。実機で /C に旧版を使わないでください。
       各プレーンの表示範囲外 1 ワードを復元してチャージャを切ります。
       タイル設定は残ります。状態を読めないと /C の描画前に失敗します。
+  /E  第 8 版から。/C と同じ対応機種・開始条件でのみ使います。
+      /G は実行せず、CPU から EGC の先読みを検査します。
+      640 x 400 の表示範囲外を各プレーン 32 バイト退避して復元し、
+      チャージャを切ります。EGC のレジスタ設定は残ります。
+      NP2A では EGC first=C35A rows=694B2ACFBD4413F8 ctrl=2D5A3CA7。
+      青の値を表示し、4 プレーンを照合します。不一致時は青・赤・
+      緑・輝度各 16 ワードを通した先頭からの番号と値を示します。
+  /B  第 8 版から。/C と同じ条件で /C に加えて GDC から EGC への
+      転送を観察します。/E と同じ範囲も復元します。設定は残ります。
+      BUS は最初の結果と、続けて CPU で書いた 5 ワードです。
+      NP2A では後続の 4 番目が 00F0。青と違うときは赤、緑、輝度を
+      p01、p02、p03 として追加します。違う値でも検査は続行します。
+      表示が流れる場合は未使用の名前を選び、出力を保存してください。
   /X  /G に加えて uPD72020 の WMASK を検査します。実機は対応機種
       に限ります。最後に書き込み保護を解除し、通常の形式に戻します。
 
@@ -80,8 +93,18 @@ END=30. Fixed disks skip /R. Only /W creates a file.
 /L adds a partial line and a chained dot. /C adds EGC mode and plane
 checks for a PC-9821 with 16 colours and 09A0h readback. Both include /G.
 Use /C only from standard text DOS with the charger off and EGC in
-compatible mode. Version 7 writes FFF0h to 04A0h before clearing Ex.
-The mask and tile data persist. Avoid /C on hardware with earlier kits.
+compatible mode. N98 7 and later write FFF0h to 04A0h before clearing
+Ex. The mask and tile data persist. Avoid /C with earlier kits.
+/E (version 8) requires the same hardware and initial state as /C.
+It checks aligned CPU transfers and EGC prefetch without running /G.
+It restores 32 off-screen bytes per plane, leaves the charger off
+and changes EGC registers. The output shows blue. On a mismatch,
+word is the first differing index across B, R, G, I (16 words each).
+/B includes /C and requires the same hardware and starting state.
+It also uses and restores the /E region. EGC settings persist.
+BUS shows the initial result followed by five CPU writes. It reports
+differences from blue as p01, p02 and p03 for red, green and intensity.
+Use redirection to a new file for long output. BUS is observational.
 /X also changes the uPD72020 write mask. Display settings may persist.
 Times are hexadecimal 307200 Hz ARTIC ticks. See the full guide at
 https://github.com/shunnag/NP2A/blob/main/Docs/en/dos.md
