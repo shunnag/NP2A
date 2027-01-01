@@ -1,0 +1,100 @@
+Subject: io/gdc: replace zero bits and advance through GCHRD tiles
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Draw graphics characters and tiled areas through the dot logic
+unit. Alternate the traversal on each physical row, including zoom
+copies. Preserve the programmed pitch, rotation, slant, MASK and WMASK.
+
+Why: Skipping every zero bit left the old background in REPLACE,
+understated the busy time and lost the final position. A tile smaller
+than eight columns still starts at bit zero of PRAM byte 15.
+See NEC uPD7220/7220A User's Manual pp. 3-2 and 4-16 to 4-17.
+
+Check: Fill a nonzero background with a 5 by 7 asymmetrical glyph.
+Compare the result with a tile wider than eight bits and with zoom.
+Exercise all logic modes and read back CURD after odd and even heights.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -239,6 +239,11 @@
+ 	textw = (textw << 8) + textw;
+ 	ope = gdc.s.para[GDC_WRITE];
+ 	
++	if ((vect->ope & 0x78) == 0x10) {
++		gdcsub_gchrd(vect);
++		gdc_vectreset(&gdc.s);
++		return;
++	}
+ 	if (!(vect->ope & 0x78)) {
+ 		gdcsub_vectp(csrw, vect, textw, ope); // Single Dot Writing?
+     }
+--- a/io/gdc_sub.h
++++ b/io/gdc_sub.h
+@@ -60,6 +60,7 @@
+ void gdcsub_figd(const GDCVECT *vect);
+ void gdcsub_prefetch(void);
+ void gdcsub_write(void);
++void gdcsub_gchrd(const GDCVECT *vect);
+ 
+ #ifdef __cplusplus
+ }
+--- a/io/gdc_sub.c
++++ b/io/gdc_sub.c
+@@ -837,6 +837,57 @@
+ 	calc_gdcslavewait(dots);
+ }
+ 
++/* Walk the destination in alternating directions. The first row
++ * starts at bit 0 of PRAM byte 15. Reflect about the requested width,
++ * not the end of the 8-bit tile, when returning across a short row. */
++void gdcsub_gchrd(const GDCVECT *vect) {
++
++	GDCFIGURE f;
++	const UINT8 *tile;
++	UINT width;
++	UINT height;
++	UINT zoom;
++	UINT dir;
++	UINT next;
++	UINT x;
++	UINT y;
++	UINT v;
++	UINT k;
++	UINT bits;
++	UINT source;
++	UINT on;
++	UINT reverse;
++
++	gdc_begin(&f, gdc.s.para);
++	tile = gdc.s.para + GDC_TEXTW;
++	dir = vect->ope & 7;
++	next = dir + ((vect->ope & 0x80) ? 1 : 2);
++	zoom = (gdc.s.para[GDC_ZOOM] & 15) + 1;
++	width = ((LOADINTELWORD(vect->D) - 1) & 0x3fff) + 1;
++	height = (LOADINTELWORD(vect->DC) & 0x3fff) + 1;
++	/* Retain the port's existing bound for enormous transfers. */
++	if (width > 768) width = 768;
++	if (height > 768) height = 768;
++	reverse = 0;
++	for (y = 0; y < height; ++y) {
++		bits = tile[7 - (y & 7)];
++		for (v = 0; v < zoom; ++v) {
++			for (x = 0; x < width; ++x) {
++				source = reverse ? width - 1 - x : x;
++				on = (bits >> (source & 7)) & 1;
++				for (k = zoom; k; --k) {
++					gdc_mark(&f, on);
++					gdc_move(&f.c, (k == 1 && x + 1 == width) ?
++									next : dir + reverse);
++				}
++			}
++			reverse ^= 4;
++		}
++	}
++	gdc_savecursor(gdc.s.para, &f.c);
++	calc_gdcslavewait(width * height * zoom * zoom);
++}
++
+ /* Queue complete words (or single lanes), never more than 16 bytes.
+  * The unused tail of the saved parameter array holds the ring so a
+  * state can resume in the middle of a word without rereading VRAM. */

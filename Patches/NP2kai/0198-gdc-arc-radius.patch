@@ -1,0 +1,87 @@
+Subject: io/gdc: step FIGD arcs from the specified radius and dot count
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Advance the live cursor through DC+1 positions, including the
+first DM masked positions. Use an integer midpoint test with D=r-1
+and D2=2*(r-1) for the documented D1=-1. Keep the existing first
+visible pattern bit and leave the separate INT 18h path alone.
+
+Why: The table lookup used D as the radius and limited DC using D,
+cutting some octants short. Clamping also lost the final cursor.
+See NEC uPD7220/7220A User's Manual pp. 4-8 and 4-14, Appendix C.
+
+Check: Set DIR=0, DC=6, D=7, D2=14, D1=-1 and DM=1. From the axis,
+the six visible x offsets should be 0, 0, 1, 1, 2, 3. Read the next
+position with CURD and draw a dot without another CURS.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -208,7 +208,8 @@
+ 	textw = LOADINTELWORD(gdc.s.para + GDC_TEXTW);
+ 	ope = gdc.s.para[GDC_WRITE];
+ 
+-	if (vect->ope < 0x10 || (vect->ope & 0xf8) == 0x40) {
++	if (vect->ope < 0x10 || (vect->ope & 0xf8) == 0x20 ||
++		(vect->ope & 0xf8) == 0x40) {
+ 		gdcsub_figd(vect);
+ 		gdc_vectreset(&gdc.s);
+ 		return;
+--- a/io/gdc_sub.c
++++ b/io/gdc_sub.c
+@@ -846,6 +846,46 @@
+ 	return (length[0] + length[1]) * 2;
+ }
+ 
++/* One octant at a time. Test the midpoint between the axis step
++ * and the inward step. For tangent coordinate i and remaining radius
++ * x, the integer part of (x - 1/2)^2 + (i+1)^2 - r^2 starts at 1-r.
++ * Decreasing x subtracts 2*(x-1), initially D2. A masked leading
++ * dot still advances both coordinates and consumes a drawing cycle. */
++static UINT gdc_arc(GDCFIGURE *f, const GDCVECT *vect) {
++
++	UINT dir;
++	UINT dots;
++	UINT skip;
++	UINT i;
++	UINT step;
++	SINT32 error;
++	SINT32 twice;
++
++	dir = vect->ope & 7;
++	dots = (LOADINTELWORD(vect->DC) & 0x3fff) + 1;
++	skip = LOADINTELWORD(vect->DM) & 0x3fff;
++	error = -(SINT32)(LOADINTELWORD(vect->D) & 0x3fff);
++	twice = LOADINTELWORD(vect->D2) & 0x3fff;
++	for (i = 0; i < dots; ++i) {
++		if (error < 0) {
++			step = dir + (dir & 1);
++		}
++		else {
++			step = dir + 1 - (dir & 1);
++			error -= twice;
++			twice -= 2;
++		}
++		error += (SINT32)(2 * i + 3);
++		if (i < skip) {
++			gdc_move(&f->c, step);
++		}
++		else {
++			gdc_stroke(f, step);
++		}
++	}
++	return dots;
++}
++
+ void gdcsub_figd(const GDCVECT *vect) {
+ 
+ 	GDCFIGURE f;
+@@ -854,6 +894,9 @@
+ 	gdc_begin(&f, gdc.s.para);
+ 	if (vect->ope & 0x40) {
+ 		dots = gdc_rectangle(&f, vect);
++	}
++	else if (vect->ope & 0x20) {
++		dots = gdc_arc(&f, vect);
+ 	}
+ 	else {
+ 		dots = gdc_line(&f, vect);

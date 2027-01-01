@@ -74,6 +74,7 @@ void gdcsub_charge(UINT addr, UINT16 data);
 void gdcsub_figd(const GDCVECT *vect);
 void gdcsub_prefetch(void);
 void gdcsub_write(void);
+void gdcsub_gchrd(const GDCVECT *vect);
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,209 @@
+Subject: io/gdc: share the single-bit VRAM path with rectangles and arcs
+Upstream-Status: optimisation for the FIGD changes
+
+What: Factor the ordinary VRAM dot operation and use precomputed
+address deltas for the constant directions on a side or octant.
+
+Why: Resolving the full word address and bus mask per point slowed
+common outline draws. For a one-bit MASK there is a linear address
+that is equivalent across byte, word, page offset and plane carries.
+Keep explicit word cycles for WMASK, arbitrary masks and chargers.
+
+Check: Compare the logical modes, both pages, all octants, partial
+arcs, cursor and busy interval with the original stepping path.
+
+--- a/io/gdc_sub.c
++++ b/io/gdc_sub.c
+@@ -744,6 +744,40 @@
+ 	return v->y * (pitch << 4) + v->x;
+ }
+ 
++static BOOL gdc_bitaccess(const GDCFIGURE *f) {
++	return !f->special && f->enable == 0xffff &&
++		f->c.mask == (1U << (f->c.ctrl >> 4));
++}
++
++static void gdc_bitcursor(GDCFIGURE *f, UINT32 pos) {
++	f->c.ead = pos >> 4;
++	f->c.ctrl = (UINT8)((f->c.ctrl & 15) | (pos << 4));
++	f->c.mask = (UINT16)(1U << (pos & 15));
++}
++
++static void gdc_bitplot(const GDCFIGURE *f, UINT8 *page, UINT32 pos, UINT on) {
++
++	UINT8 *ptr;
++	UINT adrs;
++	UINT mask;
++
++	if (on || f->op == GDCOPE_REPLACE) {
++		adrs = (pos >> 3) & 0x7fff;
++		ptr = page + gdcplaneseg[(pos >> 18) & 3] + adrs;
++		mask = 0x80 >> (pos & 7);
++		vramupdate[adrs] |= f->dirty;
++		if (f->op == GDCOPE_COMPLEMENT) {
++			*ptr ^= mask;
++		}
++		else if (on && f->op != GDCOPE_CLEAR) {
++			*ptr |= mask;
++		}
++		else {
++			*ptr &= ~mask;
++		}
++	}
++}
++
+ static void gdc_linebits(GDCFIGURE *f, UINT dir, UINT dots,
+ 							UINT d, UINT d1, UINT d2) {
+ 
+@@ -751,9 +785,6 @@
+ 	UINT32 axis;
+ 	UINT32 diag;
+ 	UINT8 *page;
+-	UINT8 *ptr;
+-	UINT adrs;
+-	UINT mask;
+ 	UINT on;
+ 	UINT i;
+ 
+@@ -763,27 +794,11 @@
+ 	page = mem + (gdcs.access ? VRAM_STEP : 0);
+ 	for (i = 0; i < dots; i++) {
+ 		on = (f->pat >> (i & 15)) & 1;
+-		if (on || f->op == GDCOPE_REPLACE) {
+-			adrs = (pos >> 3) & 0x7fff;
+-			ptr = page + gdcplaneseg[(pos >> 18) & 3] + adrs;
+-			mask = 0x80 >> (pos & 7);
+-			vramupdate[adrs] |= f->dirty;
+-			if (f->op == GDCOPE_COMPLEMENT) {
+-				*ptr ^= mask;
+-			}
+-			else if (on && f->op != GDCOPE_CLEAR) {
+-				*ptr |= mask;
+-			}
+-			else {
+-				*ptr &= ~mask;
+-			}
+-		}
++		gdc_bitplot(f, page, pos, on);
+ 		pos += (d & 0x2000) ? axis : diag;
+ 		d += (d & 0x2000) ? d1 : d2;
+ 	}
+-	f->c.ead = pos >> 4;
+-	f->c.ctrl = (UINT8)((f->c.ctrl & 15) | (pos << 4));
+-	f->c.mask = (UINT16)(1U << (pos & 15));
++	gdc_bitcursor(f, pos);
+ }
+ 
+ static UINT gdc_line(GDCFIGURE *f, const GDCVECT *vect) {
+@@ -801,8 +816,7 @@
+ 	d = LOADINTELWORD(vect->D);
+ 	d1 = LOADINTELWORD(vect->D1);
+ 	d2 = LOADINTELWORD(vect->D2);
+-	if ((vect->ope & 8) && !f->special && f->enable == 0xffff &&
+-		f->c.mask == (1U << (f->c.ctrl >> 4))) {
++	if ((vect->ope & 8) && gdc_bitaccess(f)) {
+ 		gdc_linebits(f, dir, dots, d, d1, d2);
+ 		return dots;
+ 	}
+@@ -834,13 +848,33 @@
+ 	UINT dir;
+ 	UINT side;
+ 	UINT n;
++	UINT i;
++	UINT8 *page;
++	UINT32 pos;
++	UINT32 delta;
+ 
+ 	length[0] = LOADINTELWORD(vect->D) & 0x3fff;
+ 	length[1] = LOADINTELWORD(vect->D2) & 0x3fff;
+ 	dir = vect->ope & 7;
+-	for (side = 0; side < 4; ++side, dir += 2) {
+-		for (n = length[side & 1]; n; --n) {
+-			gdc_stroke(f, dir);
++	if (gdc_bitaccess(f)) {
++		pos = (f->c.ead << 4) | (f->c.ctrl >> 4);
++		page = mem + (gdcs.access ? VRAM_STEP : 0);
++		i = 0;
++		for (side = 0; side < 4; ++side, dir += 2) {
++			delta = gdc_dotstep(dir, f->c.pitch);
++			for (n = length[side & 1]; n; --n) {
++				gdc_bitplot(f, page, pos, (f->pat >> (i & 15)) & 1);
++				pos += delta;
++				i++;
++			}
++		}
++		gdc_bitcursor(f, pos);
++	}
++	else {
++		for (side = 0; side < 4; ++side, dir += 2) {
++			for (n = length[side & 1]; n; --n) {
++				gdc_stroke(f, dir);
++			}
+ 		}
+ 	}
+ 	return (length[0] + length[1]) * 2;
+@@ -860,29 +894,43 @@
+ 	UINT step;
+ 	SINT32 error;
+ 	SINT32 twice;
++	UINT8 *page;
++	UINT32 pos;
++	UINT32 delta[2];
+ 
+ 	dir = vect->ope & 7;
+ 	dots = (LOADINTELWORD(vect->DC) & 0x3fff) + 1;
+ 	skip = LOADINTELWORD(vect->DM) & 0x3fff;
+ 	error = -(SINT32)(LOADINTELWORD(vect->D) & 0x3fff);
+ 	twice = LOADINTELWORD(vect->D2) & 0x3fff;
++	page = gdc_bitaccess(f) ? mem + (gdcs.access ? VRAM_STEP : 0) : NULL;
++	pos = (f->c.ead << 4) | (f->c.ctrl >> 4);
++	delta[0] = gdc_dotstep(dir + (dir & 1), f->c.pitch);
++	delta[1] = gdc_dotstep(dir + 1 - (dir & 1), f->c.pitch);
+ 	for (i = 0; i < dots; ++i) {
+-		if (error < 0) {
+-			step = dir + (dir & 1);
+-		}
+-		else {
+-			step = dir + 1 - (dir & 1);
++		step = (error >= 0);
++		if (step) {
+ 			error -= twice;
+ 			twice -= 2;
+ 		}
+ 		error += (SINT32)(2 * i + 3);
+-		if (i < skip) {
+-			gdc_move(&f->c, step);
++		if (page) {
++			if (i >= skip) {
++				gdc_bitplot(f, page, pos, (f->pat >> ((i - skip) & 15)) & 1);
++			}
++			pos += delta[step];
+ 		}
+ 		else {
+-			gdc_stroke(f, step);
+-		}
+-	}
++			step = dir + (step ^ (dir & 1));
++			if (i < skip) {
++				gdc_move(&f->c, step);
++			}
++			else {
++				gdc_stroke(f, step);
++			}
++		}
++	}
++	if (page) gdc_bitcursor(f, pos);
+ 	return dots;
+ }
+ 
+@@ -1002,9 +1050,7 @@
+ 	if ((height * zoom) & 1) {
+ 		pos += dir == 6 ? 1 - dots : dots - 1;
+ 	}
+-	f->c.ead = pos >> 4;
+-	f->c.ctrl = (UINT8)((f->c.ctrl & 15) | (pos << 4));
+-	f->c.mask = (UINT16)(1U << (pos & 15));
++	gdc_bitcursor(f, pos);
+ }
+ 
+ /* Walk the destination in alternating directions. The first row

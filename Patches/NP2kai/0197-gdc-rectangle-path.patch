@@ -1,0 +1,70 @@
+Subject: io/gdc: apply the programmed pitch and masks around FIGD rectangles
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Draw the four edges through the same address counter and logic
+unit as FIGD lines. Advance once per dot through the complete figure.
+Count each corner only once. Keep the BIOS coordinate helper separate.
+
+Why: The coordinate path assumed 40 words per row and a single bit.
+The controller must honour a programmed pitch and a rotating MASK,
+including while moving diagonally or crossing a plane boundary.
+See NEC uPD7220/7220A User's Manual pp. 3-2 and 4-15.
+
+Check: Use DC=3, D=8, D2=26, D1=-1, DM=8, DIR=0 and XOR. Expect
+a 27 by 9 frame with all four corners and the cursor back at the
+start. Test an odd direction and a pitch other than 40 as well.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -208,7 +208,7 @@
+ 	textw = LOADINTELWORD(gdc.s.para + GDC_TEXTW);
+ 	ope = gdc.s.para[GDC_WRITE];
+ 
+-	if (vect->ope < 0x10) {
++	if (vect->ope < 0x10 || (vect->ope & 0xf8) == 0x40) {
+ 		gdcsub_figd(vect);
+ 		gdc_vectreset(&gdc.s);
+ 		return;
+--- a/io/gdc_sub.c
++++ b/io/gdc_sub.c
+@@ -825,13 +825,39 @@
+ 	return dots;
+ }
+ 
++/* D and D2 are distances, not inclusive counts. Each corner
++ * is the first pixel of the following edge. Keep the pattern
++ * running through the turns, including for XOR. */
++static UINT gdc_rectangle(GDCFIGURE *f, const GDCVECT *vect) {
++
++	UINT length[2];
++	UINT dir;
++	UINT side;
++	UINT n;
++
++	length[0] = LOADINTELWORD(vect->D) & 0x3fff;
++	length[1] = LOADINTELWORD(vect->D2) & 0x3fff;
++	dir = vect->ope & 7;
++	for (side = 0; side < 4; ++side, dir += 2) {
++		for (n = length[side & 1]; n; --n) {
++			gdc_stroke(f, dir);
++		}
++	}
++	return (length[0] + length[1]) * 2;
++}
++
+ void gdcsub_figd(const GDCVECT *vect) {
+ 
+ 	GDCFIGURE f;
+ 	UINT dots;
+ 
+ 	gdc_begin(&f, gdc.s.para);
+-	dots = gdc_line(&f, vect);
++	if (vect->ope & 0x40) {
++		dots = gdc_rectangle(&f, vect);
++	}
++	else {
++		dots = gdc_line(&f, vect);
++	}
+ 	/* The DDA also steps while writing the last dot. */
+ 	gdc_savecursor(gdc.s.para, &f.c);
+ 	calc_gdcslavewait(dots);

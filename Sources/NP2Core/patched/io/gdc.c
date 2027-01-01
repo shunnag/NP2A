@@ -208,7 +208,8 @@ const GDCVECT	*vect;
 	textw = LOADINTELWORD(gdc.s.para + GDC_TEXTW);
 	ope = gdc.s.para[GDC_WRITE];
 
-	if (vect->ope < 0x10) {
+	if (vect->ope < 0x10 || (vect->ope & 0xf8) == 0x20 ||
+		(vect->ope & 0xf8) == 0x40) {
 		gdcsub_figd(vect);
 		gdc_vectreset(&gdc.s);
 		return;
@@ -245,6 +246,11 @@ const GDCVECT	*vect;
 	textw = (textw << 8) + textw;
 	ope = gdc.s.para[GDC_WRITE];
 	
+	if ((vect->ope & 0x78) == 0x10) {
+		gdcsub_gchrd(vect);
+		gdc_vectreset(&gdc.s);
+		return;
+	}
 	if (!(vect->ope & 0x78)) {
 		gdcsub_vectp(csrw, vect, textw, ope); // Single Dot Writing?
     }

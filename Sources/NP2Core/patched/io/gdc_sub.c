@@ -735,6 +735,40 @@ static UINT32 gdc_dotstep(UINT dir, UINT pitch) {
 	return v->y * (pitch << 4) + v->x;
 }
 
+static BOOL gdc_bitaccess(const GDCFIGURE *f) {
+	return !f->special && f->enable == 0xffff &&
+		f->c.mask == (1U << (f->c.ctrl >> 4));
+}
+
+static void gdc_bitcursor(GDCFIGURE *f, UINT32 pos) {
+	f->c.ead = pos >> 4;
+	f->c.ctrl = (UINT8)((f->c.ctrl & 15) | (pos << 4));
+	f->c.mask = (UINT16)(1U << (pos & 15));
+}
+
+static void gdc_bitplot(const GDCFIGURE *f, UINT8 *page, UINT32 pos, UINT on) {
+
+	UINT8 *ptr;
+	UINT adrs;
+	UINT mask;
+
+	if (on || f->op == GDCOPE_REPLACE) {
+		adrs = (pos >> 3) & 0x7fff;
+		ptr = page + gdcplaneseg[(pos >> 18) & 3] + adrs;
+		mask = 0x80 >> (pos & 7);
+		vramupdate[adrs] |= f->dirty;
+		if (f->op == GDCOPE_COMPLEMENT) {
+			*ptr ^= mask;
+		}
+		else if (on && f->op != GDCOPE_CLEAR) {
+			*ptr |= mask;
+		}
+		else {
+			*ptr &= ~mask;
+		}
+	}
+}
+
 static void gdc_linebits(GDCFIGURE *f, UINT dir, UINT dots,
 							UINT d, UINT d1, UINT d2) {
 
@@ -742,9 +776,6 @@ static void gdc_linebits(GDCFIGURE *f, UINT dir, UINT dots,
 	UINT32 axis;
 	UINT32 diag;
 	UINT8 *page;
-	UINT8 *ptr;
-	UINT adrs;
-	UINT mask;
 	UINT on;
 	UINT i;
 
@@ -754,27 +785,11 @@ static void gdc_linebits(GDCFIGURE *f, UINT dir, UINT dots,
 	page = mem + (gdcs.access ? VRAM_STEP : 0);
 	for (i = 0; i < dots; i++) {
 		on = (f->pat >> (i & 15)) & 1;
-		if (on || f->op == GDCOPE_REPLACE) {
-			adrs = (pos >> 3) & 0x7fff;
-			ptr = page + gdcplaneseg[(pos >> 18) & 3] + adrs;
-			mask = 0x80 >> (pos & 7);
-			vramupdate[adrs] |= f->dirty;
-			if (f->op == GDCOPE_COMPLEMENT) {
-				*ptr ^= mask;
-			}
-			else if (on && f->op != GDCOPE_CLEAR) {
-				*ptr |= mask;
-			}
-			else {
-				*ptr &= ~mask;
-			}
-		}
+		gdc_bitplot(f, page, pos, on);
 		pos += (d & 0x2000) ? axis : diag;
 		d += (d & 0x2000) ? d1 : d2;
 	}
-	f->c.ead = pos >> 4;
-	f->c.ctrl = (UINT8)((f->c.ctrl & 15) | (pos << 4));
-	f->c.mask = (UINT16)(1U << (pos & 15));
+	gdc_bitcursor(f, pos);
 }
 
 static UINT gdc_line(GDCFIGURE *f, const GDCVECT *vect) {
@@ -792,8 +807,7 @@ static UINT gdc_line(GDCFIGURE *f, const GDCVECT *vect) {
 	d = LOADINTELWORD(vect->D);
 	d1 = LOADINTELWORD(vect->D1);
 	d2 = LOADINTELWORD(vect->D2);
-	if ((vect->ope & 8) && !f->special && f->enable == 0xffff &&
-		f->c.mask == (1U << (f->c.ctrl >> 4))) {
+	if ((vect->ope & 8) && gdc_bitaccess(f)) {
 		gdc_linebits(f, dir, dots, d, d1, d2);
 		return dots;
 	}
@@ -816,16 +830,274 @@ static UINT gdc_line(GDCFIGURE *f, const GDCVECT *vect) {
 	return dots;
 }
 
+/* D and D2 are distances, not inclusive counts. Each corner
+ * is the first pixel of the following edge. Keep the pattern
+ * running through the turns, including for XOR. */
+static UINT gdc_rectangle(GDCFIGURE *f, const GDCVECT *vect) {
+
+	UINT length[2];
+	UINT dir;
+	UINT side;
+	UINT n;
+	UINT i;
+	UINT8 *page;
+	UINT32 pos;
+	UINT32 delta;
+
+	length[0] = LOADINTELWORD(vect->D) & 0x3fff;
+	length[1] = LOADINTELWORD(vect->D2) & 0x3fff;
+	dir = vect->ope & 7;
+	if (gdc_bitaccess(f)) {
+		pos = (f->c.ead << 4) | (f->c.ctrl >> 4);
+		page = mem + (gdcs.access ? VRAM_STEP : 0);
+		i = 0;
+		for (side = 0; side < 4; ++side, dir += 2) {
+			delta = gdc_dotstep(dir, f->c.pitch);
+			for (n = length[side & 1]; n; --n) {
+				gdc_bitplot(f, page, pos, (f->pat >> (i & 15)) & 1);
+				pos += delta;
+				i++;
+			}
+		}
+		gdc_bitcursor(f, pos);
+	}
+	else {
+		for (side = 0; side < 4; ++side, dir += 2) {
+			for (n = length[side & 1]; n; --n) {
+				gdc_stroke(f, dir);
+			}
+		}
+	}
+	return (length[0] + length[1]) * 2;
+}
+
+/* One octant at a time. Test the midpoint between the axis step
+ * and the inward step. For tangent coordinate i and remaining radius
+ * x, the integer part of (x - 1/2)^2 + (i+1)^2 - r^2 starts at 1-r.
+ * Decreasing x subtracts 2*(x-1), initially D2. A masked leading
+ * dot still advances both coordinates and consumes a drawing cycle. */
+static UINT gdc_arc(GDCFIGURE *f, const GDCVECT *vect) {
+
+	UINT dir;
+	UINT dots;
+	UINT skip;
+	UINT i;
+	UINT step;
+	SINT32 error;
+	SINT32 twice;
+	UINT8 *page;
+	UINT32 pos;
+	UINT32 delta[2];
+
+	dir = vect->ope & 7;
+	dots = (LOADINTELWORD(vect->DC) & 0x3fff) + 1;
+	skip = LOADINTELWORD(vect->DM) & 0x3fff;
+	error = -(SINT32)(LOADINTELWORD(vect->D) & 0x3fff);
+	twice = LOADINTELWORD(vect->D2) & 0x3fff;
+	page = gdc_bitaccess(f) ? mem + (gdcs.access ? VRAM_STEP : 0) : NULL;
+	pos = (f->c.ead << 4) | (f->c.ctrl >> 4);
+	delta[0] = gdc_dotstep(dir + (dir & 1), f->c.pitch);
+	delta[1] = gdc_dotstep(dir + 1 - (dir & 1), f->c.pitch);
+	for (i = 0; i < dots; ++i) {
+		step = (error >= 0);
+		if (step) {
+			error -= twice;
+			twice -= 2;
+		}
+		error += (SINT32)(2 * i + 3);
+		if (page) {
+			if (i >= skip) {
+				gdc_bitplot(f, page, pos, (f->pat >> ((i - skip) & 15)) & 1);
+			}
+			pos += delta[step];
+		}
+		else {
+			step = dir + (step ^ (dir & 1));
+			if (i < skip) {
+				gdc_move(&f->c, step);
+			}
+			else {
+				gdc_stroke(f, step);
+			}
+		}
+	}
+	if (page) gdc_bitcursor(f, pos);
+	return dots;
+}
+
 void gdcsub_figd(const GDCVECT *vect) {
 
 	GDCFIGURE f;
 	UINT dots;
 
 	gdc_begin(&f, gdc.s.para);
-	dots = gdc_line(&f, vect);
+	if (vect->ope & 0x40) {
+		dots = gdc_rectangle(&f, vect);
+	}
+	else if (vect->ope & 0x20) {
+		dots = gdc_arc(&f, vect);
+	}
+	else {
+		dots = gdc_line(&f, vect);
+	}
 	/* The DDA also steps while writing the last dot. */
 	gdc_savecursor(gdc.s.para, &f.c);
 	calc_gdcslavewait(dots);
+}
+
+/* Expand a repeating row to exactly 'zoom' words (two repeats).
+ * At most 15 pending bits plus the next 16 fit in the accumulator. */
+static void gdc_tilewords(UINT16 *out, UINT bits, UINT zoom) {
+
+	UINT run;
+	UINT count;
+	UINT i;
+	UINT32 pending;
+
+	if (zoom == 1) {
+		out[0] = (UINT16)(bits * 0x101);
+		return;
+	}
+	run = (1U << zoom) - 1;
+	count = 0;
+	pending = 0;
+	for (i = 0; i < 16; ++i) {
+		if (bits & (1U << (i & 7))) {
+			pending |= run << count;
+		}
+		count += zoom;
+		if (count >= 16) {
+			*out++ = (UINT16)pending;
+			pending >>= 16;
+			count -= 16;
+		}
+	}
+}
+
+static void gdc_tilespan(GDCFIGURE *f, UINT32 pos, UINT dots,
+							const UINT16 *tile, UINT zoom) {
+
+	UINT32 word;
+	UINT32 pair;
+	UINT shift;
+	UINT left;
+	UINT mask;
+	UINT j;
+	UINT16 data;
+
+	shift = pos & 15;
+	word = pos >> 4;
+	mask = 0xffffU << shift;
+	left = dots + shift;
+	j = 0;
+	pair = 0;
+	for (;;) {
+		pair = (pair >> 16) | ((UINT32)tile[j] << 16);
+		data = (UINT16)(pair >> (16 - shift));
+		mask &= f->enable;
+		if (left < 16) {
+			mask &= (1U << left) - 1;
+		}
+		if (mask && ((data & mask) || f->op == GDCOPE_REPLACE)) {
+			gdc_rmw(word, (UINT16)mask, data, f->op, f->dirty);
+		}
+		if (left <= 16) break;
+		left -= 16;
+		word++;
+		mask = 0xffff;
+		if (++j == zoom) j = 0;
+	}
+}
+
+/* A simple horizontal run without a charger has no observable
+ * bus order. Apply each destination word once. Row origins can still
+ * move diagonally, and the last row can end at either edge. */
+static void gdc_tilerows(GDCFIGURE *f, const UINT8 *tile, UINT dir,
+					UINT next, UINT width, UINT height, UINT zoom) {
+
+	UINT16 row[16];
+	UINT32 pos;
+	UINT32 delta;
+	UINT dots;
+	UINT y;
+	UINT v;
+	UINT bits;
+
+	pos = (f->c.ead << 4) | (f->c.ctrl >> 4);
+	delta = gdc_dotstep(next, f->c.pitch);
+	dots = width * zoom;
+	for (y = 0; y < height; ++y) {
+		bits = tile[7 - (y & 7)];
+		if (dir == 6) {
+			bits = GDCPATREVERSE(bits);
+			bits = ((bits * 0x101) >> ((8 - width) & 7)) & 0xff;
+		}
+		gdc_tilewords(row, bits, zoom);
+		for (v = 0; v < zoom; ++v) {
+			gdc_tilespan(f, dir == 6 ? pos - (dots - 1) : pos, dots, row, zoom);
+			pos += delta;
+		}
+	}
+	if ((height * zoom) & 1) {
+		pos += dir == 6 ? 1 - dots : dots - 1;
+	}
+	gdc_bitcursor(f, pos);
+}
+
+/* Walk the destination in alternating directions. The first row
+ * starts at bit 0 of PRAM byte 15. Reflect about the requested width,
+ * not the end of the 8-bit tile, when returning across a short row. */
+void gdcsub_gchrd(const GDCVECT *vect) {
+
+	GDCFIGURE f;
+	const UINT8 *tile;
+	UINT width;
+	UINT height;
+	UINT zoom;
+	UINT dir;
+	UINT next;
+	UINT x;
+	UINT y;
+	UINT v;
+	UINT k;
+	UINT bits;
+	UINT source;
+	UINT on;
+	UINT reverse;
+
+	gdc_begin(&f, gdc.s.para);
+	tile = gdc.s.para + GDC_TEXTW;
+	dir = vect->ope & 7;
+	next = dir + ((vect->ope & 0x80) ? 1 : 2);
+	zoom = (gdc.s.para[GDC_ZOOM] & 15) + 1;
+	width = ((LOADINTELWORD(vect->D) - 1) & 0x3fff) + 1;
+	height = (LOADINTELWORD(vect->DC) & 0x3fff) + 1;
+	/* Retain the port's existing bound for enormous transfers. */
+	if (width > 768) width = 768;
+	if (height > 768) height = 768;
+	if ((dir & 3) == 2 && !f.special && f.c.mask == (1U << (f.c.ctrl >> 4))) {
+		gdc_tilerows(&f, tile, dir, next, width, height, zoom);
+	}
+	else {
+		reverse = 0;
+		for (y = 0; y < height; ++y) {
+			bits = tile[7 - (y & 7)];
+			for (v = 0; v < zoom; ++v) {
+				for (x = 0; x < width; ++x) {
+					source = reverse ? width - 1 - x : x;
+					on = (bits >> (source & 7)) & 1;
+					for (k = zoom; k; --k) {
+						gdc_mark(&f, on);
+						gdc_move(&f.c, (k == 1 && x + 1 == width) ?
+										next : dir + reverse);
+					}
+				}
+				reverse ^= 4;
+			}
+		}
+	}
+	gdc_savecursor(gdc.s.para, &f.c);
+	calc_gdcslavewait(width * height * zoom * zoom);
 }
 
 /* Queue complete words (or single lanes), never more than 16 bytes.

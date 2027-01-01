@@ -170,6 +170,11 @@
 | [0194](0194-gdc-line-steps.patch) · [解説](0194-gdc-line-steps.md) | バグ修正 | 点と直線の描画で傾き、書き込み範囲、次の描画位置を維持 | Use the programmed line error, pitch and mask and retain the next dot |
 | [0195](0195-gdc-charger-planes.patch) · [解説](0195-gdc-charger-planes.md) | バグ修正 | GDC 経由でもグラフィックチャージャで保護した色を保持 | Keep inhibited planes unchanged for GDC writes through the charger |
 | [0196](0196-egc-mode-gate.patch) · [解説](0196-egc-mode-gate.md) | バグ修正 | EGC の切り替え禁止中に出した命令が解除後の設定を妨げる問題を修正 | Ignore locked EGC requests and accept the next unlocked selection |
+| [0197](0197-gdc-rectangle-path.patch) · [解説](0197-gdc-rectangle-path.md) | バグ修正 | 長方形の描画で行幅と書き込みマスクを維持 | Apply the programmed pitch and rotating mask around all four sides |
+| [0198](0198-gdc-arc-radius.patch) · [解説](0198-gdc-arc-radius.md) | バグ修正 | 小さな円弧の端の欠けと、続く描画の開始位置を修正 | Use the specified arc radius and advance past masked and visible dots |
+| [0199](0199-gdc-character-fill.patch) · [解説](0199-gdc-character-fill.md) | バグ修正 | 文字パターンの置き換えで残る背景と、拡大描画後の位置を修正 | Clear background bits in GCHRD replace mode and advance through zoomed tiles |
+| [0200](0200-gdc-tile-words.patch) · [解説](0200-gdc-tile-words.md) | 高速化 | 横方向の文字や模様を 16 ドット単位でまとめて描画 | Batch horizontal GCHRD output by destination word on plain VRAM |
+| [0201](0201-gdc-figure-bits.patch) · [解説](0201-gdc-figure-bits.md) | 高速化 | 枠線や円弧で次の画素の番地を求める処理を短縮 | Share the linear single-bit path across lines, rectangles and arcs |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
