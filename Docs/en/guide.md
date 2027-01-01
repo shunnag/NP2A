@@ -63,10 +63,10 @@ NP2A maps keys by position. It detects JIS, ANSI and ISO layouts automatically, 
 | Caps Lock | CAPS. Choose **Machine → Kana Lock** for カナ. |
 
 - **Machine → Send Key** sends STOP, COPY, HELP, `_` (SHIFT and ろ) and other special keys. In Windows 2000, CTRL+SHIFT+ESC opens Task Manager and CTRL+GRPH+DEL opens Windows Security. Use Reset to restart a machine with the built-in BIOS.
-- **Settings → Input → F12 key** offers vf2, COPY, STOP, keypad `=` or `,`, user keys 1 and 2 (76h and 77h), mouse capture and No Wait (hold or toggle).
+- **Settings → Input → F12 key** offers vf2, COPY, STOP, keypad `=` or `,`, user keys 1 and 2 (76h and 77h), mouse capture and No Wait (hold or toggle). The hold action ends when the display loses focus.
 - **Machine → Keyboard Mode** lets keys act as joystick 1 or 2. You can also latch SHIFT, CTRL and GRPH. Only right Shift (7Dh) latches.
 - A game controller drives the joystick port by default. Use **Settings → Input → Button Mapping…** to choose triggers, rapid fire and D-pad support. A and B default to triggers 1 and 2, X and Y to their rapid-fire equivalents. The left stick is always available.
-- In keyboard mode the directions act as arrow keys, and A, B, X and Y send SPACE, RETURN, ESC and SHIFT respectively.
+- In keyboard mode the directions act as arrow keys, and A, B, X and Y send SPACE, RETURN, ESC and SHIFT respectively. A key held on both the keyboard and the controller stays down until you release both.
 
 ## Save a session
 

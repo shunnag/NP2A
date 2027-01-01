@@ -86,7 +86,11 @@ public struct GamepadButtonMapping: Sendable, Hashable, RawRepresentable {
 @MainActor
 public final class GamepadInput {
     public var mode: GamepadMode {
-        didSet { if mode != oldValue { reset() } }
+        didSet {
+            guard mode != oldValue else { return }
+            reset()
+            if let attachedPad { update(attachedPad) }
+        }
     }
     /// Stick dead zone (0...1).
     public var deadZone: Float = 0.4
@@ -97,11 +101,14 @@ public final class GamepadInput {
 
     public private(set) var controllerName: String?
     private var observers: [any NSObjectProtocol] = []
-    private var lastButtons = JoystickButtons()
-    private var heldKeys = Set<UInt8>()
+    private weak var attachedPad: GCExtendedGamepad?
+    private let keyboard: KeyboardController
+    // The first sample connects the joystick even with all buttons up.
+    private var lastButtons: JoystickButtons?
 
-    public init(mode: GamepadMode = .joystick) {
+    public init(mode: GamepadMode = .joystick, keyboard: KeyboardController? = nil) {
         self.mode = mode
+        self.keyboard = keyboard ?? KeyboardController(mapping: KeyMapping(layout: .ansi))
     }
 
     public func start() {
@@ -119,8 +126,8 @@ public final class GamepadInput {
             NotificationCenter.default.removeObserver(observer)
         }
         observers.removeAll()
-        GCController.current?.extendedGamepad?.valueChangedHandler = nil
-        reset()
+        controllerName = nil
+        attach(nil)
     }
 
     /// The buttons for a gamepad state (pure, for tests).
@@ -158,13 +165,19 @@ public final class GamepadInput {
     private func attach() {
         let controller = GCController.current ?? GCController.controllers().first
         controllerName = controller?.vendorName
-        guard let gamepad = controller?.extendedGamepad else {
+        attach(controller?.extendedGamepad)
+    }
+
+    func attach(_ gamepad: GCExtendedGamepad?) {
+        attachedPad?.valueChangedHandler = nil
+        attachedPad = gamepad
+        guard let gamepad else {
             reset()
             return
         }
         gamepad.valueChangedHandler = { [weak self] pad, _ in
             MainActor.assumeIsolated {
-                self?.update(pad)
+                if self?.attachedPad === pad { self?.update(pad) }
             }
         }
         update(gamepad)
@@ -181,30 +194,24 @@ public final class GamepadInput {
             a: pad.buttonA.isPressed, b: pad.buttonB.isPressed,
             x: pad.buttonX.isPressed, y: pad.buttonY.isPressed,
             mapping: mode == .keys ? .standard : mapping)
-        apply(buttons)
-    }
-
-    private func apply(_ buttons: JoystickButtons) {
         switch mode {
         case .off:
             break
         case .joystick:
             if buttons != lastButtons {
                 EmulatorCore.setJoystick(connected: true, buttons: buttons)
+                lastButtons = buttons
             }
         case .keys:
-            let keys = Self.keys(for: buttons)
-            for code in heldKeys.subtracting(keys) { EmulatorCore.keyUp(code) }
-            for code in keys.subtracting(heldKeys) { EmulatorCore.keyDown(code) }
-            heldKeys = keys
+            keyboard.setGamepadKeys(Self.keys(for: buttons))
         }
-        lastButtons = buttons
     }
 
     private func reset() {
-        for code in heldKeys { EmulatorCore.keyUp(code) }
-        heldKeys.removeAll()
-        lastButtons = []
-        EmulatorCore.setJoystick(connected: mode == .joystick && GCController.current != nil, buttons: [])
+        keyboard.setGamepadKeys([])
+        if lastButtons != nil {
+            lastButtons = nil
+            EmulatorCore.setJoystick(connected: false, buttons: [])
+        }
     }
 }
