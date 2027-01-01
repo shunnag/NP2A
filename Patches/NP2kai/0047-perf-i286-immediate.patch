@@ -13,6 +13,8 @@ pair. Do not combine across IP wrap, ITF, device or 32 KiB edges.
 Check: Include _calc_ea16_i8 in the hunk context. The local declarations
 in 81h and 83h are identical, so an earlier import of 0156 can otherwise
 move the one-byte fast path into the two-byte immediate handler.
+End the context at the ModR/M fetch so a following 0170 length check
+can already exist. The optimized code and order of execution stay intact.
 
 --- a/i286c/i286c.c
 +++ b/i286c/i286c.c
@@ -47,7 +49,7 @@ move the one-byte fast path into the two-byte immediate handler.
  #else
  #define i286c_upper_read8 memp_read8
  #define i286c_upper_read16 memp_read16
-@@ -1533,10 +1534,28 @@
+@@ -1533,8 +1534,26 @@
  I286FN _calc_ea16_i8(void) {				// 83:	op		EA16, DATA8
  
  	UINT16	*out;
@@ -74,5 +76,3 @@ move the one-byte fast path into the two-byte immediate handler.
 +	}
 +#endif
  	GET_PCBYTE(op)
- 	if (op >= 0xc0) {
- 		I286_WORKCLOCK(3);
