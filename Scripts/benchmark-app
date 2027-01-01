@@ -68,6 +68,9 @@ def measure(app, model, name, disk, version):
             and audio["sampleRate"] == audio["coreSampleRate"] == 96000
             and report["processCPUSeconds"] > 0):
         raise SystemExit(f"Incomplete self-test for {model} {name}")
+    if name == "mixed" and not any(s["endFrame"] > 1650 and s["framesPublished"] > 0
+                                   for s in report["intervals"]):
+        raise SystemExit(f"No late video updates for {model} {name}")
     if name in ("mixed", "score") and not any(s["endFrame"] > 650 and s["audioPeak"] > 0 for s in report["intervals"]):
         raise SystemExit(f"No audio during {model} {name}")
     return report

@@ -1493,6 +1493,9 @@ copy_ok:
 #elif defined(MIX)
     mov dx, 0xa800
     mov es, dx
+    /* Keep overlapping odd/even stores. A word starting at FFFFh
+       would fault on the 286 during pass 253, leaving FM running. */
+    and si, 0x7fff
     mov cx, 260
 1:  add ax, dx
     xor bx, ax
@@ -1528,7 +1531,7 @@ copy_ok:
     push ds
     pop es
     add ax, 0x145
-    mov di, 0xfff9
+    mov di, 0xfffa              /* wrap after FFFEh, no split word */
     mov cx, 80
     rep stosw
     mov si, 2

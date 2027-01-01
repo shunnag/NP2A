@@ -153,8 +153,15 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(mode, "resume")) CHECK(api->state_load(argv[9]));
 
+	/* A stalled guest can still play a sustained FM note. Check the
+	 * last 32 frames of both the original and restored mixed loop. */
+	bool watch_mixed = !timed && frames >= 32 && strstr(argv[3], "/mixed.hdm");
+	uint32_t earlier = 0;
 	uint64_t samples = 0, started = 0;
 	for (int i = -warmup; i < frames; i++) {
+		if (watch_mixed && i == frames - 32) {
+			CHECK(api->debug_read_memory(0x26000, &earlier, sizeof(earlier)));
+		}
 		if (!i && timed) {
 			if (!system_disk) {
 				uint32_t ready;
@@ -205,6 +212,10 @@ int main(int argc, char **argv)
 		if (check_system(api, dos, hard_disk, progress)) return 1;
 	} else {
 		CHECK(api->debug_read_memory(0x26000, progress, sizeof(progress)));
+	}
+	if (watch_mixed && progress[0] == earlier) {
+		fprintf(stderr, "Mixed workload stalled at loop %u\n", earlier);
+		return 1;
 	}
 	if ((!system_disk && !progress[0]) || (!samples && (!timed || frames >= 60))) {
 		fprintf(stderr, "Guest did not make progress or produced no audio frames\n");

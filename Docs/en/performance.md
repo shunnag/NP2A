@@ -185,6 +185,12 @@ swift test --sanitize thread --filter RendererTests
 
 ## Reproducing the comparison
 
+As of build 24, `mixed` brings SI back into a 32 KiB window every 260 stores.
+The earlier disk wrote a word at FFFFh on pass 253. On a 286 this can trigger
+interrupt 13 and leave only a sustained FM note. Feed the same updated disk to
+both builds. The core check requires continued progress before saving and
+after loading. The app check also requires fresh frames near the end.
+
 On a Mac with the submodules checked out, run the following commands from the repository root. They require Xcode and Python 3.9 or later. The tests supply their own boot media and run without third-party operating systems or ROMs.
 
 ```sh
