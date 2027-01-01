@@ -318,7 +318,7 @@ def check_audio_events():
 check_audio_events()
 
 # A child must be able to write well over the pipe and file buffer
-# capacities. stdout/stderr retain byte order and the tail survives
+# capacities. A single destination keeps byte order and the tail survives
 # both a nonzero exit and a failure in the parent.
 with TemporaryDirectory() as folder:
     target = Path(folder) / "app.log"
@@ -387,6 +387,20 @@ def check_publications():
     totals = {7: (100, 100_000_000), 8: (100, 900)}
     first = b"NP2A_PUBLICATION 7 100 200 100000200 1500 1200 99000200 2000200 5000200 7000200 8000200 98000200 0 1 0 2\n"
     second = b"NP2A_PUBLICATION 8 100000200 100000300 100001200 500 100000400 100000500 0 0 0 0 0 1 0 0 0\n"
+    # Force stderr between two writes of a publication line. The app can
+    # flush a full stdout buffer midway through one Swift print().
+    for timed in (False, True):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            with app["playback_streams"](path, timed) as (output, log):
+                os.write(output.fileno(), first[:43])
+                os.write(log.fileno(), b"RS-OUTPUT accepted=7 declined=0\n")
+                os.write(output.fileno(), first[43:] + second)
+            assert (path / "log").read_bytes() == b"RS-OUTPUT accepted=7 declined=0\n"
+            assert (path / "stdout").read_bytes() == first + second
+            with patch("builtins.print") as recorded:
+                check((path / "stdout").read_bytes(), totals)
+                assert recorded.call_count == 2
     with patch("builtins.print") as output:
         check(b"", totals)
         output.assert_not_called()

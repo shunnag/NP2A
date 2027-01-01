@@ -2872,6 +2872,14 @@ def playback_log(log, timed, capacity=32 * 1024 * 1024):
                     drain.result()
 
 
+@contextmanager
+def playback_streams(path, timed):
+    # Swift buffers pacing records on stdout. A device can log to stderr
+    # between two writes of the same line, even when the guest has stopped.
+    with (path / "stdout").open("xb") as output, playback_log(path / "log", timed) as log:
+        yield output, log
+
+
 def gdi_traffic(stream, scale_limits=None, directdraw=None):
     # A mode change or reset can close a device. Aggregate the numeric
     # diagnostics across all devices without copying arbitrary log lines.
@@ -3096,8 +3104,8 @@ def playback(args, binary, path, cpu_profile=None):
         env["NP2A_TRACE_PACING"] = "1"
         env["NP2A_RS_TRACE_PACING"] = "1"
     samples = []
-    with playback_log(path / "log", "NP2A_RS_GPU_TIMING" in env) as log:
-        with subprocess.Popen(cmd, cwd=path, env=env, stdout=log, stderr=log) as proc:
+    with playback_streams(path, "NP2A_RS_GPU_TIMING" in env) as (output, log):
+        with subprocess.Popen(cmd, cwd=path, env=env, stdout=output, stderr=log) as proc:
             start = time.monotonic()
             try:
                 while proc.poll() is None:
@@ -3252,7 +3260,7 @@ def playback(args, binary, path, cpu_profile=None):
         return r["processCPUSeconds"], 1000 * (end_cs - start_cs) / (end_ms - start_ms), resolution
     if args.trace_pacing:
         # Only expose numeric diagnostics from the private run.
-        log = (path / "log").read_bytes()
+        log = (path / "stdout").read_bytes()
         samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){8}[0-9]+)$", log, re.M)
         pacing = {}
         require(bool(samples), "No frame timings found in app output")
