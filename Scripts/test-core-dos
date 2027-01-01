@@ -113,16 +113,17 @@ def clone(directory, source, bus):
 
 
 def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
-                program, card, memory, rgb, args="/A"):
+                program, card, frames, args="/A"):
     disk = clone(directory, source, bus)
     install(disk, bus != "fd", program, args, cpu == "v30", display=True)
     before = BENCH["disk_hash"](disk)
-    valid = args.strip().upper() in ("/V", "/A")
+    command = args.strip().upper()
+    valid = command in ("/V", "/A", "/V2", "/A2")
     raw = directory / "chart.bin"
     cmd = [exe, cpu, directory, disk, bus, chip, clock, str(multiplier)]
     if valid:
         cmd.append(raw)
-        if args.strip().upper() == "/V":
+        if command.startswith("/V"):
             cmd.append("key")  # Wait longer than /A before pressing Space.
     r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
     if BENCH["disk_hash"](disk) != before:
@@ -133,9 +134,13 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
                 "N98:BAD" not in r.stdout or "N98:DONE" not in r.stdout):
             raise SystemExit(f"Unexpected option handling for {info}\n{r.stdout}")
         return
+    areas = command.endswith("2")
+    memory, rgb = frames[int(areas)]
     sums = "".join(f"{word:04X}" for word in card["signatures"](memory))
     required = ("G98:BEGIN", "G98:READY", f"B/R/G sums={sums} diff bytes=0000", "G98:OK", "N98:DONE")
-    ticks = re.findall(r"^(?:CPU software|GDC FIGD\+wait) t=([0-9A-F]{6})$", r.stdout, re.M)
+    labels = ("CPU bitmap load", "GDC shapes+wait") if areas else ("CPU software", "GDC FIGD+wait")
+    ticks = [m[1] for label in labels
+             if (m := re.search("^" + re.escape(label) + r" t=([0-9A-F]{6})$", r.stdout, re.M))]
     if (r.returncode or not raw.is_file() or any(s not in r.stdout for s in required) or
             len(ticks) != 2 or not all(int(t, 16) for t in ticks)):
         raise SystemExit(f"G98 failed on {info}\n{r.stdout}")
@@ -152,7 +157,8 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
         pos = off * 3
         raise SystemExit(f"{info} at ({off % 640},{off // 640}): "
                          f"{frame[pos:pos+3].hex()} != {rgb[pos:pos+3].hex()}")
-    print(r.stdout.splitlines()[0], args, f"CPU={int(ticks[0], 16)} GDC={int(ticks[1], 16)} "
+    cpu_task = "BITMAP" if areas else "CPU"
+    print(r.stdout.splitlines()[0], args, f"{cpu_task}={int(ticks[0], 16)} GDC={int(ticks[1], 16)} "
           "VRAM=96000 pixels=256000 OK", flush=True)
     return frame
 
@@ -271,7 +277,8 @@ def write_kit(path, program, display=False):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
-    p.add_argument("--capture", type=Path, help="save the first verified G98 frame as a PNG")
+    p.add_argument("--capture", type=Path, help="save the verified G98 lines frame as a PNG")
+    p.add_argument("--capture-areas", type=Path, help="save the verified G98 shapes frame as a PNG")
     p.add_argument("--output", type=Path, help="create a standalone DOS executable without overwriting a file")
     p.add_argument("--kit", type=Path, help="create a ZIP with a COM file and DOS-readable instructions")
     p.add_argument("--freedos", type=Path, help="FreeDOS(98) 20220123 fd98_2hd.img")
@@ -289,12 +296,12 @@ def main():
         media["hdd"] = media["scsi"] = options.freedos_hdi.resolve(strict=True)
     if not options.output and not options.kit and not media:
         p.error("provide --output, --kit, --freedos or --freedos-hdi")
-    if options.capture and (not options.display or not media):
-        p.error("--capture requires --display and a FreeDOS(98) image")
+    if (options.capture or options.capture_areas) and (not options.display or not media):
+        p.error("PNG capture requires --display and a FreeDOS(98) image")
     if options.display:
         card = runpy.run_path(str(DOS / "chart.py"))
         with tempfile.TemporaryDirectory(prefix="g98-asm-") as tmp:
-            program, memory, rgb = card["build"](BENCH["assemble_text"], DOS, Path(tmp))
+            program, *frames = card["build"](BENCH["assemble_text"], DOS, Path(tmp))
         name = "G98"
     else:
         program = BENCH["assemble_text"](DOS / "n98.S")
@@ -320,23 +327,26 @@ def main():
         exe = BENCH["compile_bench"](project, manifest)
         cases = itertools.product(("ia32", "i286", "v30"), media, ("7220", "72020"), ("2.5", "5"), multipliers)
         if options.display:
-            first = None
+            first = {}
             for cpu, bus, chip, clock, multiplier in cases:
-                with tempfile.TemporaryDirectory(dir=tmp) as folder:
-                    frame = run_display(exe, Path(folder), media[bus], cpu, bus, chip, clock,
-                                        multiplier, program, card, memory, rgb)
-                    if first is None:
-                        first = frame
+                for args in ("/A", "/A2"):
+                    with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                        frame = run_display(exe, Path(folder), media[bus], cpu, bus, chip, clock,
+                                            multiplier, program, card, frames, args)
+                        first.setdefault(args, frame)
             bus = next(iter(media))
+            checks = ("/v", " /A ", "/v2", " /a2 ", "", "/A /V", "/Vx", "/?", "A", "/V 2", "/A22", "/V2x")
             for cpu in ("ia32", "i286", "v30"):
-                for args in ("/v", " /A ", "", "/A /V", "/Vx", "/?", "A"):
+                for args in checks:
                     with tempfile.TemporaryDirectory(dir=tmp) as folder:
                         run_display(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8,
-                                    program, card, memory, rgb, args)
+                                    program, card, frames, args)
             if options.capture:
-                card["png"](options.capture, first)
-            print(f"{12 * len(media) * len(multipliers)} G98 configurations and 21 option checks OK. "
-                  "Guest times are decimal ARTIC ticks.")
+                card["png"](options.capture, first["/A"])
+            if options.capture_areas:
+                card["png"](options.capture_areas, first["/A2"])
+            print(f"{12 * len(media) * len(multipliers)} G98 configurations x 2 charts and "
+                  f"{3 * len(checks)} option checks OK. Guest times are decimal ARTIC ticks.")
             return
         for cpu, bus, chip, clock, multiplier in cases:
             with tempfile.TemporaryDirectory(dir=tmp) as folder:

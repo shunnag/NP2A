@@ -32,12 +32,17 @@ origin:
 	jne help
 	incb OFF(automatic)
 2:	jcxz start
+	cmpb $'2', (%si)
+	jne 3f
+	incb OFF(areas)
+	incw %si
+	decw %cx
+3:	jcxz start
 	lodsb
 	cmpb $' ', %al
-	je 3f
-	jmp help
-3:	decw %cx
-	jmp 2b
+	loope 3b
+	jne help
+	jmp start
 help:
 	say usage
 	movw $0x4c02, %ax
@@ -76,8 +81,13 @@ start:
 	outb %al, $0xa8
 	call background
 	call start_clock
+	cmpb $0, OFF(areas)
+	jne 1f
 	call software
-	call stop_clock
+	jmp 2f
+1:	movw $OFF(area_rows), %si
+	call blit
+2:	call stop_clock
 	movw OFF(elapsed), %ax
 	movw %ax, OFF(cpu_ticks)
 	movw OFF(elapsed+2), %ax
@@ -91,6 +101,9 @@ start:
 	jc restore
 	call start_clock
 	movw $OFF(commands), %si
+	cmpb $0, OFF(areas)
+	je 1f
+	movw $OFF(area_commands), %si
 1:	call issue
 	jc restore
 	cmpb $0xff, (%si)
@@ -132,11 +145,19 @@ timeout:
 	jmp fail
 
 report:
+	cmpb $0, OFF(areas)
+	jne 1f
 	say cpu_label
-	movw $OFF(cpu_ticks), %si
+	jmp 2f
+1:	say bitmap_label
+2:	movw $OFF(cpu_ticks), %si
 	call show_clock_at
+	cmpb $0, OFF(areas)
+	jne 1f
 	say gdc_label
-	call show_clock
+	jmp 2f
+1:	say area_label
+2:	call show_clock
 	say checks
 	movw OFF(signatures), %ax
 	call hex_word
@@ -174,14 +195,20 @@ fail:
 /* Erase the visible 32,000 bytes only. Each run is offset, width in
  * bytes, number of scanlines, then one copy of the span. */
 background:
+	movw $0xa800, %dx
+	xorw %ax, %ax
+1:	movw %dx, %es
+	xorw %di, %di
+	movw $16000, %cx
+	rep stosw
+	addw $0x800, %dx
+	cmpw $0xc000, %dx
+	jb 1b
 	movw $OFF(static_rows), %si
+blit:
 	movw $3, %bp
 1:	lodsw
 	movw %ax, %es
-	xorw %di, %di
-	xorw %ax, %ax
-	movw $16000, %cx
-	rep stosw
 2:	lodsw
 	cmpw $0xffff, %ax
 	je 4f
@@ -258,7 +285,11 @@ compare:
 	addw $2, %di
 	loop 2b
 	movw %dx, OFF(signatures)(%si)
-	cmpw OFF(expected)(%si), %dx
+	movw $OFF(expected), %bx
+	cmpb $0, OFF(areas)
+	je 9f
+	movw $OFF(area_expected), %bx
+9:	cmpw (%bx,%si), %dx
 	je 3f
 	movb $1, OFF(bad_sum)
 3:	movw $(112*80+2), %di
@@ -309,9 +340,12 @@ frames:
 #include "issue.inc"
 
 usage: .ascii "G98:USAGE  PC-98 DOS  /V wait for key  /A auto return\r\n"
+       .ascii "Lines: /V or /A    Rectangles, circles and tiles: /V2 or /A2\r\n"
        .ascii "Sets 640x400 8 colors, changes palette and overwrites graphics page 0.\r\n$"
-banner: .ascii "G98:BEGIN  PC-98 DOS 1  hex ARTIC ticks (307200 Hz)\r\n$"
+banner: .ascii "G98:BEGIN  PC-98 DOS 2  hex ARTIC ticks (307200 Hz)\r\n$"
 ready: .ascii "G98:READY\r\n$"
+bitmap_label: .ascii "CPU bitmap load$"
+area_label: .ascii "GDC shapes+wait$"
 cpu_label: .ascii "CPU software$"
 gdc_label: .ascii "GDC FIGD+wait$"
 checks: .ascii "B/R/G sums=$"
@@ -326,11 +360,12 @@ crlf: .ascii "\r\n$"
 elapsed_label: .ascii " t=$"
 missing: .ascii "N/A\r\n$"
 automatic: .byte 0
+areas: .byte 0
 failed: .byte 0
 no_clock: .byte 0
 bad_sum: .byte 0
 draw_pitch: .byte 1,0x47,40,0xff
-restore_pitch: .byte 0,0x20,1,0x47
+restore_pitch: .byte 0,0x20,1,0x46,0,1,0x47
 screen_pitch: .byte 40,0xff
 .balign 2
 remaining: .word 0

@@ -3,6 +3,7 @@
 Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 """
 import re
+import runpy
 import struct
 import zlib
 
@@ -59,7 +60,7 @@ def background():
     label(16, 16, "G98", 4, 5)
     box(100, 16, 1, 28, 5)
     label(116, 16, "PC-98 DISPLAY CHECK", 2)
-    label(116, 37, "PLANAR VIDEO  /  LINE DRAWING", 1, 5)
+    label(116, 37, "PLANAR VIDEO  /  8 DIRECTIONS", 1, 5)
     label(440, 20, "640 X 400", 2)
     label(440, 37, "DIGITAL  /  8 COLORS", 1, 5)
     for i in range(4):
@@ -69,7 +70,7 @@ def background():
     box(548, 56, 76, 1, 7)
     box(548, 73, 76, 1, 7)
     box(623, 56, 1, 18, 7)
-    for offset, name, method, c in ((16, "CPU", "SOFTWARE", 5), (336, "GDC", "FIGD", 6)):
+    for offset, name, method, c in ((16, "CPU", "REFERENCE", 5), (336, "GDC", "CONTROLLER", 6)):
         label(offset, 88, name, 2, c)
         box(offset + 46, 95, 164, 1, c)
         label(offset + 288 - len(method) * 6 + 1, 92, method)
@@ -147,27 +148,38 @@ def planar(image):
     return bytes(data)
 
 
+def runs(raw):
+    """Encode independent, vertically repeated nonzero spans on cleared VRAM."""
+    art = bytearray()
+    for plane in range(3):
+        art.extend(struct.pack("<H", PLANES[plane]))
+        active = {}
+        start = plane * 32000
+        for pos in range(0, 32000, 80):
+            row = raw[start+pos:start+pos+80]
+            current = {}
+            for span in re.finditer(rb"(?:[^\0]\0{0,3})*[^\0]", row):
+                data = span.group()
+                key = (span.start(), data)
+                if key in active and art[active[key]] < 255:
+                    count = active[key]
+                    art[count] += 1
+                else:
+                    art.extend(struct.pack("<HBB", pos+span.start(), len(data), 1))
+                    count = len(art)-1
+                    art.extend(data)
+                current[key] = count
+            active = current
+        art.extend(b"\xff\xff")
+    return art
+
+
 def graphics_data():
     """Encode the static lines, and disjoint CPU and GDC drawing lists."""
     image = background()
     raw = planar(image)
-    art, cpu, gdc = bytearray(), bytearray(), bytearray()
-    for plane in range(3):
-        art.extend(struct.pack("<H", PLANES[plane]))
-        start = plane * 32000
-        pos = 0
-        while pos < 32000:
-            row = raw[start+pos:start+pos+80]
-            n = 1
-            while pos + n*80 < 32000 and n < 255 and row == raw[start+pos+n*80:start+pos+n*80+80]:
-                n += 1
-            # Record only spans including set pixels. All three planes were cleared.
-            for span in re.finditer(rb"(?:[^\0]\0{0,3})*[^\0]", row):
-                left, right = span.span()
-                art.extend(struct.pack("<HBB", pos+left, right-left, n))
-                art.extend(row[left:right])
-            pos += 80 * n
-        art.extend(b"\xff\xff")
+    art = runs(raw)
+    cpu, gdc = bytearray(), bytearray()
     directions = set()
     for x, y, u, v, color, pattern, count in segments():
         dx, dy = abs(u - x), abs(v - y)
@@ -219,10 +231,19 @@ def signatures(data):
 
 def build(assemble, folder, scratch):
     art, cpu, gdc, image = graphics_data()
-    memory = planar(image)
+    gf = runpy.run_path(str(folder / "areas.py"))
+    panel, shapes = gf["compose"](FONT)
+    left, other = bytearray(WIDTH*HEIGHT), background()
+    for y in range(208):
+        row = panel[y*288:y*288+288]
+        a = WIDTH*(y+112) + 16
+        left[a:a+288] = other[a:a+288] = other[a+320:a+608] = row
+    memory, extra = planar(image), planar(other)
     with (scratch / "chart.inc").open("x", encoding="ascii") as f:
-        f.write("expected: .word " + ",".join(map(str, signatures(memory))) + "\n")
-        for name, data in (("static_rows", art), ("cpu_lines", cpu+b"\0\0"), ("commands", gdc+b"\xff")):
+        for name, data in (("expected", memory), ("area_expected", extra)):
+            f.write(name + ": .word " + ",".join(map(str, signatures(data))) + "\n")
+        for name, data in (("static_rows", art), ("cpu_lines", cpu+b"\0\0"), ("commands", gdc+b"\xff"),
+                           ("area_rows", runs(planar(left))), ("area_commands", shapes+b"\xff")):
             f.write(name + ":\n")
             for i in range(0, len(data), 24):
                 f.write(".byte " + ",".join(map(str, data[i:i+24])) + "\n")
@@ -230,7 +251,7 @@ def build(assemble, folder, scratch):
     if not 0 < len(program) <= 60000:
         raise ValueError("G98.COM must leave room for the stack")
     colors = [bytes(255 if c & bit else 0 for bit in (2, 4, 1)) for c in range(8)]
-    return program, memory, b"".join(colors[c] for c in image)
+    return program, (memory, b"".join(colors[c] for c in image)), (extra, b"".join(colors[c] for c in other))
 
 
 def png(path, rgb):
