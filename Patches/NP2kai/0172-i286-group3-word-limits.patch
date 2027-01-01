@@ -1,0 +1,99 @@
+Subject: i286c: enforce the real-mode 286 word limit in group 3
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Check the offset of F7 memory operands before TEST, NOT, NEG,
+MUL, IMUL, DIV or IDIV. Use the segment selected by GET_EA. Save
+the prefix IP before reading the displacement.
+
+Why: With a divisor at ffff an out-of-segment read may produce a
+spurious divide error. A negation could modify two bytes despite
+the fault. The limit check belongs before either operation.
+
+Check: Run all eight F7 suboperations with ModR/M displacements,
+including zero divisors and the two TEST encodings. Keep V30 and
+protected-mode accesses outside the new limit rule.
+
+--- a/i286c/i286c_f6.c
++++ b/i286c/i286c_f6.c
+@@ -160,4 +160,17 @@
+ 
+ 
++/* Group 3 uses its own handlers outside the ordinary word decoder. */
++static BOOL i286_f7_addr(UINT op, UINT32 *addr) {
++	UINT16 start = LOW16(I286_IP - I286_PREFIX - 2);
++	UINT32 base;
++	UINT off = GET_EA(op, &base);
++	if (off == 0xffff && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
++		INT_NUM(13, start);
++		return FALSE;
++	}
++	*addr = base + off;
++	return TRUE;
++}
++
+ I286_F6 _test_ea16_data16(UINT op) {
+ 
+@@ -170,6 +183,8 @@
+ 	}
+ 	else {
++		UINT32 addr;
+ 		I286_WORKCLOCK(6);
+-		dst = i286_memoryread_w(CALC_EA(op));
++		if (!i286_f7_addr(op, &addr)) return;
++		dst = i286_memoryread_w(addr);
+ 	}
+ 	GET_PCWORD(src)
+@@ -187,5 +202,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_f7_addr(op, &madr)) return;
+ 		if (!(INHIBIT_WORDP(madr))) {
+ 			*((UINT16*)(mem + madr)) ^= 0xffff;
+@@ -212,5 +227,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_f7_addr(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			src = i286_memoryread_w(madr);
+@@ -236,6 +251,8 @@
+ 	}
+ 	else {
++		UINT32 addr;
+ 		I286_WORKCLOCK(24);
+-		src = i286_memoryread_w(CALC_EA(op));
++		if (!i286_f7_addr(op, &addr)) return;
++		src = i286_memoryread_w(addr);
+ 	}
+ 	WORD_MUL(res, I286_AX, src)
+@@ -254,6 +271,8 @@
+ 	}
+ 	else {
++		UINT32 addr;
+ 		I286_WORKCLOCK(24);
+-		src = i286_memoryread_w(CALC_EA(op));
++		if (!i286_f7_addr(op, &addr)) return;
++		src = i286_memoryread_w(addr);
+ 	}
+ 	WORD_IMUL(res, I286_AX, src)
+@@ -274,6 +293,8 @@
+ 	}
+ 	else {
++		UINT32 addr;
+ 		I286_WORKCLOCK(25);
+-		src = i286_memoryread_w(CALC_EA(op));
++		if (!i286_f7_addr(op, &addr)) return;
++		src = i286_memoryread_w(addr);
+ 	}
+ 	tmp = (I286_DX << 16) + I286_AX;
+@@ -300,6 +321,8 @@
+ 	}
+ 	else {
++		UINT32 addr;
+ 		I286_WORKCLOCK(28);
+-		src = i286_memoryread_w(CALC_EA(op));
++		if (!i286_f7_addr(op, &addr)) return;
++		src = i286_memoryread_w(addr);
+ 	}
+ 	tmp = (SINT32)((I286_DX << 16) + I286_AX);

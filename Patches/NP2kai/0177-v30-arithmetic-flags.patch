@@ -1,0 +1,132 @@
+Subject: i286c: distinguish native V30 arithmetic flags from the 286
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Preserve the V30 unsigned multiply flags. Signed multiply
+takes SZAP from twice the low product. Unsigned division leaves the
+high-half comparison. Signed division retains a failed magnitude
+comparison or the parity, sign and zero of the quotient magnitude.
+
+Why: In the NEC recordings these flags also survive in the PSW
+pushed to vector zero. Using the same arithmetic bits as the 286
+can change conditional branches and exception handlers.
+
+Check: nuV30 5375b6a089ea v0.1, docs/facts/undefined_flags.md,
+and Scripts/test-core-vectors --v30-arithmetic --ram-bus --strict.
+Include early and late overflow, zero divisors and signed products.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -1255,3 +1255,7 @@
+ 	/* The high half is discarded but still supplies SF, ZF and PF. */
+-	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++	if (CPU_TYPE & CPUTYPE_V30) {
++		/* The V30 leaves SZAP from doubling the low product. */
++		UINT shifted = ((UINT32)res << 1) & 0xffff;
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | (shifted & A_FLAG) | WORDSZPF(shifted);
++	} else if (!(I286_MSW & 1))
+ 		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF((UINT16)((UINT32)res >> 16));
+@@ -1280,3 +1284,7 @@
+ 	/* The high half is discarded but still supplies SF, ZF and PF. */
+-	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++	if (CPU_TYPE & CPUTYPE_V30) {
++		/* The V30 leaves SZAP from doubling the low product. */
++		UINT shifted = ((UINT32)res << 1) & 0xffff;
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | (shifted & A_FLAG) | WORDSZPF(shifted);
++	} else if (!(I286_MSW & 1))
+ 		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF((UINT16)((UINT32)res >> 16));
+--- a/i286c/i286c_f6.c
++++ b/i286c/i286c_f6.c
+@@ -107,3 +107,7 @@
+ 	BYTE_IMUL(res, I286_AL, src)
+-	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++	if (CPU_TYPE & CPUTYPE_V30) {
++		/* The V30 leaves SZAP from doubling the low product. */
++		UINT shifted = ((UINT32)res << 1) & 0xff;
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | (shifted & A_FLAG) | BYTESZPF(shifted);
++	} else if (!(I286_MSW & 1))
+ 		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | BYTESZPF((UINT8)((UINT32)res >> 8));
+@@ -270,3 +274,7 @@
+ 	WORD_IMUL(res, I286_AX, src)
+-	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++	if (CPU_TYPE & CPUTYPE_V30) {
++		/* The V30 leaves SZAP from doubling the low product. */
++		UINT shifted = ((UINT32)res << 1) & 0xffff;
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | (shifted & A_FLAG) | WORDSZPF(shifted);
++	} else if (!(I286_MSW & 1))
+ 		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF((UINT16)((UINT32)res >> 16));
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -543,2 +543,7 @@
+ 	tmp = I286_AX;
++	/* Unsigned DIV leaves flags from comparing the high half. */
++	{
++		UINT32 diff;
++		SUBBYTE(diff, (tmp >> 8), src)
++	}
+ 	if ((src) && (tmp < ((UINT16)src << 8))) {
+@@ -567,8 +572,21 @@
+ 	tmp = (SINT16)I286_AX;
+-	if (src) {
+-		r = tmp / src;
+-		if (r >= -127 && r <= 127) {
+-			I286_AL = (UINT8)r;
+-			I286_AH = tmp % src;
+-			return;
++	/* A failed magnitude check saves subtraction flags. Otherwise
++	 * the quotient magnitude supplies SZP even on a late fault. */
++	{
++		UINT32 mag = tmp < 0 ? 0U - (UINT32)tmp : (UINT32)tmp;
++		UINT high = mag >> 8;
++		UINT den = src < 0 ? -src : src;
++		if (high >= den) {
++			UINT32 diff;
++			SUBBYTE(diff, high, den)
++		} else {
++			/* The pre-check also excludes INT_MIN / -1. */
++			r = tmp / src;
++			I286_OV = 0;
++			I286_FLAGL = BYTESZPF((UINT)(r < 0 ? -r : r));
++			if (r >= -127 && r <= 127) {
++				I286_AL = (UINT8)r;
++				I286_AH = tmp % src;
++				return;
++			}
+ 		}
+@@ -600,2 +618,7 @@
+ 	tmp = ((UINT32)I286_DX << 16) + I286_AX;
++	/* Unsigned DIV leaves flags from comparing the high half. */
++	{
++		UINT32 diff;
++		SUBWORD(diff, (tmp >> 16), src)
++	}
+ 	if ((src) && (tmp < (src << 16))) {
+@@ -624,10 +647,21 @@
+ 	tmp = (SINT32)(((UINT32)I286_DX << 16) + I286_AX);
+-	/* V30 signed division has a symmetric quotient range.
+-	 * INT32_MIN cannot fit for any signed word divisor. */
+-	if (src && tmp != (-2147483647 - 1)) {
+-		r = tmp / src;
+-		if (r >= -32767 && r <= 32767) {
+-			I286_AX = (SINT16)r;
+-			I286_DX = tmp % src;
+-			return;
++	/* A failed magnitude check saves subtraction flags. Otherwise
++	 * the quotient magnitude supplies SZP even on a late fault. */
++	{
++		UINT32 mag = tmp < 0 ? 0U - (UINT32)tmp : (UINT32)tmp;
++		UINT high = mag >> 16;
++		UINT den = src < 0 ? -src : src;
++		if (high >= den) {
++			UINT32 diff;
++			SUBWORD(diff, high, den)
++		} else {
++			/* The pre-check also excludes INT_MIN / -1. */
++			r = tmp / src;
++			I286_OV = 0;
++			I286_FLAGL = WORDSZPF((UINT)(r < 0 ? -r : r));
++			if (r >= -32767 && r <= 32767) {
++				I286_AX = (UINT16)r;
++				I286_DX = tmp % src;
++				return;
++			}
+ 		}

@@ -1,0 +1,82 @@
+Subject: i286c: avoid signed host overflow and respect V30 DIV range
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Multiply words and assemble DX:AX in unsigned 32-bit
+arithmetic. Check the signed quotient without adding a bias.
+Do not divide INT32_MIN by -1 on the host. In native V30 mode
+reject -128 and -32768 as the NEC manual specifies. Preserve the
+286 range and the different divide return addresses.
+
+Why: The C integer promotions can overflow before assignment to
+the wider result. A V30 fault must leave the dividend intact and
+enter vector zero even for the excluded negative endpoint.
+
+Check: Multiply ffff by ffff, divide 8000:0000 by ffff, and compare
+quotients just inside and outside the byte and word limits. See
+NEC V20/V30 User's Manual, DIV, and nuV30 v0.1 F6.7 case 247.
+
+--- a/i286c/i286c_f6.c
++++ b/i286c/i286c_f6.c
+@@ -135,3 +135,4 @@
+ 
+-	SINT16	tmp, r;
++	SINT16	tmp;
++	SINT32	r;
+ 	SINT8	src;
+@@ -151,3 +152,3 @@
+ 		r = tmp / src;
+-		if (!((r + 0x80) & 0xff00)) {
++		if (r >= -128 && r <= 127) {
+ 			I286_AL = (UINT8)r;
+@@ -240,3 +241,7 @@
+ 	}
+-	WORD_MUL(res, I286_AX, src)
++	/* Cast before multiplication: two UINT16s promote to signed int. */
++	res = (UINT32)I286_AX * src;
++	I286_OV = res >> 16;
++	I286_FLAGL &= Z_FLAG | S_FLAG | A_FLAG | P_FLAG;
++	if (I286_OV) I286_FLAGL |= C_FLAG;
+ 	I286_AX = (UINT16)res;
+@@ -278,3 +283,3 @@
+ 	}
+-	tmp = (I286_DX << 16) + I286_AX;
++	tmp = ((UINT32)I286_DX << 16) + I286_AX;
+ 	if ((src) && (tmp < (src << 16))) {
+@@ -304,6 +309,6 @@
+ 	}
+-	tmp = (SINT32)((I286_DX << 16) + I286_AX);
++	tmp = (SINT32)(((UINT32)I286_DX << 16) + I286_AX);
+ 	if ((src) && (tmp != INT_MIN)) {
+ 		r = tmp / src;
+-		if (!((r + 0x8000) & 0xffff0000)) {
++		if (r >= -32768 && r <= 32767) {
+ 			I286_AX = (SINT16)r;
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -555,3 +555,3 @@
+ 	SINT16	tmp;
+-	SINT16	r;
++	SINT32	r;
+ 	SINT8	src;
+@@ -569,3 +569,3 @@
+ 		r = tmp / src;
+-		if (!((r + 0x80) & 0xff00)) {
++		if (r >= -127 && r <= 127) {
+ 			I286_AL = (UINT8)r;
+@@ -599,3 +599,3 @@
+ 	}
+-	tmp = (I286_DX << 16) + I286_AX;
++	tmp = ((UINT32)I286_DX << 16) + I286_AX;
+ 	if ((src) && (tmp < (src << 16))) {
+@@ -623,6 +623,8 @@
+ 	}
+-	tmp = (SINT32)((I286_DX << 16) + I286_AX);
+-	if (src) {
++	tmp = (SINT32)(((UINT32)I286_DX << 16) + I286_AX);
++	/* V30 signed division has a symmetric quotient range.
++	 * INT32_MIN cannot fit for any signed word divisor. */
++	if (src && tmp != (-2147483647 - 1)) {
+ 		r = tmp / src;
+-		if (!((r + 0x8000) & 0xffff0000)) {
++		if (r >= -32767 && r <= 32767) {
+ 			I286_AX = (SINT16)r;

@@ -465,25 +465,28 @@ I286FN v30shift_ea16_cl(void) {				// D3:	shift EA16, cl
 
 I286FN v30_aam(void) {						// D4:	AAM
 
-	UINT8	al;
-
+	UINT8 al, radix;
 	I286_WORKCLOCK(16);
-	I286_IP++;								// is 10
+	GET_PCBYTE(radix)
+	if (!radix) {
+		INT_NUM(0, I286_IP);
+		return;
+	}
 	al = I286_AL;
-	I286_AH = al / 10;
-	I286_AL = al % 10;
-	I286_FLAGL &= ~(S_FLAG | Z_FLAG | P_FLAG);
-	I286_FLAGL |= WORDSZPF(I286_AX);
+	I286_AH = al / radix;
+	I286_AL = al % radix;
+	I286_FLAGL = BYTESZPF(I286_AL);
+	I286_OV = 0;
 }
 
 I286FN v30_aad(void) {						// D5:	AAD
 
+	UINT low = (UINT8)(I286_AH * 10);
+	UINT sum;
 	I286_WORKCLOCK(14);
-	I286_IP++;								// is 10
-	I286_AL += (UINT8)(I286_AH * 10);
-	I286_AH = 0;
-	I286_FLAGL &= ~(S_FLAG | Z_FLAG | P_FLAG);
-	I286_FLAGL |= BYTESZPF(I286_AL);
+	I286_IP++; /* Unlike AAM, V30 AAD always uses base ten. */
+	ADDBYTE(sum, I286_AL, low)
+	I286_AX = (UINT8)sum;
 }
 
 I286FN v30_xlat(void) {						// D6:	xlat
@@ -534,6 +537,11 @@ I286_F6 v30_div_ea8(UINT op) {
 		src = i286_memoryread(CALC_EA(op));
 	}
 	tmp = I286_AX;
+	/* Unsigned DIV leaves flags from comparing the high half. */
+	{
+		UINT32 diff;
+		SUBBYTE(diff, (tmp >> 8), src)
+	}
 	if ((src) && (tmp < ((UINT16)src << 8))) {
 		I286_AL = tmp / src;
 		I286_AH = tmp % src;
@@ -546,7 +554,7 @@ I286_F6 v30_div_ea8(UINT op) {
 I286_F6 v30_idiv_ea8(UINT op) {
 
 	SINT16	tmp;
-	SINT16	r;
+	SINT32	r;
 	SINT8	src;
 
 	if (op >= 0xc0) {
@@ -558,12 +566,25 @@ I286_F6 v30_idiv_ea8(UINT op) {
 		src = i286_memoryread(CALC_EA(op));
 	}
 	tmp = (SINT16)I286_AX;
-	if (src) {
-		r = tmp / src;
-		if (!((r + 0x80) & 0xff00)) {
-			I286_AL = (UINT8)r;
-			I286_AH = tmp % src;
-			return;
+	/* A failed magnitude check saves subtraction flags. Otherwise
+	 * the quotient magnitude supplies SZP even on a late fault. */
+	{
+		UINT32 mag = tmp < 0 ? 0U - (UINT32)tmp : (UINT32)tmp;
+		UINT high = mag >> 8;
+		UINT den = src < 0 ? -src : src;
+		if (high >= den) {
+			UINT32 diff;
+			SUBBYTE(diff, high, den)
+		} else {
+			/* The pre-check also excludes INT_MIN / -1. */
+			r = tmp / src;
+			I286_OV = 0;
+			I286_FLAGL = BYTESZPF((UINT)(r < 0 ? -r : r));
+			if (r >= -127 && r <= 127) {
+				I286_AL = (UINT8)r;
+				I286_AH = tmp % src;
+				return;
+			}
 		}
 	}
 	INT_NUM(0, I286_IP);										// V30
@@ -590,7 +611,12 @@ I286_F6 v30_div_ea16(UINT op) {
 		I286_WORKCLOCK(25);
 		src = i286_memoryread_w(CALC_EA(op));
 	}
-	tmp = (I286_DX << 16) + I286_AX;
+	tmp = ((UINT32)I286_DX << 16) + I286_AX;
+	/* Unsigned DIV leaves flags from comparing the high half. */
+	{
+		UINT32 diff;
+		SUBWORD(diff, (tmp >> 16), src)
+	}
 	if ((src) && (tmp < (src << 16))) {
 		I286_AX = tmp / src;
 		I286_DX = tmp % src;
@@ -614,13 +640,26 @@ I286_F6 v30_idiv_ea16(UINT op) {
 		I286_WORKCLOCK(28);
 		src = i286_memoryread_w(CALC_EA(op));
 	}
-	tmp = (SINT32)((I286_DX << 16) + I286_AX);
-	if (src) {
-		r = tmp / src;
-		if (!((r + 0x8000) & 0xffff0000)) {
-			I286_AX = (SINT16)r;
-			I286_DX = tmp % src;
-			return;
+	tmp = (SINT32)(((UINT32)I286_DX << 16) + I286_AX);
+	/* A failed magnitude check saves subtraction flags. Otherwise
+	 * the quotient magnitude supplies SZP even on a late fault. */
+	{
+		UINT32 mag = tmp < 0 ? 0U - (UINT32)tmp : (UINT32)tmp;
+		UINT high = mag >> 16;
+		UINT den = src < 0 ? -src : src;
+		if (high >= den) {
+			UINT32 diff;
+			SUBWORD(diff, high, den)
+		} else {
+			/* The pre-check also excludes INT_MIN / -1. */
+			r = tmp / src;
+			I286_OV = 0;
+			I286_FLAGL = WORDSZPF((UINT)(r < 0 ? -r : r));
+			if (r >= -32767 && r <= 32767) {
+				I286_AX = (UINT16)r;
+				I286_DX = tmp % src;
+				return;
+			}
 		}
 	}
 	INT_NUM(0, I286_IP);										// V30

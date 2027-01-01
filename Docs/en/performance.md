@@ -327,6 +327,16 @@ do
 done
 ```
 
+The [arithmetic suites](../upstream-reports/21-i286-multiply-divide.md) compare quotient
+limits, original dividends, saved IP and every flag in the exception frame.
+Undefined bits refer to the particular recorded chips. Test RAM covers 100,000
+80286 and 9,000 V30 cases. The conventional map covers 37,397 and 4,094.
+
+```sh
+Scripts/test-core-vectors --data out/cpu-vectors --download --strict --i286-arithmetic --ram-bus
+Scripts/test-core-vectors --data out/cpu-vectors --download --strict --v30-arithmetic --ram-bus
+```
+
 ## Testing with operating systems
 
 These optional tests use `fd98_2hd.img` from the [FreeDOS(98) 2HD archive](https://bauxite.sakura.ne.jp/software/dos/freedos.htm) `fd98_2hd144_20220123.zip` and `fd1232-pc98.img` from [ELKS 0.9.2](https://github.com/ghaerr/elks/releases/tag/v0.9.2). The [ELKS PC-98 guide](https://tyama501.github.io/elks98doc/) describes the supported machines and disk formats. Neither image is included in the repository.

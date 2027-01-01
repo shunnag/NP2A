@@ -1424,6 +1424,13 @@ I286FN _imul_reg_ea_data16(void) {		// 69:	imul	REG, EA, DATA16
 	I286_REG_WORD(op, src, out, 21, 24, 2)
 	GET_PCWORD(dst)
 	WORD_IMUL(res, dst, src)
+	/* The high half is discarded but still supplies SF, ZF and PF. */
+	if (CPU_TYPE & CPUTYPE_V30) {
+		/* The V30 leaves SZAP from doubling the low product. */
+		UINT shifted = ((UINT32)res << 1) & 0xffff;
+		I286_FLAGL = (I286_FLAGL & C_FLAG) | (shifted & A_FLAG) | WORDSZPF(shifted);
+	} else if (!(I286_MSW & 1))
+		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF((UINT16)((UINT32)res >> 16));
 	*out = (UINT16)res;
 }
 
@@ -1446,6 +1453,13 @@ I286FN _imul_reg_ea_data8(void) {		// 6B:	imul	REG, EA, DATA8
 	I286_REG_WORD(op, src, out, 21, 24, 1)
 	GET_PCBYTES(dst)
 	WORD_IMUL(res, dst, src)
+	/* The high half is discarded but still supplies SF, ZF and PF. */
+	if (CPU_TYPE & CPUTYPE_V30) {
+		/* The V30 leaves SZAP from doubling the low product. */
+		UINT shifted = ((UINT32)res << 1) & 0xffff;
+		I286_FLAGL = (I286_FLAGL & C_FLAG) | (shifted & A_FLAG) | WORDSZPF(shifted);
+	} else if (!(I286_MSW & 1))
+		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF((UINT16)((UINT32)res >> 16));
 	*out = (UINT16)res;
 }
 
@@ -2675,17 +2689,24 @@ I286FN _aam(void) {							// D4:	AAM
 
 	I286_WORKCLOCK(16);
 	GET_PCBYTE(div);
-	if (div) {
-		al = I286_AL;
-		I286_AH = al / div;
-		I286_AL = al % div;
-		// A_FLAG is undefined, but real i286 may clear this flag.
+	al = I286_AL;
+	if (!div) {
+		if (!(I286_MSW & 1)) {
+			/* Last subtraction of a divide by zero. */
+			I286_FLAGL = BYTESZPF(al >> 1);
+			I286_OV = 0;
+		}
+		INT_NUM(0, I286_IP - 2 - ((I286_MSW & 1) ? 0 : I286_PREFIX));
+		return;
+	}
+	I286_AH = al / div;
+	I286_AL = al % div;
+	if (!(I286_MSW & 1)) {
+		I286_FLAGL = BYTESZPF(I286_AL);
+		I286_OV = 0;
+	} else {
 		I286_FLAGL &= ~(A_FLAG | S_FLAG | Z_FLAG | P_FLAG);
 		I286_FLAGL |= WORDSZPF(I286_AX);
-	}
-	else {
-		INT_NUM(0, I286_IP - 2);				// 80286
-//		INT_NUM(0, I286_IP);					// V30
 	}
 }
 
@@ -2695,6 +2716,14 @@ I286FN _aad(void) {							// D5:	AAD
 
 	I286_WORKCLOCK(14);
 	GET_PCBYTE(mul);
+	if (!(I286_MSW & 1)) {
+		UINT low = (UINT8)(I286_AH * mul);
+		UINT sum;
+		ADDBYTE(sum, I286_AL, low)
+		I286_OV = I286_FLAGL & C_FLAG;
+		I286_AX = (UINT8)sum;
+		return;
+	}
 	I286_AL += (UINT8)(I286_AH * mul);
 	I286_AH = 0;
 	// A_FLAG is undefined, but real i286 may clear this flag.

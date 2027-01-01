@@ -69,6 +69,15 @@ WORDS_V30 = WordSuite("v30", DATA["v30"][0],
                       ("C6.0", "C7.0", "8C", "8D", "8E", "8F.0", "A1", "A3", "A5", "A7", "AB", "AD", "AF"),
                       "e26d71aebf808400b4224c986bf88fe3a6753e5cd6d2bac7148fe6e2fe5cec55",
                       6500, 2570)
+# Keep hard signed divides and compare undefined bits to the named rigs.
+ARITHMETIC_286 = WordSuite("80286", DATA["80286"][0],
+                           ("69", "6B", *[f"{op}.{k}" for op in ("F6", "F7") for k in range(8)], "D4", "D5"),
+                           "e19a80b031fdd68be7173a8fcae89cd8f2e75eb2853911e53669336822beea4b",
+                           100000, 37397)
+ARITHMETIC_V30 = WordSuite("v30", DATA["v30"][0],
+                           tuple(op for op in ARITHMETIC_286.names if op not in ("F6.1", "F7.1")),
+                           "80e7331e28026aa628338a06050431fcf4ba359f03a94c8bfb1db82a31dbd078",
+                           9000, 4094)
 ORDER = "ax bx cx dx si di bp sp ip fl cs ds es ss fs gs".split()
 R16 = "ax bx cx dx cs ss ds es sp bp si di ip fl".split()
 R32 = "cr0 cr3 ax bx cx dx si di bp sp cs ds es fs gs ss ip fl dr6 dr7".split()
@@ -195,7 +204,7 @@ def moo_records(path, cpu, counts, *, faults=False):
             # The handler consists of HLT. Compare the IVT destination
             # and all six bytes of the restart frame like ordinary RAM.
             fault = row[b"EXCP"]
-            if cpu != "80286" or len(fault) != 5 or fault[0] not in (5, 6, 13):
+            if cpu != "80286" or len(fault) != 5 or fault[0] not in (0, 5, 6, 13):
                 raise ValueError(f"Unexpected 286 exception in {path}")
         elif b"EXCP" in row:
             counts["exceptions"] += 1
@@ -358,13 +367,13 @@ def encode(path, cpu, op, *, ram_bus=False, full_flags=False):
                     and code[i + 1] & 7 == 4):
                 sib = code[i + 2]
                 undefined_sib = sib >= 0x40 and sib & 0x38 == 0x20
-        elif op in (0x9e, 0x9f):
+        elif op in (0x9e, 0x9f, 0xd4, 0xd5):
             kind = "register"
         elif op in ACCUMULATOR or op in (0xa8, 0xa9) or 0x40 <= op < 0x50 or 0xb0 <= op < 0xc0:
             kind = "register"
         elif op == 0xe4:
             kind = "input"
-        elif op in (0x87, 0x8c, 0x8d, 0x8e, 0x8f, 0xc6, 0xc7):
+        elif op in (0x69, 0x6b, 0x87, 0x8c, 0x8d, 0x8e, 0x8f, 0xc6, 0xc7, 0xf6, 0xf7):
             kind = "register" if code[i + 1] >= 0xc0 else "memory"
         elif op in (0xa1, 0xa3):
             kind = "memory"
@@ -487,6 +496,10 @@ def main():
     parser.add_argument("--data", type=Path, required=True, help="directory containing the pinned CPU datasets")
     parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--i286-arithmetic", action="store_const", dest="suite", const=ARITHMETIC_286,
+                       help="check 80286 IMUL, F6/F7 and ASCII adjust including all divide fault frames")
+    group.add_argument("--v30-arithmetic", action="store_const", dest="suite", const=ARITHMETIC_V30,
+                       help="check native V30 multiply, divide, group 3 and ASCII adjust results")
     group.add_argument("--i286-strings", action="store_const", dest="suite", const=STRINGS_286,
                        help="check 80286 word string operations including partial REP faults")
     group.add_argument("--i286-words", action="store_const", dest="suite", const=WORDS_286,

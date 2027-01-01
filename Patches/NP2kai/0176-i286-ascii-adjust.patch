@@ -1,0 +1,105 @@
+Subject: i286c: distinguish V30 and 286 ASCII adjust bases and flags
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Use the encoded AAM radix and compute SZP from the remainder.
+For AAD keep base ten on V30, but use the immediate on a 286. Use
+the byte sum for status and the observed 286 overflow latch. On
+286 zero-radix AAM save the first prefix and the trial flags.
+
+Why: AAM can leave AL zero while AH is nonzero. A word-sized test
+then misses ZF. V30 hardware takes the immediate for AAM even
+though the same processor ignores it for AAD.
+
+Check: Compare all D4 and D5 files from the pinned 286 and V30
+recordings, including all eleven 286 zero-radix cases. The V30
+set contains no zero-radix AAM; check that guard separately.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -2436,16 +2436,23 @@
+ 	I286_WORKCLOCK(16);
+ 	GET_PCBYTE(div);
+-	if (div) {
+-		al = I286_AL;
+-		I286_AH = al / div;
+-		I286_AL = al % div;
+-		// A_FLAG is undefined, but real i286 may clear this flag.
++	al = I286_AL;
++	if (!div) {
++		if (!(I286_MSW & 1)) {
++			/* Last subtraction of a divide by zero. */
++			I286_FLAGL = BYTESZPF(al >> 1);
++			I286_OV = 0;
++		}
++		INT_NUM(0, I286_IP - 2 - ((I286_MSW & 1) ? 0 : I286_PREFIX));
++		return;
++	}
++	I286_AH = al / div;
++	I286_AL = al % div;
++	if (!(I286_MSW & 1)) {
++		I286_FLAGL = BYTESZPF(I286_AL);
++		I286_OV = 0;
++	} else {
+ 		I286_FLAGL &= ~(A_FLAG | S_FLAG | Z_FLAG | P_FLAG);
+ 		I286_FLAGL |= WORDSZPF(I286_AX);
+ 	}
+-	else {
+-		INT_NUM(0, I286_IP - 2);				// 80286
+-//		INT_NUM(0, I286_IP);					// V30
+-	}
+ }
+ 
+@@ -2456,4 +2463,12 @@
+ 	I286_WORKCLOCK(14);
+ 	GET_PCBYTE(mul);
++	if (!(I286_MSW & 1)) {
++		UINT low = (UINT8)(I286_AH * mul);
++		UINT sum;
++		ADDBYTE(sum, I286_AL, low)
++		I286_OV = I286_FLAGL & C_FLAG;
++		I286_AX = (UINT8)sum;
++		return;
++	}
+ 	I286_AL += (UINT8)(I286_AH * mul);
+ 	I286_AH = 0;
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -473,23 +473,26 @@
+ I286FN v30_aam(void) {						// D4:	AAM
+ 
+-	UINT8	al;
+-
++	UINT8 al, radix;
+ 	I286_WORKCLOCK(16);
+-	I286_IP++;								// is 10
++	GET_PCBYTE(radix)
++	if (!radix) {
++		INT_NUM(0, I286_IP);
++		return;
++	}
+ 	al = I286_AL;
+-	I286_AH = al / 10;
+-	I286_AL = al % 10;
+-	I286_FLAGL &= ~(S_FLAG | Z_FLAG | P_FLAG);
+-	I286_FLAGL |= WORDSZPF(I286_AX);
++	I286_AH = al / radix;
++	I286_AL = al % radix;
++	I286_FLAGL = BYTESZPF(I286_AL);
++	I286_OV = 0;
+ }
+ 
+ I286FN v30_aad(void) {						// D5:	AAD
+ 
++	UINT low = (UINT8)(I286_AH * 10);
++	UINT sum;
+ 	I286_WORKCLOCK(14);
+-	I286_IP++;								// is 10
+-	I286_AL += (UINT8)(I286_AH * 10);
+-	I286_AH = 0;
+-	I286_FLAGL &= ~(S_FLAG | Z_FLAG | P_FLAG);
+-	I286_FLAGL |= BYTESZPF(I286_AL);
++	I286_IP++; /* Unlike AAM, V30 AAD always uses base ten. */
++	ADDBYTE(sum, I286_AL, low)
++	I286_AX = (UINT8)sum;
+ }
+ 

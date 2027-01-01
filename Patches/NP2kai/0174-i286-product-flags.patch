@@ -1,0 +1,50 @@
+Subject: i286c: reflect the high product in real-mode 286 MUL flags
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: On the 286 real-mode path, set AF and derive SF, ZF and PF
+from the upper half of the product even for immediate IMUL. Leave
+the existing CF and OF computations intact. Keep V30 separate.
+
+Why: These status bits are architecturally undefined, yet the
+hardware recordings expose them consistently through FLAGS. Low
+and high halves can have opposite signs and different parity.
+
+Check: Compare all guest-visible FLAGS in 69, 6B and the two
+multiply extensions of F6 and F7. Include GP before operand fetch.
+
+--- a/i286c/i286c_f6.c
++++ b/i286c/i286c_f6.c
+@@ -88,2 +88,4 @@
+ 	BYTE_MUL(res, I286_AL, src)
++	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | BYTESZPF((UINT8)((UINT32)res >> 8));
+ 	I286_AX = (UINT16)res;
+@@ -105,2 +107,4 @@
+ 	BYTE_IMUL(res, I286_AL, src)
++	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | BYTESZPF((UINT8)((UINT32)res >> 8));
+ 	I286_AX = (UINT16)res;
+@@ -246,2 +250,4 @@
+ 	if (I286_OV) I286_FLAGL |= C_FLAG;
++	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF(res >> 16);
+ 	I286_AX = (UINT16)res;
+@@ -264,2 +270,4 @@
+ 	WORD_IMUL(res, I286_AX, src)
++	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF((UINT16)((UINT32)res >> 16));
+ 	I286_AX = (UINT16)res;
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -1254,2 +1254,5 @@
+ 	WORD_IMUL(res, dst, src)
++	/* The high half is discarded but still supplies SF, ZF and PF. */
++	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF((UINT16)((UINT32)res >> 16));
+ 	*out = (UINT16)res;
+@@ -1276,2 +1279,5 @@
+ 	WORD_IMUL(res, dst, src)
++	/* The high half is discarded but still supplies SF, ZF and PF. */
++	if (!(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1))
++		I286_FLAGL = (I286_FLAGL & C_FLAG) | A_FLAG | WORDSZPF((UINT16)((UINT32)res >> 16));
+ 	*out = (UINT16)res;

@@ -60,6 +60,7 @@ Scripts/patch-upstream --check
 | [0037](0037-fmgen-state-check.patch) | — | 互換性のない音源の状態を読み込ませ、事前検査で止まり、実行中の状態が変わらないことを確かめる。 |
 | [0135](0135-wss-play-count.patch) | — | CS4231でDMAとPIOを切り替え、再生カウントが0と1のときのフレーム数と割り込み位置を比べる。 |
 | [0136](0136-wss-interpolate.patch) | — | PCMリングの末尾に1フレームだけ残し、補間に使う終端値と回り込み後の左右を確認する。 |
+| [0178](0178-tms3631-signed-level.patch) | — | 音量 0～15 の全組み合わせで最大 ±1,920 までを比較。整数診断で起動時の負数シフトが出ないことを確認。 |
 
 ## 起動・ディスク・PCI
 
@@ -162,6 +163,12 @@ Scripts/patch-upstream --check
 | [0169](0169-i286-reserved-modrm.patch) | — | [予約指定の検査](../../Docs/upstream-reports/20-i286-segment-end.md)。8E で CS を指定した場合と 8F の予約指定ではデータに触れない。 |
 | [0170](0170-i286-long-immediates.patch) | 0167 0168 | [命令長の検査](../../Docs/upstream-reports/20-i286-segment-end.md)。C7 の 10 バイトと 11 バイトを比較し、配布者の撤回記録を分離。 |
 | [0171](0171-v30-pop-memory.patch) | — | [V30 の 8F](../../Docs/upstream-reports/20-i286-segment-end.md)。SP を含む 8 通りを 58～5F と比較。 |
+| [0172](0172-i286-group3-word-limits.patch) | — | [乗除算](../../Docs/upstream-reports/21-i286-multiply-divide.md)。F7 各形式の境界違反でメモリと退避 IP を確認。 |
+| [0173](0173-i286-wide-arithmetic.patch) | — | [乗除算](../../Docs/upstream-reports/21-i286-multiply-divide.md)。除数 −1 と最小の被除数、商 ±127、±128、±32767、±32768 を比較。 |
+| [0174](0174-i286-product-flags.patch) | 0173 | [乗算後の状態](../../Docs/upstream-reports/21-i286-multiply-divide.md)。符号付き・なし、即値付きで積の上位が 0 や負になる場合を確認。 |
+| [0175](0175-i286-divide-restart.patch) | — | [除算の再開位置](../../Docs/upstream-reports/21-i286-multiply-divide.md)。境界と整数範囲には 0172・0173 を併用。4 形式の 20,000 件で FLAGS をマスクせず、オペランド違反も含めて比較。 |
+| [0176](0176-i286-ascii-adjust.patch) | — | [ASCII 調整](../../Docs/upstream-reports/21-i286-multiply-divide.md)。商と余りが異なる場合の ZF、AAD の基数と桁上がりを比較。 |
+| [0177](0177-v30-arithmetic-flags.patch) | 0173 0174 | [V30 の乗除算](../../Docs/upstream-reports/21-i286-multiply-divide.md)。符号なし乗算の状態維持と、除算の 2 種類の例外フラグを確認。 |
 
 ## IA-32のタスク・割り込み・例外
 

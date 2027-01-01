@@ -145,6 +145,13 @@
 | [0169](0169-i286-reserved-modrm.patch) · [解説](0169-i286-reserved-modrm.md) | バグ修正 | 80286 の不正な MOV・LEA・POP を実行前に検出し、正しい復帰番地を保存 | Validate 286 MOV, LEA and POP encodings before side effects |
 | [0170](0170-i286-long-immediates.patch) · [解説](0170-i286-long-immediates.md) | バグ修正 | 80286 で変位と即値を含めて 10 バイトを超える命令を実行前に停止 | Check the 286 length limit for ModR/M immediates before data access |
 | [0171](0171-v30-pop-memory.patch) · [解説](0171-v30-pop-memory.md) | バグ修正 | V30 で 8F のレジスタ指定が別のレジスタを書き換えるのを防止 | Keep V30 8F /0 register forms from replacing the named register |
+| [0172](0172-i286-group3-word-limits.patch) · [解説](0172-i286-group3-word-limits.md) | バグ修正 | F7 のワード読み出しに失敗した時点で演算を中止 | Check the word operand before arithmetic in 286 group 3 |
+| [0173](0173-i286-wide-arithmetic.patch) · [解説](0173-i286-wide-arithmetic.md) | バグ修正 | 乗除算中のホスト側の符号付きオーバーフローを防ぎ、V30 の商の下限を修正 | Avoid host overflow while preserving the V30 signed quotient limits |
+| [0174](0174-i286-product-flags.patch) · [解説](0174-i286-product-flags.md) | バグ修正 | 80286 の乗算結果の上位から実機と同じ状態フラグを作成 | Match the high-product flags recorded on a real-mode 80286 |
+| [0175](0175-i286-divide-restart.patch) · [解説](0175-i286-divide-restart.md) | バグ修正 | 80286 の除算例外で接頭辞と計算途中のフラグを保存 | Reproduce real-mode 286 divider status and restart at the first prefix |
+| [0176](0176-i286-ascii-adjust.patch) · [解説](0176-i286-ascii-adjust.md) | バグ修正 | AAM と AAD の基数と演算フラグを CPU ごとに修正 | Apply the observed 286 and V30 radix and flag rules to AAM and AAD |
+| [0177](0177-v30-arithmetic-flags.patch) · [解説](0177-v30-arithmetic-flags.md) | バグ修正 | V30 の乗除算で実測と一致するフラグを作り、除算例外でも保存 | Reproduce the native V30 multiplier and divider status bits |
+| [0178](0178-tms3631-signed-level.patch) · [解説](0178-tms3631-signed-level.md) | バグ修正 | 起動時の TMS3631 音量表を負の値でも安全に初期化 | Initialize negative TMS3631 mix levels without signed left shifts |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

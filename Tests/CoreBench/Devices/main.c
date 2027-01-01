@@ -6,6 +6,8 @@
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "%s failed\n", #expr); return 1; } } while (0)
 extern int check_cirrus(void);
 extern int check_artic_ia32(void);
+extern int check_tms_ia32(void);
+extern int check_tms_i286(void);
 extern int check_artic_i286(void);
 extern int check_gdc_ia32(const char *state);
 extern int check_gdc_i286(const char *state);
@@ -14,6 +16,7 @@ extern int check_i286_steps(void);
 extern int check_i286_flags(void);
 extern int check_i286_pairs(void);
 extern int check_i286_words(void);
+extern int check_i286_arithmetic(void);
 extern int check_i286_lock(void);
 extern int check_roms_ia32(const char *dir, const char *scsi);
 extern int check_roms_i286(const char *dir, const char *scsi);
@@ -92,6 +95,7 @@ int main(int argc, char **argv)
     api->reset();
     api->run_frame();
     REQUIRE(check_artic_ia32());
+    REQUIRE(check_tms_ia32());
     REQUIRE(check_gdc_ia32(argv[2]));
     api->terminate();
     api = np2a_core_i286();
@@ -110,10 +114,12 @@ int main(int argc, char **argv)
     REQUIRE(check_i286_flags());
     REQUIRE(check_i286_pairs());
     REQUIRE(check_i286_words());
+    REQUIRE(check_i286_arithmetic());
     REQUIRE(check_i286_lock());
     api->reset();
     api->run_frame();
     REQUIRE(check_artic_i286());
+    REQUIRE(check_tms_i286());
     REQUIRE(check_gdc_i286(argv[2]));
     api->terminate();
     if (!pci && !cirrus) {

@@ -1,0 +1,25 @@
+Subject: tms3631: avoid shifting a negative mix level during initialization
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Multiply the sum of four signed four-bit contributions by 32.
+Each contribution is in [-15, 15], so the scaled sum fits in SINT32.
+
+Why: UBSan stops on -29 << 5 during ordinary startup, before the
+first CPU instruction. Signed left shift of a negative value is
+not defined by C. Keep all levels, channel masks and gains unchanged.
+
+Check: Compare every one of the 65536 settings at all sixteen masks
+against independent signed sums. Exercise both extremes and launch
+both machine configurations with integer diagnostics enabled.
+
+--- a/sound/tms3631c.c
++++ b/sound/tms3631c.c
+@@ -43,7 +43,7 @@
+ 		{
+ 			data += (vol[j] & 15) * ((i & (1 << j)) ? 1 : -1);
+ 		}
+-		tms3631cfg.feet[i] = data << 5;
++		tms3631cfg.feet[i] = data * 32;
+ 	}
+ }
+ 
