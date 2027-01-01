@@ -87,6 +87,7 @@ static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, 
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma_test;
 #ifdef RS_GLIDE3
 static BOOL window_test, window_buffer_test, no_window_buffer;
+static BOOL window_pipe_test, no_window_pipe;
 static BOOL blend16_test, argb1555_test, ss8_test, ss4_test, ss_test, ss_a1_test, ss_a8_test;
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, no_history32, mirror_test;
@@ -997,10 +998,99 @@ static BOOL window_pixel(unsigned x, unsigned y, COLORREF value)
     return TRUE;
 }
 
+// The desktop must remain untouched until Present. Read the back
+// buffer independently, including alpha and the packed stencil byte.
+static BOOL window_pipe(BOOL depth)
+{
+    int pipe = -1;
+    if (grGet(0x09, sizeof pipe, &pipe) != sizeof pipe || !!pipe != !no_window_pipe) return FALSE;
+    Mapping2 m = {.size=sizeof m};
+    if (no_window_pipe) return !grLfbLock(WRITE_BUFFER, BACK, 5, 0, TRUE, &m);
+    BlendExt3 blend = (BlendExt3)grGetProcAddress("grAlphaBlendFunctionExt");
+    if (!blend || grLfbLock(WRITE_BUFFER, FRONT, 5, 0, TRUE, &m)) return FALSE;
+    grColorMask(TRUE, TRUE);
+    if (depth) {
+        FillExt3 clear = (FillExt3)grGetProcAddress("grBufferClearExt");
+        FuncExt3 func = (FuncExt3)grGetProcAddress("grStencilFuncExt");
+        WriteExt3 write = (WriteExt3)grGetProcAddress("grStencilMaskExt");
+        OpExt3 op = (OpExt3)grGetProcAddress("grStencilOpExt");
+        if (!clear || !func || !write || !op) return FALSE;
+        grDepthBufferMode(1);
+        grDepthBufferFunction(3);
+        grDepthMask(TRUE);
+        grEnable(7);
+        write(255);
+        func(7, 0, 255);
+        op(0, 0, 6);
+        clear(0xff, 255, 0xffffff, 0xfe);
+        grLfbConstantDepth(0x123456);
+    } else {
+        if (grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, TRUE, &m)) return FALSE;
+        if (!grReset(0x29)) return FALSE;
+        vertex_layout3();
+        grDitherMode(0);
+        grBufferClear(0xdc3311, 255, 0);
+        grColorCombine(1, 0, 0, 0, FALSE);
+        grAlphaCombine(1, 0, 0, 0, FALSE);
+        buffer_rect3(0, 0, 391, 225, 0xff0000ff, 0, 0, 0);
+    }
+    unsigned w = depth ? 384 : 391, h = depth ? 224 : 225;
+    grClipWindow(1, 1, w, h);
+    blend(1, 5, 0, 4, 0, 0);
+    step = "window lower-left lock";
+    if (!grLfbLock(WRITE_BUFFER, BACK, 5, 1, TRUE, &m) ||
+        m.origin != 1 || m.format != 5 || m.stride < w*4) return FALSE;
+    volatile DWORD *bottom = (volatile DWORD *)m.pixels;
+    bottom[0] = bottom[w-1] = 0x80ff0000;
+    bottom[w-1] = 0x80ff0000;
+    if (!grLfbUnlock(WRITE_BUFFER, BACK) ||
+        !rgba_pixel(BACK, 0, h-1, 0xff0000ff) || !rgba_pixel(BACK, w-1, h-1, 0x80c0003f)) return FALSE;
+    if (depth) {
+        step = "window Z and stencil";
+        if (!rgba_pixel(AUX_BUFFER, w-1, h-1, 0x00123456)) return FALSE;
+        grLfbConstantDepth(0x123457);
+        DWORD farther = 0xff00ff00;
+        if (!grLfbWriteRegion(BACK, w-1, h-1, 5, 1, 1, TRUE, 4, &farther) ||
+            !rgba_pixel(BACK, w-1, h-1, 0x80c0003f)) return FALSE;
+        grDisable(7);
+        grDepthBufferMode(0);
+        grDepthMask(FALSE);
+    } else {
+        // Write a narrow input at the last pixel of an odd-width row.
+        // An unpaired word swap must fail without disturbing its neighbour.
+        step = "window last word";
+        WORD green = 0x07e0;
+        grLfbConstantAlpha(255);
+        grLfbWriteColorSwizzle(FALSE, TRUE);
+        if (grLfbWriteRegion(BACK, w-1, 1, 0, 1, 1, TRUE, 2, &green)) return FALSE;
+        grLfbWriteColorSwizzle(FALSE, FALSE);
+        if (!grLfbWriteRegion(BACK, w-1, 1, 0, 1, 1, TRUE, 2, &green) ||
+            !rgba_pixel(BACK, w-1, 1, 0xff00ff00) || !rgba_pixel(BACK, 0, 2, 0xff0000ff)) return FALSE;
+        // Four colours over blue. Blend the lower half twice, and
+        // leave the outer pixels unchanged for the desktop check.
+        step = "window bands";
+        static DWORD ink[208][384];
+        for (unsigned y = 0; y < 208; ++y) {
+            for (unsigned x = 0; x < 384; ++x) {
+                unsigned column = x / 96;
+                ink[y][x] = 0x80000000 | ((column & 1) ? 0xff0000 : 0) |
+                            ((column & 2) ? 0xff00 : 0);
+            }
+        }
+        if (!grLfbWriteRegion(BACK, 4, 8, 5, 384, 208, TRUE, sizeof ink[0], ink) ||
+            !grLfbWriteRegion(BACK, 4, 112, 5, 384, 104, TRUE, sizeof ink[0], ink) ||
+            !rgba_pixel(BACK, 100, 111, 0x8080007f) ||
+            !rgba_pixel(BACK, 100, 112, 0x80c0003f)) return FALSE;
+    }
+    blend(4, 0, 0, 4, 0, 0);
+    grClipWindow(0, 0, w, h);
+    return TRUE;
+}
+
 static BOOL window_rgb565(HWND window)
 {
     step = "RGB565 window";
-    if (no_window_buffer) return FALSE;
+    if (no_window_buffer || window_pipe_test || no_window_pipe) return FALSE;
     unsigned context = grSstWinOpen(window, 0xff, 0xff, 0, 0, 2, 1);
     if (!context) return FALSE;
     int v[4];
@@ -1041,13 +1131,15 @@ static BOOL window_scene(HWND window)
     step = "window area";
     if (!grSelectContext(context) || grGet(0x26, sizeof v, v) != sizeof v ||
         v[0] || v[1] || v[2] != 384 || v[3] != 224 ||
-        grGet(0x05, 4, v) || grGet(0x09, 4, v) != 4 || v[0] ||
+        grGet(0x05, 4, v) || grGet(0x09, 4, v) != 4 ||
         open(window, 0xff, 0, 0, 0, 5, 3, 1) || open(window, 0xff, 0, 0, 0, 8, 2, 0) ||
         grSstWinOpen(window, 0xff, 0, 0, 0, 2, 1) || !grSelectContext(context) ||
         grLfbReadRegion(FRONT, 0, 0, 1, 1, sizeof pixel, &pixel)) return FALSE;
     if (window_buffer_test) return window_texture3(window, context, TRUE);
     if (no_window_buffer && (has_extension("TEXTUREBUFFER") || grGetProcAddress("grTextureBufferExt") ||
         grGetProcAddress("grTextureAuxBufferExt") || grGetProcAddress("grAuxBufferExt"))) return FALSE;
+    step = "window pipeline with Z";
+    if ((window_pipe_test || no_window_pipe) && !window_pipe(TRUE)) return FALSE;
     step = "window first present";
     grBufferClear(0x2468ad, 0x48, 0xffffff);
     if (!rgba_pixel(BACK, 7, 211, 0x482468ad)) return FALSE;
@@ -1096,6 +1188,17 @@ static BOOL window_scene(HWND window)
     grBufferSwap(0);
     if (!rgba_pixel(BACK, 390, 224, 0xaf217a52) || !window_pixel(534, 328, RGB(33,122,82))) return FALSE;
     ++frames;
+    step = "window pipeline without Z";
+    if ((window_pipe_test || no_window_pipe) && !window_pipe(FALSE)) return FALSE;
+    if (window_pipe_test) {
+        // The last writes are still private until this copy to the desktop.
+        step = "window deferred copy";
+        if (!window_pixel(534, 328, RGB(33,122,82))) return FALSE;
+        grBufferSwap(0);
+        if (!window_pixel(534, 328, RGB(192,0,63)) ||
+            !window_pixel(534, 105, RGB(0,255,0)) || !window_pixel(144, 328, RGB(0,0,255))) return FALSE;
+        ++frames;
+    }
     hold_screen();
     return grSstWinClose(context);
 }
@@ -1232,6 +1335,8 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/window")) window_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/winpipe")) window_test = window_pipe_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nowinpipe")) window_test = no_window_pipe = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/winbuf")) window_test = window_buffer_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nowinbuf")) window_test = no_window_buffer = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;

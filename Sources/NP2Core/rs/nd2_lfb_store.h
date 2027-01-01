@@ -186,7 +186,7 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
     const ND2Lfb *p = &d->lfb;
     if (!nd2_lfb_overlap(p, off, end)) return;
     const bool raw32 = p->version == ND2_LFB_RAW32 || p->version == ND2_LFB_RAW_Z32;
-    const bool wide = p->version == ND2_LFB_ARGB || raw32;
+    const bool wide = p->version == ND2_LFB_ARGB || p->version == ND2_LFB_WINDOW32 || raw32;
     const unsigned size = wide ? nd2_lfb_size32(p->format) : nd2_lfb_size(p->format);
     const unsigned exchange = size == 2 && (!!(p->layout & 4) != !!(p->layout & 8));
     unsigned stride = nd2_lfb_stride(p);

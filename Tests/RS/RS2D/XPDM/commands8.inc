@@ -297,14 +297,24 @@ static DWORD address8(const void *p)
 #ifdef RS_XPDM_GLIDE_8888
 #include "nd2_lfb.h"
 
-// A lock binds only the current flip-chain page. The depth allocation
+// A lock binds either a flip-chain page or the context's original
+// window back buffer. The depth allocation
 // is not lockable and its address never comes from the desktop escape.
 // Match the discard mapping against this device's registered textures.
 static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWORD scan)
 {
     const Render *r = &f->target;
     Surface8 *c = surface8(f, f->handle);
-    if (!f->glide_rgba || !f->glide_z24 || !f->glide_prefog || !f->glide_chain32 || f->glide_aux ||
+    BOOL window = request->version == ND2_LFB_WINDOW32;
+    DWORD desktop_width = width, desktop_height = height;
+    if (window) {
+        if (f->glide_chain32 || f->glide_front || f->glide_pages || f->glide_timing ||
+            !f->glide_window_base || f->glide_window_base != r->base ||
+            f->glide_window_depth != r->depth) return FALSE;
+        width = request->width;
+        height = request->height;
+    } else if (!f->glide_chain32 || f->glide_window_base) return FALSE;
+    if (!f->glide_rgba || !f->glide_z24 || !f->glide_prefog || f->glide_aux ||
         f->failed || f->inside || f->dirty || f->recording || f->pending_target ||
         f->sampling.type || f->extra_bound || f->fp_bound || f->fp_target || f->alpha_target || r->rgb565 ||
         r->draw.width != width || r->draw.height != height ||
@@ -322,7 +332,7 @@ static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWO
         p.z = r->depth;
         p.z_pitch = r->zPitch;
     } else if (f->packed_depth || f->zHandle || r->zPitch) return FALSE;
-    if (!nd2_lfb_valid32(&p, width, height, scan, texture_end9())) return FALSE;
+    if (!nd2_lfb_valid32(&p, desktop_width, desktop_height, scan, texture_end9())) return FALSE;
     DWORD format = nd2_lfb_size32(p.format) == 4 ? RS8_8888 : RS8_565;
     for (unsigned i = 0; i < f->used; ++i) {
         const RS8Image *image = f->images + i;

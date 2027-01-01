@@ -29,8 +29,9 @@ void WINAPI grLfbConstantStencilExt(BYTE value)
 static BOOL linear_supported(void)
 {
 #ifdef RS_GLIDE3
-    // A pipelined LFB lock requires the full scanout dimensions.
-    if (g.pp.Windowed) return FALSE;
+    if (g.pp.Windowed)
+        return g.rgba && g.wide_pixel && g.prefog && g.state.width <= 1024 &&
+               display_query(ND2_LFB_WINDOW_QUERY) == ND2_LFB_WINDOW32;
     if (g.rgba) return g.wide_pixel && g.prefog &&
                        display_query(ND2_LFB_ARGB_QUERY) == ND2_LFB_ARGB;
 #endif
@@ -224,7 +225,7 @@ static BOOL bind_linear(unsigned format, unsigned origin, Mapping2 *out, BOOL ra
         // Even a Z-only source can generate colour. We hold the
         // selected page, the driver supplies the attached D24S8.
         aux = have_z = FALSE;
-        p.version = ND2_LFB_ARGB;
+        p.version = g.pp.Windowed ? ND2_LFB_WINDOW32 : ND2_LFB_ARGB;
         p.mode = g.pp.EnableAutoDepthStencil ? s->depth : 0;
         p.write_z = g.pp.EnableAutoDepthStencil && s->write_z;
         p.write_rgb = s->mask;

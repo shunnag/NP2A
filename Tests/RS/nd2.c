@@ -3187,6 +3187,49 @@ static void linear_argb(void)
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
     assert(bind_linear(p) == ND2_INVALID && !nd2_lfb_active_valid(&device, &device.state, 0, false, &p));
     put(16, 32); put(20, W*4); put(24, ND2_XRGB);
+    assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_GLIDE_WINDOW_PIPE));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | ND2_D32_SHADOW, ND2_GLIDE_WINDOW_PIPE));
+    {
+        // A 391x225 window on a 640x480 display. The bottom-right
+        // colour and depth have different pitches. No screen alias.
+        ND2Lfb w = p;
+        w.version = ND2_LFB_WINDOW32;
+        w.width = w.right = 391;
+        w.height = w.bottom = 225;
+        w.origin = 1;
+        unsigned dst = (w.height-1) * w.pitch / 4 + w.width-1;
+        unsigned aux = (w.height-1) * w.z_pitch / 4 + w.width-1;
+        pixels[dst] = rgb[dst+1] = z[aux+1] = 0x12344321;
+        rgb[dst] = 0xff0000ff;
+        z[aux] = 0xfffffffe;
+        assert(nd2_lfb_active_valid(&device, &device.state, 0, false, &w));
+        assert(!nd2_lfb_active_valid(&device, &device.state, 3u<<20, false, &w));
+        assert(bind_linear(w) == ND2_OK);
+        put(ND2_SCAN, RGB);
+        assert(!get(ND2_SCAN));
+        for (unsigned i = 0; i < 2; ++i) nd2_write(&device, address + 390*4, 4, 0x80ff0000);
+        assert(rgb[dst] == 0x80c0003f && z[aux] == 0x12345600);
+        assert(pixels[dst] == 0x12344321 && rgb[dst+1] == 0x12344321 && z[aux+1] == 0x12344321);
+        assert(command(ND2_LFB_END) == ND2_OK);
+        for (unsigned i = 0; i < 10; ++i) {
+            ND2Lfb bad = w;
+            switch (i) {
+            case 0: bad.color = 0; break;
+            case 1: bad.color = 3 * 1024 * 1024 - 4; break;
+            case 2: bad.window = bad.color; break;
+            case 3: bad.right++; break;
+            case 4: bad.z = bad.color; break;
+            case 5: bad.version = ND2_LFB_ARGB; break;
+            case 6: bad.width = 1025; break;
+            case 7: bad.height = ND2_WINDOW_ROWS + 1; break;
+            case 8: bad.format = 0; bad.layout = 4; break;
+            case 9: bad.format = 15; bad.layout = 8; break;
+            }
+            assert(bind_linear(bad) == ND2_INVALID && !device.lfb.window);
+        }
+        w.format = 0;
+        assert(bind_linear(w) == ND2_OK && command(ND2_LFB_END) == ND2_OK);
+    }
     assert(nd2_lfb_active_valid(&device, &device.state, RGB, false, &p));
     assert(!nd2_lfb_active_valid(&device, &device.state, RGB + 4, false, &p));
     assert(!nd2_lfb_active_valid(&device, &device.state, Z, false, &p));

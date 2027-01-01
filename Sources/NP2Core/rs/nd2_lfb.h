@@ -18,6 +18,7 @@ enum {
     ND2_LFB_ARGB_QUERY = 0x52534c41, ND2_LFB_ARGB = 0x4c460401,
     ND2_LFB_1555 = 0x4c460501, ND2_LFB_RAW1555 = 0x4c460601,
     ND2_LFB_RAW32 = 0x4c460701, ND2_LFB_RAW_Z32 = 0x4c460801,
+    ND2_LFB_WINDOW_QUERY = 0x52534c57, ND2_LFB_WINDOW32 = 0x4c460901,
     ND2_LFB_H5 = 0x48450000,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
@@ -307,6 +308,14 @@ static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned heig
     enum { HEAP = 3 * 1024 * 1024 };
     const ND2Lfb32 *a = &p->wide;
     unsigned bytes = nd2_lfb_size32(p->format);
+    int window = p->version == ND2_LFB_WINDOW32;
+    // On a desktop the lock can only address an independent colour
+    // allocation. Reserve the whole primary, including its unused tail.
+    if (window) {
+        if (scan || p->color < HEAP || width > 1024 || height > 768 || !width || !height) return 0;
+        width = p->width;
+        height = p->height;
+    }
     if (p->version == ND2_LFB_RAW32 || p->version == ND2_LFB_RAW_Z32) {
         // Preserve the colour-only contract for older clients and
         // snapshots. Both raw modes bypass the fragment pipeline.
@@ -321,9 +330,11 @@ static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned heig
             p->chroma || p->fog || p->dither || a->stencil || a->alpha_func != 7 ||
             a->rgb_src != 4 || a->alpha_src != 4 || a->rgb_dst || a->alpha_dst ||
             a->rgb_op || a->alpha_op) return 0;
-    } else if (p->version != ND2_LFB_ARGB) return 0;
+    } else if (!window && p->version != ND2_LFB_ARGB) return 0;
+    int pair_swap = bytes == 2 && (!!(p->layout & 4) != !!(p->layout & 8));
     if (!bytes || p->layout > 15 || p->origin > 1 ||
-        !width || width > 1024 || (width & 1) || !height || height > 768 ||
+        !width || width > 1024 || ((width & 1) && (!window || pair_swap)) ||
+        !height || height > (window ? ND2_WINDOW_ROWS : 768) ||
         p->width != width || p->height != height || p->left > width || p->right > width ||
         p->top > height || p->bottom > height || p->alpha > 255 || p->depth > 0xffffff ||
         p->mode > 4 || p->compare > 7 || p->write_z > 1 || p->write_rgb > 15 ||
@@ -341,7 +352,8 @@ static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned heig
         !nd2_lfb_span(scan, row, row, height) || (scan && scan < HEAP) ||
         !nd2_lfb_span(p->color, p->pitch, row, height) ||
         (p->color < HEAP && (p->color || p->pitch != row))) return 0;
-    unsigned end = p->window + p->stride * height, visible = scan + row * height;
+    unsigned end = p->window + p->stride * height;
+    unsigned visible = window ? HEAP : scan + row * height;
     unsigned rgb = p->color + p->pitch * height;
     if ((p->window < visible && end > scan) || (p->window < rgb && end > p->color) ||
         (p->color < visible && rgb > scan && (p->color != scan || rgb != visible))) return 0;

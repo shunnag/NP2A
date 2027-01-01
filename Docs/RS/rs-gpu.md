@@ -8,12 +8,13 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.52 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.52 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.154 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.156 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
+DDI 9 版 0.8.156 では、Glide 3 で[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)ができます。
 DDI 9 版 0.8.154 では、[D32 を使った影](windows2000-dx9.md#d32-の影)を描けます。
 DDI 9 版 0.8.153 では、[D32 の深度面](windows2000-dx9.md#d32-の深度面)を使えます。
 DDI 9 版 0.8.152 では、[D24FS8 のマルチサンプル](windows2000-dx9.md#d24fs8-のマルチサンプル)を使えます。

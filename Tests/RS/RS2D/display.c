@@ -388,7 +388,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != RS8_GLIDE_AUX_RECT_QUERY &&
-                escape != ND2_LFB_ARGB_QUERY &&
+                escape != ND2_LFB_ARGB_QUERY && escape != ND2_LFB_WINDOW_QUERY &&
                 escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
                 escape != RS8_GLIDE_WINDOW_QUERY && escape != RS8_GLIDE_WINDOW_ACTIVE &&
                 escape != RS8_GLIDE_WINDOW_BUFFER_QUERY &&
@@ -458,7 +458,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (a8 || escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
         escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
         escape == RS8_GLIDE_AUX_QUERY || escape == RS8_GLIDE_AUX_RECT_QUERY ||
-        escape == ND2_LFB_ARGB_QUERY ||
+        escape == ND2_LFB_ARGB_QUERY || escape == ND2_LFB_WINDOW_QUERY ||
         escape == RS8_GLIDE_S8Z24_QUERY || escape == RS8_GLIDE_BUFFER_QUERY ||
         escape == RS8_GLIDE_TALL_QUERY) {
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
@@ -481,7 +481,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         } else if (escape == RS8_GLIDE_PREFOG_QUERY) {
             ok = ok && primary->glide_prefog;
             reply = RS8_GLIDE_PREFOG_REPLY;
-        } else if (escape == RS8_GLIDE_S8Z24_QUERY || escape == ND2_LFB_ARGB_QUERY) {
+        } else if (escape == RS8_GLIDE_S8Z24_QUERY || escape == ND2_LFB_ARGB_QUERY ||
+                   escape == ND2_LFB_WINDOW_QUERY) {
             ok = ok && primary->glide_prefog &&
                  nd2_features2(primary->registers[ND2_GPU_FEATURES2 / 4], ND2_PIXEL_PIPE) &&
                  nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_LFB32);
@@ -490,6 +491,12 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 ok = ok && primary->bpp == 32 && owner && !owner->failed &&
                      owner->glide_rgba && owner->glide_prefog && !owner->glide_window_base;
                 reply = ND2_LFB_ARGB;
+            } else if (escape == ND2_LFB_WINDOW_QUERY) {
+                ok = ok && primary->bpp == 32 && owner && !owner->failed &&
+                     owner->glide_rgba && owner->glide_prefog && owner->glide_window_base &&
+                     !owner->glide_chain32 && !owner->glide_pages && !primary->registers[ND2_SCAN / 4] &&
+                     nd2_features8(primary->registers[ND2_GPU_FEATURES8 / 4], ND2_GLIDE_WINDOW_PIPE);
+                reply = ND2_LFB_WINDOW32;
             }
         } else if (escape == RS8_GLIDE_AUX_QUERY || escape == RS8_GLIDE_AUX_RECT_QUERY) {
             ok = ok && owner && !owner->failed && owner->glide_rgba &&
@@ -585,11 +592,13 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
             ND2Lfb request;
             vertex_copy8(&request, in, sizeof request);
 #ifdef RS_XPDM_DDI9
-            if (request.version == ND2_LFB_ARGB || request.version == ND2_LFB_RAW32 ||
+            BOOL window = request.version == ND2_LFB_WINDOW32;
+            if (window || request.version == ND2_LFB_ARGB || request.version == ND2_LFB_RAW32 ||
                 request.version == ND2_LFB_RAW_Z32) {
                 DWORD feature = request.version == ND2_LFB_RAW_Z32 ? ND2_GLIDE_RAW_Z32 : ND2_GLIDE_RAW32;
                 ok = owner && !primary->lfb_window && primary->bpp == 32 &&
-                     (request.version == ND2_LFB_ARGB || (owner->glide_stats &&
+                     (!window || nd2_features8(primary->registers[ND2_GPU_FEATURES8 / 4], ND2_GLIDE_WINDOW_PIPE)) &&
+                     (window || request.version == ND2_LFB_ARGB || (owner->glide_stats &&
                       nd2_features7(primary->registers[ND2_GPU_FEATURES7 / 4], feature))) &&
                      (request.chroma <= 1 || range) &&
                      nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_LFB32) &&

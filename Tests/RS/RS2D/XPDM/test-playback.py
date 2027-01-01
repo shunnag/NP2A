@@ -1094,7 +1094,7 @@ with TemporaryDirectory() as folder:
                         ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
-                        ("glide_winbuf", (2, 2, 64)),
+                        ("glide_winbuf", (2, 2, 64)), ("glide_winpipe", (1, 1, 2)),
                         ("glide_buffer", (42, 30, 684)), ("glide_buffer15", (9, 6, 96)), ("glide_tall", (18, 18, 684))):
         e, d, f = valid
         extra = ((e+1, d, f), (e, d+1, f)) if flag == "glide_history32" else ()
@@ -1203,6 +1203,27 @@ with TemporaryDirectory() as folder:
             pass
         else:
             raise AssertionError("window texture or border error went undetected")
+
+    # Blending 128/255 red and/or green over blue, once and twice.
+    client = [bytearray(3072) for _ in range(768)]
+    for y in range(225):
+        row = client[104+y]
+        row[432:1605] = bytes.fromhex("ff0000") * 391
+        if 8 <= y < 216:
+            colours = ("7f0000 7f0080 7f8000 7f8080" if y < 112 else "3f0000 3f00c0 3fc000 3fc0c0")
+            row[444:1596] = b"".join(bytes.fromhex(v) * 96 for v in colours.split())
+    client[105][1602:1605] = bytes.fromhex("00ff00")
+    client[328][1602:1605] = bytes.fromhex("3f00c0")
+    app["check_glide_winpipe"](client)
+    for x, y in ((144, 104), (534, 105), (147, 112), (148, 112), (244, 215), (244, 216), (534, 328)):
+        client[y][3*x] ^= 1
+        try:
+            app["check_glide_winpipe"](client)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("window blend or edge error went undetected")
+        client[y][3*x] ^= 1
 
     # Check the three expected stencil outcomes independently.
     pixels = ("f0d764 c1f689 8ff6df 77d7ff 6994ff ab7feb ff91bb ff9b71 "
@@ -2833,10 +2854,16 @@ with TemporaryDirectory() as folder:
                            "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-rgba"])
     assert rgba.glide_mesafx_rgba and not rgba.glide_mode
     winbuf = [*window_args, "--glide-fd", "16100", "--llvm-mingw", folder, "--glide-api", "3", "--glide-winbuf"]
+    winpipe = [*winbuf[:-1], "--glide-winpipe"]
+    pipeline = app["options"](winpipe)
+    assert pipeline.glide_mode == "winpipe" and pipeline.glide_winpipe and not pipeline.glide_winbuf
     window = app["options"](winbuf)
     assert window.glide_mode == "winbuf" and window.glide_winbuf and not window.glide_buffer
     for invalid in (["--flips"], ["--gpu-log", str(log.with_suffix(".winbuf.log"))]):
         bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *winbuf, *invalid],
+                             capture_output=True, env={**os.environ, "LC_ALL": "C"})
+        assert bad.returncode == 2 and b"Windowed Glide uses blits" in bad.stderr, bad.stderr
+        bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *winpipe, *invalid],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
         assert bad.returncode == 2 and b"Windowed Glide uses blits" in bad.stderr, bad.stderr
     mesa_window = [*window_args, "--glide-fd", "16100", "--llvm-mingw", folder,
@@ -2973,7 +3000,7 @@ with TemporaryDirectory() as folder:
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
         assert bad.returncode == 2 and b"--glide-api 21 uses" in bad.stderr, bad.stderr
-    for other in ("--glide-buffer15", "--glide-winbuf", "--glide-nobuffer", "--glide-uma", "--glide-tall", "--glide-notall"):
+    for other in ("--glide-buffer15", "--glide-winbuf", "--glide-winpipe", "--glide-nobuffer", "--glide-uma", "--glide-tall", "--glide-notall"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "16100", "--glide-api", "3",
                               "--glide-buffer", other], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})
@@ -3185,6 +3212,7 @@ with TemporaryDirectory() as folder:
         (["--glide-pipe32"], b"--glide-pipe32 requires"),
         (["--glide-buffer"], b"--glide-buffer requires"),
         (["--glide-winbuf"], b"--glide-winbuf requires"),
+        (["--glide-winpipe"], b"--glide-winpipe requires"),
         (["--glide-buffer15"], b"--glide-buffer15 requires"),
         (["--glide-nobuffer"], b"--glide-nobuffer requires"),
         (["--glide-tall"], b"--glide-tall requires"),

@@ -169,7 +169,7 @@ static inline bool nd2_features7(uint32_t value, uint32_t bits)
 }
 
 enum { ND2_FEATURE_TAG8 = 0x52380000, ND2_D24FS8_MS = 1, ND2_D32 = 2,
-       ND2_D32_SHADOW = 4 };
+       ND2_D32_SHADOW = 4, ND2_GLIDE_WINDOW_PIPE = 8 };
 
 static inline bool nd2_features8(uint32_t value, uint32_t bits)
 {
