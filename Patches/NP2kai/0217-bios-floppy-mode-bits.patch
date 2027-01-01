@@ -1,0 +1,55 @@
+Subject: bios/bios1b: interpret the four floppy SET MODE bits in AL
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Use AL bits 0-3 as the four side or track-density settings
+for drives on the 1 MB interface. Check the interface and command
+before selecting a drive, looking for media or changing the FDC.
+
+Why: AH is 0Eh or 8Eh. Its low nibble was always E. Treating AL
+as a drive number also made a missing disk in a different unit
+prevent the change. See PC-9800 Technical Data Book, BIOS
+(1992), pp. 271-273.
+
+Check: Send 0E15h and 8E1Ah without a disk, expect A5h at 0493h.
+Read back each bit with SENSE on mounted media. An inactive
+1 MB interface must reject the change and keep both settings.
+
+--- a/bios/bios1b.c
++++ b/bios/bios1b.c
+@@ -294,4 +294,20 @@
+   UINT fmode;
+ 
++  /* SET MODE: AL carries four unit bits, not a selected drive.
++   * This is a BIOS setting for 640 KB media on the 1 MB interface. */
++  if ((CPU_AH & 0x0f) == 0x0e) {
++    if (type != 1 || !(fdc.chgreg & 1) || (CPU_AH & 0x70)) {
++      return 0x40;
++    }
++    if (CPU_AH & 0x80) {
++      mem[MEMB_F2HD_MODE] = (UINT8)((mem[MEMB_F2HD_MODE] & 0x0f) |
++                                    ((CPU_AL & 0x0f) << 4));
++    } else {
++      mem[MEMB_F2HD_MODE] = (UINT8)((mem[MEMB_F2HD_MODE] & 0xf0) |
++                                    (CPU_AL & 0x0f));
++    }
++    return 0;
++  }
++
+   mtr_c = fdc.ncn;
+   mtr_r = 0;
+@@ -698,15 +714,4 @@
+     ret_ah = 0x00;
+     break;
+-
+-  case 0x0e:             // ver0.78
+-    if (CPU_AH & 0x80) { // 密度設定
+-      mem[fmode] &= 0x0f;
+-      mem[fmode] |= (UINT8)((CPU_AH & 0x0f) << 4);
+-    } else { // 面設定
+-      mem[fmode] &= 0xf0;
+-      mem[fmode] |= (UINT8)(CPU_AH & 0x0f);
+-    }
+-    ret_ah = 0x00;
+-    break;
+   }
+   fdd_int(result);

@@ -1,0 +1,67 @@
+Subject: bios/bios1b: scope floppy image EOT to the BIOS sector request
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Set EOT for each one-sector call to the image handler,
+including boot. Continue to use the BIOS parameter table to
+decide whether a request can cross a track.
+
+Why: A previous port request for 18 sectors could prevent a
+valid write to an eight-sector raw image. The DCP reader also
+consults EOT. The direct controller must keep its own checks.
+
+Check: Leave 18 in the port EOT latch. INT 1Bh must still write
+sector one on a fresh 2HD. Compare the whole image, and keep the
+original sector limit check for a direct command.
+
+--- a/bios/bios1b.c
++++ b/bios/bios1b.c
+@@ -54,6 +54,14 @@
+     diskequip |= (fdc.equip & 0x0f) << 12;
+   }
+   SETBIOSMEM16(MEMW_DISK_EQUIP, diskequip);
++}
++
++/* Each image request below is a single sector. The BIOS loop
++ * handles its own EOT using the parameter table. Never inherit an
++ * old port command's EOT from a different image or drive. */
++static BRESULT biosfd_readsector(void) {
++  fdc.eot = fdc.R;
++  return fdd_read();
+ }
+ 
+ static void biosfd_setchrn(void) {
+@@ -398,7 +406,7 @@
+ 				else {
+ 					accesssize = size;
+ 				}
+-				if (fdd_read()) {
++				if (biosfd_readsector()) {
+ 					break;
+ 				}
+ #ifdef SUPPORT_KAI_IMAGES
+@@ -493,6 +501,7 @@
+       break;
+     }
+     while (size) {
++      fdc.eot = fdc.R;
+       if (size > secsize) {
+         accesssize = secsize;
+       } else {
+@@ -566,7 +575,7 @@
+ 				else {
+ 					accesssize = size;
+ 				}
+-				if (fdd_read()) {
++				if (biosfd_readsector()) {
+ 					break;
+ 				}
+ #ifdef SUPPORT_KAI_IMAGES
+@@ -748,7 +757,7 @@
+   fdc.R = 1;
+   bootseg = (UINT16)(pos >> 4);
+   while (remain) {
+-    if (fdd_read()) {
++    if (biosfd_readsector()) {
+       return (0);
+     }
+     if (fdc.N < 3) {

@@ -1,0 +1,27 @@
+Subject: bios/bios1b: zero the tail of a short floppy WRITE DATA
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Clear the untransferred part of the last BIOS sector in
+the staging buffer before the image handler writes the sector.
+Leave full sectors, direct FDC requests and hard disks unchanged.
+
+Why: An image writer consumes a whole sector even if BX ended
+inside it. The unused bytes could contain a preceding transfer.
+PC-9800 Technical Data Book, BIOS (1992), pp. 242 and 260,
+requires zeros through the end of the sector.
+
+Check: Prime the FDC buffer with 83h. Use AX=5590h and BX=37
+on a new 1024-byte sector, then check the entire disk. Only the
+first 37 bytes should come from ES:BP. Repeat after a full sector.
+
+--- a/bios/bios1b.c
++++ b/bios/bios1b.c
+@@ -500,4 +500,8 @@
+       }
+       MEML_READS(addr, fdc.buf, accesssize);
++      /* WRITE DATA pads the last partial sector, even after a read. */
++      if (accesssize < secsize) {
++        ZeroMemory(fdc.buf + accesssize, secsize - accesssize);
++      }
+       if (fdd_write()) {
+         break;

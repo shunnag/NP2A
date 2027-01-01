@@ -116,6 +116,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
     for path, test in (("patched/bios/sxsibios.c", "ide.inc"),
                        ("patched/bios/sxsibios.c", "atapi.inc"),
                        ("patched/bios/sxsibios.c", "fixeddisk.inc"),
+                       ("patched/bios/bios1b.c", "floppy.inc"),
                        ("patched/generic/hostdrv.c", "hostdrv.inc"),
                        ("patched/sound/cs4231c.c", "wss.inc"),
                        ("patched/i386c/cpumem.c", "hma.inc"),

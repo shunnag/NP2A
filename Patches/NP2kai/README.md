@@ -188,6 +188,11 @@
 | [0212](0212-gdc-master-pitch-redraw.patch) · [解説](0212-gdc-master-pitch-redraw.md) | バグ修正 | 文字側の行幅だけを変更しても次の画面に反映されるように修正 | Refresh text immediately after changing master pitch |
 | [0213](0213-text-wide-underline.patch) · [解説](0213-text-wide-underline.md) | バグ修正 | 倍幅文字の描画領域の右端で下線に未設定の色が使われる問題を修正 | Use the last populated colour for the double-width underline |
 | [0214](0214-text-cursor-shape.patch) · [解説](0214-text-cursor-shape.md) | バグ修正 | カーソルを移動せずに高さや位置を設定しても次の画面に反映 | Repaint a stationary cursor when its raster limits change |
+| [0215](0215-bios-floppy-padding.patch) · [解説](0215-bios-floppy-padding.md) | バグ修正 | セクタ途中で書き込みを終えたときに以前のデータが残る問題を修正 | Zero the unused tail of a partial floppy BIOS write |
+| [0216](0216-bios-floppy-result-id.patch) · [解説](0216-bios-floppy-result-id.md) | バグ修正 | 最終セクタの次の番地と転送したヘッドを区別し、転送不足を通知 | Report the next floppy ID, last transfer head and early end of cylinder |
+| [0217](0217-bios-floppy-mode-bits.patch) · [解説](0217-bios-floppy-mode-bits.md) | バグ修正 | 640 KB 用の片面・両面とトラック密度を 4 台それぞれに反映 | Apply all four floppy side and track density settings from AL |
+| [0218](0218-bios-floppy-id-wrap.patch) · [解説](0218-bios-floppy-id-wrap.md) | バグ修正 | フロッピーで ID を一周分読むと勝手に隣のトラックへ進む問題を修正 | Keep repeated BIOS READ ID calls on the selected floppy track |
+| [0219](0219-bios-floppy-request-eot.patch) · [解説](0219-bios-floppy-request-eot.md) | バグ修正 | 以前の FDC 操作のセクタ数で別のディスクへの転送が失敗する問題を修正 | Keep an old FDC end-of-track value out of BIOS transfers |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

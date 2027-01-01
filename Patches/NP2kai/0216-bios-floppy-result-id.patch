@@ -1,0 +1,132 @@
+Subject: bios/bios1b: separate the floppy result ID from the transfer head
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Advance CHRN in one place for read, write and verify.
+At the end of a track, transfer on head one only when MT on
+head zero still has data to move. Report end of cylinder (30h)
+when terminal count was not reached. Keep the diagnostic read
+compatibility branch and the direct controller path.
+
+Why: A read ending on side zero could report side one in ST0.
+VERIFY and WRITE DATA could leave R one beyond the final ID.
+Some overlong reads returned success with an incomplete buffer.
+
+Check: Compare CHRN and ST0 on both sides of an eight-sector
+disk with and without MT. Stop at byte 1024, continue one byte
+and request more than a cylinder. See PC-9800 Technical Data
+Book, BIOS (1992), pp. 232, 241, 250 and 259.
+
+--- a/bios/bios1b.c
++++ b/bios/bios1b.c
+@@ -138,4 +138,5 @@
+   FDCBIOS_READERROR,
+   FDCBIOS_WRITEERROR,
++  FDCBIOS_END,
+   FDCBIOS_NONREADY,
+   FDCBIOS_WRITEPROTECT
+@@ -185,4 +186,5 @@
+     break;
+ 
++  case FDCBIOS_END:
+   case FDCBIOS_WRITEERROR:
+     fdc.stat[fdc.us] |= FDCRLT_IC0 | FDCRLT_EN;
+@@ -277,4 +279,32 @@
+ #endif
+ 
++/* The result ID points ahead, but ST0 still names the head that
++ * transferred the last byte. Select side one only if data remains. */
++static BRESULT biosfd_next(REG8 eot, UINT remaining) {
++  if (fdc.R++ != eot) {
++    return SUCCESS;
++  }
++  fdc.R = 1;
++  if (CPU_AH & 0x80) {
++    fdc.H ^= 1;
++    if (!fdc.hd) {
++      if (remaining) {
++        fdc.hd = 1;
++        if (biosfd_seek(fdc.treg[fdc.us], 0) != SUCCESS) {
++          fddlasterror = 0xe0;
++          return FAILURE;
++        }
++      }
++      return SUCCESS;
++    }
++  }
++  fdc.C++;
++  if (remaining) {
++    fddlasterror = 0x30; /* End of cylinder before terminal count. */
++    return FAILURE;
++  }
++  return SUCCESS;
++}
++
+ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
+ 
+@@ -414,11 +444,6 @@
+       size -= accesssize;
+       mtr_r += accesssize;
+-      if ((fdc.R++ == (UINT8)para) && (CPU_AH & 0x80) && (!fdc.hd)) {
+-        fdc.hd = 1;
+-        fdc.H = 1;
+-        fdc.R = 1;
+-        if (biosfd_seek(fdc.treg[fdc.us], 0) != SUCCESS) {
+-          break;
+-        }
++      if (biosfd_next((UINT8)para, size) != SUCCESS) {
++        break;
+       }
+     }
+@@ -427,6 +452,6 @@
+       result = FDCBIOS_SUCCESS;
+     } else {
+-      ret_ah = 0xc0;
+-      result = FDCBIOS_READERROR;
++      ret_ah = (fddlasterror == 0x30) ? 0x30 : 0xc0;
++      result = (ret_ah == 0x30) ? FDCBIOS_END : FDCBIOS_READERROR;
+     }
+     break;
+@@ -506,11 +531,6 @@
+       size -= accesssize;
+       mtr_r += accesssize;
+-      if ((fdc.R++ == (UINT8)para) && (CPU_AH & 0x80) && (!fdc.hd)) {
+-        fdc.hd = 1;
+-        fdc.H = 1;
+-        fdc.R = 1;
+-        if (biosfd_seek(fdc.treg[fdc.us], 0) != SUCCESS) {
+-          break;
+-        }
++      if (biosfd_next((UINT8)para, size) != SUCCESS) {
++        break;
+       }
+     }
+@@ -583,20 +603,6 @@
+       size -= accesssize;
+       mtr_r += accesssize;
+-      if (fdc.R++ == (UINT8)para) {
+-        if ((CPU_AH & 0x80) && (!fdc.hd)) {
+-          fdc.hd = 1;
+-          fdc.H = 1;
+-          fdc.R = 1;
+-          if (biosfd_seek(fdc.treg[fdc.us], 0) != SUCCESS) {
+-            break;
+-          }
+-        }
+-#if 1
+-        else {
+-          fdc.C++;
+-          fdc.R = 1;
+-          break;
+-        }
+-#endif
++      if (biosfd_next((UINT8)para, size) != SUCCESS) {
++        break;
+       }
+     }
+@@ -620,5 +626,5 @@
+     else {
+       ret_ah = fddlasterror; // 0xc0;
+-      result = FDCBIOS_READERROR;
++      result = (ret_ah == 0x30) ? FDCBIOS_END : FDCBIOS_READERROR;
+     }
+     break;

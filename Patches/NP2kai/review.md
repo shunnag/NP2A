@@ -90,6 +90,11 @@ Scripts/patch-upstream --check
 | [0205](0205-bios-scsi-sense-heads.patch) | — | AH=84h の DH と CX を確認し、AH=24h で変更した設定が上書きされないことも調べる。 |
 | [0206](0206-disk-image-transfer-range.patch) | — | 固定 VHD の末尾で 512 と 513 バイトを比較。範囲外の初期化でも画像を伸ばさないことを確認する。 |
 | [0207](0207-disk-image-geometry.patch) | — | HDI と NHD の開始位置、他形式のセクタ総数、サイズ値の境界を照合する。 |
+| [0215](0215-bios-floppy-padding.patch) | — | 2HD の 1,024 バイト単位で先頭 37 バイトを書き、残りが 0、隣接セクタは変更なしになることを確認する。 |
+| [0216](0216-bios-floppy-result-id.patch) | — | 単一・複数トラック指定で結果の C/H/R/N と ST0 の HD を比較し、シリンダを超えた転送が 30h で止まることを確認する。 |
+| [0217](0217-bios-floppy-mode-bits.patch) | — | AX=0E15h、8E1Ah の順に設定し、0493h が A5h となりドライブ選択や 05CAh が変わらないことを確認する。 |
+| [0218](0218-bios-floppy-id-wrap.patch) | — | 2HD のシリンダ 76 で最初だけシークし、その後の READ ID がヘッドもシリンダも変えずに一周することを確認する。 |
+| [0219](0219-bios-floppy-request-eot.patch) | — | EOT=18 の直後に 8 セクタの 2HD へ BIOS で書き、FDC 直接操作の範囲検査が維持されることも確認する。 |
 
 ## 画面・入力
 

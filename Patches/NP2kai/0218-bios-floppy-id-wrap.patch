@@ -1,0 +1,38 @@
+Subject: bios/bios1b: keep raw floppy READ ID on the selected track
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Wrap the BIOS rotational index for the common raw and DCP
+image reader. Start boot detection at the beginning of the track.
+Keep direct FDC access and custom sector ID lists separate.
+
+Why: After a revolution the common FDC helper can advance the
+cylinder or flip the head. Repeated INT 1Bh READ ID calls could
+then report tracks beyond the last one without a seek. See
+PC-9800 Technical Data Book, BIOS (1992), pp. 252 and 270.
+
+Check: Seek to cylinder 76 on a 77-cylinder 2HD and issue READ ID
+more than eight times. Check both heads. The IDs rotate on the
+same track irrespective of the previous FDC multi-track bit.
+
+--- a/bios/bios1b.c
++++ b/bios/bios1b.c
+@@ -646,4 +646,13 @@
+       }
+     }
++#ifdef SUPPORT_KAI_IMAGES
++    /* The common raw-image READ ID helper can step to the next
++     * track for direct FDC users. INT 1Bh stays on this track. */
++    if ((fddfile[fdc.us].type == DISKTYPE_BETA ||
++         fddfile[fdc.us].type == DISKTYPE_DCP) &&
++        fdc.crcn >= fddfile[fdc.us].inf.xdf.sectors) {
++      fdc.crcn = 0;
++    }
++#endif
+     if (fdd_readid()) {
+       ret_ah = fddlasterror; // 0xa0;
+@@ -732,4 +741,5 @@
+     return (0);
+   }
++  fdc.crcn = 0;
+   fdc.hd = 0;
+   fdc.mf = 0x40; // とりあえず MFMモードでリード

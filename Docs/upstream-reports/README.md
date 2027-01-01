@@ -36,3 +36,4 @@ These are working notes for upstream. Draft numbers are independent of patch num
 | [26](26-fixed-disk.md) | Fixed-disk VERIFY, retry policy, CHS, SCSI SENSE and image end checks | [0202](../../Patches/NP2kai/0202-bios-disk-verify.patch)–[0207](../../Patches/NP2kai/0207-disk-image-geometry.patch) |
 | [27](27-gdc-reset-pitch.md) | GDC RESET, 16-entry FIFO, 72020 PH and text refresh | [0208](../../Patches/NP2kai/0208-gdc-reset-parameters.patch)–[0212](../../Patches/NP2kai/0212-gdc-master-pitch-redraw.patch) |
 | [28](28-text-cursor.md) | Cursor shape changes and underline colours in double-width text | [0213](../../Patches/NP2kai/0213-text-wide-underline.patch) · [0214](../../Patches/NP2kai/0214-text-cursor-shape.patch) |
+| [29](29-floppy-bios.md) | Floppy padding, final ID, end of cylinder, drive masks and repeated READ ID | [0215](../../Patches/NP2kai/0215-bios-floppy-padding.patch)–[0219](../../Patches/NP2kai/0219-bios-floppy-request-eot.patch) |

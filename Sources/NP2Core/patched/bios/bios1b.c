@@ -56,6 +56,14 @@ void fddbios_equip(REG8 type, BOOL clear) {
   SETBIOSMEM16(MEMW_DISK_EQUIP, diskequip);
 }
 
+/* Each image request below is a single sector. The BIOS loop
+ * handles its own EOT using the parameter table. Never inherit an
+ * old port command's EOT from a different image or drive. */
+static BRESULT biosfd_readsector(void) {
+  fdc.eot = fdc.R;
+  return fdd_read();
+}
+
 static void biosfd_setchrn(void) {
 
   fdc.C = CPU_CL;
@@ -137,6 +145,7 @@ enum {
   FDCBIOS_SEEKERROR,
   FDCBIOS_READERROR,
   FDCBIOS_WRITEERROR,
+  FDCBIOS_END,
   FDCBIOS_NONREADY,
   FDCBIOS_WRITEPROTECT
 };
@@ -184,6 +193,7 @@ static void fdd_int(int result) {
     fdcsend_error7();
     break;
 
+  case FDCBIOS_END:
   case FDCBIOS_WRITEERROR:
     fdc.stat[fdc.us] |= FDCRLT_IC0 | FDCRLT_EN;
     fdcsend_error7();
@@ -276,6 +286,34 @@ static void b0patch(void) {
 static void b0clr(void) { b0p.flg = FALSE; }
 #endif
 
+/* The result ID points ahead, but ST0 still names the head that
+ * transferred the last byte. Select side one only if data remains. */
+static BRESULT biosfd_next(REG8 eot, UINT remaining) {
+  if (fdc.R++ != eot) {
+    return SUCCESS;
+  }
+  fdc.R = 1;
+  if (CPU_AH & 0x80) {
+    fdc.H ^= 1;
+    if (!fdc.hd) {
+      if (remaining) {
+        fdc.hd = 1;
+        if (biosfd_seek(fdc.treg[fdc.us], 0) != SUCCESS) {
+          fddlasterror = 0xe0;
+          return FAILURE;
+        }
+      }
+      return SUCCESS;
+    }
+  }
+  fdc.C++;
+  if (remaining) {
+    fddlasterror = 0x30; /* End of cylinder before terminal count. */
+    return FAILURE;
+  }
+  return SUCCESS;
+}
+
 static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
 
   REG8 ret_ah = 0x60;
@@ -292,6 +330,22 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
   UINT8 mtr_c;
   UINT mtr_r;
   UINT fmode;
+
+  /* SET MODE: AL carries four unit bits, not a selected drive.
+   * This is a BIOS setting for 640 KB media on the 1 MB interface. */
+  if ((CPU_AH & 0x0f) == 0x0e) {
+    if (type != 1 || !(fdc.chgreg & 1) || (CPU_AH & 0x70)) {
+      return 0x40;
+    }
+    if (CPU_AH & 0x80) {
+      mem[MEMB_F2HD_MODE] = (UINT8)((mem[MEMB_F2HD_MODE] & 0x0f) |
+                                    ((CPU_AL & 0x0f) << 4));
+    } else {
+      mem[MEMB_F2HD_MODE] = (UINT8)((mem[MEMB_F2HD_MODE] & 0xf0) |
+                                    (CPU_AL & 0x0f));
+    }
+    return 0;
+  }
 
   mtr_c = fdc.ncn;
   mtr_r = 0;
@@ -398,7 +452,7 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
 				else {
 					accesssize = size;
 				}
-				if (fdd_read()) {
+				if (biosfd_readsector()) {
 					break;
 				}
 #ifdef SUPPORT_KAI_IMAGES
@@ -413,21 +467,16 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
 #endif
       size -= accesssize;
       mtr_r += accesssize;
-      if ((fdc.R++ == (UINT8)para) && (CPU_AH & 0x80) && (!fdc.hd)) {
-        fdc.hd = 1;
-        fdc.H = 1;
-        fdc.R = 1;
-        if (biosfd_seek(fdc.treg[fdc.us], 0) != SUCCESS) {
-          break;
-        }
+      if (biosfd_next((UINT8)para, size) != SUCCESS) {
+        break;
       }
     }
     if (!size) {
       ret_ah = 0x00;
       result = FDCBIOS_SUCCESS;
     } else {
-      ret_ah = 0xc0;
-      result = FDCBIOS_READERROR;
+      ret_ah = (fddlasterror == 0x30) ? 0x30 : 0xc0;
+      result = (ret_ah == 0x30) ? FDCBIOS_END : FDCBIOS_READERROR;
     }
     break;
 
@@ -493,25 +542,25 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
       break;
     }
     while (size) {
+      fdc.eot = fdc.R;
       if (size > secsize) {
         accesssize = secsize;
       } else {
         accesssize = size;
       }
       MEML_READS(addr, fdc.buf, accesssize);
+      /* WRITE DATA pads the last partial sector, even after a read. */
+      if (accesssize < secsize) {
+        ZeroMemory(fdc.buf + accesssize, secsize - accesssize);
+      }
       if (fdd_write()) {
         break;
       }
       addr += accesssize;
       size -= accesssize;
       mtr_r += accesssize;
-      if ((fdc.R++ == (UINT8)para) && (CPU_AH & 0x80) && (!fdc.hd)) {
-        fdc.hd = 1;
-        fdc.H = 1;
-        fdc.R = 1;
-        if (biosfd_seek(fdc.treg[fdc.us], 0) != SUCCESS) {
-          break;
-        }
+      if (biosfd_next((UINT8)para, size) != SUCCESS) {
+        break;
       }
     }
     if (!size) {
@@ -566,7 +615,7 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
 				else {
 					accesssize = size;
 				}
-				if (fdd_read()) {
+				if (biosfd_readsector()) {
 					break;
 				}
 #ifdef SUPPORT_KAI_IMAGES
@@ -582,22 +631,8 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
       addr += accesssize;
       size -= accesssize;
       mtr_r += accesssize;
-      if (fdc.R++ == (UINT8)para) {
-        if ((CPU_AH & 0x80) && (!fdc.hd)) {
-          fdc.hd = 1;
-          fdc.H = 1;
-          fdc.R = 1;
-          if (biosfd_seek(fdc.treg[fdc.us], 0) != SUCCESS) {
-            break;
-          }
-        }
-#if 1
-        else {
-          fdc.C++;
-          fdc.R = 1;
-          break;
-        }
-#endif
+      if (biosfd_next((UINT8)para, size) != SUCCESS) {
+        break;
       }
     }
     if (!size) {
@@ -619,7 +654,7 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
 #endif
     else {
       ret_ah = fddlasterror; // 0xc0;
-      result = FDCBIOS_READERROR;
+      result = (ret_ah == 0x30) ? FDCBIOS_END : FDCBIOS_READERROR;
     }
     break;
 
@@ -645,6 +680,15 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
         break;
       }
     }
+#ifdef SUPPORT_KAI_IMAGES
+    /* The common raw-image READ ID helper can step to the next
+     * track for direct FDC users. INT 1Bh stays on this track. */
+    if ((fddfile[fdc.us].type == DISKTYPE_BETA ||
+         fddfile[fdc.us].type == DISKTYPE_DCP) &&
+        fdc.crcn >= fddfile[fdc.us].inf.xdf.sectors) {
+      fdc.crcn = 0;
+    }
+#endif
     if (fdd_readid()) {
       ret_ah = fddlasterror; // 0xa0;
       break;
@@ -697,17 +741,6 @@ static REG8 fdd_operate(REG8 type, REG8 rpm, BOOL ndensity) {
     }
     ret_ah = 0x00;
     break;
-
-  case 0x0e:             // ver0.78
-    if (CPU_AH & 0x80) { // 密度設定
-      mem[fmode] &= 0x0f;
-      mem[fmode] |= (UINT8)((CPU_AH & 0x0f) << 4);
-    } else { // 面設定
-      mem[fmode] &= 0xf0;
-      mem[fmode] |= (UINT8)(CPU_AH & 0x0f);
-    }
-    ret_ah = 0x00;
-    break;
   }
   fdd_int(result);
   if (mtr_c != fdc.ncn) {
@@ -731,6 +764,7 @@ static UINT16 boot_fd1(REG8 type, REG8 rpm) {
   if (biosfd_seek(0, 0) != SUCCESS) {
     return (0);
   }
+  fdc.crcn = 0;
   fdc.hd = 0;
   fdc.mf = 0x40; // とりあえず MFMモードでリード
   if (fdd_readid()) {
@@ -748,7 +782,7 @@ static UINT16 boot_fd1(REG8 type, REG8 rpm) {
   fdc.R = 1;
   bootseg = (UINT16)(pos >> 4);
   while (remain) {
-    if (fdd_read()) {
+    if (biosfd_readsector()) {
       return (0);
     }
     if (fdc.N < 3) {
