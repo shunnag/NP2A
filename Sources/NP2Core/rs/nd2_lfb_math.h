@@ -91,7 +91,7 @@ static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t
     return (uint16_t)(((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31));
 }
 
-enum { ND2_LFB_PASS, ND2_LFB_REJECT_Z, ND2_LFB_REJECT_KEY, ND2_LFB_REJECT_ALPHA };
+enum { ND2_LFB_PASS, ND2_LFB_REJECT_Z, ND2_LFB_REJECT_KEY, ND2_LFB_REJECT_ALPHA, ND2_LFB_REJECT_STENCIL };
 static inline unsigned nd2_lfb_test_pixel(const ND2Lfb *p, ND2LfbSample s, unsigned stored)
 {
     if (p->mode && !nd2_lfb_alpha(p) && !nd2_lfb_compare(p->compare, p->mode >= 3 ? p->depth : s.z, stored))

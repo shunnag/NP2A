@@ -323,16 +323,17 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     print("RS-GPU Glide 16/32-bit swap history: save/load, DAC, checksum and missing record OK", flush=True)
 
     # The five 24-bit counters are independent of buffer swaps and the DAC.
-    for suffix in ("", "-history-smooth-ramp", "-stipple", "-history-smooth-ramp-stipple"):
-        mode = "565-stats" + suffix
-        stippled = "-stipple" in suffix
+    for mode in ("565-stats", "565-stats-history-smooth-ramp", "565-stats-stipple",
+                 "565-stats-history-smooth-ramp-stipple", "xrgb-stats", "xrgb-stats-history-ramp"):
+        stippled = "-stipple" in mode
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
         size, = struct.unpack_from("<I", data, start - 4)
-        slot = start + 36 + 0x300002 + 4 + (8 if "-history" in suffix else 0)
+        written = 0x300002 if mode.startswith("565") else 0x300004
+        slot = start + 36 + written + 4 + (8 if "-history" in mode else 0)
         checksum = start + size - 4
-        end = slot + 20 + (8 if stippled else 0) + (768 if "-ramp" in suffix else 0)
+        end = slot + 20 + (8 if stippled else 0) + (768 if "-ramp" in mode else 0)
         if checksum != end or not data[start + 7] & 1 or bool(data[start + 6] & 128) != stippled:
             raise SystemExit("Unexpected Glide stats flag or state size")
         if struct.unpack_from("<5I", data, slot) != (15, 1, 2, 3, 9):
@@ -344,6 +345,14 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         b[slot+11] = 1
         struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
         invalid(mode + "-overflow", b)
+        if mode.startswith("xrgb"):
+            # Valid CRC and stipple sequence, but only supported in 16-bit modes.
+            b = bytearray(data)
+            b[start+6] |= 128
+            b[slot+20:slot+20] = struct.pack("<II", 2, 0x52f80069)
+            struct.pack_into("<I", b, start - 4, size + 8)
+            struct.pack_into("<I", b, checksum + 8, crc32c(b[start:checksum+8]) ^ 0xffffffff)
+            invalid(mode + "-stipple", b)
         if stippled:
             if struct.unpack_from("<II", data, slot + 20) != (2, 0x52f80069):
                 raise SystemExit("Incorrect stipple position")
@@ -356,7 +365,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                 struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
                 invalid(mode + "-" + name, b)
         run(f"restore-{mode}", malformed=bad)
-    print("RS-GPU Glide statistics: control, wrap, stipple, history, DAC, checksum and valid range OK", flush=True)
+    print("RS-GPU Glide 16/32-bit statistics: control, wrap, stipple, history, DAC, checksum and valid range OK", flush=True)
 
     # Save the hardware pointer with a flipped page, a live lock and
     # a filtered mode. Corrupt the trailer independently of the CRC.

@@ -1129,7 +1129,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 RS8DepthResult result = rs8_test_ds_ref(ds, *dst, z, ref_z, s->z ? s->compare_z : 0, s->write_z);
                 *dst = result.value;
                 if (!result.passed) {
-                    ++fail;
+                    if (r->perf && !result.stencil_passed) ++masked;
+                    else ++fail;
                     continue;
                 }
             } else if (s->z && s->write_z) aux[x] = (uint16_t)z;

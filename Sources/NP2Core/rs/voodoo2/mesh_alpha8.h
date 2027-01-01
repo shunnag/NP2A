@@ -581,7 +581,7 @@
         // With stencil off, a failed depth test cannot modify either
         // word. Discard the fragment: writing back the fetched pair on
         // this early exit can zero both words on M4 Max. Keep the test
-        // here for D16; finishDepth only compares packed D24S8.
+        // here for D16. depthRejection only compares packed D24S8.
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
             !compare(m.s.compareZ, z, m.depth.d24s8 ? pixel.value.y >> 8 : pixel.value.y)) {
             discard_fragment();

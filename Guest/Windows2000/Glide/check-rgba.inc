@@ -159,9 +159,14 @@ static BOOL rgba_screens(HWND window)
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
         step = "RGBA open";
-        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, 0);
+        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, stats32_test || no_stats32);
         if (!context || !setup3(context) || open(window, modes[i], 0, 0, 0, 0xff, 2, 0) ||
             !grSelectContext(context)) return FALSE;
+        if (stats32_test && !counters32()) return FALSE;
+        if (no_stats32) {
+            step = "Unsupported ARGB counters";
+            if (grReset(0x1d) || !unavailable32()) return FALSE;
+        }
         if (history_test && !check_scanout(i)) return FALSE;
         if (no_history32) {
             step = "Unsupported RGBA swap history";

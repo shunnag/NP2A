@@ -309,11 +309,12 @@ bool rs_nd2_save(STFLAGH file)
         header.state.mode |= HISTORY_MODE;
     }
     if (rs_nd2.counting_pixels) {
-        if (!rs_nd2.gpu || header.state.active != ND2_RGB565 || !nd2_stats_valid(rs_nd2.stats)) return false;
+        if (!rs_nd2.gpu || !nd2_paged(header.state.active) || !nd2_stats_valid(rs_nd2.stats)) return false;
         header.state.mode |= STATS_MODE;
     }
     if (rs_nd2.stipple.mode) {
-        if (!rs_nd2.counting_pixels || !nd2_stipple_valid(rs_nd2.stipple.mode)) return false;
+        if (!rs_nd2.counting_pixels || header.state.active != ND2_RGB565 ||
+            !nd2_stipple_valid(rs_nd2.stipple.mode)) return false;
         header.state.mode |= STIPPLE_MODE;
     }
     if (rs_nd2.smooth || rs_nd2.argb1555) {
@@ -449,9 +450,9 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     bool recording = !!(header.state.mode & HISTORY_MODE);
     if (recording && (!rs_nd2.gpu || !rs_nd2.display_clock || !nd2_paged(header.state.active))) return false;
     bool counting = !!(header.state.mode & STATS_MODE);
-    if (counting && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;
+    if (counting && (!rs_nd2.gpu || !nd2_paged(header.state.active))) return false;
     bool stippled = !!(header.state.mode & STIPPLE_MODE);
-    if (stippled && !counting) return false;
+    if (stippled && (!counting || header.state.active != ND2_RGB565)) return false;
     bool smooth = !!(header.state.mode & FILTER_MODE);
     bool argb1555 = !!(header.state.mode & ARGB1555_MODE);
     if ((smooth || argb1555) && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;

@@ -1,15 +1,15 @@
-// A 565 Glide context counts fragments without forcing a flip. Compare
+// A Glide context counts fragments without forcing a flip. Compare
 // a known number of pixels for every path, including a late device error.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 enum StatsPath { ST_CPU, ST_COMPUTE, ST_RENDER, ST_UNIFORM, ST_DEFER, ST_FAIL, ST_LATE };
 
-static void glide_pixel_stats(enum StatsPath path, bool pattern)
+static void glide_pixel_stats(enum StatsPath path, bool wide, bool pattern)
 {
     extern unsigned rs8_metal_face_entries(bool);
     enum { W = 288, H = 256, AREA = 280*248, PORT = ND2_CONTROL + ND2_STATS_CONTROL };
     ND2 d;
     assert(!rs8_pending() && nd2_create(&d, mesh_page, NULL) && d.output);
-    d.state.active = ND2_RGB565;
+    d.state.active = wide ? ND2_XRGB : ND2_RGB565;
     d.gpu = calloc(1, ND2_GPU_BYTES);
     d.gpu_finish = rs8_flush;
     nd2_write(&d, PORT, 4, ND2_STATS_START);
@@ -23,10 +23,21 @@ static void glide_pixel_stats(enum StatsPath path, bool pattern)
         .clear = 2, .clear_z = 0x3f800000,
         .style = {.z = 1, .write_z = 1, .compare_z = 2, .cull = 1, .shade = 2,
                   .test = 1, .compare = 5, .reference = 128, .stage = {.color = 1, .alpha = 1}}};
+    if (wide) {
+        q.op |= RS8_D24S8;
+        q.version = RS8_VERSION_XRGB;
+    }
     RS8Target target;
     assert(rs8_target(&target, NULL, 1, &d, &q));
     rs8_clear(&target);
     assert(!d.stats.input && d.stats.output == W*H);
+    if (wide) {
+        // Reject odd columns before the Z comparison. Alpha and chroma
+        // failures still happen before stencil. Preserve the stencil bit.
+        target.depth = (RS8Depth9){1, 3, 1, 1, 1, 0, 255, 255};
+        for (unsigned y = 0; y < H; ++y) for (unsigned x = 1; x < W; x += 2)
+            target.view[0].d24s8[y*ND2_GPU_PITCH + x] |= 1;
+    }
     target.scissor = (RS8Rect){3, 7, 283, 255};
     target.clip_tl = true;
     target.counting = path == ST_CPU;
@@ -75,12 +86,20 @@ static void glide_pixel_stats(enum StatsPath path, bool pattern)
         bool active = x >= 3 && x < 283 && y >= 7 && y < 255;
         if (pattern && !(rows[y%4] & (128u >> (x%8)))) active = false;
         unsigned at = y*ND2_GPU_PITCH + x;
-        assert((d.gpu[at] != 0) == active);
-        assert((d.gpu[at + ND2_GPU_WORDS] != 0xffff) == active);
+        if (wide) {
+            if (x & 1) active = false;
+            assert((target.view[0].xrgb[at] != 0) == active);
+            assert((target.view[0].d24s8[at] >> 8 != 0xffffff) == active);
+            assert((target.view[0].d24s8[at] & 255) == (x & 1));
+        } else {
+            assert((d.gpu[at] != 0) == active);
+            assert((d.gpu[at + ND2_GPU_WORDS] != 0xffff) == active);
+        }
         passed += active;
     }
-    assert(passed == (pattern ? 13 * (AREA/32) : AREA));
-    assert(d.stats.chroma == (killed ? passed : 0) && d.stats.alpha == (killed ? passed : 2*passed));
+    unsigned tested = pattern ? 13 * (AREA/32) : AREA;
+    assert(passed == (wide ? tested/2 : tested));
+    assert(d.stats.chroma == (killed ? tested : 0) && d.stats.alpha == (killed ? tested : 2*tested));
     assert(d.stats.depth == passed && d.stats.output == passed + W*H);
     assert(rs8_stats.replays == replay + (fail || late_error));
     assert(rs8_stats.batches == batches + (path != ST_CPU && !fail && !late_error));

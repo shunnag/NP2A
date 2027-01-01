@@ -339,7 +339,7 @@
         if (s.test && !rs8_alpha_test(s.cmp, src.w, s.reference,
                                       !m.program && (m.direct & RS8_FILTER_5))) return pixel;
         uint depth = pixel.value.y;
-        bool visible = finishDepth(m, z, depth, back);
+        bool visible = depthRejection(m, z, depth, back, 0u) == 0;
         pixel.value.y = depth;
         if (!visible) return pixel;
         if (s.specular) src.rgb = saturate(src.rgb + second.rgb);

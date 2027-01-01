@@ -117,3 +117,90 @@ static BOOL check_pixel_stats(void)
     tile(1, 0xffffff00);
     return reset_perf() && perf_is(0, 0, 0, 0, 0);
 }
+
+#ifdef RS_GLIDE3
+static BOOL unavailable32(void)
+{
+    for (unsigned id = 0x18; id <= 0x1c; ++id) {
+        int value = -1;
+        if (grGet(id, 4, &value) || value != -1) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL counters32(void)
+{
+    enum { N = SIDE*SIDE };
+    FillExt3 clear = (FillExt3)grGetProcAddress("grBufferClearExt");
+    FuncExt3 func = (FuncExt3)grGetProcAddress("grStencilFuncExt");
+    WriteExt3 write = (WriteExt3)grGetProcAddress("grStencilMaskExt");
+    OpExt3 op = (OpExt3)grGetProcAddress("grStencilOpExt");
+    if (!clear || !func || !write || !op) {
+        missing_extension = "ARGB8888 counters with D24S8";
+        return FALSE;
+    }
+    BYTE initial[512];
+    grGlideGetState(initial);
+    step = "ARGB reset";
+    if (!reset_perf() || !perf_is(0,0,0,0,0)) return FALSE;
+    grEnable(7);
+    grDepthBufferMode(1);
+    grDepthMask(TRUE);
+    write(255);
+    op(0,0,0);
+    grClipWindow(LEFT, TOP, LEFT + 2*SIDE, TOP + SIDE);
+    clear(0, 0, 0xffffff, 0x63);
+    if (!perf_is(0,0,0,0,2*N)) return FALSE;
+
+    // Two adjacent triangles for each outcome. The sixth draw passes
+    // with a depth write and all four colour channels masked off.
+    step = "ARGB fragments";
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    func(2, 0x63, 255);
+    grDepthBufferFunction(7);
+    tile(0, 0xff00ff00);
+    grDepthBufferFunction(0);
+    tile(0, 0xff0000ff);
+    func(2, 0x36, 255);
+    tile(0, 0xff00ffff);
+    func(2, 0x63, 255);
+    grDepthBufferFunction(7);
+    grAlphaTestReferenceValue(128);
+    grAlphaTestFunction(4);
+    tile(1, 0x2000ff00);
+    grChromakeyValue(0xffff00ff);
+    grChromakeyMode(1);
+    tile(1, 0xffff00ff);
+    grColorMask(FALSE, FALSE);
+    tile(0, 0xffffff00);
+    if (!perf_is(6*N,N,N,N,4*N) || !rgba_pixel(BACK, LEFT, TOP, 0xff00ff00)) return FALSE;
+
+    step = "ARGB LFB tests";
+    grColorMask(TRUE, TRUE);
+    DWORD row[] = {0xffff00ff, 0x20336699, 0xff123456};
+    if (!grLfbWriteRegion(BACK, LEFT, TOP, 5, 3, 1, TRUE, 12, row) ||
+        !rgba_pixel(BACK, LEFT+2, TOP, row[2])) return FALSE;
+    grDepthBufferFunction(0);
+    if (!grLfbWriteRegion(BACK, LEFT, TOP, 5, 1, 1, TRUE, 4, row+2)) return FALSE;
+    func(2, 0x36, 255);
+    if (!grLfbWriteRegion(BACK, LEFT, TOP, 5, 1, 1, TRUE, 4, row+2)) return FALSE;
+    if (!perf_is(6*N,N+1,N+1,N+1,4*N+1)) return FALSE;
+    step = "ARGB raw region";
+    if (!grLfbWriteRegion(BACK, 4, 4, 5, 3, 1, FALSE, 12, row) ||
+        !perf_is(6*N,N+1,N+1,N+1,4*N+4)) return FALSE;
+
+    // An ordinary raw pointer can be written twice at the same address.
+    // A region size or a comparison at unlock cannot count these writes.
+    step = "ARGB raw lock";
+    Mapping2 m = {.size = sizeof m};
+    if (!grLfbLock(WRITE_BUFFER, BACK, 5, 0, FALSE, &m)) return FALSE;
+    volatile DWORD *p = m.pixels;
+    p[0] = row[2];
+    p[0] = row[2];
+    if (!grLfbUnlock(WRITE_BUFFER, BACK) || !unavailable32() || !reset_perf() ||
+        !perf_is(0,0,0,0,0)) return FALSE;
+    grGlideSetState(initial);
+    return TRUE;
+}
+#endif

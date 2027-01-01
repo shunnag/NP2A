@@ -15,7 +15,8 @@ static inline unsigned rs8_stencil_op(unsigned op, unsigned old, unsigned ref, u
     }
 }
 
-typedef struct { unsigned value, passed; } RS8DepthResult;
+// Glide reports Z failures independently of stencil rejection.
+typedef struct { unsigned value, passed, stencil_passed; } RS8DepthResult;
 
 static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
 {
@@ -48,7 +49,7 @@ static inline RS8DepthResult rs8_test_ds_ref(RS8Depth9 s, unsigned old, unsigned
         mask ^= (mask ^ next) & (s.write_mask & limit);
     }
     unsigned depth = pass && compare_z && write_z ? z : old >> 8;
-    RS8DepthResult result = {(depth << 8) | mask, pass};
+    RS8DepthResult result = {(depth << 8) | mask, pass, st};
     return result;
 }
 

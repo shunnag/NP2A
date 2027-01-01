@@ -1205,6 +1205,24 @@ with TemporaryDirectory() as folder:
             assert faces != 510 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 510
+    for flag, valid in (("glide_stats32", (9, 90, 24, 66, 180)), ("glide_nostats32", (0, 0, 18, 48, 144))):
+        for i in range(-1, len(valid)):
+            for delta in (-1, 1):
+                sample = list(valid)
+                if i >= 0:
+                    sample[i] += delta
+                if 0 <= i < 2 and not valid[i]:
+                    sample[:2] = [3, 0]
+                starts, reads, ends, draws, faces = sample
+                counters = f"RS8 Glide counters starts={starts} reads={reads}\n" if starts else ""
+                (path / "log").write_text(counters + f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
+                                          "direct=0 replays=0 replayed=0 refused=0\n")
+                try:
+                    app["check_raster"](path, 0, "metal", glide=True, **{flag: True})
+                except SystemExit:
+                    assert i >= 0
+                else:
+                    assert i < 0
     for api, starts, reads, total in ((2, 9, 18, 546), (3, 9, 90, 546), (21, 18, 12, 12)):
         for count, faces in ((0, total), (reads-1, total), (reads, total-1), (reads, total)):
             counters = f"RS8 Glide counters starts={starts} reads={count}\n" if count else ""
@@ -2671,6 +2689,10 @@ with TemporaryDirectory() as folder:
     old = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                           "--glide-api", "3", "--glide-nohistory32"])
     assert old.glide_mode == "nohistory32" and not old.glide_history32
+    for opt in ("stats32", "nostats32"):
+        parsed = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                 "--glide-api", "3", "--glide-" + opt])
+        assert parsed.glide_mode == opt and not parsed.glide_stats
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
                           "--glide-history32", "--glide-rgba"], capture_output=True)
     assert bad.returncode == 2 and b"--glide-history32 requires" in bad.stderr, bad.stderr
@@ -2854,6 +2876,8 @@ with TemporaryDirectory() as folder:
         (["--glide-history"], b"--glide-history requires"),
         (["--glide-history32"], b"--glide-history32 requires"),
         (["--glide-nohistory32"], b"--glide-nohistory32 requires"),
+        (["--glide-stats32"], b"--glide-stats32 requires"),
+        (["--glide-nostats32"], b"--glide-nostats32 requires"),
         (["--glide-stats"], b"--glide-stats requires"),
         (["--glide-stipple"], b"--glide-stipple requires"),
         (["--glide-front"], b"--glide-front requires"),

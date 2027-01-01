@@ -511,10 +511,16 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         EngReleaseSemaphore(lock);
         return ok ? RS8_GLIDE_STIPPLE_REPLY : 0;
     }
+    BOOL timed_pages = enabled && owner && owner->glide_timing && primary->bpp == 16;
+#ifdef RS_XPDM_DDI9
+    // A desktop copy or an offscreen ARGB texture never flips the
+    // display. Require the opt-in on a fullscreen colour chain.
+    if (enabled && owner && primary->bpp == 32)
+        timed_pages = owner->glide_chain32 && owner->glide_rgba && owner->glide_timing;
+#endif
     if (stats) {
         BOOL stop = escape == RS8_GLIDE_STATS_OFF;
-        BOOL ok = enabled && primary->registers && primary->bpp == 16 && owner &&
-                  owner->glide_timing && (!owner->failed || stop) && (!read_stats || owner->glide_stats) &&
+        BOOL ok = timed_pages && primary->registers && (!owner->failed || stop) && (!read_stats || owner->glide_stats) &&
                   nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_GLIDE_STATS);
         if (ok) {
             volatile ULONG *r = primary->registers;
@@ -535,14 +541,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         return ok ? RS8_GLIDE_STATS_REPLY : 0;
     }
     if (history) {
-        BOOL pages = enabled && owner && owner->glide_timing && primary->bpp == 16;
-#ifdef RS_XPDM_DDI9
-        // A desktop copy or an offscreen ARGB texture never flips the
-        // display. Require the opt-in on a fullscreen colour chain.
-        if (enabled && owner && primary->bpp == 32)
-            pages = owner->glide_chain32 && owner->glide_rgba && owner->glide_timing;
-#endif
-        BOOL ok = pages && primary->registers && (!owner->failed || escape == RS8_GLIDE_HISTORY_OFF) &&
+        BOOL ok = timed_pages && primary->registers && (!owner->failed || escape == RS8_GLIDE_HISTORY_OFF) &&
                   nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_GLIDE_HISTORY);
         if (ok) {
             volatile ULONG *r = primary->registers;

@@ -390,16 +390,18 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     template<class M> inline uint encodeDepth(M &m, float z) {
         return m.depth.d24s8 ? rs8_z24(z) : rs8_z(z);
     }
-    template<class M> inline bool finishDepth(M &m, uint z, thread uint &depth, bool back) {
+    template<class M> inline uint depthRejection(M &m, uint z, thread uint &depth, bool back, uint features) {
         if (m.depth.d24s8) {
             RS8Depth9 ds = rs8_stencil_side(m.depth, back);
             uint refZ = rs8_depth_ref(z, m.s.z, m.s.bias);
             RS8DepthResult r = rs8_test_ds_ref(ds, depth, z, refZ, m.s.z ? m.s.compareZ : 0, m.s.writeZ);
             depth = r.value;
-            return r.passed != 0;
+            // Event 5 counts an input without a Z, alpha or key failure.
+            if ((features & 4194304u) && !r.stencil_passed) return 5;
+            return r.passed ? 0 : 2;
         }
         if (m.s.z && m.s.writeZ) depth = z;
-        return true;
+        return 0;
     }
     inline uint glidePack(float4 src) {
         uint4 v = uint4(saturate(src) * 255.f + .5f);
@@ -801,7 +803,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 depth = eq ? v2_h5_alpha(s.dither, a, oldAlpha, (s.dither >> 14) & 3) :
                              v2_aux_alpha(s.bias, a, oldAlpha);
             }
-        } else if (!finishDepth(m, z, depth, (f.remainder & (1u << 27)) != 0)) return 2;
+        } else {
+            uint reject = depthRejection(m, z, depth, (f.remainder & (1u << 27)) != 0, features);
+            if (reject) return reject;
+        }
         if (s.specular || s.fog) {
             if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
             if (s.fog & 0x400u) {

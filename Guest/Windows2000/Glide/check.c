@@ -90,6 +90,7 @@ static BOOL window_test;
 static BOOL blend16_test, argb1555_test, ss8_test, ss4_test, ss_test, ss_a1_test, ss_a8_test;
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, no_history32, mirror_test;
+static BOOL stats32_test, no_stats32;
 static BOOL buffer_test, no_buffer_test, tall_test, no_tall_test;
 #endif
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
@@ -438,6 +439,8 @@ static void hold_screen(void)
 #include "check-dxt.inc"
 #include "check-video.inc"
 static BOOL check_scanout(unsigned mode);
+static BOOL unavailable32(void);
+static BOOL counters32(void);
 #include "check-rgba.inc"
 #include "check-pixel.inc"
 #include "check-buffer3.inc"
@@ -1256,6 +1259,8 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/history")) history_test = scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/history32")) history_test = rgba_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nohistory32")) no_history32 = rgba_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/stats32")) stats32_test = rgba_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nostats32")) no_stats32 = rgba_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;
 #else
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mp")) mp_test = TRUE;
@@ -1308,7 +1313,9 @@ void start(void)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB1555", frames, samples);
     else if (ok && rgba_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB8888%s", frames, samples,
-                  history_test ? " + history" : no_history32 ? " (no history)" : "");
+                  history_test ? " + history" : no_history32 ? " (no history)" :
+                  stats32_test ? " + counters" : no_stats32 ? " (no counters)" : "");
+    else if (!ok && stats32_test && *stats_error) lstrcpyA(message, stats_error);
     else if (!ok && (buffer_test || ss_test || argb1555_test || rgba_test || pixel_test || prefog_test || aux32_test || pipe32_test) && width && !missing_extension)
         wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %08x, got %08x",
                   step, width, frames + 1, failed_x, failed_y, wanted, actual);

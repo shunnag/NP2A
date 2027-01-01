@@ -2890,13 +2890,30 @@ static void linear_argb(void)
         rgb[i] = 0x76543210;
         z[i] = i == 3 ? 0x44444420 : i == 4 ? 0x12345552 : 0x1234575f;
     }
+    put(ND2_STATS_CONTROL, ND2_STATS_START);
+    assert(get(ND2_STATS_CONTROL) == ND2_STATS_START);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+    put(ND2_STIPPLE_DATA, ~0u);
+    assert(!get(ND2_STIPPLE_CONTROL) && !get(ND2_STIPPLE_DATA) && !device.stipple.mode);
     assert(bind_linear(q) == ND2_OK);
     assert(nd2_copy_forward(&device, address, (const uint8_t *)line, sizeof line));
+    assert(!get(ND2_PIXELS_IN) && get(ND2_CHROMA_FAIL) == 1 && get(ND2_Z_FAIL) == 1 &&
+           get(ND2_ALPHA_FAIL) == 1 && get(ND2_PIXELS_OUT) == 1);
     for (unsigned i = 0; i < 7; ++i) {
         assert(rgb[i] == (i == 5 ? 0x76113233 : 0x76543210));
         assert(z[i] == (i == 3 ? 0x44444427 : i == 4 ? 0x1234555d : i == 5 ? 0x12345650 : 0x1234575f));
     }
     assert(command(ND2_LFB_END) == ND2_OK);
+
+    // A covered pixel still passes when RGB is disabled. Check the
+    // stencil write and keep both clipped pixels out of the counters.
+    q.write_rgb = 0;
+    z[5] = 0x1234575f;
+    assert(bind_linear(q) == ND2_OK);
+    nd2_write(&device, address+5*4, 4, 0xff559977);
+    assert(get(ND2_PIXELS_OUT) == 2 && z[5] == 0x12345650 && rgb[5] == 0x76113233);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    put(ND2_STATS_CONTROL, ND2_STATS_STOP);
 
     // Compare against the constant but store the Z from the pixel.
     // The fractional byte of Z32 cannot leak into the stencil plane.

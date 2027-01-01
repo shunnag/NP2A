@@ -69,14 +69,14 @@ static void nd2_lfb_seed(ND2 *d, const ND2Lfb *p)
 #undef DS_COMPARE
 #undef RS8_DEPTH_CODE
 
-static void nd2_lfb_pixel32(ND2 *d, unsigned color, unsigned z, uint32_t value)
+static unsigned nd2_lfb_pixel32(ND2 *d, unsigned color, unsigned z, uint32_t value)
 {
     const ND2Lfb *p = &d->lfb;
     const ND2Lfb32 *a = &p->wide;
     ND2LfbSample s = nd2_lfb_decode32(p, value);
     if (p->chroma && (p->chroma == 1 ? s.rgb == p->key : nd2_rgb_in_range(s.rgb, p->key, p->chroma)))
-        return;
-    if (!nd2_lfb_compare(a->alpha_func, s.alpha, a->alpha_ref)) return;
+        return ND2_LFB_REJECT_KEY;
+    if (!nd2_lfb_compare(a->alpha_func, s.alpha, a->alpha_ref)) return ND2_LFB_REJECT_ALPHA;
     uint8_t *vram = (uint8_t *)d->pixels;
     if (p->mode || a->stencil || p->write_z) {
         uint32_t old;
@@ -91,7 +91,7 @@ static void nd2_lfb_pixel32(ND2 *d, unsigned color, unsigned z, uint32_t value)
             memcpy(vram + z, &result.value, 4);
             touched(d, z, z + 4);
         }
-        if (!result.passed) return;
+        if (!result.passed) return result.stencil_passed ? ND2_LFB_REJECT_Z : ND2_LFB_REJECT_STENCIL;
     }
     if (p->write_rgb) {
         uint32_t dest;
@@ -100,6 +100,16 @@ static void nd2_lfb_pixel32(ND2 *d, unsigned color, unsigned z, uint32_t value)
         memcpy(vram + color, &dest, 4);
         touched(d, color, color + 4);
     }
+    return ND2_LFB_PASS;
+}
+
+// LFB writes bypass pixelsIn. A stencil failure can update the stencil
+// plane, but is neither a depth failure nor a colour output.
+static inline void nd2_lfb_count(ND2 *d, unsigned result)
+{
+    if (d->counting_pixels)
+        nd2_count_pixels(&d->stats, 0, result == ND2_LFB_REJECT_KEY, result == ND2_LFB_REJECT_Z,
+                         result == ND2_LFB_REJECT_ALPHA, result == ND2_LFB_PASS);
 }
 
 static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
@@ -138,16 +148,14 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
                 else if (!v2_stipple_pass(&mask->word, mask->mode == ND2_STIPPLE_ROTATE, x, y)) continue;
             }
             if (wide) {
-                nd2_lfb_pixel32(d, color + x*4, z + x*4, value);
+                nd2_lfb_count(d, nd2_lfb_pixel32(d, color + x*4, z + x*4, value));
                 continue;
             }
             ND2LfbSample s = nd2_lfb_decode(p, value);
             uint16_t stored = 0;
             if (p->mode) memcpy(&stored, vram + z + x*2, 2);
             unsigned result = nd2_lfb_test_pixel(p, s, stored);
-            if (d->counting_pixels)
-                nd2_count_pixels(&d->stats, 0, result == ND2_LFB_REJECT_KEY, result == ND2_LFB_REJECT_Z,
-                                 result == ND2_LFB_REJECT_ALPHA, result == ND2_LFB_PASS);
+            nd2_lfb_count(d, result);
             if (result != ND2_LFB_PASS) continue;
             if (p->write_rgb) {
                 unsigned at = color + x*2;
