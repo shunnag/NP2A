@@ -257,6 +257,29 @@ static BOOL fp_vertex(unsigned pass)
     return TRUE;
 }
 
+static BOOL fp_set_reader(unsigned kind, unsigned alpha)
+{
+    if (!fp_reader[2*kind+alpha]) {
+        // c0 maps signed/float samples to the display range.
+        // c1 magnifies the low bits. The 2-bit alpha bypasses this gain.
+        const DWORD scale = unorm || snorm || cxv8u8 ? 1u : 0u;
+        const DWORD code[] = {
+            D3DPS_VERSION(2, 0),
+            0x0200001f, 0x80000000, 0xb00f0000, // dcl t0
+            0x0200001f, kind == 1 ? 0x98000000 : kind == 2 ? 0xa0000000 : 0x90000000, 0xa00f0800,
+            0x05000051, 0xa00f0000, 0x3e800000, 0x3ec00000, 0, 0,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, // texld r0, t0, s0
+            // ps_2_0 requires an unmodified source on the final MOV to oC0.
+            0x04000004, 0x800f0001, alpha ? 0x80ff0000 : 0x80e40000,
+            0xa0000000 + scale, 0xa0550000 + scale,
+            0x02000001, 0x800f0800, 0x80e40001, D3DPS_END()
+        };
+        TRY("Create FP reader", IDirect3DDevice9_CreatePixelShader(dev, code, &fp_reader[2*kind+alpha]));
+    }
+    TRY("FP reader", IDirect3DDevice9_SetPixelShader(dev, fp_reader[2*kind+alpha]));
+    return TRUE;
+}
+
 static BOOL draw_fp(unsigned pass)
 {
     if (pass == FP_VERTEX || pass == FP_VERTEX_LINEAR) return fp_vertex(pass);
@@ -284,24 +307,7 @@ static BOOL draw_fp(unsigned pass)
                 fp_gain(format, pass, alpha, gain);
                 TRY("Normalized gain", IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, gain, 1));
             }
-            if (!fp_reader[2*kind+alpha]) {
-                // c0 maps signed/float samples to the display range.
-                // c1 magnifies the low bits. The 2-bit alpha bypasses this gain.
-                const DWORD scale = unorm || snorm || cxv8u8 ? 1u : 0u;
-                const DWORD code[] = {
-                    D3DPS_VERSION(2, 0),
-                    0x0200001f, 0x80000000, 0xb00f0000, // dcl t0
-                    0x0200001f, kind == 1 ? 0x98000000 : kind == 2 ? 0xa0000000 : 0x90000000, 0xa00f0800,
-                    0x05000051, 0xa00f0000, 0x3e800000, 0x3ec00000, 0, 0,
-                    0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, // texld r0, t0, s0
-                    // ps_2_0 requires an unmodified source on the final MOV to oC0.
-                    0x04000004, 0x800f0001, alpha ? 0x80ff0000 : 0x80e40000,
-                    0xa0000000 + scale, 0xa0550000 + scale,
-                    0x02000001, 0x800f0800, 0x80e40001, D3DPS_END()
-                };
-                TRY("Create FP reader", IDirect3DDevice9_CreatePixelShader(dev, code, &fp_reader[2*kind+alpha]));
-            }
-            TRY("FP reader", IDirect3DDevice9_SetPixelShader(dev, fp_reader[2*kind+alpha]));
+            if (!fp_set_reader(kind, alpha)) return FALSE;
             Vertex v[4];
             for (unsigned j = 0; j < 4; ++j) {
                 unsigned row = ((i + (j >> 1))*SIDE + rows - 1) / rows;

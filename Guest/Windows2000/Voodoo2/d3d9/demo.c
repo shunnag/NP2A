@@ -22,6 +22,7 @@ static BOOL wrap_test, wrap_fallback, wrap_sm3;
 static BOOL output_ops, multipass, bias, stencil, stencil4, stencil1, no_s1, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, linear_textures, rgb_pair, video_texture, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL packed_mips, auto_channels, no_auto_channels, auto_unorm, no_auto_unorm, auto_float, no_auto_float;
+static BOOL auto_signed, no_auto_signed;
 static BOOL autogen, volume_formats, volnpot, cubenpot, cubeaniso, volaniso, volfallback, psmip, sprites, bumpmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
 static HRESULT hr;
@@ -672,7 +673,8 @@ static BOOL mode(IDirect3D9 *api)
         if (step < extra) {
             unsigned format = step / MIP_PASSES;
             auto_format = auto_format_at(format);
-            auto_bytes = auto_float ? (auto_format >= D3DFMT_R32F ? 4u << (auto_format-D3DFMT_R32F) :
+            auto_bytes = auto_signed ? auto_signed_case(format)->bytes :
+                         auto_float ? (auto_format >= D3DFMT_R32F ? 4u << (auto_format-D3DFMT_R32F) :
                                          2u << (auto_format-D3DFMT_R16F)) :
                          auto_unorm ? (auto_format == D3DFMT_A16B16G16R16 ? 8 : 4) :
                          auto_channels ? channel_cases[format].bytes : 2;
@@ -1092,6 +1094,14 @@ void start(void)
             volaniso = volumes = aniso = sampler_lod = ps20 = TRUE;
             volfallback = !lstrcmpiA(p+1, "/volfallback") || !lstrcmpiA(p+1, "/volfallbacksw");
             software = !lstrcmpiA(p+1, "/volanisosw") || !lstrcmpiA(p+1, "/volfallbacksw");
+        }
+        if (!lstrcmpiA(p+1, "/noautosign") || !lstrcmpiA(p+1, "/noautosignsw")) {
+            no_auto_signed = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/noautosignsw");
+        }
+        if (!lstrcmpiA(p+1, "/autosign") || !lstrcmpiA(p+1, "/autosignsw")) {
+            auto_signed = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/autosignsw");
         }
         if (!lstrcmpiA(p+1, "/noautofp") || !lstrcmpiA(p+1, "/noautofpsw")) {
             no_auto_float = packed_mips = autogen = TRUE;
@@ -1538,6 +1548,8 @@ void start(void)
                       wrap_test ? "\r\nWRAP0, WRAP1, WRAP7, 393216 samples" :
                       volfallback ? "\r\nVolume linear fallback on a pre-anisotropy host" :
                       volaniso ? "\r\nVolume anisotropy 1x-16x and oblique UVW" :
+                      no_auto_signed ? "\r\nEight signed formats report NOAUTOGEN, RGB16 mip chains verified" :
+                      auto_signed ? "\r\nSigned vectors, generated 2D and cube levels, RGB and alpha" :
                       no_auto_float ? "\r\nSix float formats report NOAUTOGEN, RGB16 mip chains verified" :
                       auto_float ? "\r\nFP16/FP32, generated 2D and cube levels, RGB and alpha" :
                       no_auto_unorm ? "\r\nFour UNORM formats report NOAUTOGEN, RGB16 mip chains verified" :

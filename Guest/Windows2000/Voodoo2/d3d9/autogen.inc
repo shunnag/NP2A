@@ -3,11 +3,19 @@
 // handles with both implicit and application-provided sublevels.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static const D3DFORMAT auto16_formats[] = {D3DFMT_R5G6B5, D3DFMT_X1R5G5B5, D3DFMT_A1R5G5B5, D3DFMT_A4R4G4B4};
+enum { AUTO_SIGNED_COUNT = BUMP_VERTICES + SIGNED_CASES + 1 };
+static const TextureCase *auto_signed_case(unsigned i)
+{
+    if (i < BUMP_VERTICES) return &bump_vertices[i].first;
+    return i == AUTO_SIGNED_COUNT-1 ? &cx_case : &snorm_cases[i-BUMP_VERTICES];
+}
+
 static D3DFORMAT auto_format;
 static unsigned auto_bytes;
 
 static unsigned auto_format_count(void)
 {
+    if (auto_signed) return AUTO_SIGNED_COUNT;
     if (auto_float) return 6;
     if (auto_unorm) return sizeof unorm_formats / sizeof *unorm_formats;
     return auto_channels ? CHANNEL_CASES : sizeof auto16_formats / sizeof *auto16_formats;
@@ -15,6 +23,7 @@ static unsigned auto_format_count(void)
 
 static D3DFORMAT auto_format_at(unsigned i)
 {
+    if (auto_signed) return auto_signed_case(i)->format;
     if (auto_float) return D3DFMT_R16F + i;
     if (auto_unorm) return unorm_formats[i];
     return auto_channels ? channel_cases[i].format : auto16_formats[i];
@@ -40,14 +49,16 @@ static BOOL check_autogen(IDirect3D9 *api, D3DFORMAT desktop)
     if (cubenpot && ((caps.TextureCaps & cubes) != cubes ||
                     (caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP_POW2))) return fail("NPOT cube caps");
     if (!(caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) return fail("Autogen caps");
-    if (no_auto_channels || no_auto_unorm || no_auto_float) {
+    if (no_auto_channels || no_auto_unorm || no_auto_float || no_auto_signed) {
         // A supported format without automatic generation returns
         // D3DOK_NOAUTOGEN, not an unavailable texture. Also run all
         // four RGB16 chains as a positive control on these hosts.
-        unsigned count = no_auto_float ? 6 : no_auto_unorm ? sizeof unorm_formats / sizeof *unorm_formats : CHANNEL_CASES;
+        unsigned count = no_auto_signed ? AUTO_SIGNED_COUNT :
+                         no_auto_float ? 6 : no_auto_unorm ? sizeof unorm_formats / sizeof *unorm_formats : CHANNEL_CASES;
         for (unsigned i = 0; i < 2; ++i) for (unsigned j = 0; j < count; ++j) {
             D3DRESOURCETYPE kind = i ? D3DRTYPE_CUBETEXTURE : D3DRTYPE_TEXTURE;
-            D3DFORMAT format = no_auto_float ? D3DFMT_R16F + j :
+            D3DFORMAT format = no_auto_signed ? auto_signed_case(j)->format :
+                               no_auto_float ? D3DFMT_R16F + j :
                                no_auto_unorm ? unorm_formats[j] : channel_cases[j].format;
             TRY("Ordinary channel texture", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
                 0, kind, format));
@@ -78,12 +89,37 @@ static BOOL keep_autogen(unsigned pass)
     return pass == AUTO_DYNAMIC || pass == AUTO_MANAGED || pass == CUBE_DYNAMIC || pass == CUBE_MANAGED;
 }
 
+// The shader maps t to .375 + .25*t. Expected display bytes were
+// calculated separately from the codes in auto_signed_row. The low
+// five-bit precision, the reconstructed Z and unsigned L/A all matter.
+static unsigned auto_signed_color(unsigned face, BOOL point, BOOL update, BOOL alpha)
+{
+    BOOL ten = auto_format == D3DFMT_A2W10V10U10;
+    BOOL quad = auto_format == D3DFMT_Q8W8V8U8 || auto_format == D3DFMT_Q16W16V16U16;
+    BOOL wide = auto_format == D3DFMT_V16U16 || auto_format == D3DFMT_Q16W16V16U16;
+    BOOL small = auto_format == D3DFMT_L6V5U5;
+    if (alpha) {
+        unsigned a = ten ? (point ? 96 : 138) : quad ? (point ? 32 : 96) : 159;
+        return a * 0x010101u;
+    }
+    static const BYTE red5[2][6] = {{66,70,74,79,83,87}, {100,108,117,125,134,142}};
+    static const BYTE normal_z[6] = {153,155,156,157,158,159};
+    unsigned red = small ? red5[!!point][face] : point ? 103 + 8*face + (wide && face < 3) : 68 + 4*face;
+    unsigned green = point || update ? 32 : 96;
+    unsigned blue = 159;
+    if (ten || quad) blue = point ? 159 : 96;
+    else if (small || auto_format == D3DFMT_X8L8V8U8) blue = point ? 96 : 128;
+    else if (auto_format == D3DFMT_CxV8U8) blue = point || update ? 96 : normal_z[face];
+    return (red << 16) | (green << 8) | blue;
+}
+
 static unsigned auto_color(unsigned pass, unsigned x, unsigned y)
 {
     unsigned face = pass >= CUBE_DYNAMIC ? ((x + 1)*6 - 1)/SIDE : 0;
     if (packed_mips) {
         BOOL point = pass == AUTO_POINT || pass == CUBE_POINT;
         BOOL update = pass == AUTO_WRITE || pass == CUBE_WRITE;
+        if (auto_signed) return auto_signed_color(face, point, update, y >= SIDE/2);
         if (auto_float) {
             unsigned channels = 1u << ((auto_format - D3DFMT_R16F) % 3);
             if (y >= SIDE/2) return channels == 4 ? (point ? 0 : 0x606060) : 0xffffff;
@@ -151,6 +187,31 @@ static unsigned auto_color(unsigned pass, unsigned x, unsigned y)
 
 // Average HDR and negative values *before* display clamping. Vary
 // the right half on each face and on a rewrite of the bound texture.
+// The left U is the most negative code. V changes sign on refill.
+// The top X byte is deliberately different from both L and alpha.
+static void auto_signed_row(BYTE *row, unsigned size, unsigned face, BOOL update)
+{
+    unsigned width = auto_format == D3DFMT_L6V5U5 ? 5 : auto_format == D3DFMT_A2W10V10U10 ? 10 :
+                     auto_format == D3DFMT_V16U16 || auto_format == D3DFMT_Q16W16V16U16 ? 16 : 8;
+    unsigned sign = 1u << (width-1);
+    unsigned long long left = sign | ((update ? sign : sign-1) << width);
+    unsigned long long right = ((face+1)*(sign/8)-1) | (sign << width);
+    switch (auto_format) {
+    case D3DFMT_L6V5U5: left |= 0xfc00; break;
+    case D3DFMT_X8L8V8U8: left |= 0x40ff0000u; right |= 0xa0000000u; break;
+    case D3DFMT_Q8W8V8U8: left |= 0x7f800000u; right |= 0x807f0000u; break;
+    case D3DFMT_Q16W16V16U16: left |= 0x7fff800000000000ull; right |= 0x80007fff00000000ull; break;
+    case D3DFMT_A2W10V10U10: left |= 0xe0000000u; right |= 0x1ff00000u; break;
+    default: break;
+    }
+    for (unsigned x = 0; x < size; ++x) {
+        unsigned long long texel = x < size/2 ? left : right;
+        if (auto_bytes == 2) ((WORD *)row)[x] = (WORD)texel;
+        else if (auto_bytes == 4) ((DWORD *)row)[x] = (DWORD)texel;
+        else ((unsigned long long *)row)[x] = texel;
+    }
+}
+
 static void auto_float_row(BYTE *row, unsigned size, unsigned face, BOOL update)
 {
     unsigned n = face + (update ? 2 : 0);
@@ -278,6 +339,10 @@ static BOOL prepare_autogen(unsigned pass)
             BOOL ok = r.pBits && r.Pitch >= (int)(size*step) && r.Pitch <= 8192 && !(r.Pitch & (step-1));
             for (unsigned y = 0; ok && y < size; ++y) {
                 BYTE *row = (BYTE *)r.pBits + y*r.Pitch;
+                if (auto_signed) {
+                    auto_signed_row(row, size, i, update);
+                    continue;
+                }
                 if (auto_float) {
                     auto_float_row(row, size, i, update);
                     continue;
@@ -316,7 +381,9 @@ static BOOL draw_autogen(unsigned pass)
     unsigned rows = packed_mips ? 2 : 1;
     for (unsigned strip = 0; strip < count*rows; ++strip) {
         unsigned i = strip % count, row = strip / count;
-        if (packed_mips && !i)
+        if (auto_signed && !i) {
+            if (!fp_set_reader(cube ? 1 : 0, row)) return FALSE;
+        } else if (packed_mips && !i)
             TRY("Packed mip channel", IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLORARG1,
                 D3DTA_TEXTURE | (row ? D3DTA_ALPHAREPLICATE : 0)));
         struct { float x,y,z,rhw; DWORD color; float tex[3]; } v[4];
@@ -335,7 +402,9 @@ static BOOL draw_autogen(unsigned pass)
         }
         TRY("Autogen strip", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, v, sizeof v[0]));
     }
-    if (packed_mips)
+    if (auto_signed) {
+        TRY("Signed mip reset", IDirect3DDevice9_SetPixelShader(dev, NULL));
+    } else if (packed_mips)
         TRY("Restore RGB", IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
     if (pass != AUTO_DYNAMIC && pass != CUBE_DYNAMIC)
         TRY("Autogen unbind", IDirect3DDevice9_SetTexture(dev, 0, NULL));

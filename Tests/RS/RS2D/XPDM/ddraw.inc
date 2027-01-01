@@ -1052,6 +1052,11 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->unorm_targets = p->wide_unorm && p->fp_targets && nd2_features6(features6, ND2_UNORM_TARGETS);
     p->wide_snorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_SNORM);
     p->cxv8u8 = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_CXV8U8);
+#ifdef RS_XPDM_DDI9
+    if (p->autogen && p->wide_snorm && p->cxv8u8 && p->float_textures &&
+        nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_AUTOGEN_SIGNED))
+        p->autogen |= RS8_AUTO_SIGNED;
+#endif
     p->vertex_cxv8u8 = p->cxv8u8 && p->sm3 && nd2_features6(features6, ND2_VERTEX_CXV8U8);
     p->indexed_textures = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_TEXTURE_PALETTE);
     p->yuv_blit = p->ddi9 && nd2_features4(features4, ND2_YUV_BLIT);

@@ -1750,7 +1750,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         return drawing_ports(d) ? ND2_GDI_RESULT | s->status : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |
-                                           ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM | ND2_AUTOGEN_FLOAT |
+                                           ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM | ND2_AUTOGEN_FLOAT | ND2_AUTOGEN_SIGNED |
                                            (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY | ND2_GDI_SUBMIT | ND2_DD_REPLY : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_D24FS8_MS : 0) : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |

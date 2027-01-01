@@ -241,10 +241,52 @@ static inline void rs8_mip_store_float(uint8_t *dst, unsigned size, double value
     memcpy(dst, &half, sizeof half);
 }
 
-static inline void rs8_downsample_float(uint8_t *ram, const RS8Image *s, unsigned filter,
-                                        unsigned size)
+// Sign-extend each field before interpolation. The two lowest SNORM
+// codes both mean -1, whereas luminance, alpha and the unused X byte
+// remain unsigned. CxV8U8 reconstructs Z later, at texture lookup.
+static inline int rs8_mip_field(uint64_t texel, unsigned mask, unsigned sign)
 {
-    unsigned w = s->width, h = s->height, step = rs8_float_bytes(s->format);
+    int value = (int)(((unsigned)texel & mask) ^ sign) - (int)sign;
+    return sign && value == -(int)sign ? value + 1 : value;
+}
+
+static inline void rs8_mip_vector(uint8_t *out, const uint8_t *p, unsigned pitch, unsigned step,
+                                  unsigned format, unsigned u, unsigned v, unsigned dx, unsigned dy)
+{
+    uint64_t a = 0, b = 0, c = 0, d = 0, word = 0;
+    unsigned right = u ? step : 0, below = v ? pitch : 0;
+    memcpy(&a, p, step);
+    memcpy(&b, p + right, step);
+    memcpy(&c, p + below, step);
+    memcpy(&d, p + below + right, step);
+    unsigned bits = format == RS8_L6V5U5 ? 5 : format == RS8_A2W10V10U10 ? 10 :
+                    format == RS8_V16U16 || format == RS8_Q16W16V16U16 ? 16 : 8;
+    unsigned channels = format == RS8_Q8W8V8U8 || format == RS8_Q16W16V16U16 ? 4 :
+                        format == RS8_A2W10V10U10 ? 3 : 2;
+    unsigned extra = format == RS8_L6V5U5 ? 6 : format == RS8_A2W10V10U10 ? 2 : 8;
+    int64_t w = dx, h = dy, area = w*h;
+    for (unsigned shift = 0; shift < 8*step; ) {
+        unsigned width = shift < bits*channels ? bits : extra;
+        unsigned mask = (1u << width) - 1, sign = shift < bits*channels ? 1u << (width-1) : 0;
+        int64_t top = rs8_mip_field(a >> shift, mask, sign) * (w-u) +
+                      rs8_mip_field(b >> shift, mask, sign) * (int64_t)u;
+        int64_t bottom = rs8_mip_field(c >> shift, mask, sign) * (w-u) +
+                         rs8_mip_field(d >> shift, mask, sign) * (int64_t)u;
+        int64_t sum = top * (h-v) + bottom * v;
+        // Round once, taking half units away from zero on both sides.
+        int64_t value = (sum + (sum < 0 ? -area/2 : area/2)) / area;
+        word |= ((uint64_t)value & mask) << shift;
+        shift += width;
+    }
+    memcpy(out, &word, step);
+}
+
+// A nonzero size is the floating-point channel width in bytes. Signed
+// vectors use packed integer fields and share the same sampling grid.
+static inline void rs8_downsample_vector(uint8_t *ram, const RS8Image *s, unsigned filter,
+                                         unsigned size)
+{
+    unsigned w = s->width, h = s->height, step = rs8_pixel_bytes(s->format);
     for (unsigned j = 1; j < s->levels; ++j) {
         const uint8_t *src = ram + rs8_offset_at(s, j-1);
         uint8_t *dst = ram + rs8_offset_at(s, j);
@@ -254,10 +296,20 @@ static inline void rs8_downsample_float(uint8_t *ram, const RS8Image *s, unsigne
         for (unsigned y = 0; y < ny; ++y) {
             unsigned cy = (2*y+1)*h;
             if (filter == 1) {
-                // Preserve all point-sampled bits, including NaN payloads.
+                // Preserve all bits, including NaN payloads and the -1 aliases.
                 const uint8_t *row = src + cy/dy*pitch;
                 for (unsigned x = 0; x < nx; ++x)
                     memcpy(dst + x*step, row + ((2*x+1)*w/dx)*step, step);
+            } else if (!size) {
+                const uint8_t *row = src + (cy-ny)/dy*pitch;
+                for (unsigned x = 0; x < nx; ++x) {
+                    unsigned sx = (2*x+1)*w - nx;
+                    if (dx == w && dy == h)
+                        rs8_mip_vector(dst+x*step, row+2*x*step, pitch, step, s->format, 1, 1, 2, 2);
+                    else
+                        rs8_mip_vector(dst+x*step, row+(sx/dx)*step, pitch, step, s->format,
+                                       sx % dx, (cy-ny) % dy, dx, dy);
+                }
             } else if (dx == w && dy == h) {
                 const uint8_t *row = src + 2*y*pitch;
                 for (unsigned x = 0; x < nx; ++x)
@@ -370,7 +422,9 @@ static unsigned rs8_autogen9(ND2 *d)
     for (unsigned j = 0; j < q.count; ++j) {
         unsigned step = rs8_pixel_bytes(q.format);
         if (rs8_float_bytes(q.format))
-            rs8_downsample_float((uint8_t *)d->pixels, images + j, q.filter, q.format < RS8_R32F ? 2 : 4);
+            rs8_downsample_vector((uint8_t *)d->pixels, images + j, q.filter, q.format < RS8_R32F ? 2 : 4);
+        else if (rs8_auto_signed(q.format))
+            rs8_downsample_vector((uint8_t *)d->pixels, images + j, q.filter, 0);
         else if (step == 1) rs8_downsample_packed((uint8_t *)d->pixels, images + j, q.filter, 1);
         else if (step == 2) rs8_downsample_packed((uint8_t *)d->pixels, images + j, q.filter, 2);
         else if (q.format == RS8_ABGR16) rs8_downsample_unorm(d->pixels, images + j, q.filter, 16, 2);

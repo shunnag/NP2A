@@ -33,7 +33,7 @@ static uint32_t mip_oracle9(const uint32_t *src, unsigned pitch, unsigned w, uns
 
 // Independent reference in native channel units. Point picks one
 // pixel. Linear and anisotropic reductions mix the four neighbours.
-typedef struct { unsigned format, bytes, bits[4]; } MipLayout9;
+typedef struct { unsigned format, bytes; int bits[4]; } MipLayout9;
 
 static uint64_t reference_texel9(const uint8_t *p, unsigned bytes)
 {
@@ -54,15 +54,21 @@ static uint64_t reference_packed9(const uint8_t *p, unsigned stride, const MipLa
     uint64_t result = 0;
     unsigned shift = 0;
     for (unsigned n = 0; n < 4 && layout->bits[n]; ++n) {
-        unsigned bits = layout->bits[n];
+        int width = layout->bits[n];
+        unsigned bits = width < 0 ? -width : width;
         double value = 0;
         for (unsigned k = 0; k < 4; ++k) {
             unsigned col = i + ((k & 1) && i+1 < w), row = j + ((k & 2) && j+1 < h);
             uint64_t texel = reference_texel9(p + row*stride + col*bytes, bytes);
-            unsigned sample = (texel >> shift) & ((1u << bits)-1);
+            int sample = (texel >> shift) & ((1u << bits)-1);
+            if (width < 0 && sample >= (1 << (bits-1))) {
+                sample -= 1 << bits;
+                if (sample == -(1 << (bits-1))) ++sample;
+            }
             value += sample*(k & 1 ? u : 1-u)*(k & 2 ? v : 1-v);
         }
-        result |= (uint64_t)(value+.50000001) << shift;
+        int rounded = (int)(value + (value < 0 ? -.50000001 : .50000001));
+        result |= ((uint64_t)rounded & ((1u << bits)-1)) << shift;
         shift += bits;
     }
     assert(shift == bytes*8);
@@ -148,21 +154,33 @@ static void automatic_packed9(ND2 *d)
         {RS8_A2B10G10R10, 4, {10,10,10,2}}, {RS8_A2R10G10B10, 4, {10,10,10,2}},
         {RS8_G16R16, 4, {16,16}}, {RS8_ABGR16, 8, {16,16,16,16}},
         {RS8_R16F, 2, {0}}, {RS8_G16R16F, 4, {0}}, {RS8_ABGR16F, 8, {0}},
-        {RS8_R32F, 4, {0}}, {RS8_G32R32F, 8, {0}}, {RS8_ABGR32F, 16, {0}}
+        {RS8_R32F, 4, {0}}, {RS8_G32R32F, 8, {0}}, {RS8_ABGR32F, 16, {0}},
+        // Negative widths are signed, all others are unsigned.
+        {RS8_V8U8, 2, {-8,-8}}, {RS8_L6V5U5, 2, {-5,-5,6}}, {RS8_X8L8V8U8, 4, {-8,-8,8,8}},
+        {RS8_Q8W8V8U8, 4, {-8,-8,-8,-8}}, {RS8_V16U16, 4, {-16,-16}},
+        {RS8_A2W10V10U10, 4, {-10,-10,-10,2}}, {RS8_Q16W16V16U16, 8, {-16,-16,-16,-16}},
+        {RS8_CXV8U8, 2, {-8,-8}}
     };
     const unsigned sizes[][2] = {{1,1}, {1,17}, {13,1}, {2,2}, {3,5}, {4,2}, {7,4},
                                  {8,8}, {13,13}, {32,32}, {63,64}, {257,129}, {4096,1}};
     enum { STRIDE = 1048576 };
     uint8_t *base = (uint8_t *)d->pixels + FB_SIZE;
-    unsigned total = 0, floating = 0;
+    unsigned total = 0, floating = 0, vectors = 0;
     unsigned features = nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4);
     assert(nd2_features8(features, ND2_AUTOGEN_16 | ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM |
-                         ND2_AUTOGEN_FLOAT));
+                         ND2_AUTOGEN_FLOAT | ND2_AUTOGEN_SIGNED));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 255, ND2_AUTOGEN_16));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 511, ND2_AUTOGEN_CHANNELS));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 1023, ND2_AUTOGEN_UNORM));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 4095, ND2_AUTOGEN_FLOAT));
-    assert(!rs8_auto_enabled(~0u, RS8_P8) && !rs8_auto_enabled(~0u, RS8_Q16W16V16U16));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | 16383, ND2_AUTOGEN_SIGNED));
+    assert(!rs8_auto_enabled(~0u, RS8_P8) && !rs8_auto_enabled(~0u, RS8_A8P8));
+    uint16_t codes[4] = {0x8080, 0x817f, 0x8080, 0x817f}, result;
+    rs8_mip_vector((uint8_t *)&result, (uint8_t *)codes, 4, 2, RS8_CXV8U8, 1, 1, 2, 2);
+    assert(result == 0x8100);
+    uint64_t extremes[4] = {UINT64_C(0x80007fff80007fff), 0, 0, UINT64_C(0x80007fff80007fff)}, large;
+    rs8_mip_vector((uint8_t *)&large, (uint8_t *)extremes, 16, 8, RS8_Q16W16V16U16, 2047,2047,4094,4094);
+    assert(large == UINT64_C(0xc0004000c0004000));
     for (unsigned bits = 10; bits <= 16; bits += 6) {
         assert(rs8_mip_wide_half(~0u,~0u,~0u,~0u,bits) == ~0u);
         assert(rs8_mip_wide_linear(~0u,~0u,~0u,~0u,bits,2047,2047,4094,4094) == ~0u);
@@ -176,9 +194,10 @@ static void automatic_packed9(ND2 *d)
     for (unsigned k = 0; k < sizeof layouts/sizeof *layouts; ++k) {
         unsigned fmt = layouts[k].format, step = layouts[k].bytes;
         unsigned unit = layouts[k].bits[0] ? 0 : fmt < RS8_R32F ? 2 : 4;
-        unsigned extension = unit ? RS8_AUTO_FLOAT : k < 4 ? RS8_AUTO_RGB16 :
+        int vectors9 = layouts[k].bits[0] < 0;
+        unsigned extension = vectors9 ? RS8_AUTO_SIGNED : unit ? RS8_AUTO_FLOAT : k < 4 ? RS8_AUTO_RGB16 :
                              k < 14 ? RS8_AUTO_CHANNELS : RS8_AUTO_UNORM;
-        unsigned version = unit ? RS8_AUTOGEN_FLOAT : k < 4 ? RS8_AUTOGEN_PACKED :
+        unsigned version = vectors9 ? RS8_AUTOGEN_SIGNED : unit ? RS8_AUTOGEN_FLOAT : k < 4 ? RS8_AUTOGEN_PACKED :
                            k < 14 ? RS8_AUTOGEN_CHANNELS : RS8_AUTOGEN_UNORM;
         assert(!rs8_auto_enabled(~extension, fmt) && !rs8_auto_enabled(extension, fmt));
         assert(rs8_auto_enabled(RS8_AUTO_RGB32 | extension, fmt));
@@ -197,7 +216,7 @@ static void automatic_packed9(ND2 *d)
             }
             d->texture_epoch = 47;
             RS8AutoMip bad = q;
-            for (bad.version = RS8_AUTOGEN_VERSION; bad.version <= RS8_AUTOGEN_FLOAT; ++bad.version)
+            for (bad.version = RS8_AUTOGEN_VERSION; bad.version <= RS8_AUTOGEN_SIGNED; ++bad.version)
                 if (bad.version != version) assert(mip_request9(d, &bad) == ND2_INVALID);
             bad = q;
             bad.format = RS8_8888;
@@ -226,7 +245,8 @@ static void automatic_packed9(ND2 *d)
                             } else {
                                 assert(reference_texel9(out, step) ==
                                        reference_packed9(src, stride, layouts+k, width, height, x,y,filter));
-                                ++total;
+                                if (vectors9) ++vectors;
+                                else ++total;
                             }
                         }
                         for (unsigned j = nx*step; j < next; ++j) assert(dest[y*next+j] == 0xcd);
@@ -239,6 +259,7 @@ static void automatic_packed9(ND2 *d)
         }
     }
     printf("Direct3D 9: %u packed automatic mip texels, six faces and row padding OK\n", total);
+    printf("Direct3D 9: %u signed automatic mip texels, extrema and unsigned channels OK\n", vectors);
     float_edges9(d);
     printf("Direct3D 9: %u floating automatic mip texels, precision and special values OK\n", floating);
 }
