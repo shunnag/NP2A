@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build N98.COM, G98.COM or T98.COM, or check them on private copies of pinned FreeDOS(98) images.
+"""Build N98.COM, G98.COM or T98.COM, or run DOS tests on private copies of pinned FreeDOS(98) images.
 
 Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 """
 import argparse
 import hashlib
+import io
 import itertools
 from pathlib import Path
 import re
@@ -62,11 +63,12 @@ def install(disk, hdi, program, arguments, v30=False, collision=False, name=b"N9
             f.write(body)
             struct.pack_into("<I", listing, pos + 28, len(body))
 
-        if name not in (b"N98", b"G98", b"T98"):
+        if name not in (b"N98", b"G98", b"T98", b"VSIRRCHK"):
             raise ValueError("unknown test program")
         replace(b"AUTOEXECBAT", b"@echo off\r\n" + name + b" " + arguments.encode("ascii") +
                 b"\r\nif errorlevel 1 echo N98:BAD\r\necho N98:DONE\r\n")
-        if v30:  # Keep 286-only XMS code out of this 8086-compatible boot.
+        # Omit the XMS driver for 8086-compatible boots and clean VSync measurements.
+        if v30 or name == b"VSIRRCHK":
             replace(b"FDCONFIGSYS", b"FILES=20\r\nBUFFERS=6\r\n")
         pos = next(i for i in range(0, len(listing), 32) if listing[i] == 0)
         count = (len(program) + cluster - 1) // cluster
@@ -81,7 +83,7 @@ def install(disk, hdi, program, arguments, v30=False, collision=False, name=b"N9
             f.seek(data + (c - 2) * cluster)
             f.write(program[i * cluster:(i + 1) * cluster])
         listing[pos:pos+32] = bytes(32)
-        listing[pos:pos+12] = name + b"     COM\x20"
+        listing[pos:pos+12] = name.ljust(8) + b"COM\x20"
         struct.pack_into("<HHI", listing, pos + 24, 0x5e21, free[0], len(program))
         marker = None
         if collision:
@@ -111,6 +113,59 @@ def clone(directory, source, bus):
         raise ValueError("expected an unmodified FreeDOS(98) 20220123 image")
     disk.chmod(0o600)
     return disk
+
+
+def load_vsirrchk(path):
+    """Read the original NP21/W probe in memory. Never extract or package it."""
+    if not path.is_file() or path.stat().st_size not in (1021, 5325):
+        raise ValueError("expected the original VSIRRCHK.zip or VSIRRCHK.COM")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() == "4cf50f6a8dff87ba0dc96cf4d45254207b8554e8877ed535889f9125f76716c0":
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            data = archive.read("VSIRRCHK/VSIRRCHK.COM")
+    if hashlib.sha256(data).hexdigest() != "f2e754f39ae66fe1a7d42b790f22da08c2a425e16943a227a41d3c4555b23542":
+        raise ValueError("unrecognized VSIRRCHK file")
+    return data
+
+
+def vsync_counts(screen):
+    # Read the hexadecimal counters, not the utility's coarse verdict string.
+    def counter(name):
+        rows = re.findall(rf"^{name} *: ([0-9A-F]{{4}})$", screen, re.MULTILINE)
+        if len(rows) != 1 or rows[0] == "FFFF":
+            raise ValueError(f"missing or ambiguous {name}")
+        return int(rows[0], 16)
+
+    if "WARNING:" in screen or "ERROR:" in screen or "N98:DONE" not in screen:
+        raise ValueError("incomplete VSync measurement")
+    high, irq, low = (counter(k) for k in ("VSYNC HIGH", "IRR IRQ2", "VSYNC LOW"))
+    if counter("Retries") or not 0 < high < low == counter("Samples") or not irq:
+        raise ValueError("unexpected VSync sample sequence")
+    if abs(irq - high) > 1:
+        raise ValueError(f"IRQ2 at {irq}, expected near VSync start {high}")
+    # Loop paths differ in cost. Catch a blanking-length pulse without
+    # treating sample counts as calibrated line or cycle measurements.
+    if not 1 < 100 * (low - high) / low < 3:
+        raise ValueError(f"unexpected VSync sample span {high}..{low}")
+    return high, irq, low
+
+
+def run_vsirrchk(exe, directory, source, cpu, chip, clock, multiplier, program):
+    disk = clone(directory, source, "fd")
+    install(disk, False, program, "", name=b"VSIRRCHK")
+    before = BENCH["disk_hash"](disk)
+    cmd = [exe, cpu, directory, disk, "fd", chip, clock, str(multiplier), "-", "vsirrchk"]
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
+    info = f"{cpu} {chip} {clock} x{multiplier}"
+    if BENCH["disk_hash"](disk) != before:
+        raise SystemExit(f"VSIRRCHK modified the guest disk on {info}")
+    try:
+        if r.returncode:
+            raise ValueError(f"host returned {r.returncode}")
+        high, irq, low = vsync_counts(r.stdout)
+    except ValueError as e:
+        raise SystemExit(f"{info}: {e}\n{r.stdout}") from e
+    print(f"{info} high={high} irq2={irq} low={low} span={100*(low-high)/low:.3f}%", flush=True)
 
 
 def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
@@ -288,7 +343,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
         return
     expected = [
-        "N98:BEGIN  PC-98 DOS 6 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "N98:BEGIN  PC-98 DOS 7 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
         "ALU product=FFFEA070 DAA+DAS=3458 PUSH SP delta=" + ("0002" if cpu == "v30" else "0000"),
         shift_line,
         "SEEK 16 cross-tag + EOF=OK",
@@ -356,6 +411,7 @@ def main():
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--text", action="store_true", help="build or exercise the T98 text test instead of N98")
     kind.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
+    kind.add_argument("--vsirrchk", type=Path, help="run NP21/W VSIRRCHK.COM or VSIRRCHK.zip with --freedos")
     p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
     p.add_argument("--capture-cursor", type=Path, help="save the verified T98 underline frame as a PNG")
     p.add_argument("--capture-pitch", type=Path, help="save the verified G98 or T98 pitch frame as a PNG")
@@ -378,6 +434,8 @@ def main():
         media["fd"] = options.freedos.resolve(strict=True)
     if options.freedos_hdi:
         media["hdd"] = media["scsi"] = options.freedos_hdi.resolve(strict=True)
+    if options.vsirrchk and (not options.freedos or options.freedos_hdi or options.kit or options.output):
+        p.error("--vsirrchk needs --freedos and does not support --freedos-hdi, --kit or --output")
     if not options.output and not options.kit and not media:
         p.error("provide --output, --kit, --freedos or --freedos-hdi")
     captures = (options.capture, options.capture_areas, options.capture_pitch, options.capture_cursor,
@@ -393,7 +451,13 @@ def main():
     paths = [x.resolve() for x in (*captures, options.output, options.kit) if x]
     if len(paths) != len(set(paths)) or any(x.exists() for x in paths):
         p.error("each output needs a separate new filename")
-    if options.text:
+    if options.vsirrchk:
+        try:
+            program = load_vsirrchk(options.vsirrchk)
+        except (ValueError, OSError) as e:
+            p.error(str(e))
+        name = "VSIRRCHK"
+    elif options.text:
         text = runpy.run_path(str(DOS / "text.py"))
         with tempfile.TemporaryDirectory(prefix="t98-asm-") as tmp:
             program, memory = text["build"](BENCH["assemble_text"], DOS, Path(tmp))
@@ -425,6 +489,16 @@ def main():
         (project / "Bench").mkdir()
         shutil.copy2(DOS / "main.c", project / "Bench")
         exe = BENCH["compile_bench"](project, manifest)
+        if options.vsirrchk:
+            # Include V30 like the VX2 runs in the NP21/W survey. No XMS.
+            for cpu, chip, clock, multiplier in itertools.product(
+                    ("ia32", "i286", "v30"), ("7220", "72020"), ("2.5", "5"), multipliers):
+                with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                    run_vsirrchk(exe, Path(folder), media["fd"], cpu, chip, clock, multiplier, program)
+            if BENCH["disk_hash"](media["fd"]) != BENCH["SYSTEMS"]["freedos"]:
+                raise SystemExit("FreeDOS(98) source image changed")
+            print(f"{12 * len(multipliers)} VSIRRCHK configurations OK. Sample indices are decimal.")
+            return
         cases = itertools.product(("ia32", "i286", "v30"), media, ("7220", "72020"), ("2.5", "5"), multipliers)
         if options.text:
             frames = [text["render"](memory, k) for k in range(len(text["PHASES"]))]

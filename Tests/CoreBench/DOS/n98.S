@@ -269,7 +269,7 @@ fpu_check:
 #include "video.inc"
 #include "figures.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 6  hex ARTIC ticks (307200 Hz)\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 7  hex ARTIC ticks (307200 Hz)\r\n$"
 usage: .ascii "N98 [/F 287+] [/P 387+] [/G GDC] [/L] [/C] [/X] [/D] [/R] [/W N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"

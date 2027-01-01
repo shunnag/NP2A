@@ -23,7 +23,9 @@ N98 > RUN01.TXT
 | `/G` | Uses BIOS INT 18h to select planar 640×400. Tests eight off-screen bytes of the blue plane and restores their contents, the cursor address and mask on normal completion. **Video mode and some drawing settings persist.** |
 | `/X` | Includes `/G` and tests the μPD72020 write mask. Use only on compatible hardware. Leaves the mask open and normal addressing enabled. |
 | `/L` | Includes `/G`. Draws a partial line, adds a dot without repositioning and replaces a pending command. Saves and restores the last 768 bytes of the blue plane. |
-| `/C` | **For a PC-9821 with 16 colours, EGC and 09A0h readback.** Includes `/G`, then tests the mode lock and plane protection. Restores one off-screen word per plane and leaves the charger off. The programmed tiles persist. |
+| `/C` | **For a PC-9821 with 16 colours, EGC and 09A0h readback.** Includes `/G`, then tests the mode lock and plane protection. Restores one off-screen word per plane and leaves the charger off. The tile data and plane mask persist. |
+
+**Use N98 7 or later for `/C` on hardware.** Start in standard text DOS with the charger off and the EGC in compatible mode. Version 7 writes FFF0h to port 04A0h before clearing Ex, as specified by [NEC, p. 194](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=205). Earlier versions omitted that step. If Ex is already set, `/C` skips its mode and plane tests. The preceding `/G` check still changes the display mode.
 
 Combine options as needed. Repeat each run with the same configuration. Record the computer model, CPU and clock, controller and 2.5/5 MHz setting, scan rate, DOS, resident programs, disk interface, arguments and complete output. Exit codes are 0 for success, 1 for a mismatch or I/O failure and 2 for an argument or memory problem.
 
@@ -61,7 +63,7 @@ The same `/R` run on 36 configurations before and after [1c3335e5](https://githu
 
 On failure, the first byte of `step+AH` identifies the step. 01 is geometry, 02 and 03 are absolute and relative reads, 04 compares the data and 05 through 07 check the first, last and invalid positions including the buffer guard. The second byte is AH.
 
-N98 3 checks the [GDC and charger fixes](../upstream-reports/24-gdc-figures.md) with `/L` and `/C`. Address predictions assume a 40- or 80-word pitch at 640×400. If 09A0h cannot confirm the expected state, `/C` reports failure and skips its plane writes.
+N98 3 introduced `/L` and `/C` to check the [GDC and charger fixes](../upstream-reports/24-gdc-figures.md). Address predictions assume a 40- or 80-word pitch at 640×400. If 09A0h cannot confirm the expected state, `/C` reports failure and skips its plane writes.
 
 Since N98 2, the test with `/P` reproduces the [x87 cases](../upstream-reports/22-x87-instructions.md) in DOS. Build 23 passed `/F` but returned `scale=00170003` and `PI low=C000C000` under `/P`.
 
@@ -87,6 +89,19 @@ With the internal BIOS at 24 kHz, [core 8050a2f3](https://github.com/shunnag/NP2
 | 96 | 43,555–43,556 | 791–793 | 3,633–3,634 |
 
 All times in this table are NP2A ARTIC ticks. The nominal 8 of 440 lines (1.82%) agree with [NP21/W's hardware survey](https://simk98.github.io/np21w/docs/vsync.html). IRQ2 follows the leading edge used by most systems surveyed. The Xa10/C and Xe10 trailing-edge variants remain outside this model. Horizontal blank lasts 26 of 106 character periods. Bit 6 follows the [NEC status register description](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107). N98 has yet to be measured on a physical PC-98.
+
+### Compare VSync and IRQ2 with VSIRRCHK
+
+Supply the original `VSIRRCHK.zip` or the enclosed `VSIRRCHK.COM` from [NP21/W’s hardware survey](https://simk98.github.io/np21w/docs/vsync.html) locally. Neither file ships with NP2A.
+
+```sh
+Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
+  --vsirrchk /path/to/VSIRRCHK.zip --multiplier 8
+```
+
+The runner checks SHA-256 and boots a clean private copy without the resident drivers for each of 12 cases per multiplier. The COM prints hexadecimal counters. The runner reports decimal indices for GDC status bit 5 rising (`high`), PIC IRQ2 pending (`irq2`) and bit 5 falling (`low`). The fraction of samples with bit 5 set is `span`. [Results and comparison with hardware (Japanese)](../ja/display-evidence.md#同じプログラムによる修正前後の比較).
+
+At 24 kHz the regression check allows one sample between the start and the request and a span above 1% and below 3%. This catches the older full-blanking pulse. Sampling costs vary, and some machines request IRQ2 at the end. Do not apply this test window to those machines or other scan rates.
 
 ## Compare the two panels with G98
 

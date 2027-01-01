@@ -58,12 +58,15 @@ C35Ah because bit 0 of the plane mask inhibits blue. The old TDW
 callback wrote 5A5Ah. Use writable test memory and restore it after
 the experiment.
 
-In RMW mode, a set bit in the input selects the tile bit. With the
-charger active, the GDC reads zero before the logical operation, so
-CLEAR sends zero. TDW ignores the input data. In extended mode, a
-word with several bits set must advance the EGC once. With the
-charger disabled at 7Ch the extension latch alone must not redirect
-a write. An original GRCG that only sees CPU accesses is a separate
+[NEC, PC-9800 Technical Data Book, Hardware, pp. 191–194](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=202)
+documents the active-low plane enables and GDC access in compatible
+mode on an EGC board. The following bus details are the NP2A model.
+They need a physical comparison. In RMW mode, a set input bit selects
+the tile bit. With the charger active, the GDC reads zero before the
+logical operation, so CLEAR sends zero. TDW ignores the input data.
+In extended mode, a word with several bits set advances the EGC once.
+With the charger disabled at 7Ch the extension latch alone must not
+redirect a write. An original GRCG that only sees CPU accesses is a separate
 case. This patch retains the existing board selection.
 
 The two compatible modes cover 512 combinations per core. Another
@@ -74,12 +77,26 @@ see [PC-9801 Bible, pp. 448 and 464](https://vtda.org/books/Computing/Programmin
 
 ## EGC selection
 
-Output `07 04 06 05` to 6Ah. The last write is locked out.
-On a PC-9821 select index 7 at 09A0h and read bit 0. It should be
-zero. Now issue `07 05` and check that both readback and the VRAM
-dispatch select the extension. Test both directions. The original
-code updated the latch on the locked write, so the second request
-looked redundant and the memory path never changed.
+Start in compatible mode on a PC-9821 with EGC and mode readback.
+Use [N98 7 or later](../en/dos.md). Earlier versions omitted the
+plane mask write required by [NEC, p. 194](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=205).
+Wait for drawing to finish, select 16 colours and enable CG at 7Ch.
+The following four steps test both directions of the write gate.
+Read bit 0 at selector 07h on 09A0h after each step. The selectors
+are in [PC-9801 Bible, table 3-3](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=435).
+
+1. Send `06 05` to 6Ah. Expect 0 because changes are locked.
+2. Send `07 05` to 6Ah. Expect 1.
+3. Write FFF0h as a word to 04A0h. Send `06 04` to 6Ah. Expect 1.
+4. Send `07` to 6Ah, write FFF0h to 04A0h again, then send `04` to 6Ah.
+   Expect 0. Relock the gate and disable CG before ordinary VRAM accesses.
+
+The old code updated the latch on the first locked write. Step 2
+then looked redundant and the memory path never changed. In NP2A
+the initial plane mask already happens to be FFF0h. A separate I/O
+trace of the DOS test confirmed both word writes before the two
+04h requests. The tests do not establish how an actual board would
+behave if a write were omitted.
 
 [0196](../../Patches/NP2kai/0196-egc-mode-gate.patch) checks the
 write gate before changing the latch. An authorized selection also

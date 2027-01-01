@@ -98,6 +98,8 @@ Scripts/patch-upstream --check
 
 ## 画面・入力
 
+[EGC・GDC の実機情報と修正の根拠](../../Docs/ja/display-evidence.md)には、実測された機種差、仕様書の該当箇所と実機で確かめたい点をまとめました。実機での `/C` は [N98 第7版以降](../../Docs/ja/dos.md)を使います。
+
 [VRAMの差分を分ける](../../Docs/upstream-reports/8-vram-access.md) · [移植版との比較](../../Scripts/test-core-patch) · [NP21/Wへの提案](../NP21W/README.md)。画面の最終色に加えて、次のフレームへ残る更新範囲とウェイトも比較します。
 
 | 差分 | 先に当てる番号 | 確認する動作 |
@@ -117,13 +119,13 @@ Scripts/patch-upstream --check
 | [0158](0158-gdc-write-data.patch) | — | 0157 のマスク読み出しと併せ、WDAT の 4 演算、バイト選択、方向、繰り返し後の位置を比べる。 |
 | [0159](0159-gdc-read-data.patch) | 0158 | RDAT を上下各バイトとワードで試し、次の命令での中断と未読データの保存・再開を確認する。 |
 | [0160](0160-gdc-72020-wmask.patch) | 0157 0158 0159 | WMASK と通常の MASK の組み合わせ、PN 有効時の CSRW 第 4 バイト、CSRR と RESET を両チップで比べる。 |
-| [0163](0163-gdc-vsync-pulse.patch) | — | NP21/W の[実機調査](https://simk98.github.io/np21w/docs/vsync.html)の多数派を採用。N98 の V と 8 周期の時間を比べ、Kai が同等の変更を取り込めば外す。 |
+| [0163](0163-gdc-vsync-pulse.patch) | — | NP21/W の[実機調査](https://simk98.github.io/np21w/docs/vsync.html)の多数派を採用。時間は N98、IRQ2 の位置は [VSIRRCHK](../../Docs/ja/dos.md#vsirrchk-で同期と割り込み要求を比べる) で確認。Kai が同等の変更を取り込めば外す。 |
 | [0164](0164-gdc-blanking-clock.patch) | 0163 | 1 走査線の有効幅と帰線幅を比較。VH は両ポートで独立に切り替え、旧保存状態の読み出しも試す。 |
 | [0191](0191-ia32-bios-text-writes.patch) | — | Scripts/test-core-devices。文字と属性のバイト、更新印、メモリスイッチを照合。 |
 | [0193](0193-gdc-figure-defaults.patch) | — | VECTW の全項目を設定した後、描画せずに方向だけ再指定し、省略した各項目を見る。 |
 | [0194](0194-gdc-line-steps.patch) | 0157 0158 0159 0160 | DC だけを短くした線と途中から描く線を全 8 方向で調べ、CSRR の 5 バイトも比較する。 |
 | [0195](0195-gdc-charger-planes.patch) | 0157 0158 0159 0160 0194 | 7Ch の下位 4 ビットを変え、互換モード 2 種類の描画と WDAT、EGC 拡張の切り替えを確かめる。 |
-| [0196](0196-egc-mode-gate.patch) | — | 6Ah に 07 04 06 05 を送り互換のままか調べ、07 05 で拡張に移るか確認する。逆方向も試す。 |
+| [0196](0196-egc-mode-gate.patch) | — | N98 第7版の /C で 09A0h のモードが 0、1、1、0 と変わるか確認する。拡張解除の前に 04A0h を FFF0h にする。 |
 | [0197](0197-gdc-rectangle-path.patch) | 0157 0158 0159 0160 0194 | DC=3、D=8、D2=26 の反転枠で四隅が残るか確かめ、行幅と方向を変えて繰り返す。 |
 | [0198](0198-gdc-arc-radius.patch) | 0157 0158 0159 0160 0194 0197 | D=7、D2=14、DC=6、DM=1 の円弧で 6 点を確認し、位置を指定し直さずに続く点を打つ。 |
 | [0199](0199-gdc-character-fill.patch) | 0157 0158 0159 0160 0194 | 背景を白にして非対称の文字を置き換え、傾斜や拡大を変えて模様と CSRR を調べる。 |
