@@ -27,3 +27,4 @@ These are working notes for upstream. Draft numbers are independent of patch num
 | [17](17-i286-visible-flags.md) | 80286 real-mode FLAGS on register reads, stack operations and interrupt entry | [0154](../../Patches/NP2kai/0154-i286-visible-flags.patch) |
 | [18](18-v30-visible-flags.md) | Native V30 PSW on AH readback and on software, maskable and non-maskable interrupt entry | [0155](../../Patches/NP2kai/0155-v30-visible-flags.patch) |
 | [19](19-i286-word-pairs.md) | Signed bounds, far loads and the different return addresses for a V30 range trap and an 80286 fault | [0156](../../Patches/NP2kai/0156-i286-word-pairs.patch) |
+| [20](20-i286-segment-end.md) | Real-mode word limits, partial REP faults, ModR/M checks and V30 POP | [0166](../../Patches/NP2kai/0166-i286-string-limits.patch)–[0171](../../Patches/NP2kai/0171-v30-pop-memory.patch) |

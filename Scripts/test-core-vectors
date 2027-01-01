@@ -37,7 +37,14 @@ V30_EVENTS = {"INT.90.json.gz": 0xff, "NMI.90.json.gz": 2}
 V30_FLAGS_DIGEST = "1f576b5d40d43a89853e1930ff278910c03e8c0e0a2bb30b83a4e9fa161c18cd"
 # These focused suites compare all 16 flag bits as well as the four
 # segment registers. Keep the default, non-faulting corpus unchanged.
-WordSuite = namedtuple("WordSuite", "cpu folder names digest total conventional")
+WordSuite = namedtuple("WordSuite", "cpu folder names digest total conventional revoked", defaults=(0,))
+# SingleStepTests/80286 revocation_list.txt at DATA["80286"][2].
+# Match the entire MOO hash, even when a revoked result happens to agree.
+REVOKED_286 = {
+    bytes.fromhex("eaaf835a6600a351ee70375c7f6996931411bca5"),  # C6
+    bytes.fromhex("1b586a46891182a22b3f55f71e4db4c601ac26e4"),  # C7
+    bytes.fromhex("e64e6de35ca857a62a8f4ccc2bf991700a564b28"),  # C8
+}
 FLAGS_286 = WordSuite("80286", DATA["80286"][0], I286_FLAGS, I286_FLAGS_DIGEST, 25000, 9711)
 FLAGS_V30 = WordSuite("v30", DATA["v30"][0], V30_FLAGS, V30_FLAGS_DIGEST, 4400, 1896)
 PAIRS_286 = WordSuite("80286", DATA["80286"][0], ("62", "C4", "C5"),
@@ -46,6 +53,22 @@ PAIRS_286 = WordSuite("80286", DATA["80286"][0], ("62", "C4", "C5"),
 PAIRS_V30 = WordSuite("v30", "tests/v30/f4a_boundary", ("62", "C4"),
                       "e5469babc05843ac7178e4569b17994f49f426c77c49812b65c42e18fc8e8560",
                       80, 27)
+STRINGS_286 = WordSuite("80286", DATA["80286"][0], ("A5", "A7", "AB", "AD", "AF"),
+                        "b8d973c31545af3d90af29cee42d50ea96655e2828e87c9cb666ae342ee03ecd",
+                        25000, 6605)
+WORDS_286 = WordSuite("80286", DATA["80286"][0],
+                      (*[f"{base + op:02X}" for base in range(0, 64, 8) for op in (1, 3)],
+                       *[f"{op}.{k}" for op in (81, 83) for k in range(8)],
+                       "85", "87", "89", "8B", "A1", "A3"),
+                      "2017302292b8425465825ced814401d84f90bf9e52b7aa57faa94af7e605ec17",
+                      190000, 72118)
+MODRM_286 = WordSuite("80286", DATA["80286"][0], ("8C", "8D", "8E", "8F", "C6", "C7"),
+                      "608f7c9c916377ff2e7f89555d7b1b48c78cc2ba996cedbb0c74ca908b9d7f30",
+                      30000, 10813, 2)
+WORDS_V30 = WordSuite("v30", DATA["v30"][0],
+                      ("C6.0", "C7.0", "8C", "8D", "8E", "8F.0", "A1", "A3", "A5", "A7", "AB", "AD", "AF"),
+                      "e26d71aebf808400b4224c986bf88fe3a6753e5cd6d2bac7148fe6e2fe5cec55",
+                      6500, 2570)
 ORDER = "ax bx cx dx si di bp sp ip fl cs ds es ss fs gs".split()
 R16 = "ax bx cx dx cs ss ds es sp bp si di ip fl".split()
 R32 = "cr0 cr3 ax bx cx dx si di bp sp cs ds es fs gs ss ip fl dr6 dr7".split()
@@ -146,7 +169,7 @@ def ram(state):
     return dict(struct.iter_unpack("<IB", raw[4:]))
 
 
-def moo_records(path, cpu, counts, *, pairs=False):
+def moo_records(path, cpu, counts, *, faults=False):
     """Read V20 and Intel recordings with sparse final registers."""
     it = chunks(gzip.decompress(path.read_bytes()))
     tag, header = next(it)
@@ -165,7 +188,10 @@ def moo_records(path, cpu, counts, *, pairs=False):
             continue
         counts["total"] += 1
         row = dict(chunks(test, 4))
-        if pairs and b"EXCP" in row:
+        if faults and row[b"HASH"] in REVOKED_286:
+            counts["revoked"] += 1
+            continue
+        if faults and b"EXCP" in row:
             # The handler consists of HLT. Compare the IVT destination
             # and all six bytes of the restart frame like ordinary RAM.
             fault = row[b"EXCP"]
@@ -182,6 +208,14 @@ def moo_records(path, cpu, counts, *, pairs=False):
         # The Intel suites append HLT and record IP after that sentinel.
         code = row[b"BYTS"][4:]
         if cpu != "v20":
+            # A reserved C6/C7 extension faults after ModR/M. The
+            # recording inserts HLT there, sometimes followed by padding.
+            if (faults and path.name in ("C6.MOO.gz", "C7.MOO.gz")
+                    and row.get(b"EXCP", b"")[:1] == bytes([6])):
+                end_ip = code.index(int(path.name[:2], 16)) + 2
+                if not (code[end_ip - 1] & 0x38):
+                    raise ValueError("Unexpected MOV extension")
+                code = code[:end_ip + 1]
             if code[-1] != 0xf4:
                 raise ValueError("Missing HLT marker")
             code = code[:-1]
@@ -235,8 +269,7 @@ def encode(path, cpu, op, *, ram_bus=False, full_flags=False):
     if cpu == "v30":
         records = v30_records(path, cpu, counts)
     else:
-        pairs = full_flags and cpu == "80286" and op in (0x62, 0xc4, 0xc5)
-        records = moo_records(path, cpu, counts, pairs=pairs)
+        records = moo_records(path, cpu, counts, faults=full_flags and cpu == "80286")
     checked = ORDER[:14 if full_flags else 10]
     expected = []
     payload = bytearray()
@@ -274,7 +307,8 @@ def encode(path, cpu, op, *, ram_bus=False, full_flags=False):
         # For IA-32, fund the REP startup and each unconditional iteration
         # at the core's own rate. A shorter slice could incorrectly refetch
         # the instruction in a test that overwrites its own opcode.
-        repeat = op in STRINGS and any(x in (0xf2, 0xf3) for x in code[:i])
+        string = op in STRINGS or op == 0xad
+        repeat = string and any(x in (0xf2, 0xf3) for x in code[:i])
         budget = 1
         if wide and repeat and (op & 0xfe) in (0xa4, 0xaa):
             count = a["cx"] if 0x67 in code[:i] else a["cx"] & 0xffff
@@ -303,7 +337,11 @@ def encode(path, cpu, op, *, ram_bus=False, full_flags=False):
         if port is not None:
             value = (iord >> (8 * (port & 1))) & 255
             request = 0x10000 | (port << 8) | value
-        payload += struct.pack("<21I", *words, budget, repeat, len(before), len(after), request)
+        # MOV SS holds off interrupts through the next instruction.
+        # nuV30 records IP at the end of MOV itself, before that NOP.
+        step_ss = cpu == "v30" and op == 0x8e and (code[i + 1] & 0x38) == 0x10
+        mode = 2 if step_ss else int(repeat)
+        payload += struct.pack("<21I", *words, budget, mode, len(before), len(after), request)
         payload += struct.pack(f"<{len(before)}I", *((k << 8) | v for k, v in before.items()))
         payload += struct.pack(f"<{len(after)}I", *((k << 8) | v for k, v in after.items()))
         if full_flags:
@@ -326,7 +364,11 @@ def encode(path, cpu, op, *, ram_bus=False, full_flags=False):
             kind = "register"
         elif op == 0xe4:
             kind = "input"
-        elif op in STRINGS:
+        elif op in (0x87, 0x8c, 0x8d, 0x8e, 0x8f, 0xc6, 0xc7):
+            kind = "register" if code[i + 1] >= 0xc0 else "memory"
+        elif op in (0xa1, 0xa3):
+            kind = "memory"
+        elif string:
             kind = "string"
         else:
             kind = "stack" if op in STACK or op in (0x9c, 0x9d, 0xcf) else "branch"
@@ -370,7 +412,7 @@ def check(label, outputs, expected, counts):
 
 COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
            "register", "memory", "stack", "branch", "string", "input", "tested", "different",
-           "undefined_sib", "different_sib")
+           "undefined_sib", "different_sib", "revoked")
 
 
 def compare(cpu, paths, binaries, base, *, ram_bus=False, suite=None):
@@ -394,12 +436,16 @@ def compare(cpu, paths, binaries, base, *, ram_bus=False, suite=None):
         report.append("\t".join([cpu, name] + [str(counts[k]) for k in COLUMNS]))
         total.update(counts)
     n = total["tested"]
-    if not n or n + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
+    revoked = total["revoked"]
+    if not n or n + revoked + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
         raise ValueError("Incomplete test accounting")
     if suite:
         count, conventional = suite.total, suite.conventional
-        if total["total"] != count or n != (count if ram_bus else conventional):
+        if (total["total"] != count or revoked != suite.revoked
+                or n != (count - revoked if ram_bus else conventional)):
             raise ValueError(f"Check {cpu} suite coverage against the pinned files")
+    if revoked:
+        print(f"{cpu}: {revoked} records withdrawn by the test publisher", flush=True)
     print(f"{cpu}: {n} identical executions, {n - total['different']} match recorded results, "
           f"{total['different']} differences shared by both builds", flush=True)
     return report, total["different"]
@@ -441,6 +487,14 @@ def main():
     parser.add_argument("--data", type=Path, required=True, help="directory containing the pinned CPU datasets")
     parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--i286-strings", action="store_const", dest="suite", const=STRINGS_286,
+                       help="check 80286 word string operations including partial REP faults")
+    group.add_argument("--i286-words", action="store_const", dest="suite", const=WORDS_286,
+                       help="check 80286 real-mode word arithmetic, MOV and XCHG")
+    group.add_argument("--i286-modrm", action="store_const", dest="suite", const=MODRM_286,
+                       help="check 80286 8C through 8F and C6/C7 including reserved forms")
+    group.add_argument("--v30-words", action="store_const", dest="suite", const=WORDS_V30,
+                       help="check V30 transfers, 8F, LEA and word strings")
     group.add_argument("--i286-flags", action="store_const", dest="suite", const=FLAGS_286,
                        help="check guest-visible FLAGS with the 80286 PUSHF, POPF, SAHF, LAHF and IRET files")
     group.add_argument("--v30-flags", action="store_const", dest="suite", const=FLAGS_V30,
@@ -452,7 +506,7 @@ def main():
     parser.add_argument("--download", action="store_true", help="fetch missing test files from the pinned revisions")
     parser.add_argument("--report", type=Path, help="create a per-opcode TSV")
     parser.add_argument("--ram-bus", action="store_true",
-                        help="use the test RAM map with --i286-flags, --v30-flags, --i286-pairs or --v30-pairs")
+                        help="use the test RAM map with a focused 80286 or V30 suite")
     parser.add_argument("--strict", action="store_true", help="also fail on inherited hardware discrepancies")
     options = parser.parse_args()
     suite = options.suite
@@ -462,7 +516,7 @@ def main():
             parser.error(f"this test selects only the {selected} dataset")
         options.cpu = [selected]
     if options.ram_bus and not suite:
-        parser.error("--ram-bus requires --i286-flags, --v30-flags, --i286-pairs or --v30-pairs")
+        parser.error("--ram-bus requires a focused 80286 or V30 suite")
     if sys.byteorder != "little":
         parser.error("the vector test harness requires a little-endian Mac")
     if options.report and options.report.exists():

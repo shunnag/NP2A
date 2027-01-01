@@ -625,6 +625,9 @@ static void i286c_string_loop(UINT op) {
 #endif
 		if (code && code[0] == op && code[1] == (op & 4 ? 0xe1 : 0xe2) && code[2] == 0xfd) {
 			UINT32 n = (0xffffU - I286_DI) / width;
+			/* Run the last valid comparison normally. A word
+			 * at ffff can fault before it replaces the flags. */
+			if (op == 0xaf && (I286_DI & 1) && n) --n;
 			if (n >= I286_CX) n = I286_CX - 1;
 			n = mem_string_loop(pc, ES_BASE + I286_DI, n, width, I286_AX, op & 4);
 			I286_DI += n * width;

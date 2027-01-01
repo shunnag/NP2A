@@ -1,0 +1,136 @@
+Subject: i286c: check the 10-byte limit on 286 ModR/M immediates
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Include prefixes, opcode, ModR/M, displacement and immediate
+in the length of immediate arithmetic, MOV, shifts, TEST and IMUL.
+Trap at the first prefix before fetching the operand. Leave the
+existing prefix-chain ceiling and other instruction families alone.
+
+Why: Even five prefixes can make a C7 /0 with disp16 and imm16 too
+long. Validate the C6/C7 extension first. The upstream corpus
+revokes the C7 case with both a bad extension and excessive length.
+
+Check: Intel 80286 and 80287 Programmer's Reference Manual, interrupt
+13. Compare SingleStepTests/80286 C6, C7 and the eight 81 extensions
+including instructions of ten, eleven and twelve bytes.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -36,2 +36,19 @@
+ 
++/* With ModR/M, a disp16 and an immediate, five prefixes may
++ * already exceed the real-mode 286 limit. Check before any data access. */
++static inline BOOL i286_long_modrm(UINT op, UINT imm) {
++	UINT disp;
++	if (I286_PREFIX <= 6 - imm) return FALSE;
++	if ((CPU_TYPE & CPUTYPE_V30) || (I286_MSW & 1)) return FALSE;
++	switch (op >> 6) {
++	case 0: disp = ((op & 7) == 6) ? 2 : 0; break;
++	case 1: disp = 1; break;
++	case 2: disp = 2; break;
++	default: disp = 0; break;
++	}
++	if (I286_PREFIX + 2 + disp + imm <= 10) return FALSE;
++	INT_NUM(13, I286_IP - I286_PREFIX - 2);
++	return TRUE;
++}
++
+ /* The segment limit applies to the offset, not the low word of
+@@ -56,4 +73,5 @@
+ 
+-#define I286_REG_WORD(b, s, d, regclk, memclk) \
++#define I286_REG_WORD(b, s, d, regclk, memclk, imm) \
+ 	GET_PCBYTE(b) \
++	if (i286_long_modrm((b), (imm))) return; \
+ 	if ((b) >= 0xc0) { \
+@@ -151,3 +169,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7, 0);
+ 	dst = *out;
+@@ -271,3 +289,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7, 0);
+ 	dst = *out;
+@@ -388,3 +406,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7, 0);
+ 	dst = *out;
+@@ -514,3 +532,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7, 0);
+ 	dst = *out;
+@@ -635,3 +653,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7, 0);
+ 	dst = *out;
+@@ -783,3 +801,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7, 0);
+ 	dst = *out;
+@@ -922,3 +940,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7, 0);
+ 	dst = *out;
+@@ -1046,3 +1064,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 6);
++	I286_REG_WORD(op, src, out, 2, 6, 0);
+ 	dst = *out;
+@@ -1286,3 +1304,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 21, 24)
++	I286_REG_WORD(op, src, out, 21, 24, 2)
+ 	GET_PCWORD(dst)
+@@ -1308,3 +1326,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 21, 24)
++	I286_REG_WORD(op, src, out, 21, 24, 1)
+ 	GET_PCBYTES(dst)
+@@ -1446,2 +1464,3 @@
+ 	GET_PCBYTE(op)
++	if (i286_long_modrm(op, 1)) return;
+ 	if (op >= 0xc0) {
+@@ -1470,2 +1489,3 @@
+ 	GET_PCBYTE(op)
++	if (i286_long_modrm(op, 2)) return;
+ 	if (op >= 0xc0) {
+@@ -1496,2 +1516,3 @@
+ 	GET_PCBYTE(op)
++	if (i286_long_modrm(op, 1)) return;
+ 	if (op >= 0xc0) {
+@@ -1672,3 +1693,3 @@
+ 
+-	I286_REG_WORD(op, src, out, 2, 5);
++	I286_REG_WORD(op, src, out, 2, 5, 0);
+ 	*out = src;
+@@ -2104,2 +2125,3 @@
+ 	GET_PCBYTE(op)
++	if (i286_long_modrm(op, 1)) return;
+ 	if (op >= 0xc0) {
+@@ -2132,2 +2154,3 @@
+ 	GET_PCBYTE(op)
++	if (i286_long_modrm(op, 1)) return;
+ 	if (op >= 0xc0) {
+@@ -2217,2 +2240,3 @@
+ 	}
++	if (i286_long_modrm(op, 1)) return;
+ 	if (op >= 0xc0) {
+@@ -2241,2 +2265,3 @@
+ 	}
++	if (i286_long_modrm(op, 2)) return;
+ 	if (op >= 0xc0) {
+@@ -2715,2 +2740,3 @@
+ 	GET_PCBYTE(op);
++	if (i286_long_modrm(op, ((op & 0x30) == 0) ? 1 : 0)) return;
+ 	c_ope0xf6_table[(op >> 3) & 7](op);
+@@ -2723,2 +2749,3 @@
+ 	GET_PCBYTE(op);
++	if (i286_long_modrm(op, ((op & 0x30) == 0) ? 2 : 0)) return;
+ 	c_ope0xf7_table[(op >> 3) & 7](op);

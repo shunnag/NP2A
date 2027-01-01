@@ -315,6 +315,19 @@ Scripts/test-core-vectors --data out/cpu-vectors --download --i286-pairs --ram-b
 Scripts/test-core-vectors --data out/cpu-vectors --download --v30-pairs --ram-bus --strict
 ```
 
+[ワード境界と例外](../upstream-reports/20-i286-segment-end.md)では、最後の 1 語で
+反復が止まるときの SI・DI・CX、退避したフラグと復帰先、隣接するバイトも比べます。
+試験用 RAM では 80286 の 244,998 件と V30 の 6,500 件、通常の配置では各 89,536 件と
+2,570 件が対象です。配布元が撤回した 80286 の 2 件は `revoked` 列に分けます。
+
+```sh
+for suite in i286-strings i286-words i286-modrm v30-words
+do
+    Scripts/test-core-vectors --data out/cpu-vectors --download --strict "--$suite" --ram-bus
+    Scripts/test-core-vectors --data out/cpu-vectors --strict "--$suite"
+done
+```
+
 ## OSを起動して比較する
 
 追加試験には、[FreeDOS(98)の2HD版](https://bauxite.sakura.ne.jp/software/dos/freedos.htm)の `fd98_2hd144_20220123.zip` から取り出した `fd98_2hd.img` と、[ELKS 0.9.2のPC-98版](https://github.com/ghaerr/elks/releases/tag/v0.9.2)の `fd1232-pc98.img` を使います。[ELKSの対応機種とイメージの説明](https://tyama501.github.io/elks98doc/)も参照できます。どちらもリポジトリには含めていません。

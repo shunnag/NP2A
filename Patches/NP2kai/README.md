@@ -139,6 +139,12 @@
 | [0163](0163-gdc-vsync-pulse.patch) · [解説](0163-gdc-vsync-pulse.md) | バグ修正 | 垂直同期ビットと割り込みを同期パルスに合わせ、前後の余白を除外 | Limit GDC status bit 5 to the sync pulse and raise IRQ2 at its leading edge |
 | [0164](0164-gdc-blanking-clock.patch) · [解説](0164-gdc-blanking-clock.md) | バグ修正 | 水平帰線ビットの極性、低倍率の端数と μPD72020 の VH 選択を修正 | Report horizontal blank after active video and honour the 72020 VH selector |
 | [0165](0165-boot-keyboard-event.patch) · [解説](0165-boot-keyboard-event.md) | バグ修正 | 画面の同期が先に来てもディスク起動時の Tab キーを取りこぼさないように修正 | Keep pending boot keys visible when a display event precedes the keyboard interrupt |
+| [0166](0166-i286-string-limits.patch) · [解説](0166-i286-string-limits.md) | バグ修正 | 80286 の実アドレスモードで境界をまたぐ文字列命令の例外と途中経過を再現 | Preserve the partial register and memory state of 286 word string faults |
+| [0167](0167-i286-mov-immediate.patch) · [解説](0167-i286-mov-immediate.md) | バグ修正 | C6・C7 で指定した汎用レジスタに即値を格納 | Write C6/C7 immediates to the register selected by r/m |
+| [0168](0168-i286-word-operands.patch) · [解説](0168-i286-word-operands.md) | バグ修正 | 80286 のワード演算や転送がセグメント末尾を越えるときに例外を送出 | Check the last byte of real-mode 286 word operands before data access |
+| [0169](0169-i286-reserved-modrm.patch) · [解説](0169-i286-reserved-modrm.md) | バグ修正 | 80286 の不正な MOV・LEA・POP を実行前に検出し、正しい復帰番地を保存 | Validate 286 MOV, LEA and POP encodings before side effects |
+| [0170](0170-i286-long-immediates.patch) · [解説](0170-i286-long-immediates.md) | バグ修正 | 80286 で変位と即値を含めて 10 バイトを超える命令を実行前に停止 | Check the 286 length limit for ModR/M immediates before data access |
+| [0171](0171-v30-pop-memory.patch) · [解説](0171-v30-pop-memory.md) | バグ修正 | V30 で 8F のレジスタ指定が別のレジスタを書き換えるのを防止 | Keep V30 8F /0 register forms from replacing the named register |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

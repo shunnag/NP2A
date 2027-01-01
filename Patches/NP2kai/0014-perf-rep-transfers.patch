@@ -14,6 +14,9 @@ the prefix early or walk a future page. Unsupported mappings, EGC,
 CG ROM and copies that read their own previous output retain the
 scalar path.
 
+Check: A reverse MOVSW or STOSW starting at offset ffff must
+use the scalar path so the first word can take a segment fault.
+
 --- a/i286c/cpumem.c
 +++ b/i286c/cpumem.c
 @@ -295,6 +295,55 @@
@@ -74,7 +77,7 @@ scalar path.
  const MMAPTBL	*mm;
 --- a/i286c/i286c_rp.c
 +++ b/i286c/i286c_rp.c
-@@ -67,6 +67,34 @@
+@@ -67,6 +67,36 @@
  }
  
  
@@ -86,6 +89,8 @@ scalar path.
 +	BOOL reverse = (I286_FLAG & D_FLAG) != 0;
 +
 +	if (I286_CX < 4) return FALSE;
++	if (reverse && width == 2 && (I286_DI == 0xffff || (move && I286_SI == 0xffff)))
++		return FALSE;
 +	if (reverse) {
 +		if (length - width > I286_DI || (move && length - width > I286_SI))
 +			return FALSE;
@@ -109,7 +114,7 @@ scalar path.
  // ---------------------------------------------------------------------- movs
  
  #if 1
-@@ -78,6 +106,9 @@
+@@ -78,6 +108,9 @@
  	UINT16	r_di;
  
  	I286_WORKCLOCK(5);
@@ -119,7 +124,7 @@ scalar path.
  	r_cx = I286_CX;
  	if (r_cx) {
  		stp = STRING_DIR;
-@@ -112,6 +143,9 @@
+@@ -112,6 +145,9 @@
  	UINT16	r_di;
  
  	I286_WORKCLOCK(5);
@@ -129,7 +134,7 @@ scalar path.
  	r_cx = I286_CX;
  	if (r_cx) {
  		stp = STRING_DIRx2;
-@@ -236,6 +270,9 @@
+@@ -236,6 +272,9 @@
  I286EXT i286c_rep_stosb(void) {
  
  	I286_WORKCLOCK(4);
@@ -139,7 +144,7 @@ scalar path.
  	if (I286_CX) {
  		int stp = STRING_DIR;
  		while(1) {
-@@ -257,6 +294,9 @@
+@@ -257,6 +296,9 @@
  I286EXT i286c_rep_stosw(void) {
  
  	I286_WORKCLOCK(4);

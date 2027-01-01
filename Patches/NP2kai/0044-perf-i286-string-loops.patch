@@ -10,6 +10,7 @@ Why: Forward memory tests and clears spend considerable time in this
 pair of instructions. A separate table for normal execution limits the
 extra dispatch cost to the four string opcodes. The last iteration and
 every exceptional or device access still use the original handlers.
+Keep one valid SCASW before ffff so its flags reach the fault frame.
 
 --- a/i286c/i286c.c
 +++ b/i286c/i286c.c
@@ -29,7 +30,7 @@ every exceptional or device access still use the original handlers.
  
  #if !defined(MEMOPTIMIZE) || (MEMOPTIMIZE < 2)
  	for (i=0; i<0x100; i++) {
-@@ -574,8 +578,69 @@
+@@ -574,8 +578,72 @@
  //	}
  //#endif
  	else {
@@ -64,6 +65,9 @@ every exceptional or device access still use the original handlers.
 +#endif
 +		if (code && code[0] == op && code[1] == (op & 4 ? 0xe1 : 0xe2) && code[2] == 0xfd) {
 +			UINT32 n = (0xffffU - I286_DI) / width;
++			/* Run the last valid comparison normally. A word
++			 * at ffff can fault before it replaces the flags. */
++			if (op == 0xaf && (I286_DI & 1) && n) --n;
 +			if (n >= I286_CX) n = I286_CX - 1;
 +			n = mem_string_loop(pc, ES_BASE + I286_DI, n, width, I286_AX, op & 4);
 +			I286_DI += n * width;

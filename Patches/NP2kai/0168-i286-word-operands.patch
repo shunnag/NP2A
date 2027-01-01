@@ -1,0 +1,322 @@
+Subject: i286c: stop ordinary real-mode word operands at offset ffff
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Decode segment base and offset separately for 16-bit ALU,
+immediate IMUL, transfer, exchange, POP and shift memory operands
+in i286c_mn.c. Trap before the data read or write, including direct
+RAM shortcuts. Keep the pre-displacement IP for restart. For POP
+the stack read has already occurred when the destination faults.
+
+Why: A linear address can wrap past the segment limit even when
+its low word is not ffff. Conversely a word at physical xffff
+can be valid. Checking in the data bus would confuse these cases
+and would also change V30 and protected-mode behaviour.
+
+Check: Test ModR/M with BP, direct disp16, signed displacement,
+segment overrides and the separate A1/A3 forms. Optional patch 0045
+exposes the same offset without the effective address table call.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -35,4 +35,37 @@
+ }
+ 
++/* The segment limit applies to the offset, not the low word of
++ * the physical address. Save the IP before consuming displacement. */
++#ifndef I286_WORD_OFFSET
++#define I286_WORD_OFFSET(op, base) GET_EA(op, base)
++#endif
++static inline BOOL i286_word_limit(UINT off, UINT16 start) {
++	if (off != 0xffff || (CPU_TYPE & CPUTYPE_V30) || (I286_MSW & 1)) return FALSE;
++	INT_NUM(13, start);
++	return TRUE;
++}
++
++static inline BOOL i286_word_ea(UINT op, UINT32 *addr) {
++	UINT16 start = LOW16(I286_IP - I286_PREFIX - 2);
++	UINT32 base;
++	UINT off = I286_WORD_OFFSET(op, &base);
++	if (i286_word_limit(off, start)) return FALSE;
++	*addr = base + off;
++	return TRUE;
++}
++
++#define I286_REG_WORD(b, s, d, regclk, memclk) \
++	GET_PCBYTE(b) \
++	if ((b) >= 0xc0) { \
++		I286_WORKCLOCK(regclk); \
++		(s) = *(REG16_B20(b)); \
++	} else { \
++		UINT32 addr; \
++		I286_WORKCLOCK(memclk); \
++		if (!i286_word_ea((b), &addr)) return; \
++		(s) = i286_memoryread_w(addr); \
++	} \
++	(d) = REG16_B53(b);
++
+ I286FN _add_ea_r8(void) {						// 00: add EA, REG8
+ 
+@@ -81,5 +114,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			dst = i286_memoryread_w(madr);
+@@ -117,5 +150,5 @@
+ 	UINT	res;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7);
+ 	dst = *out;
+ 	ADDWORD(res, dst, src);
+@@ -203,5 +236,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			dst = i286_memoryread_w(madr);
+@@ -237,5 +270,5 @@
+ 	UINT32	dst;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7);
+ 	dst = *out;
+ 	ORWORD(dst, src);
+@@ -318,5 +351,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			dst = i286_memoryread_w(madr);
+@@ -354,5 +387,5 @@
+ 	UINT32	res;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7);
+ 	dst = *out;
+ 	ADCWORD(res, dst, src);
+@@ -444,5 +477,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			dst = i286_memoryread_w(madr);
+@@ -480,5 +513,5 @@
+ 	UINT32	res;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7);
+ 	dst = *out;
+ 	SBBWORD(res, dst, src);
+@@ -567,5 +600,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			dst = i286_memoryread_w(madr);
+@@ -601,5 +634,5 @@
+ 	UINT32	dst;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7);
+ 	dst = *out;
+ 	ANDWORD(dst, src);
+@@ -713,5 +746,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			dst = i286_memoryread_w(madr);
+@@ -749,5 +782,5 @@
+ 	UINT32	res;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7);
+ 	dst = *out;
+ 	SUBWORD(res, dst, src);
+@@ -854,5 +887,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			dst = i286_memoryread_w(madr);
+@@ -888,5 +921,5 @@
+ 	UINT32	dst;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 7);
++	I286_REG_WORD(op, src, out, 2, 7);
+ 	dst = *out;
+ 	XORWORD(dst, src);
+@@ -972,4 +1005,5 @@
+ 
+ 	UINT	op;
++	UINT32	addr;
+ 	UINT32	src;
+ 	UINT32	dst;
+@@ -984,5 +1018,6 @@
+ 	else {
+ 		I286_WORKCLOCK(6);
+-		dst = i286_memoryread_w(CALC_EA(op));
++		if (!i286_word_ea(op, &addr)) return;
++		dst = i286_memoryread_w(addr);
+ 		SUBWORD(res, dst, src);
+ 	}
+@@ -1010,5 +1045,5 @@
+ 	UINT32	res;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 6);
++	I286_REG_WORD(op, src, out, 2, 6);
+ 	dst = *out;
+ 	SUBWORD(res, dst, src);
+@@ -1250,5 +1285,5 @@
+ 	SINT32	res;
+ 
+-	PREPART_REG16_EA(op, src, out, 21, 24)
++	I286_REG_WORD(op, src, out, 21, 24)
+ 	GET_PCWORD(dst)
+ 	WORD_IMUL(res, dst, src)
+@@ -1272,5 +1307,5 @@
+ 	SINT32	res;
+ 
+-	PREPART_REG16_EA(op, src, out, 21, 24)
++	I286_REG_WORD(op, src, out, 21, 24)
+ 	GET_PCBYTES(dst)
+ 	WORD_IMUL(res, dst, src)
+@@ -1440,5 +1475,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			GET_PCWORD(src);
+@@ -1466,5 +1501,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			GET_PCBYTES(src);
+@@ -1520,5 +1555,5 @@
+ 	else {
+ 		I286_WORKCLOCK(6);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			tmp = i286_memoryread_w(madr);
+@@ -1572,5 +1607,5 @@
+ 	else {
+ 		I286_WORKCLOCK(5);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			UINT16 tmp = i286_memoryread_w(madr);
+@@ -1606,4 +1641,5 @@
+ 	UINT16	src;
+ 	UINT	op;
++	UINT32	addr;
+ 
+ 	PREPART_EA_REG16(op, src);
+@@ -1614,5 +1650,6 @@
+ 	else {
+ 		I286_WORKCLOCK(3);
+-		i286_memorywrite_w(CALC_EA(op), src);
++		if (!i286_word_ea(op, &addr)) return;
++		i286_memorywrite_w(addr, src);
+ 	}
+ }
+@@ -1634,5 +1671,5 @@
+ 	UINT	op;
+ 
+-	PREPART_REG16_EA(op, src, out, 2, 5);
++	I286_REG_WORD(op, src, out, 2, 5);
+ 	*out = src;
+ }
+@@ -1641,4 +1678,5 @@
+ 
+ 	UINT	op;
++	UINT32	addr;
+ 	UINT16	tmp;
+ 
+@@ -1651,5 +1689,6 @@
+ 	else {
+ 		I286_WORKCLOCK(3);
+-		i286_memorywrite_w(CALC_EA(op), tmp);
++		if (!i286_word_ea(op, &addr)) return;
++		i286_memorywrite_w(addr, tmp);
+ 	}
+ }
+@@ -1672,4 +1711,5 @@
+ 
+ 	UINT	op;
++	UINT32	addr;
+ 	UINT	tmp;
+ 	UINT32	base;
+@@ -1684,5 +1724,6 @@
+ 	else {
+ 		I286_WORKCLOCK(5);
+-		tmp = i286_memoryread_w(CALC_EA(op));
++		if (!i286_word_ea(op, &addr)) return;
++		tmp = i286_memoryread_w(addr);
+ 	}
+ 	base = SEGSELECT(tmp);
+@@ -1715,4 +1756,5 @@
+ 
+ 	UINT	op;
++	UINT32	addr;
+ 	UINT16	tmp;
+ 
+@@ -1722,5 +1764,6 @@
+ 	GET_PCBYTE(op)
+ 	if (op < 0xc0) {
+-		i286_memorywrite_w(CALC_EA(op), tmp);
++		if (!i286_word_ea(op, &addr)) return;
++		i286_memorywrite_w(addr, tmp);
+ 	}
+ 	else {
+@@ -1886,4 +1929,5 @@
+ 	I286_WORKCLOCK(5);
+ 	GET_PCWORD(op)
++	if (i286_word_limit(op, LOW16(I286_IP - I286_PREFIX - 3))) return;
+ 	I286_AX = i286_memoryread_w(DS_FIX + op);
+ }
+@@ -1904,4 +1948,5 @@
+ 	I286_WORKCLOCK(3);
+ 	GET_PCWORD(op);
++	if (i286_word_limit(op, LOW16(I286_IP - I286_PREFIX - 3))) return;
+ 	i286_memorywrite_w(DS_FIX + op, I286_AX);
+ }
+@@ -2092,5 +2137,5 @@
+ 	else {
+ 		I286_WORKCLOCK(8);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			GET_PCBYTE(cl);
+@@ -2193,5 +2238,5 @@
+ 		UINT16	val;
+ 		I286_WORKCLOCK(3);
+-		ad = CALC_EA(op);
++		if (!i286_word_ea(op, &ad)) return;
+ 		GET_PCWORD(val)
+ 		i286_memorywrite_w(ad, val);
+@@ -2363,5 +2408,5 @@
+ 	else {
+ 		I286_WORKCLOCK(7);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			sft_e16_table[(op >> 3) & 7](madr);
+@@ -2415,5 +2460,5 @@
+ 	else {
+ 		I286_WORKCLOCK(8);
+-		madr = CALC_EA(op);
++		if (!i286_word_ea(op, &madr)) return;
+ 		if (INHIBIT_WORDP(madr)) {
+ 			cl = I286_CL;

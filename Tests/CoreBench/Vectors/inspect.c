@@ -149,7 +149,12 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 #if defined(CPUCORE_IA32)
 			CPU_EXEC();
 #else
-			if (v30) {
+			if (v30 && r[17] == 2) {
+				/* Observe MOV SS before the next instruction in its
+				 * interrupt shadow. The debugger takes OF from FLAGS. */
+				I286_FLAG |= I286_OV ? O_FLAG : 0;
+				v30c_step();
+			} else if (v30) {
 				v30c();
 				if (full_flags && r[20]) {
 					/* External-event inputs encode a NOP count and a
@@ -168,7 +173,7 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 #endif
 			clocks += budget - CPU_REMCLOCK;
 			if (++restarts > 65537) return 1;
-		} while (r[17] && CPU_EIP == r[8]);
+		} while (r[17] == 1 && CPU_EIP == r[8]);
 
 		if (port_reads != (r[20] >> 16) ||
 		    (port_reads && port_number != ((r[20] >> 8) & 255))) {

@@ -314,6 +314,19 @@ Scripts/test-core-vectors --data out/cpu-vectors --download --i286-pairs --ram-b
 Scripts/test-core-vectors --data out/cpu-vectors --download --v30-pairs --ram-bus --strict
 ```
 
+The [word and fault checks](../upstream-reports/20-i286-segment-end.md) compare partial
+string operations, saved flags, restart addresses and adjacent bytes. Test RAM
+covers 244,998 80286 and 6,500 V30 records. The regular map covers 89,536 and
+2,570 respectively. The `revoked` column counts two withdrawn 80286 records.
+
+```sh
+for suite in i286-strings i286-words i286-modrm v30-words
+do
+    Scripts/test-core-vectors --data out/cpu-vectors --download --strict "--$suite" --ram-bus
+    Scripts/test-core-vectors --data out/cpu-vectors --strict "--$suite"
+done
+```
+
 ## Testing with operating systems
 
 These optional tests use `fd98_2hd.img` from the [FreeDOS(98) 2HD archive](https://bauxite.sakura.ne.jp/software/dos/freedos.htm) `fd98_2hd144_20220123.zip` and `fd1232-pc98.img` from [ELKS 0.9.2](https://github.com/ghaerr/elks/releases/tag/v0.9.2). The [ELKS PC-98 guide](https://tyama501.github.io/elks98doc/) describes the supported machines and disk formats. Neither image is included in the repository.

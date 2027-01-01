@@ -1,0 +1,23 @@
+Subject: i286c: preserve the V30 register file on the 8F /0 register form
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Keep the read and SP advance. Store the word only for a
+memory destination on native V30. Leave 58..5F, reserved extensions
+and 286 register behaviour alone.
+
+Why: In all 130 register cases of nuV30 v0.1 8F.0, including SP,
+only SP and IP advance. The word is read from the stack but is
+not written into the register named by r/m.
+
+Check: Compare all 500 cases including 370 memory destinations, then
+repeat with the 80286 corpus and exercise the short POP encodings.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -1725,3 +1725,5 @@
+ 	}
+-	else {
++	/* Native V30: 8F /0 pops the stack, but only the memory
++	 * form stores it. The 58..5f register opcodes are separate. */
++	else if (!(CPU_TYPE & CPUTYPE_V30) || (op & 0x38)) {
+ 		*(REG16_B20(op)) = tmp;

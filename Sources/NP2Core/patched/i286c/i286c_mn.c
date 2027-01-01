@@ -65,27 +65,34 @@ static inline void i286_write_word(UINT32 addr, REG16 value) {
  * Read the displacement before the address registers, just as the
  * original 24 handlers do. Segment overrides are already in DS_FIX
  * and SS_FIX. Keep the 16-bit truncation before adding the base. */
-static inline __attribute__((always_inline)) UINT32 i286_address(UINT modrm) {
+static inline __attribute__((always_inline)) UINT i286_offset(UINT modrm, UINT32 *base) {
 	UINT i = modrm & 7, mode = modrm >> 6;
 	UINT32 disp = 0;
-	/* [SI] and [DI] use DS directly, including segment overrides. */
-	if ((modrm & 0xc6) == 4) return (i & 1 ? I286_DI : I286_SI) + DS_FIX;
-	if (mode == 3) return 0; /* ea_nop */
+	*base = DS_FIX;
+	if ((modrm & 0xc6) == 4) return i & 1 ? I286_DI : I286_SI;
+	if (mode == 3) { *base = 0; return 0; } /* ea_nop */
 	if (mode == 1) {
 		GET_PCBYTESD(disp)
 	} else if (mode || i == 6) {
 		GET_PCWORD(disp)
-		if (!mode) return disp + DS_FIX;
+		if (!mode) return disp;
 	}
 	if (i < 4) {
 		disp += i & 1 ? I286_DI : I286_SI;
 		disp += i & 2 ? I286_BP : I286_BX;
-		return (UINT16)disp + (i & 2 ? SS_FIX : DS_FIX);
+		if (i & 2) *base = SS_FIX;
+		return (UINT16)disp;
 	}
-	if (i == 4) return (UINT16)(disp + I286_SI) + DS_FIX;
-	if (i == 5) return (UINT16)(disp + I286_DI) + DS_FIX;
-	if (i == 6) return (UINT16)(disp + I286_BP) + SS_FIX;
-	return (UINT16)(disp + I286_BX) + DS_FIX;
+	if (i == 4) return (UINT16)(disp + I286_SI);
+	if (i == 5) return (UINT16)(disp + I286_DI);
+	if (i == 6) { *base = SS_FIX; return (UINT16)(disp + I286_BP); }
+	return (UINT16)(disp + I286_BX);
+}
+#define I286_WORD_OFFSET(op, base) i286_offset(op, base)
+static inline __attribute__((always_inline)) UINT32 i286_address(UINT modrm) {
+	UINT32 base;
+	UINT off = i286_offset(modrm, &base);
+	return base + off;
 }
 #undef CALC_EA
 #define CALC_EA(op) i286_address(op)
@@ -113,6 +120,57 @@ I286FN _reserved(void) {
 
 	INT_NUM(6, I286_IP - 1);
 }
+
+/* With ModR/M, a disp16 and an immediate, five prefixes may
+ * already exceed the real-mode 286 limit. Check before any data access. */
+static inline BOOL i286_long_modrm(UINT op, UINT imm) {
+	UINT disp;
+	if (I286_PREFIX <= 6 - imm) return FALSE;
+	if ((CPU_TYPE & CPUTYPE_V30) || (I286_MSW & 1)) return FALSE;
+	switch (op >> 6) {
+	case 0: disp = ((op & 7) == 6) ? 2 : 0; break;
+	case 1: disp = 1; break;
+	case 2: disp = 2; break;
+	default: disp = 0; break;
+	}
+	if (I286_PREFIX + 2 + disp + imm <= 10) return FALSE;
+	INT_NUM(13, I286_IP - I286_PREFIX - 2);
+	return TRUE;
+}
+
+/* The segment limit applies to the offset, not the low word of
+ * the physical address. Save the IP before consuming displacement. */
+#ifndef I286_WORD_OFFSET
+#define I286_WORD_OFFSET(op, base) GET_EA(op, base)
+#endif
+static inline BOOL i286_word_limit(UINT off, UINT16 start) {
+	if (off != 0xffff || (CPU_TYPE & CPUTYPE_V30) || (I286_MSW & 1)) return FALSE;
+	INT_NUM(13, start);
+	return TRUE;
+}
+
+static inline BOOL i286_word_ea(UINT op, UINT32 *addr) {
+	UINT16 start = LOW16(I286_IP - I286_PREFIX - 2);
+	UINT32 base;
+	UINT off = I286_WORD_OFFSET(op, &base);
+	if (i286_word_limit(off, start)) return FALSE;
+	*addr = base + off;
+	return TRUE;
+}
+
+#define I286_REG_WORD(b, s, d, regclk, memclk, imm) \
+	GET_PCBYTE(b) \
+	if (i286_long_modrm((b), (imm))) return; \
+	if ((b) >= 0xc0) { \
+		I286_WORKCLOCK(regclk); \
+		(s) = *(REG16_B20(b)); \
+	} else { \
+		UINT32 addr; \
+		I286_WORKCLOCK(memclk); \
+		if (!i286_word_ea((b), &addr)) return; \
+		(s) = i286_memoryread_w(addr); \
+	} \
+	(d) = REG16_B53(b);
 
 I286FN _add_ea_r8(void) {						// 00: add EA, REG8
 
@@ -160,7 +218,7 @@ I286FN _add_ea_r16(void) {						// 01: add EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			dst = i286_memoryread_w(madr);
 			ADDWORD(res, dst, src);
@@ -196,7 +254,7 @@ I286FN _add_r16_ea(void) {						// 03: add REG16, EA
 	UINT	dst;
 	UINT	res;
 
-	PREPART_REG16_EA(op, src, out, 2, 7);
+	I286_REG_WORD(op, src, out, 2, 7, 0);
 	dst = *out;
 	ADDWORD(res, dst, src);
 	*out = (UINT16)res;
@@ -282,7 +340,7 @@ I286FN _or_ea_r16(void) {							// 09: or EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			dst = i286_memoryread_w(madr);
 			ORWORD(dst, src);
@@ -316,7 +374,7 @@ I286FN _or_r16_ea(void) {						// 0b: or REG16, EA
 	UINT32	src;
 	UINT32	dst;
 
-	PREPART_REG16_EA(op, src, out, 2, 7);
+	I286_REG_WORD(op, src, out, 2, 7, 0);
 	dst = *out;
 	ORWORD(dst, src);
 	*out = (UINT16)dst;
@@ -397,7 +455,7 @@ I286FN _adc_ea_r16(void) {						// 11: adc EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			dst = i286_memoryread_w(madr);
 			ADCWORD(res, dst, src);
@@ -433,7 +491,7 @@ I286FN _adc_r16_ea(void) {						// 13: adc REG16, EA
 	UINT32	dst;
 	UINT32	res;
 
-	PREPART_REG16_EA(op, src, out, 2, 7);
+	I286_REG_WORD(op, src, out, 2, 7, 0);
 	dst = *out;
 	ADCWORD(res, dst, src);
 	*out = (UINT16)res;
@@ -530,7 +588,7 @@ I286FN _sbb_ea_r16(void) {						// 19: sbb EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			dst = i286_memoryread_w(madr);
 			SBBWORD(res, dst, src);
@@ -566,7 +624,7 @@ I286FN _sbb_r16_ea(void) {						// 1b: sbb REG16, EA
 	UINT32	dst;
 	UINT32	res;
 
-	PREPART_REG16_EA(op, src, out, 2, 7);
+	I286_REG_WORD(op, src, out, 2, 7, 0);
 	dst = *out;
 	SBBWORD(res, dst, src);
 	*out = (UINT16)res;
@@ -653,7 +711,7 @@ I286FN _and_ea_r16(void) {						// 21: and EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			dst = i286_memoryread_w(madr);
 			ANDWORD(dst, src);
@@ -687,7 +745,7 @@ I286FN _and_r16_ea(void) {						// 23: and REG16, EA
 	UINT32	src;
 	UINT32	dst;
 
-	PREPART_REG16_EA(op, src, out, 2, 7);
+	I286_REG_WORD(op, src, out, 2, 7, 0);
 	dst = *out;
 	ANDWORD(dst, src);
 	*out = (UINT16)dst;
@@ -799,7 +857,7 @@ I286FN _sub_ea_r16(void) {						// 29: sub EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			dst = i286_memoryread_w(madr);
 			SUBWORD(res, dst, src);
@@ -835,7 +893,7 @@ I286FN _sub_r16_ea(void) {						// 2b: sub REG16, EA
 	UINT32	dst;
 	UINT32	res;
 
-	PREPART_REG16_EA(op, src, out, 2, 7);
+	I286_REG_WORD(op, src, out, 2, 7, 0);
 	dst = *out;
 	SUBWORD(res, dst, src);
 	*out = (UINT16)res;
@@ -940,7 +998,7 @@ I286FN _xor_ea_r16(void) {						// 31: xor EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			dst = i286_memoryread_w(madr);
 			XORWORD(dst, src);
@@ -974,7 +1032,7 @@ I286FN _xor_r16_ea(void) {						// 33: or REG16, EA
 	UINT32	src;
 	UINT32	dst;
 
-	PREPART_REG16_EA(op, src, out, 2, 7);
+	I286_REG_WORD(op, src, out, 2, 7, 0);
 	dst = *out;
 	XORWORD(dst, src);
 	*out = (UINT16)dst;
@@ -1058,6 +1116,7 @@ I286FN _cmp_ea_r8(void) {						// 38: cmp EA, REG8
 I286FN _cmp_ea_r16(void) {						// 39: cmp EA, REG16
 
 	UINT	op;
+	UINT32	addr;
 	UINT32	src;
 	UINT32	dst;
 	UINT32	res;
@@ -1070,7 +1129,8 @@ I286FN _cmp_ea_r16(void) {						// 39: cmp EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(6);
-		dst = i286_memoryread_w(CALC_EA(op));
+		if (!i286_word_ea(op, &addr)) return;
+		dst = i286_memoryread_w(addr);
 		SUBWORD(res, dst, src);
 	}
 }
@@ -1096,7 +1156,7 @@ I286FN _cmp_r16_ea(void) {						// 3b: cmp REG16, EA
 	UINT32	dst;
 	UINT32	res;
 
-	PREPART_REG16_EA(op, src, out, 2, 6);
+	I286_REG_WORD(op, src, out, 2, 6, 0);
 	dst = *out;
 	SUBWORD(res, dst, src);
 }
@@ -1361,7 +1421,7 @@ I286FN _imul_reg_ea_data16(void) {		// 69:	imul	REG, EA, DATA16
 	SINT16	dst;
 	SINT32	res;
 
-	PREPART_REG16_EA(op, src, out, 21, 24)
+	I286_REG_WORD(op, src, out, 21, 24, 2)
 	GET_PCWORD(dst)
 	WORD_IMUL(res, dst, src)
 	*out = (UINT16)res;
@@ -1383,7 +1443,7 @@ I286FN _imul_reg_ea_data8(void) {		// 6B:	imul	REG, EA, DATA8
 	SINT16	dst;
 	SINT32	res;
 
-	PREPART_REG16_EA(op, src, out, 21, 24)
+	I286_REG_WORD(op, src, out, 21, 24, 1)
 	GET_PCBYTES(dst)
 	WORD_IMUL(res, dst, src)
 	*out = (UINT16)res;
@@ -1521,6 +1581,7 @@ I286FN _calc_ea8_i8(void) {					// 80:	op		EA8, DATA8
 	UINT32	madr;
 
 	GET_PCBYTE(op)
+	if (i286_long_modrm(op, 1)) return;
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(3);
 		out = REG8_B20(op);
@@ -1545,13 +1606,14 @@ I286FN _calc_ea16_i16(void) {				// 81:	op		EA16, DATA16
 	UINT32	src;
 
 	GET_PCBYTE(op)
+	if (i286_long_modrm(op, 2)) return;
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(3);
 		out = REG16_B20(op);
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			GET_PCWORD(src);
 			c_op8xext16_table[(op >> 3) & 7](madr, src);
@@ -1589,13 +1651,14 @@ I286FN _calc_ea16_i8(void) {				// 83:	op		EA16, DATA8
 	}
 #endif
 	GET_PCBYTE(op)
+	if (i286_long_modrm(op, 1)) return;
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(3);
 		out = REG16_B20(op);
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			GET_PCBYTES(src);
 			c_op8xext16_table[(op >> 3) & 7](madr, src);
@@ -1649,7 +1712,7 @@ I286FN _test_ea_r16(void) {					// 85:	test	EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(6);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			tmp = i286_memoryread_w(madr);
 			ANDWORD(tmp, src);
@@ -1701,7 +1764,7 @@ I286FN _xchg_ea_r16(void) {					// 87:	xchg	EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(5);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			UINT16 tmp = i286_memoryread_w(madr);
 			i286_memorywrite_w(madr, *src);
@@ -1735,6 +1798,7 @@ I286FN _mov_ea_r16(void) {					// 89:	mov		EA, REG16
 
 	UINT16	src;
 	UINT	op;
+	UINT32	addr;
 
 	PREPART_EA_REG16(op, src);
 	if (op >= 0xc0) {
@@ -1743,7 +1807,8 @@ I286FN _mov_ea_r16(void) {					// 89:	mov		EA, REG16
 	}
 	else {
 		I286_WORKCLOCK(3);
-		i286_memorywrite_w(CALC_EA(op), src);
+		if (!i286_word_ea(op, &addr)) return;
+		i286_memorywrite_w(addr, src);
 	}
 }
 
@@ -1763,16 +1828,21 @@ I286FN _mov_r16_ea(void) {					// 8B:	mov		REG16, EA
 	UINT16	src;
 	UINT	op;
 
-	PREPART_REG16_EA(op, src, out, 2, 5);
+	I286_REG_WORD(op, src, out, 2, 5, 0);
 	*out = src;
 }
 
 I286FN _mov_ea_seg(void) {					// 8C:	mov		EA, segreg
 
 	UINT	op;
+	UINT32	addr;
 	UINT16	tmp;
 
 	GET_PCBYTE(op);
+	if ((op & 0x20) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
+		INT_NUM(6, I286_IP - I286_PREFIX - 2);
+		return;
+	}
 	tmp = *SEGMENTPTR((op >> 3) & 3);
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(2);
@@ -1780,7 +1850,8 @@ I286FN _mov_ea_seg(void) {					// 8C:	mov		EA, segreg
 	}
 	else {
 		I286_WORKCLOCK(3);
-		i286_memorywrite_w(CALC_EA(op), tmp);
+		if (!i286_word_ea(op, &addr)) return;
+		i286_memorywrite_w(addr, tmp);
 	}
 }
 
@@ -1794,26 +1865,33 @@ I286FN _lea_r16_ea(void) {					// 8D:	lea		REG16, EA
 		*(REG16_B53(op)) = CALC_LEA(op);
 	}
 	else {
-		INT_NUM(6, I286_SP - 2);
+		INT_NUM(6, (CPU_TYPE & CPUTYPE_V30) ? I286_SP - 2 :
+		           I286_IP - I286_PREFIX - 2);
 	}
 }
 
 I286FN _mov_seg_ea(void) {					// 8E:	mov		segrem, EA
 
 	UINT	op;
+	UINT32	addr;
 	UINT	tmp;
 	UINT32	base;
 	UINT16	ipbak;
 
 	ipbak = I286_IP;
 	GET_PCBYTE(op);
+	if (((op & 0x20) || (op & 0x38) == 8) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
+		INT_NUM(6, I286_IP - I286_PREFIX - 2);
+		return;
+	}
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(2);
 		tmp = *(REG16_B20(op));
 	}
 	else {
 		I286_WORKCLOCK(5);
-		tmp = i286_memoryread_w(CALC_EA(op));
+		if (!i286_word_ea(op, &addr)) return;
+		tmp = i286_memoryread_w(addr);
 	}
 	base = SEGSELECT(tmp);
 	switch(op & 0x18) {
@@ -1847,16 +1925,23 @@ I286FN _mov_seg_ea(void) {					// 8E:	mov		segrem, EA
 I286FN _pop_ea(void) {						// 8F:	pop		EA
 
 	UINT	op;
+	UINT32	addr;
 	UINT16	tmp;
 
 	I286_WORKCLOCK(5);
-	REGPOP0(tmp)
-
 	GET_PCBYTE(op)
-	if (op < 0xc0) {
-		i286_memorywrite_w(CALC_EA(op), tmp);
+	if ((op & 0x38) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
+		INT_NUM(6, I286_IP - I286_PREFIX - 2);
+		return;
 	}
-	else {
+	REGPOP0(tmp)
+	if (op < 0xc0) {
+		if (!i286_word_ea(op, &addr)) return;
+		i286_memorywrite_w(addr, tmp);
+	}
+	/* Native V30: 8F /0 pops the stack, but only the memory
+	 * form stores it. The 58..5f register opcodes are separate. */
+	else if (!(CPU_TYPE & CPUTYPE_V30) || (op & 0x38)) {
 		*(REG16_B20(op)) = tmp;
 	}
 }
@@ -2020,6 +2105,7 @@ I286FN _mov_ax_m16(void) {					// A1:	mov		ax, m16
 
 	I286_WORKCLOCK(5);
 	GET_PCWORD(op)
+	if (i286_word_limit(op, LOW16(I286_IP - I286_PREFIX - 3))) return;
 	I286_AX = i286_memoryread_w(DS_FIX + op);
 }
 
@@ -2038,6 +2124,7 @@ I286FN _mov_m16_ax(void) {					// A3:	mov		m16, ax
 
 	I286_WORKCLOCK(3);
 	GET_PCWORD(op);
+	if (i286_word_limit(op, LOW16(I286_IP - I286_PREFIX - 3))) return;
 	i286_memorywrite_w(DS_FIX + op, I286_AX);
 }
 
@@ -2052,11 +2139,15 @@ I286FN _movsb(void) {						// A4:	movsb
 	I286_DI += STRING_DIR;
 }
 
+/* Slow path shared with the REP handlers in i286c_rp.c. */
+BOOL CPUCALL i286c_string_limit(UINT op, BOOL repeat);
+
 I286FN _movsw(void) {						// A5:	movsw
 
 	UINT16	tmp;
 
 	I286_WORKCLOCK(5);
+	if ((I286_SI == 0xffff || I286_DI == 0xffff) && i286c_string_limit(0xa5, FALSE)) return;
 	tmp = i286_memoryread_w(I286_SI + DS_FIX);
 	i286_memorywrite_w(I286_DI + ES_BASE, tmp);
 	I286_SI += STRING_DIRx2;
@@ -2084,6 +2175,7 @@ I286FN _cmpsw(void) {						// A7:	cmpsw
 	UINT32	res;
 
 	I286_WORKCLOCK(8);
+	if ((I286_SI == 0xffff || I286_DI == 0xffff) && i286c_string_limit(0xa7, FALSE)) return;
 	dst = i286_memoryread_w(I286_SI + DS_FIX);
 	src = i286_memoryread_w(I286_DI + ES_BASE);
 	SUBWORD(res, dst, src)
@@ -2123,6 +2215,7 @@ I286FN _stosb(void) {						// AA:	stosw
 I286FN _stosw(void) {						// AB:	stosw
 
 	I286_WORKCLOCK(3);
+	if (I286_DI == 0xffff && i286c_string_limit(0xab, FALSE)) return;
 	i286_memorywrite_w(I286_DI + ES_BASE, I286_AX);
 	I286_DI += STRING_DIRx2;
 }
@@ -2137,6 +2230,7 @@ I286FN _lodsb(void) {						// AC:	lodsb
 I286FN _lodsw(void) {						// AD:	lodsw
 
 	I286_WORKCLOCK(5);
+	if (I286_SI == 0xffff && i286c_string_limit(0xad, FALSE)) return;
 	I286_AX = i286_memoryread_w(I286_SI + DS_FIX);
 	I286_SI += STRING_DIRx2;
 }
@@ -2161,6 +2255,7 @@ I286FN _scasw(void) {						// AF:	scasw
 	UINT32	res;
 
 	I286_WORKCLOCK(7);
+	if (I286_DI == 0xffff && i286c_string_limit(0xaf, FALSE)) return;
 	src = i286_memoryread_w(I286_DI + ES_BASE);
 	dst = I286_AX;
 	SUBWORD(res, dst, src)
@@ -2192,6 +2287,7 @@ I286FN _shift_ea8_data8(void) {				// C0:	shift	EA8, DATA8
 	UINT8	cl;
 
 	GET_PCBYTE(op)
+	if (i286_long_modrm(op, 1)) return;
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(5);
 		out = REG8_B20(op);
@@ -2220,13 +2316,14 @@ I286FN _shift_ea16_data8(void) {			// C1:	shift	EA16, DATA8
 	UINT8	cl;
 
 	GET_PCBYTE(op)
+	if (i286_long_modrm(op, 1)) return;
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(5);
 		out = REG16_B20(op);
 	}
 	else {
 		I286_WORKCLOCK(8);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			GET_PCBYTE(cl);
 			I286_WORKCLOCK(cl);
@@ -2296,9 +2393,15 @@ I286FN _mov_ea8_data8(void) {				// C6:	mov		EA8, DATA8
 	UINT	op;
 
 	GET_PCBYTE(op)
+	/* /0 selects MOV. The destination is r/m, not the extension. */
+	if ((op & 0x38) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
+		INT_NUM(6, I286_IP - I286_PREFIX - 2);
+		return;
+	}
+	if (i286_long_modrm(op, 1)) return;
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(2);
-		GET_PCBYTE(*(REG8_B53(op)))
+		GET_PCBYTE(*((op & 0x38) ? REG8_B53(op) : REG8_B20(op)))
 	}
 	else {				// 03/11/23
 		UINT32 ad;
@@ -2315,15 +2418,21 @@ I286FN _mov_ea16_data16(void) {				// C7:	mov		EA16, DATA16
 	UINT	op;
 
 	GET_PCBYTE(op)
+	/* /0 selects MOV. The destination is r/m, not the extension. */
+	if ((op & 0x38) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
+		INT_NUM(6, I286_IP - I286_PREFIX - 2);
+		return;
+	}
+	if (i286_long_modrm(op, 2)) return;
 	if (op >= 0xc0) {
 		I286_WORKCLOCK(2);
-		GET_PCWORD(*(REG16_B53(op)))
+		GET_PCWORD(*((op & 0x38) ? REG16_B53(op) : REG16_B20(op)))
 	}
 	else {				// 03/11/23
 		UINT32	ad;
 		UINT16	val;
 		I286_WORKCLOCK(3);
-		ad = CALC_EA(op);
+		if (!i286_word_ea(op, &ad)) return;
 		GET_PCWORD(val)
 		i286_memorywrite_w(ad, val);
 	}
@@ -2493,7 +2602,7 @@ I286FN _shift_ea16_1(void) {			// D1:	shift EA16, 1
 	}
 	else {
 		I286_WORKCLOCK(7);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			sft_e16_table[(op >> 3) & 7](madr);
 			return;
@@ -2545,7 +2654,7 @@ I286FN _shift_ea16_cl(void) {			// D3:	shift EA16, cl
 	}
 	else {
 		I286_WORKCLOCK(8);
-		madr = CALC_EA(op);
+		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			cl = I286_CL;
 			I286_WORKCLOCK(cl);
@@ -2821,6 +2930,7 @@ I286FN _ope0xf6(void) {						// F6:
 	UINT	op;
 
 	GET_PCBYTE(op);
+	if (i286_long_modrm(op, ((op & 0x30) == 0) ? 1 : 0)) return;
 	c_ope0xf6_table[(op >> 3) & 7](op);
 }
 
@@ -2829,6 +2939,7 @@ I286FN _ope0xf7(void) {						// F7:
 	UINT	op;
 
 	GET_PCBYTE(op);
+	if (i286_long_modrm(op, ((op & 0x30) == 0) ? 2 : 0)) return;
 	c_ope0xf7_table[(op >> 3) & 7](op);
 }
 

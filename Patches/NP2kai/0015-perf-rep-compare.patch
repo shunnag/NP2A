@@ -11,9 +11,12 @@ on intermediate flags. Never walk a future page, cross an index wrap
 or touch a device. A fault on the next page must see the flags of
 the last successful comparison.
 
+Check: Even the final scalar iteration must fit the segment.
+A 286 fault there needs the flags from the previous comparison.
+
 --- a/i286c/i286c_rp.c
 +++ b/i286c/i286c_rp.c
-@@ -318,9 +318,49 @@
+@@ -318,9 +318,50 @@
  
  // ---------------------------------------------------------------------- cmps
  
@@ -24,9 +27,10 @@ the last successful comparison.
 +                                 UINT bytes, BOOL reverse) {
 +	UINT32 addr = base + index;
 +	if (addr > I286_MEMWRITEMAX - width) return NULL;
++	if (index > 0x10000U - width) return NULL;
 +	if (reverse) {
 +		if (index < bytes || addr < bytes) return NULL;
-+	} else if (bytes > 0xffff - index || bytes > I286_MEMWRITEMAX - width - addr) {
++	} else if (bytes > 0x10000U - width - index || bytes > I286_MEMWRITEMAX - width - addr) {
 +		return NULL;
 +	}
 +	return mem + addr;
@@ -63,7 +67,7 @@ the last successful comparison.
  	if (I286_CX) {
  		int stp = STRING_DIR;
  		do {
-@@ -357,6 +397,7 @@
+@@ -357,6 +398,7 @@
  I286EXT i286c_repe_cmpsw(void) {
  
  	I286_WORKCLOCK(5);
@@ -71,7 +75,7 @@ the last successful comparison.
  	if (I286_CX) {
  		int stp = STRING_DIRx2;
  		do {
-@@ -413,6 +454,7 @@
+@@ -413,6 +455,7 @@
  I286EXT i286c_repne_scasb(void) {
  
  	I286_WORKCLOCK(5);

@@ -1,0 +1,49 @@
+Subject: i286c: reject reserved 8C through 8F forms before data access
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Check 286 real-mode segment selectors, MOV to CS and POP
+extensions before touching the operand or stack. Use IP rather than
+SP for a register LEA fault, including the prefix chain. Keep the
+previous V30 register LEA behaviour pending hardware evidence.
+
+Why: Masking the selector to two bits silently aliases reserved
+registers to ES/CS/SS/DS. Popping before validating the encoding
+displaces the exception frame by two bytes.
+
+Check: Compare 8C, 8D, 8E and 8F in SingleStepTests/80286 9cfe9fa10a10.
+For 8F distinguish the invalid extension from a valid pop followed
+by a destination segment fault. See 0168 for that data limit.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -1645,2 +1645,6 @@
+ 	GET_PCBYTE(op);
++	if ((op & 0x20) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
++		INT_NUM(6, I286_IP - I286_PREFIX - 2);
++		return;
++	}
+ 	tmp = *SEGMENTPTR((op >> 3) & 3);
+@@ -1666,3 +1670,4 @@
+ 	else {
+-		INT_NUM(6, I286_SP - 2);
++		INT_NUM(6, (CPU_TYPE & CPUTYPE_V30) ? I286_SP - 2 :
++		           I286_IP - I286_PREFIX - 2);
+ 	}
+@@ -1679,2 +1684,6 @@
+ 	GET_PCBYTE(op);
++	if (((op & 0x20) || (op & 0x38) == 8) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
++		INT_NUM(6, I286_IP - I286_PREFIX - 2);
++		return;
++	}
+ 	if (op >= 0xc0) {
+@@ -1719,5 +1728,8 @@
+ 	I286_WORKCLOCK(5);
++	GET_PCBYTE(op)
++	if ((op & 0x38) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
++		INT_NUM(6, I286_IP - I286_PREFIX - 2);
++		return;
++	}
+ 	REGPOP0(tmp)
+-
+-	GET_PCBYTE(op)
+ 	if (op < 0xc0) {

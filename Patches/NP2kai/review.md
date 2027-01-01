@@ -156,6 +156,12 @@ Scripts/patch-upstream --check
 | [0154](0154-i286-visible-flags.patch) | — | [80286 の FLAGS](../../Docs/upstream-reports/17-i286-visible-flags.md)。SAHF と LAHF、POPF と IRET の後の PUSHF、割り込み時の保存値を検査。OF の保持と V30 の動作も確認する。 |
 | [0155](0155-v30-visible-flags.patch) | 0154 | [V30 のフラグ保存](../../Docs/upstream-reports/18-v30-visible-flags.md)。AH を 28h にして SAHF、LAHF の順に実行し、02h を確認。PUSHF、INT、外部割り込みと NMI がスタックに保存する上位 4 ビットも照合する。 |
 | [0156](0156-i286-word-pairs.patch) | — | [BOUND とポインタ読み込み](../../Docs/upstream-reports/19-i286-word-pairs.md)。負の下限、FFFDh〜FFFFh の読み出し、例外時の復帰先を確認。接頭辞は 0151、保存フラグは 0154 と 0155 も確認する。 |
+| [0166](0166-i286-string-limits.patch) | — | [文字列とワード境界](../../Docs/upstream-reports/20-i286-segment-end.md)。反復途中の例外、両端が FFFFh の場合、0014・0015 の一括処理を比較。 |
+| [0167](0167-i286-mov-immediate.patch) | — | [即値とワード境界](../../Docs/upstream-reports/20-i286-segment-end.md)。C6 C5 B5 は CH、C7 C6 C7 5D は SI のみを変更。 |
+| [0168](0168-i286-word-operands.patch) | — | [ワード境界](../../Docs/upstream-reports/20-i286-segment-end.md)。0045 の有無でデータと例外スタックを比較。 |
+| [0169](0169-i286-reserved-modrm.patch) | — | [予約指定の検査](../../Docs/upstream-reports/20-i286-segment-end.md)。8E で CS を指定した場合と 8F の予約指定ではデータに触れない。 |
+| [0170](0170-i286-long-immediates.patch) | 0167 0168 | [命令長の検査](../../Docs/upstream-reports/20-i286-segment-end.md)。C7 の 10 バイトと 11 バイトを比較し、配布者の撤回記録を分離。 |
+| [0171](0171-v30-pop-memory.patch) | — | [V30 の 8F](../../Docs/upstream-reports/20-i286-segment-end.md)。SP を含む 8 通りを 58～5F と比較。 |
 
 ## IA-32のタスク・割り込み・例外
 

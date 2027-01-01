@@ -13,6 +13,7 @@ extern int check_hma(void);
 extern int check_i286_steps(void);
 extern int check_i286_flags(void);
 extern int check_i286_pairs(void);
+extern int check_i286_words(void);
 extern int check_i286_lock(void);
 extern int check_roms_ia32(const char *dir, const char *scsi);
 extern int check_roms_i286(const char *dir, const char *scsi);
@@ -108,6 +109,7 @@ int main(int argc, char **argv)
     REQUIRE(check_i286_steps());
     REQUIRE(check_i286_flags());
     REQUIRE(check_i286_pairs());
+    REQUIRE(check_i286_words());
     REQUIRE(check_i286_lock());
     api->reset();
     api->run_frame();

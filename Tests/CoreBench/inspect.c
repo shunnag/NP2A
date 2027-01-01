@@ -182,6 +182,25 @@ static UINT random_word(void)
 
 #define PICK(a) (a)[random_word() % (sizeof(a) / sizeof((a)[0]))]
 
+#if !defined(CPUCORE_IA32)
+/* The random data below includes the IVT. A 286 word at offset ffff
+ * faults and can have time left in its slice. Provide a real vector,
+ * a private stack and an inert JMP loop outside all string spans. */
+#define GP_SEG 0x8800U
+#define GP_FRAME ((GP_SEG << 4) + 0x400 - 6)
+static void word_fault_target(void)
+{
+	if (CPU_TYPE == CPUTYPE_V30) return;
+	STOREINTELDWORD(mem + 13 * 4, GP_SEG << 16);
+	mem[GP_SEG << 4] = 0xeb;
+	mem[(GP_SEG << 4) + 1] = 0xfe;
+	I286_SS = GP_SEG;
+	SS_BASE = SS_FIX = GP_SEG << 4;
+	I286_SP = 0x400;
+	memset(mem + GP_FRAME, 0x5a, 6);
+}
+#endif
+
 static void transfers(int n, int overlap)
 {
 	static const UINT targets[] = {
@@ -283,6 +302,7 @@ static void transfers(int n, int overlap)
 			mem[CS_BASE + 3] = 0xfe;
 			v30c();
 		} else {
+			word_fault_target();
 			I286_IP = 0xfff4;
 			I286_PREFIX = 2;
 			ops[move][word]();
@@ -332,6 +352,7 @@ static void comparisons(int n)
 		CPU_ESI = offset | (0x82280000 & ~mask);
 		CPU_EDI = offset | (0x55000000 & ~mask);
 #else
+		word_fault_target();
 		I286_IP = I286_TRAP = I286_PREFIX = 0;
 		I286_FLAG = flags;
 		I286_AX = value ^ 255;
@@ -874,14 +895,14 @@ typedef I286STAT ProbeState;
 
 /* Compute the operand independently of the effective address tables.
  * Exercise the 24 memory forms with each override, load/store and
- * byte/word width. A word fetched at FFFFh is contiguous in memory,
- * while the next fetch uses the wrapped instruction pointer. */
+ * byte/word width. Keep data faults separate from instruction fetch. */
 static void addresses16(int n)
 {
 	static const UINT32 segments[] = {0x20000, 0x60000, 0x40000, 0x10000};
 	static const UINT16 start[] = {0x2000, 0x7ffd, 0x7ffe, 0x7fff, 0xfffc, 0xfffd, 0xfffe, 0xffff};
 	static const UINT16 pattern[] = {0xffff, 0x0080, 0x007f, 0xfffe, 0x8000, 0, 0xff80, 0x7fff};
 	I286STAT saved = CPU_STATSAVE;
+	word_fault_target();
 	for (int i = 0; i < n; ++i) {
 		UINT rm = i % 8, mod = (i / 8) % 3, prefix = (i / 24) % 5;
 		UINT form = (i / 120) % 4, word = form & 1, load = form & 2;
@@ -895,6 +916,8 @@ static void addresses16(int n)
 		I286_SS = (SS_FIX = SS_BASE = segments[2]) >> 4;
 		I286_DS = (DS_FIX = DS_BASE = segments[3]) >> 4;
 		I286_IP = ip;
+		UINT16 restart = ip;
+		I286_SP = 0x7000;
 		I286_DX = random_word();
 		I286_BP = random_word();
 		I286_BX = random_word();
@@ -921,11 +944,27 @@ static void addresses16(int n)
 		UINT mask = word ? 0xffff : 0xff;
 		UINT original = LOADINTELWORD(mem + address);
 		UINT change = (original ^ I286_DX) & mask;
-		UINT dx = I286_DX ^ (load ? change : 0);
+		UINT old_dx = I286_DX;
+		UINT dx = old_dx ^ (load ? change : 0);
 		UINT data = original ^ (load ? 0 : change);
 		CPU_REMCLOCK = 1;
 		if (CPU_TYPE == CPUTYPE_V30) v30c();
 		else i286c();
+		if (word && CPU_TYPE != CPUTYPE_V30 && address - segment == 0xffff) {
+			if (I286_CS != GP_SEG || I286_IP != 0 || I286_SP != 0x6ffa ||
+			    LOADINTELWORD(mem + SS_BASE + I286_SP) != restart ||
+			    LOADINTELWORD(mem + SS_BASE + I286_SP + 2) != 0x6000 ||
+			    LOADINTELWORD(mem + SS_BASE + I286_SP + 4) != 2 ||
+			    I286_DX != old_dx || LOADINTELWORD(mem + address) != original ||
+			    DS_FIX != DS_BASE || SS_FIX != SS_BASE || I286_PREFIX ||
+			    CPU_REMCLOCK != (load ? -24 : -22)) {
+				fprintf(stderr, "16-bit fault %d, mod %u r/m %u override %u at %x\n",
+				        i, mod, rm, prefix, address);
+				_Exit(1);
+			}
+			printf("ea16-gp %d %x %x %x %x\n", i, address, restart, I286_DX, original);
+			continue;
+		}
 		if (I286_IP != ip || I286_DX != dx || LOADINTELWORD(mem + address) != data ||
 		    DS_FIX != DS_BASE || SS_FIX != SS_BASE || I286_PREFIX ||
 		    CPU_REMCLOCK != (load ? -4 : -2)) {
@@ -954,6 +993,10 @@ static void check_steps(const char *name, int i, UINT32 base)
 {
 	static UINT8 initial[0x10010];
 	ProbeState start = CPU_STATSAVE;
+#if !defined(CPUCORE_IA32)
+	UINT8 stack[6], frame[6];
+	memcpy(stack, mem + GP_FRAME, sizeof stack);
+#endif
 	memcpy(initial, mem + base, sizeof(initial));
 #if defined(CPUCORE_IA32)
 	do { exec_1step(); } while (CPU_REMCLOCK > 0);
@@ -963,6 +1006,8 @@ static void check_steps(const char *name, int i, UINT32 base)
 		else i286c_step();
 	} while (CPU_REMCLOCK > 0);
 	normalize_overflow();
+	memcpy(frame, mem + GP_FRAME, sizeof frame);
+	memcpy(mem + GP_FRAME, stack, sizeof stack);
 #endif
 	UINT32 ip = CPU_EIP;
 	ProbeState expected = CPU_STATSAVE;
@@ -977,11 +1022,17 @@ static void check_steps(const char *name, int i, UINT32 base)
 	normalize_overflow();
 #endif
 	if (memcmp(&expected, &CPU_STATSAVE, sizeof(expected)) ||
+#if !defined(CPUCORE_IA32)
+	    memcmp(mem + GP_FRAME, frame, sizeof frame) ||
+#endif
 	    data != digest(mem + base, sizeof(initial))) {
 		fprintf(stderr, "%s %d diverged, EIP %x/%x clocks %d/%d\n",
 		        name, i, ip, CPU_EIP, expected.remainclock, CPU_REMCLOCK);
 		_Exit(1);
 	}
+#if !defined(CPUCORE_IA32)
+	if (CPU_TYPE != CPUTYPE_V30) data = crc32(data, frame, sizeof frame);
+#endif
 	printf("%s %d %x %d %08lx\n", name, i, CPU_EIP, CPU_REMCLOCK, data);
 }
 
@@ -1049,6 +1100,9 @@ static void string_loops(int n)
 			if (rom && addr < 0x100000 && CPU_ITFBANK) addr += VRAM_STEP;
 			mem[addr] = code[j];
 		}
+#if !defined(CPUCORE_IA32)
+		word_fault_target();
+#endif
 		check_steps("strings", i, ES_BASE);
 	}
 	CPU_STATSAVE = saved;

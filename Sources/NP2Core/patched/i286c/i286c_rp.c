@@ -8,6 +8,51 @@
 
 // ---------------------------------------------------------------------- ins
 
+/* Real-mode 286 word strings. The index of the failing bus cycle
+ * has already advanced. MOVSW reads SI first, CMPSW reads DI first.
+ * A store fault sees one more CX decrement than a load fault. These
+ * are the restart frames observed on the Harris 80286 test rig. */
+BOOL CPUCALL i286c_string_limit(UINT op, BOOL repeat) {
+	int step = STRING_DIRx2;
+	UINT consumed = 1;
+
+	if ((CPU_TYPE & CPUTYPE_V30) || (I286_MSW & 1)) return FALSE;
+	switch (op) {
+	case 0xa5: /* MOVSW */
+		if (I286_SI != 0xffff) {
+			(void)i286_memoryread_w(DS_FIX + I286_SI);
+			I286_DI += step;
+			consumed = 2;
+		}
+		I286_SI += step;
+		break;
+	case 0xa7: /* CMPSW */
+		if (I286_DI != 0xffff) {
+			(void)i286_memoryread_w(ES_BASE + I286_DI);
+			I286_SI += step;
+		} else {
+			consumed = 0;
+		}
+		I286_DI += step;
+		break;
+	case 0xab: /* STOSW */
+		I286_DI += step;
+		consumed = 2;
+		break;
+	case 0xad: /* LODSW */
+		I286_SI += step;
+		break;
+	case 0xaf: /* SCASW */
+		I286_DI += step;
+		break;
+	default:
+		return FALSE;
+	}
+	if (repeat) I286_CX -= consumed;
+	INT_NUM(13, I286_IP - I286_PREFIX - 1);
+	return TRUE;
+}
+
 I286EXT i286c_rep_insb(void) {
 
 	I286_WORKCLOCK(5);
@@ -75,6 +120,8 @@ static BOOL rep_direct(UINT width, BOOL move) {
 	BOOL reverse = (I286_FLAG & D_FLAG) != 0;
 
 	if (I286_CX < 4) return FALSE;
+	if (reverse && width == 2 && (I286_DI == 0xffff || (move && I286_SI == 0xffff)))
+		return FALSE;
 	if (reverse) {
 		if (length - width > I286_DI || (move && length - width > I286_SI))
 			return FALSE;
@@ -152,7 +199,14 @@ I286EXT i286c_rep_movsw(void) {
 		r_si = I286_SI;
 		r_di = I286_DI;
 		while(1) {
-			REG16 dat = i286_memoryread_w(DS_FIX + r_si);
+			REG16 dat;
+			if (r_si == 0xffff || r_di == 0xffff) {
+				I286_SI = r_si;
+				I286_DI = r_di;
+				I286_CX = r_cx;
+				if (i286c_string_limit(0xa5, TRUE)) return;
+			}
+			dat = i286_memoryread_w(DS_FIX + r_si);
 			i286_memorywrite_w(ES_BASE + r_di, dat);
 			r_si += stp;
 			r_di += stp;
@@ -249,6 +303,7 @@ I286EXT i286c_rep_lodsw(void) {
 	if (I286_CX) {
 		int stp = STRING_DIRx2;
 		while(1) {
+			if (I286_SI == 0xffff && i286c_string_limit(0xad, TRUE)) return;
 			I286_AX = i286_memoryread_w(I286_SI + DS_FIX);
 			I286_SI += stp;
 			I286_WORKCLOCK(4);
@@ -300,6 +355,7 @@ I286EXT i286c_rep_stosw(void) {
 	if (I286_CX) {
 		int stp = STRING_DIRx2;
 		while(1) {
+			if (I286_DI == 0xffff && i286c_string_limit(0xab, TRUE)) return;
 			i286_memorywrite_w(I286_DI + ES_BASE, I286_AX);
 			I286_DI += stp;
 			I286_WORKCLOCK(3);
@@ -325,9 +381,10 @@ static const UINT8 *compare_span(UINT32 base, UINT index, UINT width,
                                  UINT bytes, BOOL reverse) {
 	UINT32 addr = base + index;
 	if (addr > I286_MEMWRITEMAX - width) return NULL;
+	if (index > 0x10000U - width) return NULL;
 	if (reverse) {
 		if (index < bytes || addr < bytes) return NULL;
-	} else if (bytes > 0xffff - index || bytes > I286_MEMWRITEMAX - width - addr) {
+	} else if (bytes > 0x10000U - width - index || bytes > I286_MEMWRITEMAX - width - addr) {
 		return NULL;
 	}
 	return mem + addr;
@@ -401,9 +458,11 @@ I286EXT i286c_repe_cmpsw(void) {
 	if (I286_CX) {
 		int stp = STRING_DIRx2;
 		do {
-			UINT32 res;
-			UINT32 dst = i286_memoryread_w(I286_SI + DS_FIX);
-			UINT32 src = i286_memoryread_w(I286_DI + ES_BASE);
+			UINT32 res, dst, src;
+			if ((I286_SI == 0xffff || I286_DI == 0xffff) &&
+			    i286c_string_limit(0xa7, TRUE)) return;
+			dst = i286_memoryread_w(I286_SI + DS_FIX);
+			src = i286_memoryread_w(I286_DI + ES_BASE);
 			I286_SI += stp;
 			I286_DI += stp;
 			I286_WORKCLOCK(9);
@@ -419,9 +478,11 @@ I286EXT i286c_repne_cmpsw(void) {
 	if (I286_CX) {
 		int stp = STRING_DIRx2;
 		do {
-			UINT32 res;
-			UINT32 dst = i286_memoryread_w(I286_SI + DS_FIX);
-			UINT32 src = i286_memoryread_w(I286_DI + ES_BASE);
+			UINT32 res, dst, src;
+			if ((I286_SI == 0xffff || I286_DI == 0xffff) &&
+			    i286c_string_limit(0xa7, TRUE)) return;
+			dst = i286_memoryread_w(I286_SI + DS_FIX);
+			src = i286_memoryread_w(I286_DI + ES_BASE);
 			I286_SI += stp;
 			I286_DI += stp;
 			I286_WORKCLOCK(9);
@@ -476,8 +537,9 @@ I286EXT i286c_repe_scasw(void) {
 		int stp = STRING_DIRx2;
 		UINT32 dst = I286_AX;
 		do {
-			UINT32 res;
-			UINT32 src = i286_memoryread_w(I286_DI + ES_BASE);
+			UINT32 res, src;
+			if (I286_DI == 0xffff && i286c_string_limit(0xaf, TRUE)) return;
+			src = i286_memoryread_w(I286_DI + ES_BASE);
 			I286_DI += stp;
 			I286_WORKCLOCK(8);
 			SUBWORD(res, dst, src)
@@ -493,8 +555,9 @@ I286EXT i286c_repne_scasw(void) {
 		int stp = STRING_DIRx2;
 		UINT32 dst = I286_AX;
 		do {
-			UINT32 res;
-			UINT32 src = i286_memoryread_w(I286_DI + ES_BASE);
+			UINT32 res, src;
+			if (I286_DI == 0xffff && i286c_string_limit(0xaf, TRUE)) return;
+			src = i286_memoryread_w(I286_DI + ES_BASE);
 			I286_DI += stp;
 			I286_WORKCLOCK(8);
 			SUBWORD(res, dst, src)

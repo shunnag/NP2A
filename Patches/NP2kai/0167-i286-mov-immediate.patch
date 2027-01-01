@@ -1,0 +1,44 @@
+Subject: i286c: select the register destination of C6 and C7 from r/m
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Use bits 2..0 of ModR/M for valid register MOV immediate forms.
+On a real-mode 286 reject reserved extensions before reading the
+displacement or immediate and save the address of the first prefix.
+Retain previous decoding for reserved forms on other CPUs.
+
+Why: C6 C5 B5 must set CH, not AL. C7 C6 C7 5D must set SI, not AX.
+The reg field is the /0 opcode extension and cannot name a register.
+
+Check: Exercise all eight register destinations with both operand
+widths. Compare C6 and C7 in SingleStepTests/80286 9cfe9fa10a10.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -2166,7 +2166,12 @@
+ 
+ 	GET_PCBYTE(op)
++	/* /0 selects MOV. The destination is r/m, not the extension. */
++	if ((op & 0x38) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
++		INT_NUM(6, I286_IP - I286_PREFIX - 2);
++		return;
++	}
+ 	if (op >= 0xc0) {
+ 		I286_WORKCLOCK(2);
+-		GET_PCBYTE(*(REG8_B53(op)))
++		GET_PCBYTE(*((op & 0x38) ? REG8_B53(op) : REG8_B20(op)))
+ 	}
+ 	else {				// 03/11/23
+@@ -2185,7 +2190,12 @@
+ 
+ 	GET_PCBYTE(op)
++	/* /0 selects MOV. The destination is r/m, not the extension. */
++	if ((op & 0x38) && !(CPU_TYPE & CPUTYPE_V30) && !(I286_MSW & 1)) {
++		INT_NUM(6, I286_IP - I286_PREFIX - 2);
++		return;
++	}
+ 	if (op >= 0xc0) {
+ 		I286_WORKCLOCK(2);
+-		GET_PCWORD(*(REG16_B53(op)))
++		GET_PCWORD(*((op & 0x38) ? REG16_B53(op) : REG16_B20(op)))
+ 	}
+ 	else {				// 03/11/23
