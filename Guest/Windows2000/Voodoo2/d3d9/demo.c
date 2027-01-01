@@ -351,6 +351,7 @@ static BOOL check(unsigned pass)
 
 #include "../scanout.h"
 #include "../lockz.h"
+#include "depth32.inc"
 #include "../depth24.h"
 #include "../world-palette.h"
 #include "../world-tween.h"
@@ -379,6 +380,7 @@ static BOOL mode(IDirect3D9 *api)
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.hDeviceWindow = window;
     pp.EnableAutoDepthStencil = TRUE;
+    if ((d32f || no_d32f) && !check_d32f_format(api, pp.BackBufferFormat)) return FALSE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
     if (pcf_packed || pcf_fallback) {
         for (unsigned i = 0; i < 2; ++i) {
@@ -395,7 +397,8 @@ static BOOL mode(IDirect3D9 *api)
             D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D15S1) != D3DERR_NOTAVAILABLE)
         return fail("Unexpected D15S1 support");
     if (depth24 && !check_packed_format(api, pp.BackBufferFormat, D3DFMT_D24X8)) return FALSE;
-    pp.AutoDepthStencilFormat = depth24 ? D3DFMT_D24X8 : lockz ? D3DFMT_D16_LOCKABLE :
+    pp.AutoDepthStencilFormat = d32f ? D3DFMT_D32F_LOCKABLE :
+                                depth24 ? D3DFMT_D24X8 : lockz ? D3DFMT_D16_LOCKABLE :
                                 stencil1 ? D3DFMT_D15S1 : stencil4 ? D3DFMT_D24X4S4 :
                                 stencil ? D3DFMT_D24S8 : D3DFMT_D16;
     if (vs30 && !software) TRY("VS30 texture format", IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,
@@ -496,6 +499,7 @@ static BOOL mode(IDirect3D9 *api)
     if (pcf_test) return pcf_mode();
     if (square_test) return square_mode();
     if (scanout && !check_scanout()) return FALSE;
+    if (d32f && !check_d32f()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
     if ((stencil4 || stencil1) &&
@@ -1195,6 +1199,13 @@ void start(void)
             rtmip_test = TRUE;
             software = !lstrcmpiA(p+1, "/rtmipsw");
         }
+        if (!lstrcmpiA(p+1, "/d32f") || !lstrcmpiA(p+1, "/d32fsw") ||
+            !lstrcmpiA(p+1, "/nod32f") || !lstrcmpiA(p+1, "/nod32fsw")) {
+            no_d32f = !lstrcmpiA(p+1, "/nod32f") || !lstrcmpiA(p+1, "/nod32fsw");
+            d32f = !no_d32f;
+            lockz = no_d32f;
+            software = !lstrcmpiA(p+1, "/d32fsw") || !lstrcmpiA(p+1, "/nod32fsw");
+        }
         if (!lstrcmpiA(p+1, "/lockz") || !lstrcmpiA(p+1, "/lockzsw")) {
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
@@ -1370,7 +1381,8 @@ void start(void)
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames + viewport_frames, samples + viewport_samples,
-                      depth24 ? "D24X8" : lockz ? "D16 lock" : stencil1 ? "D15S1" :
+                      d32f ? "D32F lock" : depth24 ? "D24X8" : lockz ? "D16 lock" :
+                      stencil1 ? "D15S1" :
                       stencil4 ? "D24X4S4" : stencil ? "D24S8" : "D16",
                       software ? "software" : "hardware",
                       wrap_sm3 ? "vs_3_0 TEXCOORD8-15" : vs30 || fptex || norm_vs ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",

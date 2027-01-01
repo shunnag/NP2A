@@ -652,6 +652,10 @@ static void rs8_clear(RS8Target *r)
         mask &= 0xffffff00u | ((q->clear >> 8) & 255);
     }
     unsigned fill = r->depth.d24s8 ? (rs8_z24(depth) << 8) | (q->clear_stencil & 255u) : 0;
+    if (rs8_is_float_z(r->depth)) {
+        mask = q->clear & 2 ? ~0u : 0u;
+        fill = rs8_z32f(depth);
+    }
     // The RS-GPU planes have a fixed pitch. A full-width clear
     // needs no row walks or per-pixel loads of packet fields. The
     // per-card counters and alternating scan lines belong to the V2 path.
@@ -896,6 +900,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                  rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
     bool packed = r->depth.d24s8 != 0;
     bool narrow = rs8_is_s1(ds);
+    bool float_z = rs8_is_float_z(ds);
     bool far_plane = rs8_far_plane(r, v);
     float za = far_plane ? v[0].far_z : v[0].z;
     float zb = far_plane ? v[1].far_z : v[1].z;
@@ -952,6 +957,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             }
             bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
             unsigned z = aux_alpha ? 0 :
+                         float_z ? rs8_plane32f(value, dz, far_plane) :
                          narrow ? rs8_plane15(value, dz, far_plane) :
                          packed && far_plane ? rs8_far24_plane(za, zb, zc, w0, w1, w2, dz) :
                          s->z <= 1 ? rs8_plane_depth(value, dz, far_plane, packed) :
@@ -1053,7 +1059,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     continue;
                 }
                 if (s->z && ps->program.writes_depth) {
-                    z = narrow ? rs8_z15(depth) : packed ? rs8_z24(depth) : rs8_z(depth);
+                    z = float_z ? rs8_z32f(depth) :
+                        narrow ? rs8_z15(depth) : packed ? rs8_z24(depth) : rs8_z(depth);
                     if (!packed && !rs8_compare(s->compare_z, z, aux[x])) {
                         ++fail;
                         continue;
@@ -1284,7 +1291,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool eight = (q.cards & RS8_GLIDE_EIGHT) != 0;
     if (eight && (!super || (q.op & (RS8_H5_AA8 | RS8_AA9)) != RS8_AA4)) return ND2_INVALID;
     if ((q.op & RS8_H5_AA8) == RS8_H5_AA8) return ND2_INVALID;
-    q.cards &= ~(RS8_GLIDE_SS | RS8_GLIDE_EIGHT);
+    bool float_z = (q.cards & RS8_FLOAT_DEPTH) != 0;
+    if (float_z && (super || !(q.op & RS8_D24S8) || (q.op & (RS8_AA | RS8_GLIDE_FOG))))
+        return ND2_INVALID;
+    q.cards &= ~(RS8_GLIDE_SS | RS8_GLIDE_EIGHT | RS8_FLOAT_DEPTH);
     unsigned mask9 = 0;
     if (q.op & RS8_AA9) {
         if (q.op & (RS8_AA2 | RS8_AA4 | RS8_AA_MASK)) return ND2_INVALID;
@@ -1409,6 +1419,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (packed) {
             if (!rs8_ds_valid(state9.clip.state.depth)) return ND2_INVALID;
             r.depth = state9.clip.state.depth;
+            if (float_z) {
+                if (r.depth.func || q.style.z > 1 || q.style.bias) return ND2_INVALID;
+                r.depth.write_mask = RS8_FLOAT_Z;
+            }
             if (narrow) {
                 if ((r.depth.write_mask | r.depth.read_mask | r.depth.reference) > 1)
                     return ND2_INVALID;
@@ -1555,6 +1569,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #endif
         return ND2_OK;
     case RS8_CLEAR:
+        if (float_z) {
+            if (q.clear > 3) return ND2_INVALID;
+            r.depth.write_mask = RS8_FLOAT_Z;
+        }
         if (narrow) {
             if (q.clear > 7 || ((q.clear & 4) && q.clear_stencil > 1)) return ND2_INVALID;
             r.depth.write_mask = RS8_STENCIL1;
@@ -1567,7 +1585,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         // A new sample layout needs a bind or a complete clear. A
         // partial first clear would expose pixels from an older target.
         if (((samples && samples != d->gpu_samples) || layout != d->gpu_layout) &&
-            (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != 7) || q.left || q.top ||
+            (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != (float_z ? 3u : 7u)) || q.left || q.top ||
              q.right != q.width || q.bottom != q.height ||
              (tbuffer && rs8_sample_mask(r.aa) != (1u << samples) - 1))) return ND2_INVALID;
         uint32_t linear = q.background;

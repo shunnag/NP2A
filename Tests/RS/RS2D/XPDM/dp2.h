@@ -126,7 +126,8 @@ typedef struct {
 #ifdef RS_XPDM_GPU
 #include "nd2_rect.h"
 enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
-enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3, SURFACE_D24X4S4 = 4, SURFACE_D15S1 = 5 };
+enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3, SURFACE_D24X4S4 = 4,
+       SURFACE_D15S1 = 5, SURFACE_D32F = 6 };
 #ifdef RS_XPDM_DEPTH_TEXTURES
 static inline unsigned depth_sampler9(DWORD depth, BOOL packed)
 {
@@ -263,7 +264,7 @@ typedef struct {
     RS8Output9 output_state;
     BOOL d24s8;
 #ifdef RS_XPDM_STENCIL4
-    BOOL d24x4s4, d15s1;
+    BOOL d24x4s4, d15s1, d32f;
 #endif
     DWORD packed_depth; // 0 for no Z or D16, otherwise the Z/S surface format.
     BOOL two_sided, two_sided_enabled;

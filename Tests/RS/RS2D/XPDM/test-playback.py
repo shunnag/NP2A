@@ -2397,6 +2397,10 @@ with TemporaryDirectory() as folder:
                              "--rsdx9-" + name, "--rsdx9-sw"])
         assert st.rsdx9_mode == name and st.rsdx9_sw
         assert st.rsdx9_twoside and st.rsdx9_stencil and st.rsdx9_ddi9 and not st.rsdx9_address
+    for mode in ("d32f", "nod32f"):
+        fp = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                            "--rsdx9-" + mode, "--rsdx9-sw"])
+        assert fp.rsdx9_mode == mode and fp.rsdx9_sw and not fp.rsdx9_lockz
     for mode in ("zcopy", "zcopy1", "zcopy9"):
         zcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                 "--rsdx9-" + mode, "--rsdx9-sw"])
@@ -2990,6 +2994,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fprt"], b"--rsdx9-fprt requires"),
         (["--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-d32f"], b"--rsdx9-d32f requires"),
+        (["--rsdx9-nod32f"], b"--rsdx9-nod32f requires"),
         (["--rsdx9-d24x4s4"], b"--rsdx9-d24x4s4 requires"),
         (["--rsdx9-d15s1"], b"--rsdx9-d15s1 requires"),
         (["--rsdx9-nod15s1"], b"--rsdx9-nod15s1 requires"),
@@ -3111,6 +3117,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-d24x4s4", "--rsdx9-d15s1"], b"--rsdx9-d15s1 requires"),
         (["--rsdx9-d15s1", "--rsdx9-nod15s1"], b"--rsdx9-nod15s1 requires"),
         (["--rsdx9-d15s1", "--rsdx9-twoside"], b"--rsdx9-d15s1 requires"),
+        (["--rsdx9-d32f", "--rsdx9-lockz"], b"--rsdx9-d32f requires"),
+        (["--rsdx9-d32f", "--rsdx9-nod32f"], b"--rsdx9-nod32f requires"),
         (["--rsdx9-d24x8", "--rsdx9-lockz"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-palette", "--rsdx9-d24x8"], b"--rsdx9-palette requires"),
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),

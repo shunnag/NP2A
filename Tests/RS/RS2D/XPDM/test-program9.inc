@@ -168,6 +168,8 @@ static void test_depth_textures9(void)
     f.packet.style.stage = (RS8Stage){.color=2, .color1=2, .alpha=2, .alpha1=2, .u=3, .v=3, .mag=1, .min=1};
     f.tex = 19;
     assert(depth_sampler9(SURFACE_D16, FALSE) == RS8_SHADOW16);
+    assert(!depth_sampler9(SURFACE_D32F, TRUE) && !stencil_bits8(SURFACE_D32F));
+    assert(depth_bytes8(SURFACE_D32F) == 4 && depth_op8(SURFACE_D32F) == RS8_D24S8);
     assert(depth_sampler9(SURFACE_D24X8, FALSE) == RS8_SHADOW24);
     assert(depth_sampler9(SURFACE_D24S8, FALSE) == RS8_SHADOW24);
     assert(!depth_sampler9(SURFACE_D15S1, FALSE) && !depth_sampler9(SURFACE_D24X4S4, FALSE));
@@ -1565,6 +1567,13 @@ static void test_ps9(void)
                0x10008, 55, 4, 0x10008, 56, 5, 0x10008, 57, 0x1a7, 0x10008, 58, 0xff3f,
                0x10008, 59, 0xfffffff0, 0x10027, 1, 10, 0));
     assert(!f.stencil && f.stencil_state.func == 8 && f.stencil_state.write_mask == 255);
+    f.d32f = TRUE;
+    f.packed_depth = SURFACE_D32F;
+    assert(PS9(0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT9 | RS8_D24S8));
+    assert(!f.packed_output.depth.func);
+    assert(!PS9(0x2a, 4, 0, 0, 0));
+    assert(PS9(0x10008, 52, 1) && !PS9(0x10034, 4, 0, 1));
+    assert(PS9(0x10008, 52, 0));
     f.packed_depth = SURFACE_D24X8;
     assert(PS9(0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT9 | RS8_D24S8));
     assert(!f.packed_output.depth.func && f.packed_output.depth.d24s8 == 1);

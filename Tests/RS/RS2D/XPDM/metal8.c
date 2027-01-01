@@ -1918,8 +1918,10 @@ int main(void)
         metal_depth9(mask & 1, mask & 2, mask & 4, false, 8);
         metal_depth9(mask & 1, mask & 2, mask & 4, false, 4);
         metal_depth9(mask & 1, mask & 2, mask & 4, false, 1);
+        metal_depth9(mask & 1, mask & 2, mask & 4, false, 0);
         if (mask & 1) metal_depth9(true, mask & 2, mask & 4, true, 8);
     }
+    puts("RS-GPU D32F: 16/32-bit colour, Metal, compute and replay exact");
     for (unsigned mask = 0; mask < 40; ++mask)
         metal_glide_depth(mask & 1, mask & 2, mask & 4, mask / 8);
     puts("RS-GPU Glide H5 blend equations: 1048576 pixels exact on Metal, compute and replay");

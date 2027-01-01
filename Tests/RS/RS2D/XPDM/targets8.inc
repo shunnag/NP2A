@@ -119,6 +119,7 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
 #ifdef RS_XPDM_STENCIL4
     if (depth == SURFACE_D24X4S4) supported = f->d24x4s4;
     if (depth == SURFACE_D15S1) supported = f->d15s1;
+    if (depth == SURFACE_D32F) supported = f->d32f;
 #endif
 #ifdef RS_XPDM_TALL_TARGETS
     unsigned rows = target_rows9(f);
@@ -366,6 +367,7 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
         z->width < color->width || z->height < color->height))) return FALSE;
     DWORD depth = z ? z->base : 0, pitch = z ? z->pitch : 0;
     if (z && z->sample_type != color->sample_type) return FALSE;
+    if (z && z->depth == SURFACE_D32F && z->sample_type) return FALSE;
 #ifdef RS_XPDM_TALL_TARGETS
     if (z) {
         unsigned rows = color->sample_type ? YRES : target_rows9(f);

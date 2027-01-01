@@ -26,6 +26,25 @@ static inline unsigned rs8_is_s1(RS8Depth9 s)
     return (s.write_mask & ~1u) == RS8_STENCIL1;
 }
 
+// Internal tag, never accepted as a guest stencil mask. D32F has no
+// stencil bits. Transfer the IEEE word unchanged through the D24S8 plane.
+enum { RS8_FLOAT_Z = 0x5a333246u };
+static inline unsigned rs8_is_float_z(RS8Depth9 s)
+{
+    return s.write_mask == RS8_FLOAT_Z;
+}
+
+// A lock can expose arbitrary float bits. Depth produced by the
+// rasterizer is finite, nonnegative and clamped. Compare its bits in
+// unsigned order, preserving subnormals and treating -0 as +0.
+static inline unsigned rs8_compare_float_z(unsigned op, unsigned z, unsigned old)
+{
+    if (old <= 0x7f800000u) return DS_COMPARE(op, z, old);
+    if ((old & 0x7fffffffu) > 0x7f800000u) return op == 6 || op == 8;
+    if (old == 0x80000000u) return DS_COMPARE(op, z, 0u);
+    return DS_COMPARE(op, 1u, 0u);
+}
+
 static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
 {
     if (back && s.d24s8 > 1) {
@@ -45,6 +64,11 @@ static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
 static inline RS8DepthResult rs8_test_ds_ref(RS8Depth9 s, unsigned old, unsigned z, unsigned ref_z,
                                              unsigned compare_z, unsigned write_z)
 {
+    if (rs8_is_float_z(s)) {
+        unsigned pass = !compare_z || rs8_compare_float_z(compare_z, ref_z, old);
+        RS8DepthResult result = {pass && compare_z && write_z ? z : old, pass, 1};
+        return result;
+    }
     unsigned narrow = rs8_is_s1(s);
     unsigned shift = narrow ? 1u : 8u;
     unsigned mask = old & (narrow ? 1u : 255u);

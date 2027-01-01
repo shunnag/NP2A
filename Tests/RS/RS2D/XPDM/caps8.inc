@@ -73,6 +73,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     if (enumerate && packed_rgb9()) formats_offered += 2;
     unsigned d24x4s4 = primary && primary->d24x4s4 ? ++formats_offered : 0;
     unsigned d15s1 = primary && primary->d15s1 ? ++formats_offered : 0;
+    unsigned d32f = primary && primary->d32f ? ++formats_offered : 0;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -392,7 +393,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format == d24x4s4 || format == d15s1) {
+        if (format == d32f) {
+            f.dwFourCC = D32F_LOCKABLE9;
+            f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
+        } else if (format == d24x4s4 || format == d15s1) {
             f.dwFourCC = format == d15s1 ? 73 : 79; // D3DFMT_D15S1 or D3DFMT_D24X4S4
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
         } else if (format > video) {

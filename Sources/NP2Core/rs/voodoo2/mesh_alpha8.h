@@ -415,7 +415,8 @@
             if (farZ) d = float3(a.depth.y, b.depth.y, c.depth.y);
             float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
             float dz = depthOffset(m);
-            depth = rs8_is_s1(m.depth) ? rs8_plane15(plane, dz, farZ) :
+            depth = rs8_is_float_z(m.depth) ? rs8_plane32f(plane, dz, farZ) :
+                    rs8_is_s1(m.depth) ? rs8_plane15(plane, dz, farZ) :
                     farZ && m.depth.d24s8 ? rs8_far24_plane(d.x, d.y, d.z, w.x, w.y, w.z, dz) :
                     rs8_plane_depth(plane, dz, farZ, m.depth.d24s8);
         }
@@ -585,7 +586,8 @@
         // here for D16. Account for the stencil bits on packed planes.
         uint depthShift = rs8_is_s1(m.depth) ? 1u : m.depth.d24s8 ? 8u : 0u;
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
-            !compare(m.s.compareZ, z, pixel.value.y >> depthShift)) {
+            !(rs8_is_float_z(m.depth) ? rs8_compare_float_z(m.s.compareZ, z, pixel.value.y) :
+              compare(m.s.compareZ, z, pixel.value.y >> depthShift))) {
             discard_fragment();
             return pixel;
         }

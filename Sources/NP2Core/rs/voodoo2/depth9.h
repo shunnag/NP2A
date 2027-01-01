@@ -197,6 +197,19 @@ static inline unsigned rs8_z_unorm16(float z, unsigned levels)
 static inline unsigned rs8_z(float z) { return rs8_z_unorm16(z, 65536u); }
 static inline unsigned rs8_z15(float z) { return rs8_z_unorm16(z, 32768u); }
 
+static inline unsigned rs8_z32f(float z)
+{
+    unsigned bits = DS_BITS(z);
+    if (bits > 0x7f800000u) return 0; // Negative (including -0) or NaN.
+    return bits > 0x3f800000u ? 0x3f800000u : bits;
+}
+
+static inline unsigned rs8_plane32f(float value, float bias, unsigned far_plane)
+{
+    DS_PRECISE
+    return rs8_z32f(far_plane ? 1.f - (value - bias) : value + bias);
+}
+
 static inline unsigned rs8_z24(float z)
 {
     if (!(z > 0.f)) return 0;

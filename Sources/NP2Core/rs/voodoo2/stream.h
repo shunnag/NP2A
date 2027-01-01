@@ -11,6 +11,10 @@
 #define RS8_GLIDE_EIGHT (1u << 30)
 #define RS8_GLIDE_SS2 RS8_GLIDE_SS
 
+// Bit 29 of cards selects D32F_LOCKABLE in the existing 32-bit
+// transfer plane. Old hosts reject the card count before drawing.
+#define RS8_FLOAT_DEPTH (1u << 29)
+
 // Bit 31 of op selects a 16-bit Z/S surface, independent of cards.
 // The transfer layout is D16. Only the draw and clear distinguish it.
 #define RS8_D15S1 (1u << 31)

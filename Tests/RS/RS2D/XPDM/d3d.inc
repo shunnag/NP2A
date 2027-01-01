@@ -32,6 +32,9 @@ static BOOL device_time9(DWORD type, unsigned long long *out)
 // All callers have checked depth_format before registering the surface.
 static DWORD depth_surface8(const DDPIXELFORMAT *format)
 {
+#ifdef RS_XPDM_DDI9
+    if (float_depth9(format)) return SURFACE_D32F;
+#endif
     if (format->dwZBufferBitDepth == 16)
         return format->dwFlags & DDPF_STENCILBUFFER ? SURFACE_D15S1 : SURFACE_D16;
 #ifdef RS_XPDM_DDI9
@@ -348,7 +351,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
                    (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY) ||
                !(zs->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !depth_format(&zg->ddpfSurface) ||
                !heap_rows_valid(zg->fpVidMem, zg->wWidth, zg->wHeight, zg->lPitch,
-                                zg->ddpfSurface.dwZBufferBitDepth / 8, rows) ||
+                                depth_size8(&zg->ddpfSurface), rows) ||
                zg->wWidth != s->wWidth || zg->wHeight != s->wHeight))
         return DDHAL_DRIVER_HANDLED;
     RECTL area = {0, 0, s->wWidth, s->wHeight};
@@ -462,6 +465,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->d24s8 = primary->d24s8;
         owner->d24x4s4 = primary->d24x4s4;
         owner->d15s1 = primary->d15s1;
+        owner->d32f = primary->d32f;
         owner->two_sided = primary->two_sided;
         owner->srgb = primary->srgb;
         owner->argb = primary->argb;
