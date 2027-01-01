@@ -382,6 +382,32 @@ def cpu_timing():
 cpu_timing()
 
 
+def check_delivery():
+    report = app["report_delivery"]
+    fields = dict(refreshes=81, idleRefreshes=3, framesPublished=112, uploads=75, sharedFrames=13,
+                  framesNotShown=36, draws=74, droppedPresents=5, droppedBusy=2, droppedNoDrawable=3)
+    with patch("builtins.print") as printed:
+        report(dict(uploads=2))
+        printed.assert_called_once_with("Renderer timing", "uploads=2")
+        report(dict(fields, device="private"))
+        row = printed.call_args.args
+        assert row[0] == "Renderer timing" and set(row[1:]) == {f"{k}={v}" for k, v in fields.items()}
+        report(dict(fields, presentationWindow=True, windowRefreshes=25, windowDraws=17, windowRetries=4))
+        assert printed.call_args.args[:4] == ("Window timing", "windowRefreshes=25", "windowDraws=17",
+                                               "windowRetries=4")
+    for bad in (dict(droppedPresents=6), dict(uploads=True), dict(sharedFrames=-1),
+                dict(framesNotShown=1 << 64), dict(draws="secret")):
+        try:
+            report(dict(fields, **bad))
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("Invalid renderer counters accepted")
+
+
+check_delivery()
+
+
 def check_publications():
     check = app["publication_times"]
     totals = {7: (100, 100_000_000), 8: (100, 900)}

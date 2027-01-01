@@ -191,6 +191,14 @@ Scripts/test-rs-app-win2000 --defaults --disk "$SYSTEM_DISK" --expect-size 800x6
 
 自動ログオン後にデスクトップが表示され、86音源のドライバが入っている場合は、`--rsinfo-fd 15500` を追加すると、試験用FDからプログラムを起動して音声信号も検査できます。
 
+### 速度、音声、画面を分けて読む
+
+`Scripts/test-rs-app-win2000` の `Normal speed` は早送り後にエミュレータが進めたフレーム数から求めます。ゲームの描画回数は `--gpu-log` で別に調べます。
+
+- `underruns` は音声キューが不足した回数、`frames dropped` は捨てた音声フレーム数です。`Padded audio` は不足分を無音で補った長さです。音声をミュートした試験でも集計します。
+- `Renderer timing` の `framesNotShown` は Metal が取り込む前に後続の画面に置き換わった発行分です。`droppedPresents` は混雑や描画先の不足で描画できなかった回数で、同じ画面の再試行もあります。両方を足して映像の欠落数にはできません。
+- `--presentation-window` では `Window timing` の `windowRefreshes`、`windowDraws`、`windowRetries` が実ウインドウの区間です。同じ行のほかの値は起動からの集計です。旧版から届かなかった項目は省きます。
+
 ### 起動後の画面が進まないとき
 
 `Scripts/test-rs-app-win2000` に `--final-png end.png --shot-at 15750=desktop.png` を追加すると、

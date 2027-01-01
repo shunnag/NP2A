@@ -52,6 +52,25 @@ def audio_events(rows, audio, fast_until):
             yield row
 
 
+def report_delivery(renderer):
+    """Keep display counters separate from the audio queue and guest clock."""
+    keys = ["refreshes", "idleRefreshes", "framesPublished", "uploads", "sharedFrames",
+            "framesNotShown", "draws", "droppedPresents", "droppedBusy", "droppedNoDrawable"]
+    window = renderer.get("presentationWindow")
+    if window:
+        keys = ["windowRefreshes", "windowDraws", "windowRetries"] + keys
+    # Some older builds only expose uploads. Do not infer a missing count
+    # from the emulated frame rate or replace it with a zero.
+    values = {k: renderer[k] for k in keys if k in renderer}
+    require(all(type(v) is int and 0 <= v < 1 << 64 for v in values.values()),
+            "Invalid renderer counter")
+    if {"droppedPresents", "droppedBusy", "droppedNoDrawable"} <= values.keys():
+        require(values["droppedPresents"] == values["droppedBusy"] + values["droppedNoDrawable"],
+                "Inconsistent skipped presentation counts")
+    if values:
+        print("Window timing" if window else "Renderer timing", *(f"{k}={v}" for k, v in values.items()))
+
+
 def publication_times(log, pacing):
     """Partition post-core time without requiring a copy on a clean flip."""
     samples = {}
@@ -3217,6 +3236,8 @@ def playback(args, binary, path, cpu_profile=None):
     rate = r["audio"]["sampleRate"]
     target = int(rate * ((args.audio_buffer_ms or 50) / 1000))
     require(rate > 0 and r["audio"]["targetQueuedFrames"] == target, "Wrong Mac audio queue target")
+    report_delivery(r["renderer"])
+    print("FPS measures emulated frames. Underruns and dropped frames below count audio only.")
     print(f"Audio target: {target} frames at {rate} Hz ({args.audio_buffer_ms or 50} ms)")
     rows = r["intervals"]
     print(f"{cpu_label(cpus)} online, {r['framesRun']} frames, {r['framesPerSecond']:.3f} fps, "
