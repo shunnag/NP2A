@@ -18,6 +18,7 @@ N98 > RUN01.TXT
 | `/F` | **Requires a working 287 or later x87**. Saves the FPU state, tests rounding of 2.5 and a square root, times 8,192 additions and restores the state. |
 | `/P` | **Requires a working 387 or later x87**. Includes `/F`, then checks remainders, extraction and scaling, negative packed decimal and directed rounding of pi. |
 | `/W` | Requires DOS 3 or later and at least 64 KiB free. Creates a new `N98TEST.TMP` in the current directory, writes in 8 KiB blocks, closes, reopens and checks every byte. It reopens again for 16 seeks and a short read at EOF before deleting the file. An existing name fails the test. An interruption can leave the temporary file behind. |
+| `/D` | Boot from a fixed disk supporting extended SENSE (AH=84h) and relative addressing. Reads the first sector two ways and issues VERIFY for the first, last and first invalid positions. No writes. Floppy boot reports `HDD skip`. |
 | `/G` | Uses BIOS INT 18h to select planar 640×400. Tests eight off-screen bytes of the blue plane and restores their contents, the cursor address and mask on normal completion. **Video mode and some drawing settings persist.** |
 | `/X` | Includes `/G` and tests the μPD72020 write mask. Use only on compatible hardware. Leaves the mask open and normal addressing enabled. |
 | `/L` | Includes `/G`. Draws a partial line, adds a dot without repositioning and replaces a pending command. Saves and restores the last 768 bytes of the blue plane. |
@@ -38,6 +39,7 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | 387 | `FPREM` and `FPREM1` quotient flags `42000100`, twice the reconstructed 12.5 and its exponent `00190003`, and scaling 8 by ±1.5 gives `00100004`. |
 | 387 BCD | Add 1 to −123456789012345678 to get `80123456789012345677`. The low word of pi is `C234` rounded down and `C235` rounded up. |
 | SEEK | Check data around 16 boundaries using the tag in each 128-byte chunk. A final read must return only the last 16 bytes and preserve the following byte. |
+| HDD | `DA` identifies the boot unit. Read `B+C+HS` as 4, 4, 2 and 2 digits for bytes per sector, cylinders, heads and sectors per track. `END` gives the actual AH for the out-of-range command. |
 | SYNC | BIOS byte 054Dh bit 2, changed status bits and the combined time `high` in vertical sync over eight periods of total time `t`. The duty cycle is `high / t`. |
 | SCAN | H and V count asserted status bits 6 and 5 over 32,768 samples. The first four digits are port 60h and the last four are A0h. Samples are sequential and depend on start phase and polling rate. |
 | FIFO / WDAT | Low three CSRR status bits `0101`, masks `00083CC3`. Replace, complement, clear and set give `BDDB99998118BDDB`. A separate timer covers 16,384 masked words. |
@@ -45,6 +47,10 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | WMASK | NP2A returns `3CC33C0300C0` with the μPD72020 and `FFFFFF1F00FC` with the μPD7220. Do not rely on this for hardware detection. |
 | DDA | The partial line and following dot give `030000F00008`. The next word is `7ED9` at 2.5 MHz or `7F29` at 5 MHz, with masks `0010` then `0020`. Replacing the pending list gives `FFFF0000`. |
 | CHG | The four mode reads give `gate=06`. In blue, red, green and intensity order the TDW words are `C35AB1B10303F0F0` and the RMW words are `425AC35A431AC2DA`. |
+
+N98 4 adds [fixed-disk BIOS checks](../upstream-reports/26-fixed-disk.md) with `/D`. The buffers start at physical 4 KiB boundaries. The program compares the two reads and checks that VERIFY leaves memory alone. A sample line is `HDD DA=80 B+C+HS=02000EB50811 R+V=OK END=78`. Real boards may return different error codes. The out-of-range test checks carry.
+
+On failure, the first byte of `step+AH` identifies the step. 01 is geometry, 02 and 03 are absolute and relative reads, 04 compares the data and 05 through 07 check the first, last and invalid positions including the buffer guard. The second byte is AH.
 
 N98 3 checks the [GDC and charger fixes](../upstream-reports/24-gdc-figures.md) with `/L` and `/C`. Address predictions assume a 40- or 80-word pitch at 640×400. If 09A0h cannot confirm the expected state, `/C` reports failure and skips its plane writes.
 
@@ -63,13 +69,13 @@ Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
 
 Supply either or both of the [FreeDOS(98) 20220123](https://bauxite.sakura.ne.jp/software/dos/freedos.htm) 2HD and 250 MB HDI images. The runner verifies the SHA-256 of each private copy before adding the program to FAT12 or FAT16. It boots DOS and reads text VRAM. Host summaries show decimal ticks and H/V counts. The separate `ms` column measures wall time including boot.
 
-With the internal BIOS at 24 kHz, [core 0dfd51c6](https://github.com/shunnag/NP2A/commit/0dfd51c62094d0074eca00a6b801fa92cfec4ef2) passed 108 cases covering three CPUs, three disk paths, two controllers, two GDC clocks and three CPU multipliers. Three more checks preserved a pre-existing file. Both copies of the allocation table matched the original after cleanup. Every case used `/L`. Only IA-32 used `/P` and `/C`. The runner compares `/X` across both emulated models.
+With the internal BIOS at 24 kHz, [core 8050a2f3](https://github.com/shunnag/NP2A/commit/8050a2f3339b65f6a614affa58a406aaa8d790a1) passed 108 cases covering three CPUs, three disk paths, two controllers, two GDC clocks and three CPU multipliers. Three more checks preserved a pre-existing file. Both copies of the allocation table matched the original after cleanup. Every case used `/L`. Only IA-32 used `/P` and `/C`. The runner compares `/X` across both emulated models. Fixed disks also ran `/D`. Nine more runs of `/D` alone preserved the full images. All six copies shortened by one sector reported `06D0`.
 
 | Multiplier | Eight periods | In sync | Masked 16,384-word transfer |
 | --- | ---: | ---: | ---: |
-| 1 | 43,552–43,558 | 786–797 | 3,786–3,813 |
-| 8 | 43,555–43,557 | 790–793 | 3,651–3,654 |
-| 96 | 43,555–43,557 | 791–794 | 3,633–3,634 |
+| 1 | 43,552–43,562 | 787–801 | 3,786–3,813 |
+| 8 | 43,555–43,556 | 790–794 | 3,651–3,655 |
+| 96 | 43,555–43,556 | 791–793 | 3,633–3,634 |
 
 All times in this table are NP2A ARTIC ticks. The nominal 8 of 440 lines (1.82%) agree with [NP21/W's hardware survey](https://simk98.github.io/np21w/docs/vsync.html). IRQ2 follows the leading edge used by most systems surveyed. The Xa10/C and Xe10 trailing-edge variants remain outside this model. Horizontal blank lasts 26 of 106 character periods. Bit 6 follows the [NEC status register description](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107). N98 has yet to be measured on a physical PC-98.
 

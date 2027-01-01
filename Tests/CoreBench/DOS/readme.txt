@@ -1,4 +1,4 @@
-N98 3   PC-9800 DOS 検証プログラム
+N98 4   PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -16,6 +16,13 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
       16 か所の境界と末尾を順不同で読み直してから削除します。
       同名ファイルがあると失敗します。書き込み用の作業ディスクで
       試してください。強制終了した場合はファイルが残り得ます。
+  /D  固定ディスクから起動した DOS 用。INT 1Bh の拡張 SENSE (84h)
+      と相対アドレスに対応する機種で使います。書き込みはしません。
+      先頭を 2 通りで読み、先頭と最終セクタを VERIFY します。
+      最終トラックの範囲外も指定し、エラー時の AH を END に表示。
+      DA は起動装置、B+C+HS はセクタ長、シリンダ数、ヘッド数、
+      1 トラックのセクタ数を 4、4、2、2 桁で並べたものです。
+      FD 起動では HDD skip と出ます。/W とは独立しています。
   /G  640 x 400 ドットの標準プレーン画面に切り替えます。画面外の
       青プレーン 8 バイトで GDC を検査します。画面モードと一部の
       描画設定は元に戻りません。テキスト DOS から実行してください。
@@ -42,6 +49,9 @@ N98 without options runs read-only CPU, RAM and display timing probes.
 exponents, packed decimal and pi. It includes the /F checks.
 /W creates a new 64 KiB N98TEST.TMP in the current DOS directory,
 checks the file sequentially, seeks and reads again, then removes it.
+/D checks a fixed boot disk via INT 1Bh (extended SENSE, absolute
+and relative READ, VERIFY and one out-of-range VERIFY). It never
+writes. FD boot skips this check. END gives AH on the expected error.
 /G changes video mode to planar 640 x 400 and tests off-screen VRAM.
 /L adds a partial line and a chained dot. /C adds EGC mode and plane
 checks for a PC-9821 with 16 colours and 09A0h readback. Both include /G.

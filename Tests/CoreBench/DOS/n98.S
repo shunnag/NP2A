@@ -64,15 +64,21 @@ parse:
 	movb $1, OFF(do_wmask)
 	movb $1, OFF(do_gdc)
 	jmp next
-1:	say usage
-	movw $0x4c02, %ax
-	int $0x21
+1:	cmpb $'D', %al
+	jne 1f
+	movb $1, OFF(do_disk)
+	jmp next
+1:	jmp bad_option
 next:	loop parse
 launch:
 	/* Keep the scratch buffers and the DOS stack disjoint. */
 	cmpw $OFF(buffer_end)+1024, %sp
 	jae 1f
 	say small
+	jmp terminate
+bad_option:
+	say usage
+terminate:
 	movw $0x4c02, %ax
 	int $0x21
 1:	say banner
@@ -88,6 +94,9 @@ launch:
 1:	cmpb $0, OFF(do_file)
 	je 1f
 	call file_check
+1:	cmpb $0, OFF(do_disk)
+	je 1f
+	call disk_check
 1:	call retrace
 	cmpb $0, OFF(do_gdc)
 	je 1f
@@ -242,11 +251,12 @@ fpu_check:
 #include "arithmetic.inc"
 #include "precision.inc"
 #include "file.inc"
+#include "disk.inc"
 #include "video.inc"
 #include "figures.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 3  hex ARTIC ticks (307200 Hz)\r\n$"
-usage: .ascii "N98 [/F 287+] [/P 387+] [/G GDC] [/L] [/C] [/X WMASK] [/W N98TEST.TMP]\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 4  hex ARTIC ticks (307200 Hz)\r\n$"
+usage: .ascii "N98 [/F 287+] [/P 387+] [/G GDC] [/L] [/C] [/X WMASK] [/D] [/W N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"
 success: .ascii "N98:OK\r\n$"
