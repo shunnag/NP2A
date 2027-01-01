@@ -109,33 +109,38 @@ void gdcslavewait(NEVENTITEM item) {
 	}
 }
 
+/* Keep pending drawing time in the scheduler, not a signed sum
+ * obtained from its (possibly saturated) remaining-time query. */
+static void gdc_wait_ticks(UINT64 wait) {
+
+	NEVENTPOSITION pos;
+
+	pos = nevent_getremain(NEVENT_GDCSLAVE) > 0 ?
+			NEVENT_RELATIVE : NEVENT_ABSOLUTE;
+	gdc.s_drawing = 8;
+	/* nevent_set accepts signed deltas. Long zoomed character draws
+	 * can span several such intervals. Only one event stays queued. */
+	while (wait > 0x7fffffffU) {
+		nevent_set(NEVENT_GDCSLAVE, 0x7fffffff, gdcslavewait, pos);
+		wait -= 0x7fffffffU;
+		pos = NEVENT_RELATIVE;
+	}
+	nevent_set(NEVENT_GDCSLAVE, (SINT32)wait, gdcslavewait, pos);
+}
+
 void gdcsub_setslavewait(UINT32 wait) {
 
-	SINT32	clk;
-
-	clk = nevent_getremain(NEVENT_GDCSLAVE);
-	if (clk < 0) {
-		clk = 0;
-	}
-	gdc.s_drawing = 8;							// GDC DRAWING!
-	nevent_set(NEVENT_GDCSLAVE, clk + wait, gdcslavewait, NEVENT_ABSOLUTE);
+	gdc_wait_ticks(wait);
 }
 
 static void calc_gdcslavewait(UINT dots) {
 
-	SINT32	clk;
+	UINT scale;
+	UINT64 clk;
 
-	clk = dots;
-	if (pccore.cpumode & CPUMODE_8MHZ) {
-		clk *= 22464;
-	}
-	else {
-		clk *= 27648;
-	}
-	clk *= pccore.multiple;
-	clk /= 15625;
-	clk += 30 * pccore.multiple;
-	gdcsub_setslavewait(clk);
+	scale = (pccore.cpumode & CPUMODE_8MHZ) ? 22464 : 27648;
+	clk = (UINT64)dots * scale * pccore.multiple / 15625;
+	gdc_wait_ticks(clk + 30U * (UINT64)pccore.multiple);
 }
 
 void gdcsub_setvectl(GDCVECT *vect, int xx1, int yy1, int xx2, int yy2) {

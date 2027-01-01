@@ -5,6 +5,8 @@
 
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "%s failed\n", #expr); return 1; } } while (0)
 extern int check_cirrus(void);
+extern int check_artic_ia32(void);
+extern int check_artic_i286(void);
 extern int check_gdc_ia32(const char *state);
 extern int check_gdc_i286(const char *state);
 extern int check_hma(void);
@@ -88,6 +90,7 @@ int main(int argc, char **argv)
     REQUIRE(check_hostdrv_ia32(argv[1]));
     api->reset();
     api->run_frame();
+    REQUIRE(check_artic_ia32());
     REQUIRE(check_gdc_ia32(argv[2]));
     api->terminate();
     api = np2a_core_i286();
@@ -108,6 +111,7 @@ int main(int argc, char **argv)
     REQUIRE(check_i286_lock());
     api->reset();
     api->run_frame();
+    REQUIRE(check_artic_i286());
     REQUIRE(check_gdc_i286(argv[2]));
     api->terminate();
     if (!pci && !cirrus) {
@@ -119,7 +123,7 @@ int main(int argc, char **argv)
             REQUIRE(!scsi_ipl(np2a_core_i286(), argv[1], argv[5], tab));
         }
     }
-    printf("PCI=%s Cirrus=%s: GDC, IDE, SCSI boot keys, READ CD, HMA, callbacks, transfer state, HOSTDRV, WSS, i286 steps, FLAGS, i286 LOCK, mouse%s OK\n",
+    printf("PCI=%s Cirrus=%s: ARTIC, GDC, IDE, SCSI boot keys, READ CD, HMA, callbacks, transfer state, HOSTDRV, WSS, i286 steps, FLAGS, i286 LOCK, mouse%s OK\n",
            argv[3], argv[4], cirrus ? ", scanout and cursors" : "");
     return 0;
 }

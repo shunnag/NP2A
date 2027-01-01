@@ -1,0 +1,100 @@
+Subject: io/artic: use defined wraparound for the 307.2 kHz timer
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Share the elapsed-tick calculation between port reads and
+end-of-frame updates. Wrap the doubled CPU phase and tick total as
+unsigned 32-bit values. Only a callback commits whole ticks. Keep
+the remainder, the two clock divisors and the saved ARTIC layout.
+
+Why: Doubling clock 40000000h overflowed a signed int. Subtraction
+across that boundary and adding to a near-full counter did too.
+The same input happened to give the expected low bytes on arm64
+but Clang flagged signed overflow at seven sites.
+
+Check: Scripts/test-core-devices covers both CPU cores, both bases,
+phase and counter wrap, uncommitted reads, a backwards sample and
+the low and high words at ports 5ch/5eh. With the signed overflow
+sanitizer, compare boundary samples against a 64-bit reference.
+
+--- a/io/artic.c
++++ b/io/artic.c
+@@ -4,48 +4,43 @@
+ #include	<io/iocore.h>
+ 
+ 
++/* CPU clocks, the doubled phase and the counter all wrap. Compute in
++ * UINT32 and retain the bit patterns in the existing ARTIC state. */
++static UINT32 artic_count(int commit) {
++
++	UINT32 divisor;
++	UINT32 elapsed;
++	UINT32 phase;
++	UINT32 count;
++	UINT32 ticks;
++
++	divisor = pccore.multiple * ((pccore.cpumode & CPUMODE_8MHZ) ? 13U : 16U);
++	phase = (UINT32)artic.lastclk2;
++	count = (UINT32)artic.counter;
++	elapsed = (CPU_CLOCK + (UINT32)CPU_BASECLOCK - (UINT32)CPU_REMCLOCK) * 2U - phase;
++	/* A callback runs every frame. A backwards sample must not
++	 * manufacture a half-counter of elapsed time. */
++	if (!divisor || elapsed < divisor || elapsed >= 0x80000000U) {
++		return count;
++	}
++	ticks = elapsed / divisor;
++	count += ticks;
++	if (commit) {
++		phase += ticks * divisor;
++		CopyMemory(&artic.lastclk2, &phase, sizeof(phase));
++		CopyMemory(&artic.counter, &count, sizeof(count));
++	}
++	return count;
++}
++
+ void artic_callback(void) {
+ 
+-	SINT32	mul;
+-	SINT32	leng;
+-
+-	mul = pccore.multiple;
+-	if (pccore.cpumode & CPUMODE_8MHZ) {
+-		mul *= 13;
+-	}
+-	else {
+-		mul *= 16;
+-	}
+-	leng = CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
+-	leng *= 2;
+-	leng -= artic.lastclk2;
+-	if (leng > 0) {
+-		leng /= mul;
+-		artic.counter += leng;
+-		artic.lastclk2 += leng * mul;
+-	}
++	(void)artic_count(1);
+ }
+ 
+ static UINT32 artic_getcnt(void) {
+ 
+-	SINT32	mul;
+-	SINT32	leng;
+-
+-	mul = pccore.multiple;
+-	if (pccore.cpumode & CPUMODE_8MHZ) {
+-		mul *= 13;
+-	}
+-	else {
+-		mul *= 16;
+-	}
+-	leng = CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;
+-	leng *= 2;
+-	leng -= artic.lastclk2;
+-	if (leng > 0) {
+-		leng /= mul;
+-		return(artic.counter + leng);
+-	}
+-	return(artic.counter);
++	return artic_count(0);
+ }
+ 
+ 

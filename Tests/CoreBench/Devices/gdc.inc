@@ -276,6 +276,42 @@ static int check_72020(void)
     return 1;
 }
 
+static int check_drawing_clock(void)
+{
+    const unsigned multipliers[] = {1, 4, 5, 8, 16, 20, 48, 96, 256, 512, 1024, 1747};
+    const UINT old_multiple = pccore.multiple;
+    const UINT8 old_mode = pccore.cpumode;
+    for (unsigned board = 0; board < 2; ++board) {
+        pccore.cpumode = board ? CPUMODE_8MHZ : 0;
+        UINT64 scale = board ? 22464 : 27648;
+        for (size_t i = 0; i < sizeof(multipliers)/sizeof(*multipliers); ++i) {
+            UINT m = multipliers[i];
+            pccore.multiple = m;
+            nevent_reset(NEVENT_GDCSLAVE);
+            int expected = (int)(scale * m * 16384 / 15625 + m * 30);
+            for (int job = 1; job <= 2; job++) {
+                cursor_at(0x4000, 0);
+                load_mask(0);
+                transfer(2, 0x3fff, 0x23);
+                gdc_oa0(0xa0, 0);
+                gdc_oa0(0xa0, 0);
+                GDC_TEST(gdc.s_drawing == 8);
+                GDC_TEST(nevent_getremain(NEVENT_GDCSLAVE) == job * expected);
+            }
+        }
+    }
+    pccore.multiple = old_multiple;
+    pccore.cpumode = old_mode;
+    nevent_reset(NEVENT_GDCSLAVE);
+    gdcsub_setslavewait(0xffffffffu);
+    GDC_TEST(nevent_getremain(NEVENT_GDCSLAVE) == 0x7fffffff);
+    gdcsub_setslavewait(250);
+    GDC_TEST(nevent_getremain(NEVENT_GDCSLAVE) == 0x7fffffff);
+    nevent_reset(NEVENT_GDCSLAVE);
+    gdc.s_drawing = 0;
+    return 1;
+}
+
 __attribute__((visibility("default"))) int check_gdc(const char *state)
 {
     gdc_forceready(GDCWORK_MASTER);
@@ -287,5 +323,6 @@ __attribute__((visibility("default"))) int check_gdc(const char *state)
     GDC_TEST(check_directions());
     GDC_TEST(check_read_fifo(state));
     GDC_TEST(check_72020());
+    GDC_TEST(check_drawing_clock());
     return 1;
 }

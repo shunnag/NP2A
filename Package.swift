@@ -332,6 +332,7 @@ let patchedSources: Set<String> = [
     "i386c/ia32/paging.c",
     "i386c/ia32/segments.c",
     "i386c/ia32/task.c",
+    "io/artic.c",
     "io/gdc.c",
     "io/gdc_pset.c",
     "io/gdc_sub.c",
