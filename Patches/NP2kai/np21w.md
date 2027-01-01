@@ -72,6 +72,9 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0185](0185-ia32-x87-scale-exponent.patch) | rev108β8 | β8 も指数を整数化。非正規化数、例外時の補正と仮数の下位を照合 | `i386c/ia32/cpu.h` | `test-core-x87-ops` |
 | [0186](0186-ia32-x87-extract-exponent.patch) | rev108β8 | β8 の符号付きゼロに加え、非正規化数の正規化と 2 レジスタの例外結果を確認 | `i386c/ia32/cpu.h` | `test-core-x87-ops` |
 | [0187](0187-ia32-x87-real-stores.patch) | rev108β8 | FST と FSTP の丸め、例外時の書き込み抑止、元のレジスタを照合 | `i386c/ia32/instructions/fpu.c` | `test-core-x87-ops` |
+| [0189](0189-ia32-unsigned-cpu-masks.patch) | rev108β8 | CPU 機能と CR0 の最上位ビット。β8 でも符号付きの左シフトを使用 | `pccore.c` | `test-core-devices` |
+| [0190](0190-ia32-bios-page-status.patch) | rev108β8 | BIOS 転送で初回書き込み後の A と D が残るか確認 | `i386c/ia32/paging.c` | `test-core-devices` |
+| [0191](0191-ia32-bios-text-writes.patch) | rev108β8 | 文字への一括転送で描画通知と属性・メモリスイッチの保護を確認 | `mem/memtram.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -107,7 +110,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 47 件中 34 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 50 件中 37 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -130,6 +133,7 @@ Scripts/review-np21w --simulate 0166 0167 0168 0169 0170 0171
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156 0166 0167 0168 0169 0170 0171 0172 0173 0174 0175 0176 0177
 Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165
 Scripts/review-np21w --simulate 0179 0180 0181 0182 0183 0184 0185 0186 0187
+Scripts/review-np21w --simulate 0189 0190 0191
 ```
 
 0156 を先に当てると、0047 が 83h と同じ変数宣言を持つ 81h に誤って適用されました。

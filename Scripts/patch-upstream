@@ -21,7 +21,7 @@
 #         directory-relative includes rewritten (see below), and the patched
 #         directory holds nothing else;
 #       - NP2A-PATCHED-SOURCES in Package.swift lists exactly the patched
-#         files. Only the checked PCI and GDC headers may be
+#         files. Only the checked PCI, GDC and IA-32 headers may be
 #         overlaid. Only 0028/0032 may touch reviewed fmgen files.
 #         Scripts/check-licenses also checks its notices;
 #       - the copy reads the same dependencies as the original, allowing
@@ -192,6 +192,19 @@ if grep -qx 'io/pcidev.h' "$TMP/touched"; then
 	printf '%s\n' io/iocore.h io/pcidev.h >> "$TMP/compiled"
 	LC_ALL=C sort -u -o "$TMP/compiled" "$TMP/compiled"
 fi
+if grep -qx 'i386c/ia32/cpu.h' "$TMP/touched"; then
+	# Both <ia32/cpu.h> and <i386c/ia32/cpu.h> occur. Quoted
+	# neighbours need relocation even in a build without -perf-.
+	np2a_header_paths ia32 | grep -Ex '(patched|upstream)(/i386c)?' > "$TMP/order"
+	[ "$(tr '\n' ' ' < "$TMP/order")" = "patched upstream patched/i386c upstream/i386c " ] ||
+		fail "ia32: CPU header path order"
+	(cd "$NP2A_UPSTREAM" && LC_ALL=C grep -rlE '^[[:space:]]*#[[:space:]]*include[[:space:]]*"([.][.]/)*cpu\.h"' i386c/ia32) > "$TMP/local-cpu"
+	while IFS= read -r f; do
+		grep -qxF "$f" "$TMP/touched" || fail "check CPU header selection in $f"
+	done < "$TMP/local-cpu"
+	echo i386c/ia32/cpu.h >> "$TMP/compiled"
+	LC_ALL=C sort -u -o "$TMP/compiled" "$TMP/compiled"
+fi
 if grep -qx 'io/gdc_sub.h' "$TMP/touched"; then
 	# The command decoder and drawing helpers must share the declaration
 	# for RDAT. All other readers also include <io/gdc_sub.h> via -I.
@@ -356,6 +369,20 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 			deps "$config" "$NP2A_CORE/upstream/$f" > "$TMP/deps-upstream" || true
 			deps "$config" "$OUT/$f" > "$TMP/deps-patched" || true
 			case "$f" in
+			i386c/ia32/*)
+				# Quoted neighbours use the original header. Normalize the
+				# relative SSE path but require the copy to use the overlay.
+				if [ -f "$OUT/i386c/ia32/cpu.h" ]; then
+					for side in upstream patched; do
+						sed -E 's@/ia32/instructions/(sse4|sse4a|ssse3)/\.\./\.\./@/ia32/@g' "$TMP/deps-$side" |
+							LC_ALL=C sort -u > "$TMP/normalized"
+						mv "$TMP/normalized" "$TMP/deps-$side"
+					done
+					sed 's@/upstream/i386c/ia32/cpu\.h$@/patched/i386c/ia32/cpu.h@' "$TMP/deps-upstream" |
+						LC_ALL=C sort -u > "$TMP/expected-deps"
+					mv "$TMP/expected-deps" "$TMP/deps-upstream"
+				fi
+				;;
 			io/pegc.c|io/printif.c)
 				# The original quoted include resolves relative to upstream/io.
 				# Compare the two intentional replacements by logical name.

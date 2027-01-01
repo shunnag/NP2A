@@ -1,0 +1,103 @@
+Subject: ia32: build CPUID and paging masks with unsigned shifts
+Upstream-Status: candidate for NP2kai
+
+What: Use an unsigned 1 for bit 31 of PBE, 3DNow! and CR0.PG. Keep
+the bit positions, CPUID model selection and all structure sizes.
+Route seven neighbouring include sites through the IA-32 include
+path for our overlay. On a single source tree, only the cpu.h hunk
+is needed.
+
+Why: On startup the Pentium III profile tests the 3DNow! bit. The C
+expression 1 << 31 shifts a signed value beyond INT_MAX. A diagnostic
+build stops before the first instruction, even with 3DNow! disabled.
+
+Check: Build a C core with -fsanitize=shift and halt on the first
+report. Initialize the processor, enter and leave paging, and confirm
+all three masks are unsigned and have value 0x80000000.
+
+--- a/i386c/ia32/cpu.h
++++ b/i386c/ia32/cpu.h
+@@ -591,5 +591,5 @@
+ #define	CPU_FEATURE_TM		(1 << 29)
+ /*				(1 << 30) */
+-#define	CPU_FEATURE_PBE		(1 << 31)
++#define	CPU_FEATURE_PBE		(1u << 31)
+ 
+ //#define	CPU_FEATURE_XMM		CPU_FEATURE_SSE
+@@ -662,5 +662,5 @@
+ #define	CPU_FEATURE_EX_EM64T		(1 << 29)
+ #define	CPU_FEATURE_EX_E3DNOW		(1 << 30)
+-#define	CPU_FEATURE_EX_3DNOW		(1 << 31)
++#define	CPU_FEATURE_EX_3DNOW		(1u << 31)
+ 
+ #if defined(USE_MMX)&&defined(USE_FPU)&&defined(USE_3DNOW)
+@@ -1219,5 +1219,5 @@
+ #define	CPU_CR0_NW		(1 << 29)
+ #define	CPU_CR0_CD		(1 << 30)
+-#define	CPU_CR0_PG		(1 << 31)
++#define	CPU_CR0_PG		(1u << 31)
+ #define	CPU_CR0_ALL		(CPU_CR0_PE|CPU_CR0_MP|CPU_CR0_EM|CPU_CR0_TS|CPU_CR0_ET|CPU_CR0_NE|CPU_CR0_WP|CPU_CR0_AM|CPU_CR0_NW|CPU_CR0_CD|CPU_CR0_PG)
+ 
+--- a/i386c/ia32/cpu_mem.c
++++ b/i386c/ia32/cpu_mem.c
+@@ -25,5 +25,5 @@
+ 
+ #include <compiler.h>
+-#include "cpu.h"
++#include <ia32/cpu.h>
+ #include "cpumem.h"
+ 
+--- a/i386c/ia32/ctrlxfer.c
++++ b/i386c/ia32/ctrlxfer.c
+@@ -25,5 +25,5 @@
+ 
+ #include <compiler.h>
+-#include "cpu.h"
++#include <ia32/cpu.h>
+ #include "ia32.mcr"
+ 
+--- a/i386c/ia32/debug.c
++++ b/i386c/ia32/debug.c
+@@ -26,5 +26,5 @@
+ #include <compiler.h>
+ 
+-#include "cpu.h"
++#include <ia32/cpu.h>
+ #if defined(USE_FPU)
+ #include "instructions/fpu/fp.h"
+--- a/i386c/ia32/disasm.c
++++ b/i386c/ia32/disasm.c
+@@ -25,5 +25,5 @@
+ 
+ #include <compiler.h>
+-#include "cpu.h"
++#include <ia32/cpu.h>
+ #include "inst_table.h"
+ 
+--- a/i386c/ia32/groups.c
++++ b/i386c/ia32/groups.c
+@@ -25,5 +25,5 @@
+ 
+ #include <compiler.h>
+-#include "cpu.h"
++#include <ia32/cpu.h>
+ #include "ia32.mcr"
+ #include "groups.h"
+--- a/i386c/ia32/ia32.c
++++ b/i386c/ia32/ia32.c
+@@ -25,5 +25,5 @@
+ 
+ #include <compiler.h>
+-#include "cpu.h"
++#include <ia32/cpu.h>
+ #include "ia32.mcr"
+ 
+--- a/i386c/ia32/resolve.c
++++ b/i386c/ia32/resolve.c
+@@ -25,5 +25,5 @@
+ 
+ #include <compiler.h>
+-#include "cpu.h"
++#include <ia32/cpu.h>
+ #include "ia32.mcr"
+ 

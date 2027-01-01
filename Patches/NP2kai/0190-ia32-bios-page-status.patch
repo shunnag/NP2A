@@ -1,0 +1,32 @@
+Subject: ia32: keep both accessed and dirty bits on a BIOS page write
+Upstream-Status: candidate for NP2kai
+
+What: Merge A and D in the local PTE before the byte update in
+physicaladdr. Retain all unrelated bits on both reads and writes.
+Leave the separate CPU TLB walker and its permissions unchanged.
+
+Why: BIOS disk reads and DOS service copies can be the first access
+to a mapped buffer. Writing D from the old PTE cleared A again,
+making newly filled pages look untouched to a memory manager.
+
+Check: Compare fresh, accessed and dirty mappings through meml and
+memr. Cross a 4 KiB boundary using two non-adjacent frames. Check
+PDE.A, PTE.A/D, addresses, untouched neighbours and the payload.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -3025,9 +3025,9 @@
+ 		goto retdummy;
+ 	}
+-	if (!(pte & CPU_PTE_ACCESS)) {
+-		memp_write8(a, (UINT8)(pte | CPU_PTE_ACCESS));
+-	}
+-	if ((wr) && (!(pte & CPU_PTE_DIRTY))) {
+-		memp_write8(a, (UINT8)(pte | CPU_PTE_DIRTY));
++	/* The first write must not undo the access bit it just set. */
++	if (!(pte & CPU_PTE_ACCESS) || (wr && !(pte & CPU_PTE_DIRTY))) {
++		pte |= CPU_PTE_ACCESS;
++		if (wr) pte |= CPU_PTE_DIRTY;
++		memp_write8(a, (UINT8)pte);
+ 	}
+ 	addr = (pte & CPU_PTE_BASEADDR_MASK) + (addr & 0x00000fff);

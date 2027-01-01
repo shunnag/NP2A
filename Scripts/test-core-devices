@@ -73,6 +73,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
                        ("patched/generic/hostdrv.c", "hostdrv.inc"),
                        ("patched/sound/cs4231c.c", "wss.inc"),
                        ("patched/i386c/cpumem.c", "hma.inc"),
+                       ("patched/i386c/cpumem.c", "memory.inc"),
+                       ("patched/i286c/cpumem.c", "memory.inc"),
                        ("patched/i286c/v30patch.c", "lock.inc"),
                        ("patched/i286c/v30patch.c", "step.inc"),
                        ("patched/i286c/v30patch.c", "flags.inc"),

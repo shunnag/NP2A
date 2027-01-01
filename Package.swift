@@ -265,8 +265,8 @@ let upstreamSources: [String] = [
 // copy, Sources/NP2Core/patched/<path> (NP2Core98 reaches it through a
 // symlink), instead of Vendor/NP2kai/<path>: the product of the patches in
 // Patches/NP2kai, kept in step by Scripts/patch-upstream. They stay in the
-// lists above and below, which say what is compiled. Also list the two
-// PCI headers resolved by the patched-before-upstream search order.
+// lists above and below, which say what is compiled. The PCI, GDC and
+// IA-32 headers below take precedence over their upstream counterparts.
 // BEGIN NP2A-PATCHED-SOURCES
 let patchedSources: Set<String> = [
     "bios/bios.c",
@@ -307,9 +307,15 @@ let patchedSources: Set<String> = [
     "i286c/v30patch.c",
     "i386c/cpumem.c",
     "i386c/ia32/cpu.c",
+    "i386c/ia32/cpu.h",
     "i386c/ia32/cpu_io.c",
     "i386c/ia32/cpu_mem.c",
+    "i386c/ia32/ctrlxfer.c",
+    "i386c/ia32/debug.c",
+    "i386c/ia32/disasm.c",
     "i386c/ia32/exception.c",
+    "i386c/ia32/groups.c",
+    "i386c/ia32/ia32.c",
     "i386c/ia32/inst_table.c",
     "i386c/ia32/instructions/bit_byte.c",
     "i386c/ia32/instructions/ctrl_trans.c",
@@ -331,6 +337,7 @@ let patchedSources: Set<String> = [
     "i386c/ia32/instructions/system_inst.c",
     "i386c/ia32/interface.c",
     "i386c/ia32/paging.c",
+    "i386c/ia32/resolve.c",
     "i386c/ia32/segments.c",
     "i386c/ia32/task.c",
     "io/artic.c",
@@ -911,6 +918,7 @@ let coreHeaderPaths: [String] = [
 
 // BEGIN NP2A-IA32-HEADER-PATHS
 let ia32HeaderPaths: [String] = [
+    "patched/i386c",
     "upstream/i386c",
     "upstream/i386c/ia32",
 ]

@@ -107,6 +107,7 @@ Scripts/patch-upstream --check
 | [0160](0160-gdc-72020-wmask.patch) | 0157 0158 0159 | WMASK と通常の MASK の組み合わせ、PN 有効時の CSRW 第 4 バイト、CSRR と RESET を両チップで比べる。 |
 | [0163](0163-gdc-vsync-pulse.patch) | — | NP21/W の[実機調査](https://simk98.github.io/np21w/docs/vsync.html)の多数派を採用。N98 の V と 8 周期の時間を比べ、Kai が同等の変更を取り込めば外す。 |
 | [0164](0164-gdc-blanking-clock.patch) | 0163 | 1 走査線の有効幅と帰線幅を比較。VH は両ポートで独立に切り替え、旧保存状態の読み出しも試す。 |
+| [0191](0191-ia32-bios-text-writes.patch) | — | Scripts/test-core-devices。文字と属性のバイト、更新印、メモリスイッチを照合。 |
 
 ## タイマ・クロック
 
@@ -179,6 +180,8 @@ Scripts/patch-upstream --check
 | [0186](0186-ia32-x87-extract-exponent.patch) | 0182 0183 0184 0185 | 0182～0185 の分類、正規化と無限大の生成を利用。Scripts/test-core-x87-ops で往復を照合。 |
 | [0187](0187-ia32-x87-real-stores.patch) | 0180 | 0180 の状態処理を利用。Scripts/test-core-x87-ops で FST、FSTP の全 3 幅と例外を照合。 |
 | [0188](0188-ia32-x87-store-rounding.patch) | 0180 0187 | 0106 有効時の追加最適化。Scripts/test-core-x87-ops と benchmark-core の x87-mem、x87-orbit で比較。 |
+| [0189](0189-ia32-unsigned-cpu-masks.patch) | — | 32 ビットの最上位。CPU 起動とページング切り替えをシフト診断付きで確認。 |
+| [0190](0190-ia32-bios-page-status.patch) | — | Scripts/test-core-devices。4 KiB の境界で BIOS 転送の A と D を確認。 |
 
 ## IA-32のタスク・割り込み・例外
 

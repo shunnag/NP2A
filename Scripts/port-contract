@@ -64,7 +64,7 @@ SDK="$(xcrun --sdk macosx --show-sdk-path)"
 CLANG="$(xcrun --find clang)"
 TARGET="arm64-apple-macos27.3"
 
-# Newest port header: a change there invalidates every object.
+# Newest port or overlay header: a change there invalidates every object.
 newest_file() {
 	local newest="$1" path
 	for path in "$@"; do
@@ -72,7 +72,7 @@ newest_file() {
 	done
 	printf '%s\n' "$newest"
 }
-NEWEST_HEADER="$(newest_file "$NP2A_CORE"/port/include/*.h)"
+NEWEST_HEADER="$(newest_file "$NP2A_CORE"/port/include/*.h "$NP2A_PATCHED"/io/*.h "$NP2A_PATCHED"/i386c/ia32/*.h)"
 
 # The adapter includes implementation files from the pinned dependency.
 NEWEST_CHIP="$(newest_file "$NP2A_CORE"/ymfm/* "$NP2A_YMFM"/src/*)"
@@ -161,6 +161,18 @@ contract() {
 		np2a_die "$config: some upstream sources failed to compile (see above)"
 	fi
 	echo "port-contract: $config: compiled $(wc -l < "$WORK/compiled.txt" | tr -d ' ') of $(wc -l < "$SOURCES" | tr -d ' ') upstream sources ($JOBS jobs)" >&2
+
+	# The preprocessor writes a dependency file for every translation
+	# unit. Check third-party and unpatched sources as well as copies.
+	if [ "$config" = ia32 ] && grep -qx 'i386c/ia32/cpu.h' "$PATCHED_SOURCES"; then
+		if grep -lE '/upstream/i386c/ia32/(instructions/[^/]+/\.\./\.\./)?cpu\.h([[:space:]]|$)' "$WORK"/obj/*.d; then
+			np2a_die "ia32: upstream cpu.h shadowed the overlay"
+		fi
+		for consumer in pccore i386c__ia32__instructions__system_inst; do
+			grep -qF '/patched/i386c/ia32/cpu.h' "$WORK/obj/$consumer.d" ||
+				np2a_die "$consumer: missing cpu.h overlay"
+		done
+	fi
 
 	OBJS="$WORK/objects.txt"
 	sed 's|/|__|g; s|\.[a-z]*$|.o|; s|^|'"$WORK"'/obj/|' "$SOURCES" > "$OBJS"

@@ -30,7 +30,7 @@
 #     dropped with a reason, and every NP2A define not in them is added with
 #     a reason;
 #   - its CPU header paths (NP2A-IA32-HEADER-PATHS, NP2A-I286-HEADER-PATHS)
-#     are upstream's include directories of the configuration.
+#     are upstream's include directories plus the checked IA-32 overlay.
 # And:
 #   - upstream's NP2kai_normal_definitions is still empty: NP2A has no list
 #     of defines for the i286 core alone;
@@ -192,7 +192,18 @@ for config in $NP2A_CONFIGS; do
 	cmake_items "$cpu_includes" | cut -f2 | LC_ALL=C sort -u > "$C/cmake-includes.txt"
 	np2a_sources "$config" | LC_ALL=C sort > "$C/ours.txt"
 	np2a_defines "$config" | LC_ALL=C sort -u > "$C/our-defines.txt"
-	np2a_config_list "$config" HEADER-PATHS | sed 's|^upstream/||' | LC_ALL=C sort -u > "$C/our-includes.txt"
+	np2a_config_list "$config" HEADER-PATHS > "$C/header-paths.txt"
+	if [ "$config" = ia32 ] && np2a_patched_sources | grep -xF 'i386c/ia32/cpu.h' > /dev/null; then
+		# Exactly one local search path immediately before the CPU
+		# include root. Preserve every upstream path for comparison.
+		if [ "$(sed -n '1,2p' "$C/header-paths.txt" | tr '\n' ' ')" != "patched/i386c upstream/i386c " ]; then
+			fail "$config: expected the reviewed CPU header overlay before upstream/i386c"
+		fi
+		sed '1{/^patched\/i386c$/d;}' "$C/header-paths.txt" > "$C/vendor-paths.txt"
+	else
+		cp "$C/header-paths.txt" "$C/vendor-paths.txt"
+	fi
+	sed 's|^upstream/||' "$C/vendor-paths.txt" | LC_ALL=C sort -u > "$C/our-includes.txt"
 	cat "$C/cmake-defines.txt" >> "$TMP/all-cmake-defines"
 	cat "$C/our-defines.txt" >> "$TMP/all-our-defines"
 

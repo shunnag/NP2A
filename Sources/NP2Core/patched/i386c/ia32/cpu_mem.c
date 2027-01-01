@@ -24,7 +24,7 @@
  */
 
 #include <compiler.h>
-#include <i386c/ia32/cpu.h>
+#include <ia32/cpu.h>
 #include "cpumem.h"
 
 

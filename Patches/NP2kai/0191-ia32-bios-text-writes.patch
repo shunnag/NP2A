@@ -1,0 +1,25 @@
+Subject: ia32: route BIOS block writes to text VRAM through the bus
+Upstream-Status: candidate for NP2kai
+
+What: Bound the direct RAM copy by the write limit A0000h. The larger
+read limit A4000h includes text VRAM. Transfers touching it must go
+through the same byte handlers as the i286 core.
+
+Why: Direct copies from a BIOS buffer could change character bytes
+without marking any dirty cells. They also overwrote unused attribute
+bytes and protected memory switches.
+
+Check: Fill character, attribute and switch areas from a buffer.
+Compare data and dirty maps with the byte bus on both cores, also
+across 9FFFFh, A1FFFh and the end of the switch area.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -2967,5 +2967,6 @@
+ 
+ 	/* fast memory access */
+-	if ((address + leng) < I286_MEMREADMAX) {
++	/* Text memory is readable as RAM, but writes have side effects. */
++	if (address < I286_MEMWRITEMAX && leng <= I286_MEMWRITEMAX - address) {
+ 		CopyMemory(mem + address, dat, leng);
+ 		return;

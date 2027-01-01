@@ -3189,7 +3189,8 @@ void MEMCALL memp_writes(UINT32 address, const void *dat, UINT leng) {
 	UINT diff;
 
 	/* fast memory access */
-	if ((address + leng) < I286_MEMREADMAX) {
+	/* Text memory is readable as RAM, but writes have side effects. */
+	if (address < I286_MEMWRITEMAX && leng <= I286_MEMWRITEMAX - address) {
 		CopyMemory(mem + address, dat, leng);
 		return;
 	}
@@ -3247,11 +3248,11 @@ static UINT32 MEMCALL physicaladdr(UINT32 addr, BOOL wr) {
 	if (!(pte & CPU_PTE_PRESENT)) {
 		goto retdummy;
 	}
-	if (!(pte & CPU_PTE_ACCESS)) {
-		memp_write8(a, (UINT8)(pte | CPU_PTE_ACCESS));
-	}
-	if ((wr) && (!(pte & CPU_PTE_DIRTY))) {
-		memp_write8(a, (UINT8)(pte | CPU_PTE_DIRTY));
+	/* The first write must not undo the access bit it just set. */
+	if (!(pte & CPU_PTE_ACCESS) || (wr && !(pte & CPU_PTE_DIRTY))) {
+		pte |= CPU_PTE_ACCESS;
+		if (wr) pte |= CPU_PTE_DIRTY;
+		memp_write8(a, (UINT8)pte);
 	}
 	addr = (pte & CPU_PTE_BASEADDR_MASK) + (addr & 0x00000fff);
 	return(addr);

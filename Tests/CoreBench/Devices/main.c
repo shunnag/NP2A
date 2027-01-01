@@ -12,6 +12,8 @@ extern int check_artic_i286(void);
 extern int check_gdc_ia32(const char *state);
 extern int check_gdc_i286(const char *state);
 extern int check_hma(void);
+extern int check_bus_ia32(void);
+extern int check_bus_i286(void);
 extern int check_i286_steps(void);
 extern int check_i286_flags(void);
 extern int check_i286_pairs(void);
@@ -88,6 +90,7 @@ int main(int argc, char **argv)
     REQUIRE(check_pci(argv[2], pci));
     REQUIRE(check_mouse_ia32());
     REQUIRE(check_hma());
+    REQUIRE(check_bus_ia32());
     REQUIRE(check_cirrus());
     if (cirrus) REQUIRE(check_display_ia32());
     REQUIRE(check_wss_ia32());
@@ -107,6 +110,7 @@ int main(int argc, char **argv)
     api->run_frame();
     REQUIRE(check_scsi_boot_i286());
     REQUIRE(check_mouse_i286());
+    REQUIRE(check_bus_i286());
     if (cirrus) REQUIRE(check_display_i286());
     REQUIRE(check_wss_i286());
     REQUIRE(check_hostdrv_i286(argv[1]));
@@ -133,7 +137,7 @@ int main(int argc, char **argv)
             REQUIRE(!scsi_ipl(np2a_core_i286(), argv[1], argv[5], tab, speeds[i]));
         }
     }
-    printf("PCI=%s Cirrus=%s: ARTIC, GDC, IDE, SCSI boot keys, READ CD, HMA, callbacks, transfer state, HOSTDRV, WSS, i286 steps, FLAGS, i286 LOCK, mouse%s OK\n",
+    printf("PCI=%s Cirrus=%s: ARTIC, GDC, IDE, SCSI boot keys, READ CD, HMA, EMS, paged BIOS transfers, text updates, callbacks, transfer state, HOSTDRV, WSS, i286 steps, FLAGS, i286 LOCK, mouse%s OK\n",
            argv[3], argv[4], cirrus ? ", scanout and cursors" : "");
     return 0;
 }

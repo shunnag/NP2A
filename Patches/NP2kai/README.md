@@ -162,6 +162,9 @@
 | [0186](0186-ia32-x87-extract-exponent.patch) · [解説](0186-ia32-x87-extract-exponent.md) | バグ修正 | FXTRACT で非正規化数や符号付きゼロを正しく分離 | Split subnormal and exceptional FXTRACT operands into both stack results |
 | [0187](0187-ia32-x87-real-stores.patch) · [解説](0187-ia32-x87-real-stores.md) | バグ修正 | FST と FSTP で丸め状態を反映し、例外時の書き込みを抑止 | Report rounding on x87 real stores and preserve faulting operands |
 | [0188](0188-ia32-x87-store-rounding.patch) · [解説](0188-ia32-x87-store-rounding.md) | 高速化 | x87 の実数・整数保存時に丸めと状態語を同時に計算 | Compute rounding and status together on common x87 stores |
+| [0189](0189-ia32-unsigned-cpu-masks.patch) · [解説](0189-ia32-unsigned-cpu-masks.md) | バグ修正 | CPU 機能とページングの最上位ビットを符号なしで計算 | Use unsigned masks for CPUID bit 31 and CR0.PG |
+| [0190](0190-ia32-bios-page-status.patch) · [解説](0190-ia32-bios-page-status.md) | バグ修正 | BIOS が初めて書いたページにアクセス済みと変更済みを両方記録 | Preserve accessed and dirty bits on the first BIOS page write |
+| [0191](0191-ia32-bios-text-writes.patch) · [解説](0191-ia32-bios-text-writes.md) | バグ修正 | BIOS の一括転送でも文字の再描画と属性・メモリスイッチの保護を維持 | Honor text dirty flags and protected bytes on BIOS block writes |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
