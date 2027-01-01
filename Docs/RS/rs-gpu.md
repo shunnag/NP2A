@@ -1556,6 +1556,7 @@ ResultBrowser2001 SE の基準画像と比べます。画像やライセンス�
 ```sh
 Scripts/compare-rs-quality "$work/metal" --against "$work/cpu"
 Scripts/compare-rs-quality "$work/metal" --reference "$reference" --reference-aa none
+Scripts/compare-rs-quality "$work/after" --baseline "$work/before" --reference "$reference" --reference-aa none
 ```
 
 `--reference` の指定先には `IQ01I_Reference.png` などが必要です。
@@ -1569,6 +1570,11 @@ Scripts/compare-rs-quality "$work/metal" --reference "$reference" --reference-aa
 - `pixels_above` はどれか 1 色でも基準値を超えた画素の数です。
   `worst_64x64` は 16 階調を超えた画素が最も多い区画の左上と個数です。
   座標は左上が (0, 0) です。一律の合格点は設定していません。
+
+変更前後で差の総数が同じでも、位置が変わることがあります。`--baseline` に変更前の
+4 枚を指定すると、同じ基準に対して、しきい値を超えた位置を `changes_above` に集計します。
+`new` は変更後だけ、`cleared` は変更前だけ、`both` は両方です。`same_rgb_in_both` は
+`both` のうち変更前後で RGB が一致する数です。`--against` で別の撮影を基準にする場合も使えます。
 
 任意の時点の撮影には従来の `--shot-at` と `core_frame` が示すコアの実行回数を使います。
 `core_frame` はコアの時刻を含むログで出ます。`frame` は GPU の表示番号です。

@@ -21,16 +21,23 @@ WIDTH, HEIGHT = 1024, 768
 LEVELS = (0, 1, 2, 4, 8, 16, 32, 64, 128)
 
 
-def measure(actual, reference, width=WIDTH, height=HEIGHT):
+def measure(actual, reference, width=WIDTH, height=HEIGHT, *, baseline=None):
     """All channels contribute to MAE/RMSE. One pixel counts once at each threshold."""
     hist = [0] * 256
+    streams = (actual, reference)
+    if baseline is not None:
+        streams += (baseline,)
+        previous, shared, identical = ([0] * 256 for _ in range(3))
     peak = total = squared = 0
     where = None
     bias = [0, 0, 0]
     blocks = {}
-    for y, (a, b) in enumerate(zip_longest(actual, reference, fillvalue=b'')):
-        if y >= height or len(a) != width * 3 or len(b) != width * 3:
+    for y, scanlines in enumerate(zip_longest(*streams, fillvalue=b'')):
+        if y >= height or any(len(row) != width * 3 for row in scanlines):
             raise ValueError("expected matching BGR rows")
+        a, b = scanlines[:2]
+        if baseline is not None:
+            old = scanlines[2]
         for i in range(0, len(a), 3):
             db, dg, dr = a[i] - b[i], a[i+1] - b[i+1], a[i+2] - b[i+2]
             bias[0] += dr
@@ -41,6 +48,13 @@ def measure(actual, reference, width=WIDTH, height=HEIGHT):
             total += r + g + blue
             d = max(r, g, blue)
             hist[d] += 1
+            if baseline is not None:
+                before = max(abs(old[i] - b[i]), abs(old[i+1] - b[i+1]), abs(old[i+2] - b[i+2]))
+                previous[before] += 1
+                # Both errors exceed a threshold exactly when their minimum does.
+                shared[min(d, before)] += 1
+                if d and d == before and a[i:i+3] == old[i:i+3]:
+                    identical[d] += 1
             if d > peak:
                 peak, where = d, [i // 3, y]
             if d > 16:
@@ -50,11 +64,19 @@ def measure(actual, reference, width=WIDTH, height=HEIGHT):
     if not pixels or sum(hist) != pixels:
         raise ValueError("expected complete images")
     worst = max(blocks, key=blocks.get) if blocks else None
-    return {"pixels": pixels, "max_channel_error": peak, "first_max_xy": where,
-            "pixels_above": {str(n): sum(hist[n+1:]) for n in LEVELS},
-            "rgb_mae": total / (3 * pixels), "rgb_rmse": sqrt(squared / (3 * pixels)),
-            "mean_signed_rgb": [n / pixels for n in bias],
-            "worst_64x64": {"origin_xy": list(worst), "above_16": blocks[worst]} if worst else None}
+    result = {"pixels": pixels, "max_channel_error": peak, "first_max_xy": where,
+              "pixels_above": {str(n): sum(hist[n+1:]) for n in LEVELS},
+              "rgb_mae": total / (3 * pixels), "rgb_rmse": sqrt(squared / (3 * pixels)),
+              "mean_signed_rgb": [n / pixels for n in bias],
+              "worst_64x64": {"origin_xy": list(worst), "above_16": blocks[worst]} if worst else None}
+    if baseline is not None:
+        changes = result["changes_above"] = {}
+        for n in LEVELS:
+            both = sum(shared[n+1:])
+            changes[str(n)] = {"new": result["pixels_above"][str(n)] - both,
+                               "cleared": sum(previous[n+1:]) - both,
+                               "both": both, "same_rgb_in_both": sum(identical[n+1:])}
+    return result
 
 
 def rows(folder, number, source, decode):
@@ -73,12 +95,13 @@ def rows(folder, number, source, decode):
             yield row
 
 
-def compare(actual, other, source):
+def compare(actual, other, source, baseline=None):
     app = runpy.run_path(str(Path(__file__).with_name("test-rs-app-win2000")))
     decode = app["screen_rows"]
     tests = []
     for i, name in enumerate(TESTS, 1):
-        result = measure(rows(actual, i, "capture", decode), rows(other, i, source, decode))
+        old = rows(baseline, i, "capture", decode) if baseline is not None else None
+        result = measure(rows(actual, i, "capture", decode), rows(other, i, source, decode), baseline=old)
         tests.append({"name": name, **result})
     return {"reference": source, "width": WIDTH, "height": HEIGHT, "images": tests}
 
@@ -90,11 +113,13 @@ def main():
     other.add_argument("--against", type=Path, help="a second directory of captured images")
     other.add_argument("--reference", type=Path, help="ResultBrowser2001 SE Quality/Reference directory")
     parser.add_argument("--reference-aa", choices=("none", "9x"), help="select the reference set explicitly")
+    parser.add_argument("--baseline", type=Path,
+                        help="also count new, cleared and common errors vs an earlier capture of the same scenes")
     args = parser.parse_args()
     if bool(args.reference) != bool(args.reference_aa):
         parser.error("--reference and --reference-aa must be supplied together")
     try:
-        result = compare(args.images, args.reference or args.against, args.reference_aa or "capture")
+        result = compare(args.images, args.reference or args.against, args.reference_aa or "capture", args.baseline)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"Image comparison failed: {error}")
     print(json.dumps(result, indent=2))

@@ -1477,6 +1477,30 @@ def quality_distances():
     z = measure([row], [row], 65, 1)
     assert z["max_channel_error"] == 0 and z["first_max_xy"] is None
     assert z["worst_64x64"] is None and not any(z["pixels_above"].values())
+    assert "changes_above" not in y
+    # Same count above 16, but an error moved, one colour stayed the
+    # same, one changed channel at equal distance, and one grew.
+    target = bytes((80, 80, 80)) * 5
+    before = bytes((96, 80, 80,  80, 57, 80,  80, 100, 80,  100, 80, 80,  80, 80, 60))
+    after = bytes((97, 80, 80,  80, 64, 80,  80, 100, 80,  80, 80, 100,  80, 80, 12))
+    paired = measure(iter([after]), iter([target]), 5, 1, baseline=iter([before]))
+    changes = paired.pop("changes_above")
+    assert paired == measure([after], [target], 5, 1)
+    assert changes["16"] == {"new": 1, "cleared": 1, "both": 3, "same_rgb_in_both": 1}
+    assert changes["64"] == {"new": 1, "cleared": 0, "both": 0, "same_rgb_in_both": 0}
+    reverse = measure([before], [target], 5, 1, baseline=[after])
+    for key, counts in changes.items():
+        assert counts["new"] + counts["both"] == paired["pixels_above"][key]
+        assert counts["cleared"] + counts["both"] == reverse["pixels_above"][key]
+        assert counts["same_rgb_in_both"] == int(int(key) < 20)
+        assert reverse["changes_above"][key] == {**counts, "new": counts["cleared"], "cleared": counts["new"]}
+    for old in ([], [row[:-1]], [row, row]):
+        try:
+            measure([row], [row], 65, 1, baseline=old)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid baseline accepted")
     for a, b in (([], []), ([row], []), ([row], [row, row]), ([row], [row[1:]])):
         try:
             measure(a, b, 65, 1)
