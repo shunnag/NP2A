@@ -120,6 +120,7 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
     if (depth == SURFACE_D24X4S4) supported = f->d24x4s4;
     if (depth == SURFACE_D15S1) supported = f->d15s1;
     if (depth == SURFACE_D32F) supported = f->d32f;
+    if (depth == SURFACE_D32) supported = f->d32;
     if (depth == SURFACE_D24FS8) supported = f->d24fs8;
 #endif
 #ifdef RS_XPDM_TALL_TARGETS

@@ -34,6 +34,12 @@ static inline unsigned rs8_is_float_z(RS8Depth9 s)
     return s.write_mask == RS8_FLOAT_Z;
 }
 
+enum { RS8_UNORM_Z = 0x5a333255u };
+static inline unsigned rs8_is_z32u(RS8Depth9 s)
+{
+    return s.write_mask == RS8_UNORM_Z;
+}
+
 // Internal format tag. Preserve all eight bits of the write mask.
 enum { RS8_Z20E4 = 0x46323400u };
 static inline unsigned rs8_is_z20e4(RS8Depth9 s)
@@ -71,8 +77,9 @@ static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
 static inline RS8DepthResult rs8_test_ds_ref(RS8Depth9 s, unsigned old, unsigned z, unsigned ref_z,
                                              unsigned compare_z, unsigned write_z)
 {
-    if (rs8_is_float_z(s)) {
-        unsigned pass = !compare_z || rs8_compare_float_z(compare_z, ref_z, old);
+    if (rs8_is_float_z(s) || rs8_is_z32u(s)) {
+        unsigned pass = !compare_z || (rs8_is_z32u(s) ? DS_COMPARE(compare_z, ref_z, old) :
+                                                       rs8_compare_float_z(compare_z, ref_z, old));
         RS8DepthResult result = {pass && compare_z && write_z ? z : old, pass, 1};
         return result;
     }

@@ -1,16 +1,25 @@
 /* Copy whole, non-discardable depth surfaces outside BeginScene.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-static BOOL zcopy_test, zcopy_s1, zcopy_nine, zcopy_24f;
+static BOOL zcopy_test, zcopy_s1, zcopy_nine, zcopy_24f, zcopy_32, no_d32;
 
-static BOOL check_ms24f(IDirect3D9 *api, D3DFORMAT color)
+static BOOL check_ms_depth(IDirect3D9 *api, D3DFORMAT color)
 {
-    if (!check_d24fs8_format(api, color)) return FALSE;
+    D3DFORMAT fmt = zcopy_24f ? D3DFMT_D24FS8 : D3DFMT_D32;
+    if (zcopy_24f) {
+        if (!check_d24fs8_format(api, color)) return FALSE;
+    } else {
+        HRESULT result = IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, color,
+                         D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, fmt);
+        if (no_d32) return result == D3DERR_NOTAVAILABLE || fail("Unexpected D32 support");
+        TRY("D32 format", result);
+        TRY("D32 match", IDirect3D9_CheckDepthStencilMatch(api, 0, D3DDEVTYPE_HAL, color, color, fmt));
+    }
     const unsigned counts[] = {2, 4, 9};
     for (unsigned i = 0; i < 3; ++i) {
         DWORD levels = 0;
-        TRY("D24FS8 samples", IDirect3D9_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL,
-            D3DFMT_D24FS8, FALSE, counts[i], &levels));
-        if (!levels) return fail("No D24FS8 sample quality");
+        TRY("Depth samples", IDirect3D9_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL,
+            fmt, FALSE, counts[i], &levels));
+        if (!levels) return fail("No depth sample quality");
     }
     return TRUE;
 }
@@ -121,6 +130,8 @@ static BOOL zcopy_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst, D3DFORMAT
 static float zcopy_depth(unsigned i, BOOL reverse)
 {
     // Exact binary fractions, including both sides of the bank boundaries.
+    // Adjacent floats around 1/8 often quantize to the same D24 value.
+    if (zcopy_32) return .125f + (i + 10*reverse)*0x1p-26f;
     if (zcopy_24f) return .125f + (i + 10*reverse)*0x1p-23f;
     if (zcopy_nine) return (2*i + 1 + reverse) * (1.0f/32);
     return .125f + .25f*i;
@@ -201,10 +212,11 @@ static BOOL zcopy_ms_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst,
         COPY_RS(STENCILREF, ref);
         float z = zcopy_depth(i, reverse);
         if (!aa_draw(0, 0, z, 0xffff0000, FALSE)) return FALSE;
-        if (zcopy_nine || zcopy_24f) {
+        if (zcopy_nine || zcopy_24f || zcopy_32) {
             // A disabled comparison would otherwise look like a correct copy.
             // Neither a wrong Z nor a wrong stencil reference may replace red.
-            if (!aa_draw(0, 0, z + (zcopy_24f ? 0x1p-23f : 1.0f/32), 0xff00ff00, FALSE)) return FALSE;
+            float step = zcopy_32 ? 0x1p-26f : zcopy_24f ? 0x1p-23f : 1.0f/32;
+            if (!aa_draw(0, 0, z + step, 0xff00ff00, FALSE)) return FALSE;
             if (masked) {
                 COPY_RS(STENCILREF, ref ^ mask);
                 if (!aa_draw(0, 0, z, 0xffffffff, FALSE)) return FALSE;
@@ -253,7 +265,7 @@ static BOOL zcopy_pair(IDirect3DSurface9 *original, D3DFORMAT fmt, D3DMULTISAMPL
     if (SUCCEEDED(hr)) hr = IDirect3DDevice9_CreateDepthStencilSurface(dev, w, h, fmt, count, 0, FALSE, &b, NULL);
     BOOL ok = SUCCEEDED(hr) && (count ? zcopy_ms_pass(a, b, fmt, count, FALSE) :
                                zcopy_pass(a, b, fmt, FALSE) && zcopy_pass(b, a, fmt, TRUE));
-    if (ok && (count == D3DMULTISAMPLE_9_SAMPLES || (zcopy_24f && count))) {
+    if (ok && (count == D3DMULTISAMPLE_9_SAMPLES || ((zcopy_24f || zcopy_32) && count))) {
         release_surfaces();
         ok = zcopy_ms_pass(b, a, fmt, count, TRUE);
     }
@@ -272,13 +284,14 @@ static BOOL zcopy_mode(void)
     IDirect3DSurface9 *original;
     TRY("Get original Z", IDirect3DDevice9_GetDepthStencilSurface(dev, &original));
     BOOL ok = TRUE;
-    if (zcopy_24f) {
-        ok = zcopy_pair(original, D3DFMT_D24FS8, D3DMULTISAMPLE_2_SAMPLES) &&
-             zcopy_pair(original, D3DFMT_D24FS8, D3DMULTISAMPLE_4_SAMPLES) &&
-             zcopy_pair(original, D3DFMT_D24FS8, D3DMULTISAMPLE_9_SAMPLES) &&
-             zcopy_pair(original, D3DFMT_D24FS8, D3DMULTISAMPLE_NONE);
+    if (zcopy_24f || zcopy_32) {
+        D3DFORMAT fmt = zcopy_24f ? D3DFMT_D24FS8 : D3DFMT_D32;
+        ok = zcopy_pair(original, fmt, D3DMULTISAMPLE_2_SAMPLES) &&
+             zcopy_pair(original, fmt, D3DMULTISAMPLE_4_SAMPLES) &&
+             zcopy_pair(original, fmt, D3DMULTISAMPLE_9_SAMPLES) &&
+             zcopy_pair(original, fmt, D3DMULTISAMPLE_NONE);
     }
-    for (unsigned i = 0; !zcopy_24f && ok && i < sizeof formats / sizeof *formats; ++i) {
+    for (unsigned i = 0; !zcopy_24f && !zcopy_32 && ok && i < sizeof formats / sizeof *formats; ++i) {
         if (zcopy_nine) {
             if (formats[i] != D3DFMT_D16_LOCKABLE)
                 ok = zcopy_pair(original, formats[i], D3DMULTISAMPLE_9_SAMPLES);

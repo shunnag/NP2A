@@ -652,9 +652,9 @@ static void rs8_clear(RS8Target *r)
         mask &= 0xffffff00u | ((q->clear >> 8) & 255);
     }
     unsigned fill = r->depth.d24s8 ? (rs8_z24(depth) << 8) | (q->clear_stencil & 255u) : 0;
-    if (rs8_is_float_z(r->depth)) {
+    if (rs8_is_float_z(r->depth) || rs8_is_z32u(r->depth)) {
         mask = q->clear & 2 ? ~0u : 0u;
-        fill = rs8_z32f(depth);
+        fill = rs8_is_z32u(r->depth) ? rs8_z32u(depth) : rs8_z32f(depth);
     } else if (rs8_is_z20e4(r->depth)) {
         fill = (rs8_pack20e4(rs8_z32f(depth)) << 8) | (q->clear_stencil & 255u);
     }
@@ -902,7 +902,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                  rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
     bool packed = r->depth.d24s8 != 0;
     bool narrow = rs8_is_s1(ds);
-    bool float_z = rs8_is_float_z(ds), z20e4 = rs8_is_z20e4(ds);
+    bool float_z = rs8_is_float_z(ds), z20e4 = rs8_is_z20e4(ds), z32u = rs8_is_z32u(ds);
     bool far_plane = rs8_far_plane(r, v);
     float za = far_plane ? v[0].far_z : v[0].z;
     float zb = far_plane ? v[1].far_z : v[1].z;
@@ -960,6 +960,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
             unsigned z = aux_alpha ? 0 :
                          float_z ? rs8_plane32f(value, dz, far_plane) :
+                         z32u ? rs8_plane32u(value, dz, far_plane) :
                          z20e4 ? rs8_pack20e4(rs8_plane32f(value, dz, far_plane)) :
                          narrow ? rs8_plane15(value, dz, far_plane) :
                          packed && far_plane ? rs8_far24_plane(za, zb, zc, w0, w1, w2, dz) :
@@ -1062,7 +1063,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     continue;
                 }
                 if (s->z && ps->program.writes_depth) {
-                    z = float_z ? rs8_z32f(depth) : z20e4 ? rs8_pack20e4(rs8_z32f(depth)) :
+                    z = float_z ? rs8_z32f(depth) : z32u ? rs8_z32u(depth) :
+                        z20e4 ? rs8_pack20e4(rs8_z32f(depth)) :
                         narrow ? rs8_z15(depth) : packed ? rs8_z24(depth) : rs8_z(depth);
                     if (!packed && !rs8_compare(s->compare_z, z, aux[x])) {
                         ++fail;
@@ -1294,13 +1296,15 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool eight = (q.cards & RS8_GLIDE_EIGHT) != 0;
     if (eight && (!super || (q.op & (RS8_H5_AA8 | RS8_AA9)) != RS8_AA4)) return ND2_INVALID;
     if ((q.op & RS8_H5_AA8) == RS8_H5_AA8) return ND2_INVALID;
-    bool float_z = (q.cards & RS8_FLOAT_DEPTH) != 0;
-    bool z20e4 = (q.cards & RS8_D24FS8) != 0;
-    // D32F_LOCKABLE is single-sample. D24FS8 uses the same independent
-    // 32-bit planes as D24S8, including the separate 9x sample mask.
-    if ((float_z && (z20e4 || (q.op & RS8_AA))) || ((float_z || z20e4) &&
-        (super || !(q.op & RS8_D24S8) || (q.op & RS8_GLIDE_FOG)))) return ND2_INVALID;
-    q.cards &= ~(RS8_GLIDE_SS | RS8_GLIDE_EIGHT | RS8_FLOAT_DEPTH | RS8_D24FS8);
+    unsigned depth_format = q.cards & (RS8_FLOAT_DEPTH | RS8_D24FS8 | RS8_D32);
+    if (depth_format && ((depth_format & (depth_format-1)) || super ||
+        !(q.op & RS8_D24S8) || (q.op & RS8_GLIDE_FOG))) return ND2_INVALID;
+    // D32F_LOCKABLE is single-sample. D32 and D24FS8 use the same
+    // independent planes as D24S8, including the 9x mask in cards.
+    if (depth_format == RS8_FLOAT_DEPTH && (q.op & RS8_AA)) return ND2_INVALID;
+    bool depth_only = depth_format == RS8_FLOAT_DEPTH || depth_format == RS8_D32;
+    bool z20e4 = depth_format == RS8_D24FS8;
+    q.cards &= ~(RS8_GLIDE_SS | RS8_GLIDE_EIGHT | depth_format);
     unsigned mask9 = 0;
     if (q.op & RS8_AA9) {
         if (q.op & (RS8_AA2 | RS8_AA4 | RS8_AA_MASK)) return ND2_INVALID;
@@ -1425,9 +1429,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (packed) {
             if (!rs8_ds_valid(state9.clip.state.depth)) return ND2_INVALID;
             r.depth = state9.clip.state.depth;
-            if (float_z) {
+            if (depth_only) {
                 if (r.depth.func || q.style.z > 1 || q.style.bias) return ND2_INVALID;
-                r.depth.write_mask = RS8_FLOAT_Z;
+                r.depth.write_mask = depth_format == RS8_D32 ? RS8_UNORM_Z : RS8_FLOAT_Z;
             } else if (z20e4) {
                 if (r.depth.write_mask > 255 || q.style.z > 1 || q.style.bias) return ND2_INVALID;
                 r.depth.write_mask |= RS8_Z20E4;
@@ -1578,9 +1582,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #endif
         return ND2_OK;
     case RS8_CLEAR:
-        if (float_z) {
+        if (depth_only) {
             if (q.clear > 3) return ND2_INVALID;
-            r.depth.write_mask = RS8_FLOAT_Z;
+            r.depth.write_mask = depth_format == RS8_D32 ? RS8_UNORM_Z : RS8_FLOAT_Z;
         } else if (z20e4) {
             if (q.clear > 7) return ND2_INVALID;
             r.depth.write_mask = RS8_Z20E4;
@@ -1597,7 +1601,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         // A new sample layout needs a bind or a complete clear. A
         // partial first clear would expose pixels from an older target.
         if (((samples && samples != d->gpu_samples) || layout != d->gpu_layout) &&
-            (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != (float_z ? 3u : 7u)) || q.left || q.top ||
+            (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != (depth_only ? 3u : 7u)) || q.left || q.top ||
              q.right != q.width || q.bottom != q.height ||
              (tbuffer && rs8_sample_mask(r.aa) != (1u << samples) - 1))) return ND2_INVALID;
         uint32_t linear = q.background;

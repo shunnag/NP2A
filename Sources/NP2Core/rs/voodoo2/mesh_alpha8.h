@@ -416,6 +416,7 @@
             float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
             float dz = depthOffset(m);
             depth = rs8_is_float_z(m.depth) ? rs8_plane32f(plane, dz, farZ) :
+                    rs8_is_z32u(m.depth) ? rs8_plane32u(plane, dz, farZ) :
                     rs8_is_z20e4(m.depth) ? rs8_pack20e4(rs8_plane32f(plane, dz, farZ)) :
                     rs8_is_s1(m.depth) ? rs8_plane15(plane, dz, farZ) :
                     farZ && m.depth.d24s8 ? rs8_far24_plane(d.x, d.y, d.z, w.x, w.y, w.z, dz) :
@@ -585,7 +586,7 @@
         // word. Discard the fragment: writing back the fetched pair on
         // this early exit can zero both words on M4 Max. Keep the test
         // here for D16. Account for the stencil bits on packed planes.
-        uint depthShift = rs8_is_s1(m.depth) ? 1u : m.depth.d24s8 ? 8u : 0u;
+        uint depthShift = rs8_is_s1(m.depth) ? 1u : m.depth.d24s8 && !rs8_is_z32u(m.depth) ? 8u : 0u;
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
             !(rs8_is_float_z(m.depth) ? rs8_compare_float_z(m.s.compareZ, z, pixel.value.y) :
               compare(m.s.compareZ, z, pixel.value.y >> depthShift))) {

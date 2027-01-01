@@ -17,6 +17,9 @@
 // Bit 28 selects a non-lockable 20e4 surface with eight stencil bits.
 // The 32-bit transfer and the low stencil byte are shared with D24S8.
 #define RS8_D24FS8 (1u << 28)
+// D32 stores all 32 bits as normalized depth. The format flags
+// are mutually exclusive and do not overlap the nine-sample mask.
+#define RS8_D32 (1u << 27)
 
 // Bit 31 of op selects a 16-bit Z/S surface, independent of cards.
 // The transfer layout is D16. Only the draw and clear distinguish it.

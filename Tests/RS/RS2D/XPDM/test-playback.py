@@ -421,6 +421,15 @@ def d3d9_pixels(software):
     passed = bytes.fromhex("00ff00" if software else "0000ff")
     rows = [blue * 1024] * 384 + [(passed * 512 + blue * 512)] * 384
     check(rows, software)
+    plain = [rows[-1]] * 768
+    check(plain, software, masked=False)
+    for wrong, masked in ((rows, False), (plain, True)):
+        try:
+            check(wrong, software, masked=masked)
+        except SystemExit as error:
+            assert "line 0 " in str(error)
+        else:
+            raise AssertionError(masked)
     for x, y in ((0, 0), (511, 383), (511, 384), (512, 384), (1023, 767)):
         bad = rows.copy()
         bad[y] = bytearray(bad[y])
@@ -719,7 +728,7 @@ for sw in (False, True):
 
 with TemporaryDirectory() as folder:
     path = Path(folder)
-    for mode, ends, draws in (("zcopy", 66, 348), ("zcopy1", 12, 84), ("zcopy9", 12, 3252), ("zcopy24f", 12, 732)):
+    for mode, ends, draws in (("zcopy", 66, 348), ("zcopy1", 12, 84), ("zcopy9", 12, 3252), ("zcopy24f", 12, 732), ("zcopy32", 12, 552)):
         for renderer in ("metal", "cpu"):
             for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
                 gpu = renderer == "metal"
@@ -2485,7 +2494,7 @@ with TemporaryDirectory() as folder:
         fp = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-" + mode, "--rsdx9-sw"])
         assert fp.rsdx9_mode == mode and fp.rsdx9_sw and not fp.rsdx9_lockz
-    for mode in ("zcopy", "zcopy1", "zcopy9", "zcopy24f", "noaa24f"):
+    for mode in ("zcopy", "zcopy1", "zcopy9", "zcopy24f", "noaa24f", "zcopy32", "nod32"):
         zcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                 "--rsdx9-" + mode, "--rsdx9-sw"])
         assert zcopy.rsdx9_mode == mode and zcopy.rsdx9_sw and not zcopy.rsdx9_aa
@@ -3056,6 +3065,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-zcopy1"], b"--rsdx9-zcopy1 requires"),
+        (["--rsdx9-zcopy32"], b"--rsdx9-zcopy32 requires"),
+        (["--rsdx9-nod32"], b"--rsdx9-nod32 requires"),
         (["--rsdx9-zcopy24f"], b"--rsdx9-zcopy24f requires"),
         (["--rsdx9-noaa24f"], b"--rsdx9-noaa24f requires"),
         (["--rsdx9-zcopy9"], b"--rsdx9-zcopy9 requires"),
@@ -3230,6 +3241,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport", "--rsdx9-sprite"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy", "--rsdx9-lockz"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-zcopy1", "--rsdx9-zcopy"], b"--rsdx9-zcopy1 requires"),
+        (["--rsdx9-zcopy32", "--rsdx9-nod32"], b"--rsdx9-nod32 requires"),
         (["--rsdx9-zcopy24f", "--rsdx9-noaa24f"], b"--rsdx9-noaa24f requires"),
         (["--rsdx9-zcopy9", "--rsdx9-zcopy1"], b"--rsdx9-zcopy9 requires"),
         (["--rsdx9-texcopy", "--rsdx9-zcopy"], b"--rsdx9-texcopy requires"),

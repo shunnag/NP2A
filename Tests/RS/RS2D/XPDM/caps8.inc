@@ -18,6 +18,7 @@ static BOOL sample_format8(DWORD format)
     if (format == 79) return primary->d24x4s4;
     if (format == 73) return primary->d15s1;
     if (format == D24FS8_9) return primary->d24fs8_ms;
+    if (format == D32_9) return primary->d32;
 #endif
     return format == 22 || format == 23 || format == 70 ||
            ((format == 75 || format == 77) && primary->d24s8);
@@ -76,6 +77,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     unsigned d15s1 = primary && primary->d15s1 ? ++formats_offered : 0;
     unsigned d32f = primary && primary->d32f ? ++formats_offered : 0;
     unsigned d24fs8 = primary && primary->d24fs8 ? ++formats_offered : 0;
+    unsigned d32 = primary && primary->d32 ? ++formats_offered : 0;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -395,8 +397,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format == d32f || format == d24fs8) {
-            f.dwFourCC = format == d32f ? D32F_LOCKABLE9 : D24FS8_9;
+        if (format == d32f || format == d24fs8 || format == d32) {
+            f.dwFourCC = format == d32 ? D32_9 : format == d32f ? D32F_LOCKABLE9 : D24FS8_9;
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
         } else if (format == d24x4s4 || format == d15s1) {
             f.dwFourCC = format == d15s1 ? 73 : 79; // D3DFMT_D15S1 or D3DFMT_D24X4S4

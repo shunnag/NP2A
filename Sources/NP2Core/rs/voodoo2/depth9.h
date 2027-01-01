@@ -244,6 +244,55 @@ static inline float rs8_depth_error(float x, float y, float sum)
     return (x - (sum - part)) + (y - part);
 }
 
+// Round z*(2^32-1) once, with ties towards the larger Z. The
+// predecessor of 1 scales to 0xffffff00, so the cast cannot wrap.
+static inline unsigned rs8_z32u(float z)
+{
+    DS_PRECISE
+    if (!(z > 0.f)) return 0;
+    if (z >= 1.f) return ~0u;
+    float scaled = z * 0x1p32f;
+    unsigned base = (unsigned)scaled;
+    float fraction = scaled - (float)base;
+    return base + (fraction - .5f >= z) - (fraction + .5f < z);
+}
+
+// Keep the low part of a depth bias. Near 1, adding a one-code
+// offset to the binary32 plane directly would lose it entirely.
+static inline unsigned rs8_plane32u(float value, float bias, unsigned far_plane)
+{
+    DS_PRECISE
+    float b = far_plane ? -bias : bias;
+    float high = value + b;
+    if (!(high > 0.f)) return far_plane ? ~0u : 0u;
+    if (high > 1.f) return far_plane ? 0u : ~0u;
+    float low = rs8_depth_error(value, b, high);
+    if (low == 0.f) {
+        unsigned z = rs8_z32u(high);
+        // 0.5 is the only binary fraction exactly halfway between
+        // two codes. A tie rounds down in distance from the far plane.
+        return far_plane && high != .5f ? ~z : z;
+    }
+    if (high == 1.f) {
+        unsigned distance = rs8_z32u(-low);
+        return far_plane ? distance : ~distance;
+    }
+    // Split both products by 2^32 into integer and fractional parts
+    // before subtracting the exact depth. The low product fits in +/-128.
+    float a = high * 0x1p32f, c = low * 0x1p32f;
+    unsigned base = (unsigned)a;
+    int extra = (int)c;
+    float f = a - (float)base, g = c - (float)extra;
+    float sum = f + g, d = sum - high;
+    float error = rs8_depth_error(f, g, sum) + rs8_depth_error(sum, -high, d) - low;
+    int delta = (int)d;
+    float rest = d - (float)delta;
+    float up = (rest - .5f) + error, down = (rest + .5f) + error;
+    delta += far_plane ? (up > 0.f) - (down <= 0.f) : (up >= 0.f) - (down < 0.f);
+    unsigned code = base + (unsigned)(extra + delta);
+    return far_plane ? ~code : code;
+}
+
 // Compare (d + error) * (2^24 - 1) to whole +/- 0.5. A tie
 // belongs to the larger Z, i.e. to the smaller distance.
 static inline unsigned rs8_far24(float distance, float error, float bias)

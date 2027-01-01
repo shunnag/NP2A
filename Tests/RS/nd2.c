@@ -1561,6 +1561,7 @@ static void fp_rectangles(void)
     assert(!nd2_features8(0xffffffffu, ND2_D24FS8_MS));
     assert(!nd2_features8(ND2_FEATURE_TAG7 | 0xffff, ND2_D24FS8_MS));
     assert(!nd2_features8(ND2_FEATURE_TAG8, ND2_D24FS8_MS));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | ND2_D24FS8_MS, ND2_D32));
     device.gpu = calloc(1, ND2_GPU_BYTES);
     assert(device.gpu);
     static const unsigned f16[] = {0xb800,0x3e00,0x3a00,0x3400};
@@ -3023,6 +3024,7 @@ static void raw_argb_depth(ND2Lfb p, uint32_t *rgb, uint32_t *z)
     assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_FLOAT_DEPTH | ND2_DEPTH_TEXTURES | ND2_FLOAT_SHADOW));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 2047, ND2_FLOAT_SHADOW));
     assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_D24FS8));
+    assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_D32));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 16383, ND2_D24FS8));
     assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_D24FS8 | ND2_DEPTH_TEXTURES | ND2_D24FS8_SHADOW));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 32767, ND2_D24FS8_SHADOW));

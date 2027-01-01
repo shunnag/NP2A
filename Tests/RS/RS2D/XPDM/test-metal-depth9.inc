@@ -207,7 +207,7 @@ static void metal_depth9(bool wide, bool compute, bool replay, bool glide, unsig
     memset(d.gpu, 0xac, ND2_GPU_BYTES);
     for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x)
         if (bits == 1) gpu.view[0].depth[y*ND2_GPU_PITCH+x] = (uint16_t)random_word();
-        else if (!bits) gpu.view[0].d24s8[y*ND2_GPU_PITCH+x] = random_word();
+        else if (!bits || bits == 32) gpu.view[0].d24s8[y*ND2_GPU_PITCH+x] = random_word();
         else gpu.view[0].d24s8[y*ND2_GPU_PITCH+x] = (random_word() & ~255u) | ((x + y*131) & 255);
     uint16_t *original = d.gpu;
     d.gpu = malloc(ND2_GPU_BYTES);
@@ -247,9 +247,15 @@ static void metal_depth9(bool wide, bool compute, bool replay, bool glide, unsig
         }
         if (bits == 4) cpu.depth = gpu.depth = rs8_stencil4(cpu.depth);
         if (i == 31) cpu.depth = gpu.depth = (RS8Depth9){.d24s8=1};
-        if (!bits) {
+        if (!bits || bits == 32) {
             // No stencil bits. Include adjacent floats near zero and one.
-            cpu.depth = gpu.depth = (RS8Depth9){.d24s8=1, .write_mask=RS8_FLOAT_Z};
+            unsigned tag = bits == 32 ? RS8_UNORM_Z : RS8_FLOAT_Z;
+            cpu.depth = gpu.depth = (RS8Depth9){.d24s8=1, .write_mask=tag};
+            if (bits == 32) {
+                float offset = (i & 2 ? -1.f : 1.f) * 0x1p-32f;
+                memcpy(&cpu.output.bias, &offset, sizeof offset);
+                gpu.output.bias = cpu.output.bias;
+            }
             if (i & 4) for (unsigned k = 0; k < 6; ++k)
                 v[k].z = i & 8 ? 0x1.fffffep-1f : 0x1.000002p-12f;
         }

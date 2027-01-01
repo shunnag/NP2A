@@ -497,7 +497,7 @@ static void check_d15s1(ND2 *d)
     puts("RS-GPU D15S1: all 65536 words, partial clears, masked writes, queries and transfers OK");
 }
 
-static void check_d32f(ND2 *d)
+static void check_depth32(ND2 *d)
 {
     Machine *m = d->context;
     assert(rs8_z32f(-1.f) == 0 && rs8_z32f(-0.f) == 0 && rs8_z32f(NAN) == 0);
@@ -513,21 +513,47 @@ static void check_d32f(ND2 *d)
         assert(result.passed == (op == 6 || op == 8));
         assert(result.value == (result.passed ? 0 : 0x7fc00001u));
     }
+    assert(rs8_z32u(-1.f) == 0 && rs8_z32u(NAN) == 0 && rs8_z32u(1.f) == ~0u);
+    assert(rs8_z32u(.5f) == 0x80000000u && rs8_z32u(0x1.fffffep-1f) == 0xfffffeffu);
+    assert(rs8_z32u(0x1p-33f) == 0 && rs8_z32u(0x1.000002p-33f) == 1);
+    assert(rs8_plane32u(1.f, -0x1p-32f, 0) == 0xfffffffeu);
+    assert(rs8_plane32u(.5f, 0, 1) == 0x80000000u);
+    for (unsigned i = 0; i < 65536; ++i) {
+        // 16-bit fractions and a bias in whole codes admit an exact
+        // fixed-point reference. The bias can vanish in a float sum.
+        int offset = (int)(i % 257) - 128;
+        int64_t plain = ((int64_t)i << 16) + offset;
+        for (int far = 0; far <= 1; ++far) {
+            int64_t sum = far ? (1ll << 32) - ((int64_t)i << 16) + offset : plain;
+            unsigned expected = sum <= 0 ? 0 : sum >= (1ll << 32) ? ~0u :
+                                (unsigned)(sum - (sum > 0x80000000ll));
+            assert(rs8_plane32u(i*0x1p-16f, offset*0x1p-32f, far) == expected);
+        }
+    }
     typedef struct { float x, y, z, rw; unsigned color; } Vertex;
     const Vertex v[] = {{0,0,.125f,1,~0u}, {8,0,.125f,1,~0u},
                         {0,8,.125f,1,~0u}, {8,8,.125f,1,~0u}};
     unsigned clear = RS8_CLEAR | RS8_D24S8, draw = RS8_DRAW | RS8_D24S8 | RS8_OUTPUT9;
-    for (unsigned wide = 0; wide < 2; ++wide) {
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        bool wide = mode & 1, integer = mode & 2;
+        unsigned below = integer ? 0x1fffffe0u : 0x3dffffffu;
+        unsigned equal = integer ? 0x20000000u : 0x3e000000u;
+        unsigned above = integer ? 0x20000040u : 0x3e000001u;
         d->state.active = wide ? ND2_XRGB : ND2_RGB565;
         d->state.mode = 2;
         d->scan_base = 0;
         RS8Packet q = {.size=sizeof q, .version=wide ? RS8_VERSION_XRGB : RS8_VERSION,
-                       .cards=1 | RS8_FLOAT_DEPTH, .width=8, .height=8, .clear=3,
+                       .cards=1 | (integer ? RS8_D32 : RS8_FLOAT_DEPTH), .width=8, .height=8, .clear=3,
                        .right=8, .bottom=8, .clear_z=0x3e000001};
         uint32_t *z = rs8_packed_plane(d, wide, ND2_GPU_WORDS);
-        assert(issue8(d, &q, clear) == ND2_OK && z[0] == 0x3e000001);
+        assert(issue8(d, &q, clear) == ND2_OK && z[0] == above);
         assert(issue8(d, &q, RS8_CLEAR) == ND2_INVALID);
         assert(issue8(d, &q, clear | RS8_AA2) == ND2_INVALID);
+        RS8Packet mixed = q;
+        mixed.cards |= RS8_FLOAT_DEPTH | RS8_D32;
+        assert(issue8(d, &mixed, clear) == ND2_INVALID);
+        mixed.cards = q.cards | RS8_D24FS8;
+        assert(issue8(d, &mixed, clear) == ND2_INVALID);
         q.clear = 4;
         assert(issue8(d, &q, clear) == ND2_INVALID);
         q.clear = 2;
@@ -543,7 +569,7 @@ static void check_d32f(ND2 *d)
         assert(target_request(d, XPDM_BIND, t) == ND2_OK);
         for (unsigned y = 0; y < 8; ++y) {
             for (unsigned x = 0; x < 8; ++x)
-                assert(z[y*1024+x] == (x < 4 ? 0x3e000001u : 0x3dffffffu));
+                assert(z[y*1024+x] == (x < 4 ? above : below));
             assert(ram[y*10+8] == 0xcdcdcdcdu && ram[y*10+9] == 0xcdcdcdcdu);
         }
         q.fvf = 0x44;
@@ -559,6 +585,7 @@ static void check_d32f(ND2 *d)
         memcpy(m->pages[1], &ds, sizeof ds);
         assert(issue8(d, &q, draw) == ND2_INVALID);
         ds.depth = fp; // A guest cannot inject the host-only tag.
+        if (integer) ds.depth.write_mask = RS8_UNORM_Z;
         memcpy(m->pages[1], &ds, sizeof ds);
         assert(issue8(d, &q, draw) == ND2_INVALID);
         ds.depth = (RS8Depth9){.d24s8=1};
@@ -566,9 +593,9 @@ static void check_d32f(ND2 *d)
         assert(issue8(d, &q, draw | RS8_COUNT_SAMPLES) == ND2_OK);
         assert(nd2_read(d, ND2_CONTROL + 0x34, 4) == 32);
         for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x)
-            assert(z[y*1024+x] == (x < 4 ? 0x3e000000u : 0x3dffffffu));
+            assert(z[y*1024+x] == (x < 4 ? equal : below));
     }
-    puts("RS-GPU D32F: adjacent floats, signed zero, partial clears, transfers and draws OK");
+    puts("RS-GPU D32 and D32F: adjacent floats, low bias bits, signed zero, partial clears, transfers and draws OK");
 }
 
 static void check_d24fs8(ND2 *d)
@@ -647,7 +674,7 @@ static void check_d24fs8(ND2 *d)
 static void check_d24s8(ND2 *d)
 {
     check_d24fs8(d);
-    check_d32f(d);
+    check_depth32(d);
     check_d15s1(d);
     check_stencil_math();
     check_glide_depth24(d);

@@ -168,7 +168,7 @@ static inline bool nd2_features7(uint32_t value, uint32_t bits)
     return (value & 0xffff0000u) == ND2_FEATURE_TAG7 && (value & bits) == bits;
 }
 
-enum { ND2_FEATURE_TAG8 = 0x52380000, ND2_D24FS8_MS = 1 };
+enum { ND2_FEATURE_TAG8 = 0x52380000, ND2_D24FS8_MS = 1, ND2_D32 = 2 };
 
 static inline bool nd2_features8(uint32_t value, uint32_t bits)
 {
