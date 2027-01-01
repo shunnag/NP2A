@@ -595,6 +595,67 @@ def observe_delivery(lines, journal):
             event[kind] = ns
 
 
+def window_recoveries(path, history, renders, journal):
+    """Confirm retry records against the exact publication history of this capture."""
+    with path.open(encoding="utf-8") as f:
+        capture = json.load(f)
+    if not isinstance(capture, dict) or not isinstance(capture.get("window"), dict):
+        raise ValueError("expected a --black-log captured with --presentation-window")
+    window = capture.pop("window")
+    if capture != history:
+        raise ValueError("window log and GPU log have different frame histories")
+    if not journal or not all(event["window"] for event in journal.values()):
+        raise ValueError("expected window presentation timings in the GPU log")
+    records, draws = window.get("recovered_sources"), window.get("draws")
+    if not isinstance(records, list) or type(draws) is not int or not 0 < draws < 1 << 64:
+        raise ValueError("missing window retry history, use a current --black-log")
+    # Source ordinals and GPU render IDs differ. A recovered desktop
+    # update has no render ID and cannot stand in for a skipped 3D frame.
+    recovered = {}
+    last_source = last_draw = last_ns = 0
+    for item in records:
+        if (not isinstance(item, dict) or item.keys() != {"source", "render", "first", "shown", "ns"} or
+                any(type(v) is not int or not 0 <= v < 1 << 64 for v in item.values())):
+            raise ValueError("invalid window retry record")
+        source, render, ns = item["source"], item["render"], item["ns"]
+        if not (last_source < source <= history["pages"] and last_draw < item["first"] < item["shown"] <= draws
+                and last_ns < ns and renders.get(source, 0) == render):
+            raise ValueError("inconsistent window retry sequence or source")
+        if render:
+            if journal.get(render, {}).get("presented") != 0:
+                raise ValueError("retry without a skipped first window draw")
+            recovered[render] = ns
+        last_source, last_draw, last_ns = source, item["shown"], ns
+    # These are display times. Do not compare them with host uptime.
+    previous = 0
+    for render, event in journal.items():
+        ns = recovered.get(render) or event.get("presented")
+        if ns:
+            if ns <= previous:
+                raise ValueError("out-of-order window times after retries")
+            previous = ns
+    return recovered
+
+
+def window_coverage(first, last, journal, recovered):
+    """Count each rendered image once, including a later draw of that same source."""
+    counts = dict(first_shown=0, recovered=0, skipped=0, pending=0, not_submitted=0)
+    for i in range(first, last + 1):
+        if i not in journal:
+            counts["not_submitted"] += 1
+        elif i in recovered:
+            counts["recovered"] += 1
+        elif "presented" not in journal[i]:
+            counts["pending"] += 1
+        elif journal[i]["presented"]:
+            counts["first_shown"] += 1
+        else:
+            counts["skipped"] += 1
+    counts["shown"] = counts["first_shown"] + counts["recovered"]
+    counts["unconfirmed"] = last - first + 1 - counts["shown"]
+    return counts
+
+
 def delivery(first, last, journal):
     """Keep GPU completion and actual window display in separate time domains."""
     submitted = [i for i in range(first, last + 1) if i in journal]
@@ -682,9 +743,13 @@ def main():
                         help="measure black intervals for the whole image and, when recorded, inside its 1-pixel border")
     parser.add_argument("--delivery", action="store_true",
                         help="compare timed flips to Mac submissions, completions and window presentation")
+    parser.add_argument("--window-log", type=Path, metavar="BLACK.json",
+                        help="also count frames shown on retry using the matching window --black-log")
     parser.add_argument("--require-display-60", action="store_true",
                         help="also require a successful, timely on-screen presentation for every measured frame")
     args = parser.parse_args()
+    if args.window_log:
+        args.delivery = True
     if args.require_display_60:
         args.delivery = args.require_60 = True
     scenes = args.suite_2001 or args.selected_2001 is not None
@@ -701,8 +766,9 @@ def main():
             journal = {}
             stream = observe_delivery(f, journal) if args.delivery else f
             history = {}
-            if args.black_pages:
-                stream = observe_pages(stream, history)
+            renders = {} if args.window_log else None
+            if args.black_pages or args.window_log:
+                stream = observe_pages(stream, history, renders=renders)
             data = [event for event in load_trace(observe_modes(stream, modes))
                     if (args.first is None or event["frame"] >= args.first) and
                     (args.last is None or event["frame"] <= args.last)]
@@ -730,8 +796,13 @@ def main():
         if args.late_breakdown:
             add_late_breakdown(result, data)
         if args.delivery:
+            if args.window_log:
+                recovered = window_recoveries(args.window_log, history, renders, journal)
             for section in sections:
-                section["delivery"] = delivery(section["first"], section["last"], journal)
+                first, last = section["first"], section["last"]
+                section["delivery"] = delivery(first, last, journal)
+                if args.window_log:
+                    section["window_coverage"] = window_coverage(first, last, journal, recovered)
     except (OSError, EOFError, zlib.error, ValueError, KeyError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))

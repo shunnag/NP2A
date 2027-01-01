@@ -480,6 +480,40 @@ with TemporaryDirectory() as tmp:
     def page(i, ns, black):
         return f"RS-Frame seq={i} ns={ns} width=640 height=400 flip=0 render=0 black={black}"
 
+    # A desktop redraw and a later draw of flip 2 both recover. Match
+    # by publication ID, even with a filtered report or reordered callbacks.
+    def live(i):
+        return (f"RS-Frame seq={i+1} ns={i*10_000_000+1} width=1024 height=768 "
+                f"flip=1 render={i} black=0")
+    trace = [page(1, 200, 0), a, live(1), q1, d1, b, live(2), q2, d2, "RS-Metal presented=2 ns=0",
+             c, live(3), q3, s1, s3, d3]
+    plain.write_text("\n".join(trace)+"\n", encoding="ascii")
+    history = {}
+    assert list(report["observe_pages"](plain.read_text().splitlines(True), history))
+    desktop = dict(source=1, render=0, first=1, shown=2, ns=100)
+    after = dict(source=3, render=2, first=4, shown=5, ns=20_000_333)
+    window = dict(draws=6, recovered_sources=[desktop, after])
+    companion = Path(tmp) / "window.json"
+    companion.write_text(json.dumps(dict(history, window=window)))
+    view = [sys.executable, str(script), "--window-log", str(companion), str(plain)]
+    joined = json.loads(subprocess.check_output(view))
+    assert joined["delivery"]["shown"] == 2 and not joined["delivery"]["all_shown_at_60"]
+    assert joined["window_coverage"] == dict(first_shown=2, recovered=1, skipped=0, pending=0,
+                                             not_submitted=0, shown=3, unconfirmed=0)
+    assert subprocess.run([*view, "--require-display-60"], stdout=subprocess.DEVNULL).returncode == 1
+    subset = json.loads(subprocess.check_output([*view, "--first", "2", "--black-pages"]))
+    assert subset["window_coverage"]["shown"] == 2 and subset["black_pages"]["intervals"] == 0
+    assert report["window_coverage"](1, 4, {1: {"presented": 99}, 2: {"presented": 0}, 3: {}}, {}) == dict(
+        first_shown=1, shown=1, recovered=0, skipped=1, pending=1, not_submitted=1, unconfirmed=3)
+    invalid = [None, history, dict(history, pages=3, window=window), dict(history, window=dict(draws=6))]
+    for bad in (None, dict(after, shown=7), dict(after, ns=30_000_003), dict(after, source=2),
+                dict(after, render=True), dict(after, first=2), dict(after, source=2, render=1)):
+        invalid.append(dict(history, window=dict(draws=6, recovered_sources=[desktop, bad])))
+    for value in invalid:
+        companion.write_text(json.dumps(value))
+        err = subprocess.run(view, capture_output=True)
+        assert err.returncode == 2 and b"Traceback" not in err.stderr and not err.stdout
+
     # Black starts before the first flip, spans part of the first test,
     # recurs between two flips and returns just before recording stops.
     lines = [page(1, 1000, 1), *fixture[:3], page(2, 1_022_000_000, 0),

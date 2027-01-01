@@ -1758,6 +1758,23 @@ Scripts/report-rs-gpu --suite-2001 --delivery --black-pages run.log
 計測対象の末尾までを数えます。結果は Mac が受け取った画像についての値です。
 モニターへの表示待ちや液晶の応答時間は含みません。
 
+##### 再送で表示できた画像を数える
+
+`--presentation-window --gpu-log gpu.log --black-log black.json` を同じ実行で指定し、
+次のように集計します。全 17 項目の場合は `--suite-2001` も指定します。
+
+```sh
+Scripts/report-rs-gpu --window-log black.json gpu.log
+```
+
+`delivery` は初回送信の結果です。`window_coverage` は元画像ごとに 1 回だけ数えます。
+
+- `shown` は初回の表示を確認した `first_shown` と、初回の時刻が 0 で後から同じ画像を表示した `recovered` の合計です。
+- `unconfirmed` は送信前に次の画像に替わった `not_submitted`、時刻が 0 のままの `skipped`、初回の通知がない `pending` の合計です。
+
+別の試行のログや、再送記録のない古い形式では集計を中止します。
+デスクトップの再描画は 3D の枚数に加えません。`--require-display-60` は引き続き初回の表示時刻で判定します。
+
 ##### ウインドウに表示された黒い画像を調べる
 
 起動中の暗転や、DirectDraw の画面切り替え以外の更新を確かめるには、
