@@ -189,6 +189,18 @@ Scripts/test-rs-app-win2000 --defaults --disk "$SYSTEM_DISK" --expect-size 800x6
 
 自動ログオン後にデスクトップが表示され、86音源のドライバが入っている場合は、`--rsinfo-fd 15500` を追加すると、試験用FDからプログラムを起動して音声信号も検査できます。
 
+### 起動後の画面が進まないとき
+
+`Scripts/test-rs-app-win2000` に `--final-png end.png --shot-at 15750=desktop.png` を追加すると、
+指定した途中の画面と最終画面を所有者だけが読めるファイルに保存します。フレーム番号は
+`--frames` より小さくし、保存先には未使用の名前を指定してください。
+画質検査の `no timed multi-scene flips` は、条件に合う画面の切り替えを記録できなかったという意味です。
+画面を見て、起動したアプリの版や選択項目が入力手順と合っているかを確認してください。
+
+最終フレームまで進んだ場合は、検査が不合格でも、対象ディスクと実行条件、指定した全画面の
+照合が済めば画像を保存します。途中終了やタイムアウトは対象外です。
+Windows のデスクトップや登録情報が写り得るため、画像は公開しないでください。
+
 ### 起動ディスクとHALの確認
 
 手元にWindowsがなくても、`python3 Tests/RS/Win32/replay.py` で、追加CPUの個別実行・一括実行やCPUごとの停止命令の回数を比較する[照合処理](../../Scripts/benchmark-rs-win2000)を検査できます。これは `Scripts/test-rs-suite --full` に含まれます。`Scripts/check-rs-win2000-samples` は[Windowsでの演算](windows2000.md#windowsでの測定結果)と[起動、描画、待機の測定結果](windows2000-performance.md)を元の試行から集計し、表と照合します。`--html Windows2000.html` を付けると、検算した値からオフラインで開けるグラフを作ります。出力先には新しいファイルを指定してください。

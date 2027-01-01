@@ -2520,6 +2520,44 @@ def playback_failure(log, code, seconds):
     return f"Playback failed after {seconds:.1f} s ({cause})"
 
 
+def playback_report(args, result, disk, period, code, seconds):
+    """Keep requested diagnostic frames even if a completed playback failed a self-test."""
+    report = result / "report.json"
+    message = None
+    if code or not report.is_file():
+        message = playback_failure(result.parent / "log", code, seconds)
+        # SelfTest.finish writes the full report before returning 1.
+        # Never try to recover images from a crash or a watchdog exit.
+        if code != 1 or not report.is_file():
+            raise SystemExit(message)
+    try:
+        r = json.loads(report.read_bytes())
+        valid = (r["framesRun"] == args.frames and r["playbackOnly"] is True and
+                 r["machineType"] == "pc9821" and r["configuration"] == "Release" and
+                 r["baseDirectoryKind"] == ("temporary" if args.defaults else "given") and
+                 Path(r["hardDisks"][0]["path"]).samefile(disk) and isinstance(r["failures"], list))
+    except (IndexError, KeyError, OSError, TypeError, ValueError):
+        valid = False
+    require(valid, message or "Unexpected app session or disk")
+    if message:
+        if r.get("result") == "fail" and r["failures"]:
+            # Report only fixed diagnostics. Other failures can contain
+            # device names, guest paths or error text from the OS.
+            for reason in ("no timed multi-scene flips", "no audio frames were pulled",
+                           "audio output did not start", "Metal render failed",
+                           "No picture was presented in the emulator window", "the renderer presented nothing"):
+                if reason in r["failures"]:
+                    message += f", {reason}"
+            if args.final_png:
+                try:
+                    check_captures(args, result, r.get("screenshots", []), period)
+                except (OSError, TypeError, ValueError, SystemExit):
+                    message += ", diagnostic capture export failed"
+        raise SystemExit(message)
+    require(r.get("result") == "pass" and not r["failures"], "Unexpected app session or disk")
+    return r
+
+
 def drain_trace(reader, log, capacity):
     with reader, log.open("wb", buffering=capacity) as out:
         shutil.copyfileobj(reader, out, length=128 * 1024)
@@ -2778,10 +2816,7 @@ def playback(args, binary, path, cpu_profile=None):
                         proc.wait(timeout=10)
                     except subprocess.TimeoutExpired:
                         proc.kill()
-    report = result / "report.json"
-    if proc.returncode or not report.is_file():
-        raise SystemExit(playback_failure(path / "log", proc.returncode, time_at_exit))
-    r = json.loads(report.read_bytes())
+    r = playback_report(args, result, disk, period, proc.returncode, time_at_exit)
     check_raster_options(path / "log", args)
     if args.gdi_counts or args.gdi_probe:
         with (path / "log").open("rb") as stream:
@@ -2798,11 +2833,6 @@ def playback(args, binary, path, cpu_profile=None):
         print("RS-GPU host: 64 MiB general and 128 MiB texture memory")
     if args.playback_timeout is not None:
         require(r.get("playbackLimitSeconds") == args.playback_timeout, "Unexpected app playback deadline")
-    require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
-            r["playbackOnly"] and r["machineType"] == "pc9821" and r["configuration"] == "Release" and
-            r["baseDirectoryKind"] == ("temporary" if args.defaults else "given") and
-            Path(r["hardDisks"][0]["path"]).samefile(disk),
-            "Unexpected app session or disk")
     # A guest error can prevent both the first presentation and CPU
     # boost. Keep the requested screenshots after validating the session
     # and disk, even if a later engine or timing check fails.
@@ -3171,7 +3201,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--frames", type=int, default=18000)
     p.add_argument("--mouse", help="script guest mouse input, e.g. 12000:@32768/32768,12012:L+5")
     p.add_argument("--keys", help="script PC-98 keys in the private guest, e.g. 14000:return+6")
-    p.add_argument("--final-png", type=Path, help="save the last guest screen privately, including desktop content")
+    p.add_argument("--final-png", type=Path, help="save the final guest screen privately, including desktop content, even on a completed test failure")
     p.add_argument("--shot-at", action="append", metavar="FRAME=FILE.png",
                    help="also save this earlier guest screen privately (repeatable, with --final-png)")
     p.add_argument("--flips", action="store_true", help="publish RS-GPU page flips inside each GDC interval")

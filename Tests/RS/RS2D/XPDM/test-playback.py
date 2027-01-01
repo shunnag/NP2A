@@ -1,5 +1,6 @@
 """Check signed-app timing exports without a guest installation."""
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+import json
 import os
 from pathlib import Path
 import re
@@ -1797,6 +1798,37 @@ with TemporaryDirectory() as folder:
             pass
         else:
             raise AssertionError(invalid)
+    # An IQ run can finish all requested frames without rendering a scene.
+    # Keep only the requested images, without exposing app error strings.
+    read_report = app["playback_report"]
+    report = log.parent / "report.json"
+    opts.defaults = False
+    saved = [log.parent / f"diagnostic-{i}.png" for i in range(3)]
+    opts.shot_at, opts.final_png = {7: saved[0], 19: saved[1]}, saved[2]
+    session = dict(playbackOnly=True, framesRun=100, machineType="pc9821", configuration="Release",
+                   baseDirectoryKind="given", hardDisks=[dict(path=str(log))], screenshots=list(map(str, images)),
+                   result="fail", failures=["no timed multi-scene flips", "/private/device"])
+    for status, changes in ((3, {}), (-9, {}), (1, {"framesRun": 99}), (1, {"configuration": "Debug"}),
+                            (1, {"hardDisks": [dict(path=str(early))]}), (1, {"hardDisks": []}),
+                            (1, {"playbackOnly": False}), (1, {"baseDirectoryKind": "temporary"}),
+                            (1, {"result": "pass"}), (1, {"screenshots": session["screenshots"][:-1]}),
+                            (0, {}), (1, {})):
+        report.write_text(json.dumps({**session, **changes}))
+        complete = status == 1 and not changes
+        try:
+            read_report(opts, log.parent, log, 100, status, 12.5)
+        except SystemExit as error:
+            assert "private" not in str(error)
+            if complete:
+                assert "no timed multi-scene flips" in str(error) and "status 1" in str(error)
+        else:
+            raise AssertionError("accepted a failed playback")
+        assert all(dest.exists() == complete for dest in saved)
+    for dest, image in zip(saved, images):
+        assert dest.read_bytes() == image.read_bytes() and not S_IMODE(dest.stat().st_mode) & 0o077
+    success = dict(session, result="pass", failures=[])
+    report.write_text(json.dumps(success))
+    assert read_report(opts, log.parent, log, 100, 0, 12.5) == success
     target = log.with_suffix(".log")
     frames = event(1) + event(2)
     shader_log = log.with_suffix(".shader.log")
