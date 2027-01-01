@@ -311,7 +311,7 @@ typedef struct {
     DWORD fp_target;
     BOOL fp_targets, independent_bits, fp_bound;
 #ifdef RS_XPDM_UNORM_TARGETS
-    BOOL unorm_targets;
+    BOOL unorm_targets, offscreen565;
 #endif
 #ifdef RS_XPDM_TALL_TARGETS
     BOOL tall_targets, large_targets;

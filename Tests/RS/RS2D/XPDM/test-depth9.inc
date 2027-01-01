@@ -220,7 +220,8 @@ static void check_float_targets(ND2 *d)
     typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
     const Vertex v[] = {{0,0,.25f,1,0xffff0000}, {8,0,.25f,1,0xffff0000},
                         {0,8,.25f,1,0xffff0000}, {8,8,.25f,1,0xffff0000}};
-    for (unsigned wide = 0; wide < 2; ++wide) for (unsigned f = RS8_A2B10G10R10; f < RS8_FLOAT_END; ++f) {
+    for (unsigned wide = 0; wide < 2; ++wide) for (unsigned f = RS8_565; f < RS8_FLOAT_END; ++f) {
+        if (f < RS8_A2B10G10R10 && !(wide && f == RS8_565)) continue;
         d->state.active = wide ? ND2_XRGB : ND2_RGB565;
         d->state.mode = 2;
         d->scan_base = 0;

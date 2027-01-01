@@ -546,6 +546,21 @@ def d3d9_pixels(software):
         else:
             raise AssertionError((x, y))
 
+    check = app["check_pair565_rows"]
+    rows = [bytes.fromhex("ff0000")*512 + bytes.fromhex("0000ff")*512]*384
+    rows += [bytes.fromhex("00ffff")*512 + bytes.fromhex("00ff00")*512]*384
+    check(rows)
+    for x, y in ((0,0), (511,383), (512,383), (511,384), (512,384), (1023,767)):
+        bad = rows.copy()
+        bad[y] = bytearray(bad[y])
+        bad[y][3*x+1] ^= 1
+        try:
+            check(bad)
+        except SystemExit as error:
+            assert f"line {y} " in str(error)
+        else:
+            raise AssertionError((x, y))
+
     check = app["check_shadow_rows"]
     rows = list(app["shadow_rows"](software))
     check(rows, software)
@@ -855,7 +870,7 @@ with TemporaryDirectory() as folder:
                 assert (de or dd or df) and "Incomplete" in str(error)
             else:
                 assert not (de or dd or df)
-    for probe, count, ends in (("square", 30, 12), ("shadow", 192, 12), ("pcf", 264, 24), ("pcfvs", 42, 12)):
+    for probe, count, ends in (("square", 30, 12), ("pair565", 30, 12), ("shadow", 192, 12), ("pcf", 264, 24), ("pcfvs", 42, 12)):
         for renderer in ("metal", "cpu"):
             for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
                 gpu = renderer == "metal"
@@ -2654,6 +2669,9 @@ with TemporaryDirectory() as folder:
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa
+    pair = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                          "--rsdx9-pair565", "--rsdx9-sw"])
+    assert pair.rsdx9_mode == "pair565" and pair.rsdx9_sw and not pair.rsdx9_aa
     rtmip = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                               "--rsdx9-rtmip", "--rsdx9-sw"])
     assert rtmip.rsdx9_mode == "rtmip" and rtmip.rsdx9_sw and not rtmip.rsdx9_aa
@@ -3195,6 +3213,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-zcopy9"], b"--rsdx9-zcopy9 requires"),
         (["--rsdx9-texcopy"], b"--rsdx9-texcopy requires"),
         (["--rsdx9-timestamp"], b"--rsdx9-timestamp requires"),
+        (["--rsdx9-pair565"], b"--rsdx9-pair565 requires"),
+        (["--rsdx9-pair565", "--rsdx9-shadow"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-square"], b"--rsdx9-square requires"),
         (["--rsdx9-rtmip"], b"--rsdx9-rtmip requires"),
         (["--rsdx9-bumpmip"], b"--rsdx9-bumpmip requires"),

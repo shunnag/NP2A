@@ -370,6 +370,7 @@ static BOOL check(unsigned pass)
 #include "rtmip.inc"
 #include "square.inc"
 #include "shadow.inc"
+#include "pair565.inc"
 #include "heap.inc"
 
 static BOOL mode(IDirect3D9 *api)
@@ -382,6 +383,14 @@ static BOOL mode(IDirect3D9 *api)
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.hDeviceWindow = window;
     pp.EnableAutoDepthStencil = TRUE;
+    if (pair565_test) {
+        TRY("Check R5G6B5 target", IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,pp.BackBufferFormat,
+            D3DUSAGE_RENDERTARGET,D3DRTYPE_TEXTURE,D3DFMT_R5G6B5));
+        TRY("Check D24X8 texture", IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,pp.BackBufferFormat,
+            D3DUSAGE_DEPTHSTENCIL,D3DRTYPE_TEXTURE,D3DFMT_D24X8));
+        TRY("Check 565 and D24X8", IDirect3D9_CheckDepthStencilMatch(api,0,D3DDEVTYPE_HAL,
+            pp.BackBufferFormat,D3DFMT_R5G6B5,D3DFMT_D24X8));
+    }
     if ((d32f || no_d32f) && !check_d32f_format(api, pp.BackBufferFormat)) return FALSE;
     if ((d24fs8 || no_d24fs8) && !check_d24fs8_format(api, pp.BackBufferFormat)) return FALSE;
     if ((zcopy_24f || zcopy_32 || no_d32) && !check_ms_depth(api, pp.BackBufferFormat)) return FALSE;
@@ -514,6 +523,7 @@ static BOOL mode(IDirect3D9 *api)
     if (xrgb_test && bits == 32 && !xrgb_mode(api)) return FALSE;
     if (rtmip_test) return rtmip_mode();
     if (heap_test) return heap_mode();
+    if (pair565_test) return pair565_mode();
     if (shadow_test) return shadow_mode();
     if (pcf_test) return pcf_mode();
     if (square_test) return square_mode();
@@ -929,6 +939,12 @@ static BOOL run(IDirect3D9 *api)
         pump(TRUE);
 #endif
     }
+    if (pair565_test) {
+        if (frames != 6 || samples != 28313088) return fail("Incomplete shadow pairs");
+#ifdef RS9_HOLD_LAST
+        pump(TRUE);
+#endif
+    }
     if (shadow_test) {
         if (frames != 6 || samples != 62916096) return fail("Incomplete shadow maps");
 #ifdef RS9_HOLD_LAST
@@ -1274,6 +1290,10 @@ void start(void)
             heap_test = TRUE;
             software = !lstrcmpiA(p+1, "/heapsw");
         }
+        if (!lstrcmpiA(p+1, "/pair565") || !lstrcmpiA(p+1, "/pair565sw")) {
+            pair565_test = TRUE;
+            software = !lstrcmpiA(p+1, "/pair565sw");
+        }
         if (!lstrcmpiA(p+1, "/shadow") || !lstrcmpiA(p+1, "/shadowsw")) {
             shadow_test = TRUE;
             software = !lstrcmpiA(p+1, "/shadowsw");
@@ -1474,6 +1494,8 @@ void start(void)
     if (heap_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "128 and 160 MiB, dynamic textures, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");
+    else if (pair565_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+        "R5G6B5 and D24X8 textures, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (shadow_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "R32F shadow maps, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (pcf_vs_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"

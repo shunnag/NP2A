@@ -509,7 +509,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 (image != RS8_CXV8U8 || (primary->vertex_cxv8u8 &&
                  nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_VERTEX_CXV8U8))))
                 f.dwOperations |= D3DFORMAT_OP_VERTEXTEXTURE;
-            if (rs8_unorm_target(image) && unorm_targets9())
+            if ((rs8_unorm_target(image) && unorm_targets9()) || (format == RS8_565 && offscreen565_9()))
                 f.dwOperations |= D3DFORMAT_OP_OFFSCREEN_RENDERTARGET | D3DFORMAT_OP_OFFSCREENPLAIN;
             if (primary->volume && rs8_volume_format(image, primary->volume_formats))
                 f.dwOperations |= D3DFORMAT_OP_VOLUMETEXTURE;

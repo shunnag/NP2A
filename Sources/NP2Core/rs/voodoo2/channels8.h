@@ -59,8 +59,15 @@ static inline int rs8_unorm_target(unsigned f)
 {
     return f >= RS8_A2B10G10R10 && f <= RS8_ABGR16;
 }
+// R5G6B5 uses the original texture code (1) when it is an offscreen
+// attachment of a 32-bit display. Format 0 still follows the display.
+static inline int rs8_target_565(unsigned f)
+{
+    return f == 1;
+}
 static inline unsigned rs8_target_bytes(unsigned f)
 {
+    if (rs8_target_565(f)) return 2;
     return rs8_unorm_target(f) ? rs8_channel_bytes(f) : rs8_float_bytes(f);
 }
 static inline int rs8_target_alpha(unsigned f)

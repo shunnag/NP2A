@@ -964,8 +964,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         uint at = base + offset * words;
                         float4 value = extra[(k + 3) & 3];
                         uint blend = k ? r.targets[k - 1] : m.s.blend;
-                        if (f) finishExtended(m, value, outputs + at, f, blend);
-                        else outputs[at] = finishOutput(m, value, outputs[at], wide, xy, blend, m.output.factor);
+                        if (f && !rs8_target_565(f)) finishExtended(m, value, outputs + at, f, blend);
+                        else outputs[at] = finishOutput(m, value, outputs[at], !f && wide, xy, blend, m.output.factor);
                     }
                     base += words * r.width * r.height;
                 }

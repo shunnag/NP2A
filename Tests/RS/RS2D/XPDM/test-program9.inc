@@ -451,6 +451,24 @@ static void test_texture_blits9(void)
         assert(!TCOPY9() && !rect_count9);
 #undef TCOPY9
     }
+    // Texture sampling, native 565 and high-precision UNORM support
+    // alone do not authorize a packed attachment on a 32-bit display.
+    memset(&f, 0, sizeof f);
+    f.fp_targets = f.unorm_targets = TRUE;
+    assert(!keep_color9(&f, 25, RT, 256, 128, 16, RS8_565, FALSE));
+    f.offscreen565 = TRUE;
+    assert(!keep_color9(&f, 25, RT, 252, 128, 16, RS8_565, FALSE));
+    assert(keep_color9(&f, 25, RT, 256, 128, 16, RS8_565, FALSE));
+    Surface8 *packed = surface8(&f, 25);
+    assert(packed && !packed->alpha && packed->fp == RS8_565 && valid_target9(&f, packed, 0, 0));
+    packed->sample_type = 2;
+    assert(!valid_target9(&f, packed, 0, 0));
+    packed->sample_type = 0;
+    f.offscreen565 = FALSE;
+    assert(!valid_target9(&f, packed, 0, 0));
+    f.target.rgb565 = f.offscreen565 = TRUE;
+    assert(keep_color9(&f, 25, RT, 256, 128, 16, RS8_565, FALSE));
+    assert(!surface8(&f, 25)->fp);
     for (unsigned format = RS8_A2B10G10R10; format <= RS8_ABGR32F; ++format) {
         unsigned step = rs8_target_bytes(format);
         memset(&f, 0, sizeof f);

@@ -1073,6 +1073,11 @@ static void unorm_scale(uint8_t *dst, const uint8_t *a, const uint8_t *b, const 
 
 static void extended_fill(uint8_t *pixel, unsigned step, unsigned f, unsigned color)
 {
+    if (rs8_target_565(f)) {
+        uint16_t rgb = ((color >> 8) & 0xf800) | ((color >> 5) & 0x7e0) | ((color >> 3) & 31);
+        memcpy(pixel, &rgb, 2);
+        return;
+    }
     if (rs8_unorm_target(f)) {
         uint32_t words[2] = {0};
         for (unsigned i = 0; i < (f == RS8_G16R16 ? 2u : 4u); ++i) {
@@ -1120,7 +1125,9 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
     bool fp = q->version == ND2_RECT_FLOAT;
     unsigned bytes = fp ? rs8_target_bytes(q->bits) : q->bits / 8, dx = 2*q->width, dy = 2*q->height;
     bool yuv = nd2_rect_yuv(q->version);
-    unsigned bits = yuv ? 32 : q->bits;
+    // Keep the ordinary packed 5:6:5 interpolation for offscreen copies too.
+    bool rgb565 = fp && rs8_target_565(q->bits);
+    unsigned bits = yuv ? 32 : rgb565 ? 16 : q->bits;
     ScaleTap column[ND2_GPU_LARGE_EDGE];
     for (unsigned x = 0; x < q->width; ++x) column[x] = scale_tap(x, sw, q->width, linear);
     for (unsigned y = 0; y < q->height; ++y) {
@@ -1130,7 +1137,7 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
         uint8_t *out = dst + y*q->target.pitch;
         for (unsigned x = 0; x < q->width; ++x) {
             ScaleTap s = column[x];
-            if (fp) {
+            if (fp && !rgb565) {
                 extended_scale(out + x*bytes, a, b, q, s, t, bytes);
                 continue;
             }
@@ -1751,6 +1758,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |
                                            ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM | ND2_AUTOGEN_FLOAT | ND2_AUTOGEN_SIGNED |
+                                           ND2_OFFSCREEN_565 |
                                            (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY | ND2_GDI_SUBMIT | ND2_DD_REPLY : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_D24FS8_MS : 0) : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |

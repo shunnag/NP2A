@@ -8,10 +8,11 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
     ND2 a = {.pixels=(uint32_t *)ram, .gpu=calloc(1,ND2_GPU_BYTES)};
     ND2 b = {.pixels=(uint32_t *)ram, .gpu=calloc(1,ND2_GPU_BYTES)};
     assert(ram && a.gpu && b.gpu);
-    bool wide = rs8_target_bytes(f) == 4;
+    bool wide = f == RS8_565 || rs8_target_bytes(f) == 4;
     RS8Packet q = {.version=wide ? RS8_VERSION_XRGB : RS8_VERSION, .size=sizeof q, .cards=1,
                    .width=width, .height=height, .count=2, .op=packed ? RS8_D24S8 : 0,
                    .style={.cull=1, .shade=2, .z=1, .write_z=1, .compare_z=8, .source=2, .destination=2}};
+    if (f == RS8_565 && mode == 4) q.style.dither = 1;
     RS8Target cpu, gpu;
     assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
     RS8Multiple9 left = {0}, right = {0};
@@ -89,7 +90,15 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
         if (l->format) {
             unsigned step = rs8_target_bytes(l->format);
             RS8Color p = rs8_texel(l->pixels + 19*l->pitch + 28*step,l->format);
-            if (l->format < RS8_R16F) {
+            if (l->format == RS8_565) {
+                uint16_t value;
+                memcpy(&value, l->pixels + 19*l->pitch + 28*step, 2);
+                // Initial RGB = (4,16,0). Slot 1 keeps green. The other slots
+                // clamp red, add blue and saturate green.
+                if (mode != 4) assert(value == ((mode ? 4u : 0u) << 11 |
+                                      (k == 1 ? 16u : 63u) << 5 | 8u));
+                assert(p.w == 1 && l->pixels[width*2] == 0x5a);
+            } else if (l->format < RS8_R16F) {
                 // Negative red must be clamped before additive blending.
                 // Keep the masked component at its stored precision.
                 bool ten = l->format == RS8_A2B10G10R10 || l->format == RS8_A2R10G10B10;
@@ -142,8 +151,10 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
 
 static void test_float_outputs(void)
 {
+    for (unsigned m=0; m<5; ++m)
+        for (unsigned i=0; i<4; ++i) float_outputs(i & 1, i & 2, RS8_565, m);
     for (unsigned f=RS8_A2B10G10R10; f<RS8_FLOAT_END; ++f)
         for (unsigned m=0; m<5; ++m)
             for (unsigned i=0; i<4; ++i) float_outputs(i & 1, i & 2, f, m);
-    puts("RS-GPU UNORM10/16 and FP16/32 outputs: D16 and D24S8, sparse and mixed-width MRT, masks, saturation, blend and replay OK");
+    puts("RS-GPU packed 565, UNORM10/16 and FP16/32 outputs: D16 and D24S8, sparse and mixed-width MRT, masks, saturation, blend and replay OK");
 }

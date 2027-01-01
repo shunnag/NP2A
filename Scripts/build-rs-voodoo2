@@ -134,6 +134,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /zcopy24f  D24FS8 の 2・4・9 サンプルを両方向に転送（0.8.152 と対応 Mac 版）。1 サンプルのみの環境では /noaa24f\n"
                          "A:\\RSDX9.EXE /zcopy32   D32 の 1・2・4・9 サンプルを両方向に転送（0.8.153 と対応 Mac 版）。旧環境では /nod32 で D24X8 を確認\n"
                          "A:\\RSDX9.EXE /texcopy  通常・動的テクスチャとキューブ6面の各ミップから転送（DDI 9 版 0.8.103、対応Mac版、ソフトウェア頂点処理は /texcopysw）\n"
+                         "A:\\RSDX9.EXE /pair565  2048×2048のR5G6B5とD24X8を6画面モードで描画・確認（DDI 9 版 0.8.171 と対応 Mac 版、ソフトウェア頂点処理は /pair565sw）\n"
                          "A:\\RSDX9.EXE /square  1024×1024の画面外描画と深度・ステンシル（DDI 9 版 0.8.106、ソフトウェア頂点処理は /squaresw）\n"
                          "A:\\RSDX9.EXE /shadow  R32F の 2048 角 2 枚と 512 角のキューブ 6 面、D24S8（DDI 9 版 0.8.123、対応 Mac 版、拡張メモリ、ソフトウェア頂点処理は /shadowsw）\n"
                          "A:\\RSDX9.EXE /pcf  4 種の深度テクスチャ、投影と比較後の 4 点補間（DDI 9 版 0.8.126、対応 Mac 版、ソフトウェア頂点処理は /pcfsw）\n"

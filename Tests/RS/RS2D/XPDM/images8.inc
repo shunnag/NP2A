@@ -79,8 +79,18 @@ static BOOL unorm_targets9(void)
            nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_UNORM_TARGETS);
 }
 
+// Only the independent colour attachment uses format 1. A 16-bit
+// display continues to use the original primary and swap-chain path.
+static BOOL offscreen565_9(void)
+{
+    return primary && primary->ddi9 && primary->bpp == 32 && primary->fp_targets && primary->registers &&
+           nd2_features3(primary->registers[ND2_GPU_FEATURES3 / 4], ND2_FLOAT_TARGETS) &&
+           nd2_features8(primary->registers[ND2_GPU_FEATURES8 / 4], ND2_OFFSCREEN_565);
+}
+
 static unsigned local_target_bytes9(unsigned format)
 {
+    if (format == RS8_565 && !offscreen565_9()) return 0;
     if (rs8_unorm_target(format) && !unorm_targets9()) return 0;
     return rs8_target_bytes(format);
 }

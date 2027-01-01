@@ -93,6 +93,13 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
 
 static inline void rs8_extended_write(uint8_t *dst, unsigned format, unsigned blend, RS8Color value)
 {
+    if (rs8_target_565(format)) {
+        uint16_t rgb = 0;
+        if (blend & 0x38) memcpy(&rgb, dst, 2);
+        rgb = (uint16_t)rs8_color_write(blend, rgb, v2_rgb(rs8_pack(value)), false);
+        memcpy(dst, &rgb, 2);
+        return;
+    }
     if (rs8_unorm_target(format)) {
         for (unsigned i = 0; i < rs8_channel_bytes(format) / 4; ++i) {
             uint32_t word;
@@ -109,10 +116,38 @@ static inline void rs8_extended_write(uint8_t *dst, unsigned format, unsigned bl
     }
 }
 
+static inline unsigned rs8_shade_color(const RS8Style *s, unsigned blend, unsigned factor,
+                                        RS8Color src, unsigned old, bool wide, unsigned x, unsigned y)
+{
+    if (blend & 7) {
+        if (!wide && (s->dither == RS8_GLIDE_4X4 || s->dither == RS8_GLIDE_2X2)) {
+            bool small = s->dither == RS8_GLIDE_2X2;
+            unsigned rgb = rs8_glide_blend(rs8_pack(src), old, s->source, s->destination,
+                                            small ? 0 : v2_dither_sub(x, y));
+            return rs8_color_write(blend, old, v2_dither(rgb, x, y, small), false);
+        }
+        unsigned dest = wide ? old : v2_expand565((uint16_t)old);
+        RS8Color dst = rs8_rgba(dest | rs8_opaque_mask(blend));
+        src = rs8_blend_result(blend, s->source, s->destination, src, dst, factor);
+    }
+    if (blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
+    uint32_t rgb = rs8_pack(src);
+    if (wide) rgb &= ~rs8_opaque_mask(blend);
+    else rgb = s->dither ? v2_dither(rgb, x, y, s->dither == RS8_GLIDE_2X2) : v2_rgb(rgb);
+    return rs8_color_write(blend, old, rgb, wide);
+}
+
 static inline void rs8_extended_fragment(const RS8Attachment9 *a, const RS8Style *s, unsigned factor,
                                        RS8Color src, unsigned x, unsigned y)
 {
     uint8_t *dst = a->pixels + y * a->pitch + x * rs8_target_bytes(a->format);
+    if (rs8_target_565(a->format)) {
+        uint16_t rgb;
+        memcpy(&rgb, dst, 2);
+        rgb = (uint16_t)rs8_shade_color(s, a->blend, factor, src, rgb, false, x, y);
+        memcpy(dst, &rgb, 2);
+        return;
+    }
     if (a->blend & 7)
         src = rs8_blend_result(a->blend, s->source, s->destination, src, rs8_texel(dst, a->format), factor);
     rs8_extended_write(dst, a->format, a->blend, src);
@@ -141,25 +176,4 @@ static void rs8_clear_extra(const RS8Multiple9 *m, const RS8Packet *q, bool wide
             else for (unsigned x = q->left; x < q->right; ++x) ((uint16_t *)row)[x] = narrow;
         }
     }
-}
-
-static inline unsigned rs8_shade_color(const RS8Style *s, unsigned blend, unsigned factor,
-                                        RS8Color src, unsigned old, bool wide, unsigned x, unsigned y)
-{
-    if (blend & 7) {
-        if (!wide && (s->dither == RS8_GLIDE_4X4 || s->dither == RS8_GLIDE_2X2)) {
-            bool small = s->dither == RS8_GLIDE_2X2;
-            unsigned rgb = rs8_glide_blend(rs8_pack(src), old, s->source, s->destination,
-                                            small ? 0 : v2_dither_sub(x, y));
-            return rs8_color_write(blend, old, v2_dither(rgb, x, y, small), false);
-        }
-        unsigned dest = wide ? old : v2_expand565((uint16_t)old);
-        RS8Color dst = rs8_rgba(dest | rs8_opaque_mask(blend));
-        src = rs8_blend_result(blend, s->source, s->destination, src, dst, factor);
-    }
-    if (blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
-    uint32_t rgb = rs8_pack(src);
-    if (wide) rgb &= ~rs8_opaque_mask(blend);
-    else rgb = s->dither ? v2_dither(rgb, x, y, s->dither == RS8_GLIDE_2X2) : v2_rgb(rgb);
-    return rs8_color_write(blend, old, rgb, wide);
 }

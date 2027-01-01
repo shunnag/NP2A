@@ -1614,6 +1614,32 @@ static void fp_rectangles(void)
     static const unsigned f16[] = {0xb800,0x3e00,0x3a00,0x3400};
     static const unsigned f32[] = {0xbf000000,0x3fc00000,0x3f400000,0x3e800000};
     uint8_t *src = (uint8_t *)pixels + A, *dst = (uint8_t *)pixels + B;
+    assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_OFFSCREEN_565));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | 0x7fff, ND2_OFFSCREEN_565));
+    // Offscreen R5G6B5 uses texture ID 1 even on a 32-bit desktop.
+    // Average 2 x 2 primaries at native precision, rounding half up.
+    ND2Rect rgb = q;
+    rgb.bits = 1;
+    const uint16_t colors[] = {0xf800, 0x07e0, 0x001f, 0xffff};
+    memcpy(src, colors, 4);
+    memcpy(src+row, colors+2, 4);
+    memset(dst, 0x8a, 4*row);
+    assert(rectangle(rgb) == ND2_OK);
+    uint16_t result;
+    memcpy(&result, dst+row+2, 2);
+    assert(result == 0x8410 && dst[row+1] == 0x8a && dst[row+4] == 0x8a);
+    rgb.operation = ND2_RECT_FILL;
+    rgb.color = 0x10817ff9;
+    assert(rectangle(rgb) == ND2_OK);
+    memcpy(&result, dst+row+2, 2);
+    assert(result == 0x83ff && dst[row+1] == 0x8a && dst[row+4] == 0x8a);
+    rgb.operation = ND2_RECT_COPY;
+    rgb.source.x = 1;
+    assert(rectangle(rgb) == ND2_OK);
+    memcpy(&result, dst+row+2, 2);
+    assert(result == 0x07e0 && dst[row+1] == 0x8a && dst[row+4] == 0x8a);
+    rgb.target.pitch = 4;
+    assert(rectangle(rgb) == ND2_INVALID);
     for (unsigned i = 0; i < 6; ++i) {
         unsigned size = i < 3 ? 2 : 4, bytes = size << (i%3);
         const unsigned *data = size == 2 ? f16 : f32;

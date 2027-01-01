@@ -18,6 +18,7 @@ static unsigned target_rows9(const Frame *f)
 #ifdef RS_XPDM_UNORM_TARGETS
 static unsigned target_bytes9(const Frame *f, unsigned format)
 {
+    if (format == RS8_565) return !f->target.rgb565 && f->offscreen565 ? 2u : 0u;
     return f->unorm_targets ? rs8_target_bytes(format) : rs8_float_bytes(format);
 }
 #define target_alpha9 rs8_target_alpha
