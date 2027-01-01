@@ -1639,6 +1639,7 @@ void screendisp(NEVENTITEM item) {
 
   gdc_work(GDCWORK_SLAVE);
   gdc.vsync = 0;
+  GDC_PHASE = GDC_ACTIVE;
   pcstat.screendispflag = 0;
 #if !defined(SUPPORT_IA32_HAXM)
   if (!np2cfg.DISPSYNC) {
@@ -1653,18 +1654,56 @@ void screendisp(NEVENTITEM item) {
   (void)item;
 }
 
-void screenvsync(NEVENTITEM item) {
-
-  MEMWAIT_TRAM = np2cfg.wait[1];
-  MEMWAIT_VRAM = np2cfg.wait[3];
-  MEMWAIT_GRCG = np2cfg.wait[5];
-  gdc_work(GDCWORK_MASTER);
+static void gdc_start_pulse(void) {
+  GDC_PHASE = GDC_PULSE;
   gdc.vsync = 0x20;
   if (gdc.vsyncint) {
     gdc.vsyncint = 0;
     pic_setirq(2);
   }
-  nevent_set(NEVENT_FLAMES, gdc.vsyncclock, screendisp, NEVENT_RELATIVE);
+  nevent_set(NEVENT_FLAMES, LOADINTELDWORD(GDC_WIDTH), screenvsync, NEVENT_RELATIVE);
+}
+
+void screenvsync(NEVENTITEM item) {
+
+  UINT fp, pulse, bp, lines;
+  UINT32 start, end, blank;
+
+  if (GDC_PHASE == GDC_FRONT) {
+    gdc_start_pulse();
+    return;
+  }
+  if (GDC_PHASE == GDC_PULSE) {
+    gdc.vsync = 0;
+    GDC_PHASE = GDC_BACK;
+    nevent_set(NEVENT_FLAMES, LOADINTELDWORD(GDC_TRAIL), screendisp, NEVENT_RELATIVE);
+    return;
+  }
+  MEMWAIT_TRAM = np2cfg.wait[1];
+  MEMWAIT_VRAM = np2cfg.wait[3];
+  MEMWAIT_GRCG = np2cfg.wait[5];
+  gdc_work(GDCWORK_MASTER);
+
+  /* Latch both boundaries before drawscreen or guest writes change SYNC.
+   * Divide positions, not lengths, to preserve every cycle in the frame. */
+  fp = gdc.m.para[GDC_SYNC + 5] & 63;
+  pulse = (LOADINTELWORD(gdc.m.para + GDC_SYNC + 2) >> 5) & 31;
+  bp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6) >> 10;
+  fp = GDC_VLINES(fp, 64);
+  pulse = GDC_VLINES(pulse, 32);
+  bp = GDC_VLINES(bp, 64);
+  lines = fp + pulse + bp;
+  blank = gdc.vsyncclock;
+  start = lines ? (UINT32)((UINT64)blank * fp / lines) : 0;
+  end = lines ? (UINT32)((UINT64)blank * (fp + pulse) / lines) : blank;
+  STOREINTELDWORD(GDC_WIDTH, end - start);
+  STOREINTELDWORD(GDC_TRAIL, blank - end);
+  if (start) {
+    GDC_PHASE = GDC_FRONT;
+    nevent_set(NEVENT_FLAMES, start, screenvsync, NEVENT_RELATIVE);
+  } else {
+    gdc_start_pulse();
+  }
 
   // drawscreenで pccore.vsyncclockが変更される可能性があります
   if (np2cfg.DISPSYNC) {
@@ -1906,6 +1945,7 @@ void pccore_exec(BOOL draw) {
 #endif
 
   gdc.vsync = 0;
+  GDC_PHASE = GDC_ACTIVE;
   pcstat.screendispflag = 1;
   MEMWAIT_TRAM = np2cfg.wait[0];
   MEMWAIT_VRAM = np2cfg.wait[2];

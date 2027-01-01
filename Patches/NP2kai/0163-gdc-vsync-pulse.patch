@@ -1,0 +1,189 @@
+Subject: io/gdc, pccore: report the vertical pulse and trigger IRQ2 at its leading edge
+Upstream-Status: backport candidate for NP2kai; retire when it picks up NP21/W vertical timing
+
+What: Split master SYNC into front porch, pulse and back porch.
+Keep palette blanking and VRAM waits over all three. Raise armed
+IRQ2 at the leading edge only. Both status ports show just the
+pulse. Reuse frame callback IDs and latch the widths in existing
+state so a mode change cannot stretch the current frame.
+
+Why: At 24 kHz status bit 5 used to include 7+8+25 lines instead of
+8. Follow the common rising-edge machines in NP21/W measurements.
+This does not model the Xa10/C or Xe10 falling-edge variants.
+See https://simk98.github.io/np21w/docs/vsync.html and NP21/W
+rev108 beta 8. This implementation keeps the NP2kai state layout
+and does not require its scanline renderer or its new callbacks.
+
+Check: Read both ports across each boundary at 15, 24 and 31 kHz.
+Check the PIC and frame time, reload during the front porch and
+compare N98 SCAN V and SYNC with the same CPU and clock.
+
+--- a/io/gdc_sub.h
++++ b/io/gdc_sub.h
+@@ -14,6 +14,14 @@
+ 	UINT8	D1[2];
+ 	UINT8	DM[2];
+ } GDCVECT;
++
++/* Keep the original _GDC layout and the existing frame callback IDs.
++ * The master never uses the graphics data FIFO. The two latched lengths
++ * are beyond the FIFO and WMASK space even on the slave. */
++enum { GDC_ACTIVE, GDC_FRONT, GDC_PULSE, GDC_BACK };
++#define GDC_PHASE   (gdc.reserved)
++#define GDC_WIDTH   (gdc.m.para + GDC_TERMDATA + 32)
++#define GDC_TRAIL   (gdc.m.para + GDC_TERMDATA + 36)
+ 
+ extern const UINT32 gdcplaneseg[4];
+ 
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -98,7 +98,7 @@
+ 	if (((*ptr) ^ value) & 0x0f) {
+ 		gdcs.palchange = GDCSCRN_REDRAW;
+ 		if (palevent.events < PALEVENTMAX) {
+-			if (!gdc.vsync) {
++			if (GDC_PHASE == GDC_ACTIVE && !gdc.vsync) {
+ 				event = palevent.event + palevent.events;
+ 				event->clock = g_nevent.item[NEVENT_FLAMES].clock -
+ 											(CPU_BASECLOCK - CPU_REMCLOCK);
+@@ -620,13 +620,27 @@
+ 	(void)port;
+ }
+ 
++static REG8 gdc_pulse_status(SINT32 remain) {
++#ifdef TURE_SYNC
++	/* An IN can straddle the next event. Entry to the front porch and
++	 * exit from the back porch are not VSYNC transitions. */
++	if (remain < 0) {
++		if (GDC_PHASE == GDC_FRONT)
++			return (UINT32)(-(SINT64)remain) < LOADINTELDWORD(GDC_WIDTH) ? 0x20 : 0;
++		if (GDC_PHASE == GDC_PULSE)
++			return 0;
++	}
++#endif
++	return gdc.vsync;
++}
++
+ static REG8 IOINPCALL gdc_i60(UINT port) {
+ 
+ 	REG8	ret;
+ 	SINT32	remain;
+ 
+-	ret = 0x80 | gdc.vsync;		// | m_drawing;
+ 	remain = nevent_getremain(NEVENT_FLAMES);
++	ret = 0x80 | gdc_pulse_status(remain);		// | m_drawing;
+ 	if (remain >= 0) {
+ 		if ((remain % gdc.rasterclock) < gdc.hsyncclock) {
+ 			ret |= 0x40;
+@@ -672,11 +686,6 @@
+ 		}
+ 	}
+ #endif
+-#ifdef TURE_SYNC				// クロックイベントの誤差修正
+-	if (g_nevent.item[NEVENT_FLAMES].clock < (CPU_BASECLOCK - CPU_REMCLOCK)) {
+-		ret ^= 0x20;
+-	}
+-#endif
+ 	(void)port;
+ 	return(ret);
+ }
+@@ -754,8 +763,8 @@
+ 	REG8	ret;
+ 	SINT32	remain;
+ 
+-	ret = 0x80 | gdc.vsync | gdc.s_drawing;
+ 	remain = nevent_getremain(NEVENT_FLAMES);
++	ret = 0x80 | gdc_pulse_status(remain) | gdc.s_drawing;
+ 	if (remain >= 0) {
+ 		if ((remain % gdc.rasterclock) < (gdc.hsyncclock)) {
+ 			ret |= 0x40;
+@@ -801,11 +810,6 @@
+ 		}
+ 	}
+ #endif
+-#ifdef TURE_SYNC				// クロックイベントの誤差修正
+-	if (g_nevent.item[NEVENT_FLAMES].clock < (CPU_BASECLOCK - CPU_REMCLOCK)) {
+-		ret ^= 0x20;
+-	}
+-#endif
+ 	(void)port;
+ 	return(ret);
+ }
+--- a/pccore.c
++++ b/pccore.c
+@@ -1646,6 +1646,7 @@
+ 
+   gdc_work(GDCWORK_SLAVE);
+   gdc.vsync = 0;
++  GDC_PHASE = GDC_ACTIVE;
+   pcstat.screendispflag = 0;
+ #if !defined(SUPPORT_IA32_HAXM)
+   if (!np2cfg.DISPSYNC) {
+@@ -1660,18 +1661,53 @@
+   (void)item;
+ }
+ 
++static void gdc_start_pulse(void) {
++  GDC_PHASE = GDC_PULSE;
++  gdc.vsync = 0x20;
++  if (gdc.vsyncint) {
++    gdc.vsyncint = 0;
++    pic_setirq(2);
++  }
++  nevent_set(NEVENT_FLAMES, LOADINTELDWORD(GDC_WIDTH), screenvsync, NEVENT_RELATIVE);
++}
++
+ void screenvsync(NEVENTITEM item) {
+ 
++  UINT fp, pulse, bp, lines;
++  UINT32 start, end, blank;
++
++  if (GDC_PHASE == GDC_FRONT) {
++    gdc_start_pulse();
++    return;
++  }
++  if (GDC_PHASE == GDC_PULSE) {
++    gdc.vsync = 0;
++    GDC_PHASE = GDC_BACK;
++    nevent_set(NEVENT_FLAMES, LOADINTELDWORD(GDC_TRAIL), screendisp, NEVENT_RELATIVE);
++    return;
++  }
+   MEMWAIT_TRAM = np2cfg.wait[1];
+   MEMWAIT_VRAM = np2cfg.wait[3];
+   MEMWAIT_GRCG = np2cfg.wait[5];
+   gdc_work(GDCWORK_MASTER);
+-  gdc.vsync = 0x20;
+-  if (gdc.vsyncint) {
+-    gdc.vsyncint = 0;
+-    pic_setirq(2);
+-  }
+-  nevent_set(NEVENT_FLAMES, gdc.vsyncclock, screendisp, NEVENT_RELATIVE);
++
++  /* Latch both boundaries before drawscreen or guest writes change SYNC.
++   * Divide positions, not lengths, to preserve every cycle in the frame. */
++  fp = gdc.m.para[GDC_SYNC + 5] & 63;
++  pulse = (LOADINTELWORD(gdc.m.para + GDC_SYNC + 2) >> 5) & 31;
++  bp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6) >> 10;
++  lines = fp + pulse + bp;
++  blank = gdc.vsyncclock;
++  start = lines ? (UINT32)((UINT64)blank * fp / lines) : 0;
++  end = lines ? (UINT32)((UINT64)blank * (fp + pulse) / lines) : blank;
++  STOREINTELDWORD(GDC_WIDTH, end - start);
++  STOREINTELDWORD(GDC_TRAIL, blank - end);
++  if (start) {
++    GDC_PHASE = GDC_FRONT;
++    nevent_set(NEVENT_FLAMES, start, screenvsync, NEVENT_RELATIVE);
++  } else {
++    gdc_start_pulse();
++  }
+ 
+   // drawscreenで pccore.vsyncclockが変更される可能性があります
+   if (np2cfg.DISPSYNC) {
+@@ -1893,6 +1929,7 @@
+ #endif
+ 
+   gdc.vsync = 0;
++  GDC_PHASE = GDC_ACTIVE;
+   pcstat.screendispflag = 1;
+   MEMWAIT_TRAM = np2cfg.wait[0];
+   MEMWAIT_VRAM = np2cfg.wait[2];

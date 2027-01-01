@@ -15,6 +15,19 @@ typedef struct {
 	UINT8	DM[2];
 } GDCVECT;
 
+/* Keep the original _GDC layout and the existing frame callback IDs.
+ * The master never uses the graphics data FIFO. The two latched lengths
+ * are beyond the FIFO and WMASK space even on the slave. */
+enum { GDC_ACTIVE, GDC_FRONT, GDC_PULSE, GDC_BACK };
+#define GDC_PHASE   (gdc.reserved)
+#define GDC_WIDTH   (gdc.m.para + GDC_TERMDATA + 32)
+#define GDC_TRAIL   (gdc.m.para + GDC_TERMDATA + 36)
+#define GDC_LINES   (gdc.m.para + GDC_TERMDATA + 40)
+#define GDC_HBLANK  (gdc.m.para + GDC_TERMDATA + 44)
+
+/* For a 72020 the vertical counters count through zero. */
+#define GDC_VLINES(n, limit) ((n) ? (n) : (np2cfg.uPD72020 ? (limit) : 0))
+
 extern const UINT32 gdcplaneseg[4];
 
 typedef void (*GDCSUBFN)(UINT32 csrw, const GDCVECT *vect,

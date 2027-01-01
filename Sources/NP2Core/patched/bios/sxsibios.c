@@ -6,6 +6,7 @@
 #include <compiler.h>
 #include <cpucore.h>
 #include <pccore.h>
+#include <io/iocore.h>
 #include <timing.h>
 #include <bios/biosmem.h>
 #include <bios/sxsibios.h>
@@ -456,6 +457,7 @@ static const SXSIFUNC sasifunc[16] = {
 /* Yield to the keyboard during the bounded boot-menu window, even
  * when the first hard disk is SCSI. Keep Tab held across SENSE. */
 static void sxsi_boot_key_wait(void) {
+  SINT32 delay;
   if (sxsi_workaround_bootwait <= 0) {
     return;
   }
@@ -463,7 +465,16 @@ static void sxsi_boot_key_wait(void) {
   if (keystat.ref[0x1c] == NKEYREF_NC && keystat.ref[0x0f] == NKEYREF_NC) {
     return;
   }
-  CPU_REMCLOCK = -1;
+  /* A display edge can precede the keyboard by a fraction of a frame.
+   * Charge at most one pending serial transfer. Leave every event
+   * (including IRQ1 and the display edge) to the normal scheduler. */
+  delay = nevent_getremain(NEVENT_KEYBOARD);
+  if (keybrd.buffers && delay > 0 && delay <= NEVENT_MAXCLOCK &&
+      (UINT32)delay <= keybrd.xferclock && CPU_REMCLOCK > -NEVENT_MAXCLOCK) {
+    CPU_REMCLOCK -= delay + 1;
+  } else if (CPU_REMCLOCK >= 0) {
+    CPU_REMCLOCK = -1;
+  }
   if ((CPU_AH & 0x0f) == 4) {
     keystat.ref[0x1c] = NKEYREF_NC;
     sxsi_workaround_bootwait = 0;

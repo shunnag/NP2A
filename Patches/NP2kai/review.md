@@ -81,6 +81,7 @@ Scripts/patch-upstream --check
 | [0141](0141-atapi-cd-parity.patch) | 0137 | 既知の正常なMode 1とXA Form 1の生セクタを使い、PとQを片方ずつ変えた複製の読み取り結果を比べる。 |
 | [0142](0142-scsi-boot-keys.patch) | — | SCSIのみで起動しTabで選択画面に入る。IDE・SASIを併用した場合に待ち時間が重ならないか確認する。 |
 | [0144](0144-hostdrv-dos3-create.patch) | — | DOS 3でファイルを作成し、返されたハンドルを閉じずに書き込み、先頭へ戻して読み出す。 |
+| [0165](0165-boot-keyboard-event.patch) | 0142 | 0142 の上で、キーボードより先に表示イベントが来る条件と、転送がない条件を比較。SENSE 後は待たない。 |
 
 ## 画面・入力
 
@@ -103,6 +104,8 @@ Scripts/patch-upstream --check
 | [0158](0158-gdc-write-data.patch) | — | 0157 のマスク読み出しと併せ、WDAT の 4 演算、バイト選択、方向、繰り返し後の位置を比べる。 |
 | [0159](0159-gdc-read-data.patch) | 0158 | RDAT を上下各バイトとワードで試し、次の命令での中断と未読データの保存・再開を確認する。 |
 | [0160](0160-gdc-72020-wmask.patch) | 0157 0158 0159 | WMASK と通常の MASK の組み合わせ、PN 有効時の CSRW 第 4 バイト、CSRR と RESET を両チップで比べる。 |
+| [0163](0163-gdc-vsync-pulse.patch) | — | NP21/W の[実機調査](https://simk98.github.io/np21w/docs/vsync.html)の多数派を採用。N98 の V と 8 周期の時間を比べ、Kai が同等の変更を取り込めば外す。 |
+| [0164](0164-gdc-blanking-clock.patch) | 0163 | 1 走査線の有効幅と帰線幅を比較。VH は両ポートで独立に切り替え、旧保存状態の読み出しも試す。 |
 
 ## タイマ・クロック
 

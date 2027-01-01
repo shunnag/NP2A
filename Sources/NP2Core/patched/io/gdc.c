@@ -98,7 +98,7 @@ void gdc_setanalogpal(int color, int rgb, REG8 value) {
 	if (((*ptr) ^ value) & 0x0f) {
 		gdcs.palchange = GDCSCRN_REDRAW;
 		if (palevent.events < PALEVENTMAX) {
-			if (!gdc.vsync) {
+			if (GDC_PHASE == GDC_ACTIVE && !gdc.vsync) {
 				event = palevent.event + palevent.events;
 				event->clock = g_nevent.item[NEVENT_FLAMES].clock -
 											(CPU_BASECLOCK - CPU_REMCLOCK);
@@ -421,12 +421,12 @@ const GDCCLK	*clk;
 	tmp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 2);
 	hfbs = tmp & 0x1f;									// HS
 	hfbs += tmp >> 10;									// HFP
-	vfbs = (tmp >> 5) & 0x1f;							// VS
+	vfbs = GDC_VLINES((tmp >> 5) & 0x1f, 32);							// VS
 	hfbs += gdc.m.para[GDC_SYNC + 4] & 0x3f;			// HFP
-	vfbs += gdc.m.para[GDC_SYNC + 5] & 0x3f;			// VFP
+	vfbs += GDC_VLINES(gdc.m.para[GDC_SYNC + 5] & 0x3f, 64);			// VFP
 	tmp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6);
 	lf = ((tmp - 1) & 0x3ff) + 1;
-	vfbs += tmp >> 10;									// VBP
+	vfbs += GDC_VLINES(tmp >> 10, 64);									// VBP
 
 	hfbs += 3;
 	x = cr + hfbs;
@@ -472,7 +472,11 @@ const GDCCLK	*clk;
 	cnt *= pccore.multiple;
 	gdc.rasterclock = cnt / y;
 	gdc.hsyncclock = (gdc.rasterclock * cr) / x;
-	gdc.dispclock = gdc.rasterclock * lf;
+	/* Rounding every line down would add the remainder of up to
+	 * 400 divisions to the vertical blanking interval at low clocks. */
+	gdc.dispclock = (UINT32)(((UINT64)cnt * lf + y - 1) / y);
+	STOREINTELWORD(GDC_LINES, y);
+	STOREINTELDWORD(GDC_HBLANK, (UINT64)cnt * (x - cr) / x);
 	gdc.vsyncclock = cnt - gdc.dispclock;
 	timing_setrate(y, hclock);
 }
@@ -657,18 +661,58 @@ static void IOOUTCALL gdc_o6e(UINT port, REG8 dat) {
 	(void)port;
 }
 
+static REG8 gdc_blank_status(SINT32 remain, const UINT8 *para) {
+	UINT32 lines, period;
+	UINT64 tail;
+
+	if (np2cfg.uPD72020 && (para[GDC_SYNC + 5] & 0x80)) {
+		/* VH selects the entire vertical blank, not the sync pulse. */
+		return (GDC_PHASE != GDC_ACTIVE || gdc.vsync) ? 0x40 : 0;
+	}
+	if (remain < 0 || !gdc.rasterclock) return 0;
+	lines = LOADINTELWORD(GDC_LINES);
+	period = gdc.dispclock + gdc.vsyncclock;
+	if (!lines || !period) {
+		/* State saved before the fractional line timing was added. */
+		UINT32 r = (UINT32)remain % gdc.rasterclock;
+		return r && r + gdc.hsyncclock <= gdc.rasterclock ? 0x40 : 0;
+	}
+	/* Time until the next frame, in units of 1/lines of a CPU clock.
+	 * A zero remainder starts the active part of the next raster. */
+	tail = (UINT32)remain;
+	if (GDC_PHASE == GDC_ACTIVE) {
+		tail += gdc.vsyncclock;
+	} else if (GDC_PHASE == GDC_FRONT) {
+		tail += (UINT64)LOADINTELDWORD(GDC_WIDTH) + LOADINTELDWORD(GDC_TRAIL);
+	} else if (GDC_PHASE == GDC_PULSE) {
+		tail += LOADINTELDWORD(GDC_TRAIL);
+	}
+	tail = (tail * lines) % period;
+	return tail && tail <= LOADINTELDWORD(GDC_HBLANK) ? 0x40 : 0;
+}
+
+static REG8 gdc_pulse_status(SINT32 remain) {
+#ifdef TURE_SYNC
+	/* An IN can straddle the next event. Entry to the front porch and
+	 * exit from the back porch are not VSYNC transitions. */
+	if (remain < 0) {
+		if (GDC_PHASE == GDC_FRONT)
+			return (UINT32)(-(SINT64)remain) < LOADINTELDWORD(GDC_WIDTH) ? 0x20 : 0;
+		if (GDC_PHASE == GDC_PULSE)
+			return 0;
+	}
+#endif
+	return gdc.vsync;
+}
+
 static REG8 IOINPCALL gdc_i60(UINT port) {
 
 	REG8	ret;
 	SINT32	remain;
 
-	ret = 0x80 | gdc.vsync;		// | m_drawing;
 	remain = nevent_getremain(NEVENT_FLAMES);
-	if (remain >= 0) {
-		if ((remain % gdc.rasterclock) < gdc.hsyncclock) {
-			ret |= 0x40;
-		}
-	}
+	ret = 0x80 | gdc_pulse_status(remain);		// | m_drawing;
+	ret |= gdc_blank_status(remain, gdc.m.para);
 	if (gdc.m.snd) {
 		ret |= 0x01;
 	}
@@ -707,11 +751,6 @@ static REG8 IOINPCALL gdc_i60(UINT port) {
 				}
 			}
 		}
-	}
-#endif
-#ifdef TURE_SYNC				// クロックイベントの誤差修正
-	if (g_nevent.item[NEVENT_FLAMES].clock < (CPU_BASECLOCK - CPU_REMCLOCK)) {
-		ret ^= 0x20;
 	}
 #endif
 	(void)port;
@@ -791,13 +830,9 @@ static REG8 IOINPCALL gdc_ia0(UINT port) {
 	REG8	ret;
 	SINT32	remain;
 
-	ret = 0x80 | gdc.vsync | gdc.s_drawing;
 	remain = nevent_getremain(NEVENT_FLAMES);
-	if (remain >= 0) {
-		if ((remain % gdc.rasterclock) < (gdc.hsyncclock)) {
-			ret |= 0x40;
-		}
-	}
+	ret = 0x80 | gdc_pulse_status(remain) | gdc.s_drawing;
+	ret |= gdc_blank_status(remain, gdc.s.para);
 	if (gdc.s.snd) {
 		ret |= 0x01;
 	}
@@ -836,11 +871,6 @@ static REG8 IOINPCALL gdc_ia0(UINT port) {
 				}
 			}
 		}
-	}
-#endif
-#ifdef TURE_SYNC				// クロックイベントの誤差修正
-	if (g_nevent.item[NEVENT_FLAMES].clock < (CPU_BASECLOCK - CPU_REMCLOCK)) {
-		ret ^= 0x20;
 	}
 #endif
 	(void)port;

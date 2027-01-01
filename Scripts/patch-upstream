@@ -298,6 +298,12 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 		# Compare the original plus the extra headers listed here.
 		# A local arm_neon.h must still fail the dependency check.
 		case "${file#"$NP2A_CORE/upstream/"}" in
+		bios/sxsibios.c)
+			# 0165 consults the queued keyboard transfer. Verify that
+			# the include resolves through the reviewed I/O overlay.
+			if grep -q '^#include <io/iocore.h>' "$OUT/bios/sxsibios.c"; then
+				extra=(-include compiler.h -include cpucore.h -include io/iocore.h)
+			fi ;;
 		cbus/board26k.c|cbus/board86.c|cbus/boardlol.c|cbus/boardmo.c|cbus/boardpx.c|cbus/boardso.c|cbus/boardspb.c|cbus/boardx2.c)
 			extra=(-include np2_opna_io.h) ;;
 		sound/opna.c)

@@ -68,6 +68,37 @@ check_scsi_boot_i286(void)
     ok &= CPU_REMCLOCK == -1 && sxsi_workaround_bootwait == 0;
     ok &= keystat.ref[0x1c] == NKEYREF_NC;
 
+    /* A nearer frame edge cannot substitute for IRQ1. Charge only a
+     * real pending character and preserve an existing CPU overrun. */
+    const _NEVENT saved = g_nevent;
+    const _KEYBRD keys = keybrd;
+    const SINT32 base = CPU_BASECLOCK;
+    keystat.ref[0x1c] = NKEYREF_NC;
+    keystat.ref[0x0f] = NKEYREF_USER;
+    sxsi_workaround_bootwait = 4;
+    CPU_AX = 0x0720;
+    nevent_allreset();
+    CPU_BASECLOCK = CPU_REMCLOCK = 700;
+    nevent_set(NEVENT_FLAMES, 700, screenvsync, NEVENT_ABSOLUTE);
+    nevent_set(NEVENT_KEYBOARD, 1000, keyboard_callback, NEVENT_ABSOLUTE);
+    keybrd.xferclock = 1000;
+    keybrd.buffers = 1;
+    ok &= scsibios_operate() == 0 && CPU_REMCLOCK == -301;
+    ok &= g_nevent.level[0] == NEVENT_FLAMES && g_nevent.level[1] == NEVENT_KEYBOARD;
+    CPU_REMCLOCK = 700;
+    keybrd.xferclock = 999;
+    ok &= scsibios_operate() == 0 && CPU_REMCLOCK == -1;
+    keybrd.xferclock = 1000;
+    keybrd.buffers = 0;
+    CPU_REMCLOCK = 700;
+    ok &= scsibios_operate() == 0 && CPU_REMCLOCK == -1;
+    CPU_REMCLOCK = -132;
+    ok &= scsibios_operate() == 0 && CPU_REMCLOCK == -132;
+    ok &= sxsi_workaround_bootwait == 0;
+    g_nevent = saved;
+    keybrd = keys;
+    CPU_BASECLOCK = base;
+
     memcpy(mem + 0x460, table, sizeof table);
     mem[MEMB_DISK_EQUIPS] = disks;
     keystat.ref[0x0f] = tab;

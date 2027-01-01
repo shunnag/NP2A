@@ -136,6 +136,9 @@
 | [0160](0160-gdc-72020-wmask.patch) · [解説](0160-gdc-72020-wmask.md) | 機能追加 | μPD72020 で WMASK による書き込み保護と描画アドレスの拡張に対応 | Apply the 72020 graphics write mask and extended cursor format |
 | [0161](0161-gdc-drawing-clock.patch) · [解説](0161-gdc-drawing-clock.md) | バグ修正 | 高い CPU 倍率でも GDC の描画中フラグが早く消えないように修正 | Keep the GDC busy interval intact at high CPU multipliers |
 | [0162](0162-artic-rollover.patch) · [解説](0162-artic-rollover.md) | バグ修正 | ARTIC の時刻と端数をクロックが一周する前後で維持 | Keep ARTIC ticks and fractional cycles across CPU and counter wraparound |
+| [0163](0163-gdc-vsync-pulse.patch) · [解説](0163-gdc-vsync-pulse.md) | バグ修正 | 垂直同期ビットと割り込みを同期パルスに合わせ、前後の余白を除外 | Limit GDC status bit 5 to the sync pulse and raise IRQ2 at its leading edge |
+| [0164](0164-gdc-blanking-clock.patch) · [解説](0164-gdc-blanking-clock.md) | バグ修正 | 水平帰線ビットの極性、低倍率の端数と μPD72020 の VH 選択を修正 | Report horizontal blank after active video and honour the 72020 VH selector |
+| [0165](0165-boot-keyboard-event.patch) · [解説](0165-boot-keyboard-event.md) | バグ修正 | 画面の同期が先に来てもディスク起動時の Tab キーを取りこぼさないように修正 | Keep pending boot keys visible when a display event precedes the keyboard interrupt |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

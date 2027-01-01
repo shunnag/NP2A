@@ -32,19 +32,19 @@ extern int check_hostdrv_i286(const char *temporary);
 
 /* Boot a SCSI disk alone. At 32x, the first disk call can return
  * before the keyboard interrupt makes a held Tab visible in the BIOS. */
-static int scsi_ipl(const np2a_core_api *api, const char *dir, const char *disk, int tab)
+static int scsi_ipl(const np2a_core_api *api, const char *dir, const char *disk, int tab, int multiplier)
 {
     np2a_config config;
     api->config_init(&config);
     config.base_dir = dir;
     config.deterministic = true;
-    config.cpu_multiplier = 32;
+    config.cpu_multiplier = multiplier;
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     REQUIRE(api->hdd_set(NP2A_HDD_SCSI0, disk) == NP2A_OK);
     api->reset();
     uint8_t result[2] = {0};
-    for (int i = 0; i < 400; ++i) {
+    for (int i = 0; i < 600; ++i) {
         if (tab && i == 56) api->key_down(0x0f);
         api->run_frame();
         REQUIRE(api->debug_read_memory(0x26000, result, sizeof result) == NP2A_OK);
@@ -118,9 +118,11 @@ int main(int argc, char **argv)
         REQUIRE(check_roms_ia32(argv[6], argv[5]));
         REQUIRE(check_roms_i286(argv[6], argv[5]));
         puts("PC-9821 and PC-9801 ROM switches, legacy font cache, ANK and gaiji OK");
+        const int speeds[] = {8, 32, 96};
+        for (unsigned i = 0; i < sizeof speeds / sizeof speeds[0]; i++)
         for (int tab = 0; tab <= 1; ++tab) {
-            REQUIRE(!scsi_ipl(np2a_core_ia32(), argv[1], argv[5], tab));
-            REQUIRE(!scsi_ipl(np2a_core_i286(), argv[1], argv[5], tab));
+            REQUIRE(!scsi_ipl(np2a_core_ia32(), argv[1], argv[5], tab, speeds[i]));
+            REQUIRE(!scsi_ipl(np2a_core_i286(), argv[1], argv[5], tab, speeds[i]));
         }
     }
     printf("PCI=%s Cirrus=%s: ARTIC, GDC, IDE, SCSI boot keys, READ CD, HMA, callbacks, transfer state, HOSTDRV, WSS, i286 steps, FLAGS, i286 LOCK, mouse%s OK\n",

@@ -312,6 +312,126 @@ static int check_drawing_clock(void)
     return 1;
 }
 
+/* Exercise the real frame event and both status ports, without running
+ * an instruction between probes. Durations are in guest CPU clocks. */
+static int check_raster(const char *state)
+{
+    static const struct {
+        UINT8 sync[8];
+        unsigned x, visible, front, pulse, back;
+    } modes[] = {
+        { {0x10,0x4e,0x07,0x25,0x0d,0x0f,0xc8,0x94}, 112,200,15,8,37 },
+        { {0x10,0x4e,0x07,0x25,0x07,0x07,0x90,0x65}, 106,400, 7,8,25 },
+        { {0x10,0x4e,0x47,0x0c,0x07,0x0d,0x90,0x89}, 100,400,13,2,34 },
+        { {0x10,0x4e,0x4b,0x0c,0x03,0x06,0xe0,0x95}, 100,480, 6,2,37 },
+        { {0x10,0x4e,0x07,0x24,0x07,0x00,0x90,0x01}, 106,400,64,32,64 }
+    };
+    const unsigned speeds[] = {1, 8, 96};
+    const unsigned multiple = pccore.multiple;
+    const unsigned chip = np2cfg.uPD72020;
+    const unsigned sync = np2cfg.DISPSYNC;
+    const UINT8 wait[] = {1,2,3,4,5,6};
+    UINT8 old_wait[6];
+    memcpy(old_wait, np2cfg.wait, sizeof(old_wait));
+    memcpy(np2cfg.wait, wait, sizeof(wait));
+    np2cfg.DISPSYNC = 0;
+    pcstat.drawframe = 0;
+    for (unsigned mode = 0; mode < NELEMENTS(modes); mode++)
+    for (unsigned speed = 0; speed < NELEMENTS(speeds); speed++) {
+        pccore.multiple = speeds[speed];
+        np2cfg.uPD72020 = mode == 4;
+        GDC_PHASE = GDC_ACTIVE;
+        gdc.vsync = 0;
+        gdc.vsyncint = speed != 2;
+        pic.pi[0].irr &= ~PIC_CRTV;
+        pic.pi[0].isr &= ~PIC_CRTV;
+        gdc.crt15khz = mode == 0 ? 2 : 0;
+        gdc.display = (mode == 2 || mode == 3) ? 1 << GDCDISP_31 : 0;
+        memcpy(gdc.m.para, modes[mode].sync, 8);
+        memcpy(gdc.s.para, modes[mode].sync, 8);
+        gdcs.textdisp = 0;
+        gdc_updateclock();
+        unsigned lines = modes[mode].visible + modes[mode].front + modes[mode].pulse + modes[mode].back;
+        unsigned frame = gdc.dispclock + gdc.vsyncclock;
+        unsigned t = 0, high = 0, vertical = 0;
+        GDC_TEST(LOADINTELWORD(GDC_LINES) == lines);
+        GDC_TEST(frame && gdc.rasterclock == frame / lines);
+        GDC_TEST(gdc.dispclock == ((UINT64)frame * modes[mode].visible + lines - 1) / lines);
+        nevent_allreset();
+        CPU_BASECLOCK = CPU_REMCLOCK = 0;
+        pcstat.screendispflag = 1;
+        nevent_set(NEVENT_FLAMES, gdc.dispclock, screenvsync, NEVENT_ABSOLUTE);
+        for (unsigned phase = 0; phase < 4; phase++) {
+            GDC_TEST(GDC_PHASE == phase);
+            GDC_TEST(!!(pic.pi[0].irr & PIC_CRTV) == (phase >= GDC_PULSE && speed != 2));
+            if (phase != GDC_ACTIVE) {
+                GDC_TEST(MEMWAIT_TRAM == 2 && MEMWAIT_VRAM == 4 && MEMWAIT_GRCG == 6);
+            }
+            int clocks = nevent_getremain(NEVENT_FLAMES);
+            GDC_TEST(clocks > 0 && (unsigned)clocks <= frame - t);
+            if (phase == GDC_FRONT && mode == 1 && speed == 1) {
+                GDC_TEST(np2a_state_save(state) == NP2A_OK);
+                GDC_PHASE = GDC_ACTIVE;
+                memset(GDC_WIDTH, 0, 16);
+                nevent_allreset();
+                GDC_TEST(np2a_state_load(state) == NP2A_OK);
+                GDC_TEST(GDC_PHASE == GDC_FRONT && nevent_getremain(NEVENT_FLAMES) == clocks);
+                GDC_TEST(g_nevent.item[NEVENT_FLAMES].proc == screenvsync);
+                /* Changes during the porch must not lengthen this frame. */
+                gdc.m.para[2] ^= 0x80;
+                gdc.m.para[5] = 1;
+            }
+            if (phase == GDC_PULSE) vertical = clocks;
+            for (int i = 0; i < clocks; i++, t++) {
+                CPU_REMCLOCK = clocks - i;
+                unsigned v = phase == GDC_PULSE ? 0x20 : 0;
+                unsigned pos = (UINT64)t * lines % frame;
+                unsigned h = (UINT64)pos * modes[mode].x >= (UINT64)frame * 80 ? 0x40 : 0;
+                unsigned a = gdc_i60(0x60), b = gdc_ia0(0xa0);
+                GDC_TEST((a & 0x60) == (v | h) && (b & 0x60) == (v | h));
+                high += !!(a & 0x40);
+                if (i == 0 || i == clocks / 2) {
+                    for (int ctl = 0; ctl < 2; ctl++) {
+                        UINT8 *p = ctl ? gdc.s.para : gdc.m.para;
+                        p[5] |= 0x80;
+                        unsigned old = np2cfg.uPD72020;
+                        for (int use = 0; use < 2; use++) {
+                            np2cfg.uPD72020 = use;
+                            unsigned flag = use ? (phase ? 0x40 : 0) : h;
+                            GDC_TEST((gdc_i60(0x60) & 0x40) == (ctl ? h : flag));
+                            GDC_TEST((gdc_ia0(0xa0) & 0x40) == (ctl ? flag : h));
+                        }
+                        np2cfg.uPD72020 = old;
+                        p[5] &= 0x7f;
+                    }
+                }
+            }
+            CPU_REMCLOCK = -1;
+            GDC_TEST((gdc_i60(0x60) & 0x20) == (phase == GDC_FRONT ? 0x20 : 0));
+            GDC_TEST((gdc_ia0(0xa0) & 0x20) == (phase == GDC_FRONT ? 0x20 : 0));
+            CPU_REMCLOCK = 0;
+            nevent_progress();
+        }
+        GDC_TEST(t == frame && !pcstat.screendispflag && GDC_PHASE == GDC_ACTIVE);
+        int expected = (UINT64)frame * modes[mode].pulse / lines;
+        GDC_TEST(abs((int)vertical - expected) <= 1);
+        int blank = (UINT64)frame * (modes[mode].x - 80) / modes[mode].x;
+        GDC_TEST(abs((int)high - blank) <= lines);
+    }
+    /* A previous save lacks the additional counters. */
+    STOREINTELWORD(GDC_LINES, 0);
+    gdc.rasterclock = 106;
+    gdc.hsyncclock = 80;
+    GDC_TEST(!gdc_blank_status(27, gdc.m.para) && gdc_blank_status(26, gdc.m.para));
+    gdc.rasterclock = 0;
+    GDC_TEST(!gdc_blank_status(0, gdc.m.para));
+    pccore.multiple = multiple;
+    np2cfg.uPD72020 = chip;
+    np2cfg.DISPSYNC = sync;
+    memcpy(np2cfg.wait, old_wait, sizeof(wait));
+    return 1;
+}
+
 __attribute__((visibility("default"))) int check_gdc(const char *state)
 {
     gdc_forceready(GDCWORK_MASTER);
@@ -324,5 +444,6 @@ __attribute__((visibility("default"))) int check_gdc(const char *state)
     GDC_TEST(check_read_fifo(state));
     GDC_TEST(check_72020());
     GDC_TEST(check_drawing_clock());
+    GDC_TEST(check_raster(state));
     return 1;
 }

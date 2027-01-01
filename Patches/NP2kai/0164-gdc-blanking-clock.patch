@@ -1,0 +1,139 @@
+Subject: io/gdc: put horizontal blank at the end of the raster and preserve fractional lines
+Upstream-Status: candidate for NP2kai and NP21/W; adapt the porch offsets to their scheduler
+
+What: Return bit 6 during horizontal blank, or throughout vertical
+blank when a 72020 asks for VH. Round once at the visible boundary;
+carry the line fraction when sampling the two status ports. Keep
+legacy integer raster clocks for drawing. Handle a zero raster and
+old saves with no fractional timing. Decode zero 72020 vertical
+parameters as the full counter range.
+
+Why: 80 active characters out of 106 used to assert blank for about
+75% of each line. Dropping partial clocks on every visible line also
+stretched VSYNC on slow CPUs. See NEC Intelligent Peripheral Devices
+Data Book (1989), pp. 3-15 and 3-21, status register and SYNC.
+
+Check: Sweep whole frames and read before and after both edges at
+15, 24 and 31 kHz; check VH separately per controller. On the built-in
+24 kHz mode, N98 SCAN should find H around 26/106 and V around 8/440.
+
+--- a/io/gdc_sub.h
++++ b/io/gdc_sub.h
+@@ -22,6 +22,11 @@
+ #define GDC_PHASE   (gdc.reserved)
+ #define GDC_WIDTH   (gdc.m.para + GDC_TERMDATA + 32)
+ #define GDC_TRAIL   (gdc.m.para + GDC_TERMDATA + 36)
++#define GDC_LINES   (gdc.m.para + GDC_TERMDATA + 40)
++#define GDC_HBLANK  (gdc.m.para + GDC_TERMDATA + 44)
++
++/* For a 72020 the vertical counters count through zero. */
++#define GDC_VLINES(n, limit) ((n) ? (n) : (np2cfg.uPD72020 ? (limit) : 0))
+ 
+ extern const UINT32 gdcplaneseg[4];
+ 
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -384,12 +384,12 @@
+ 	tmp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 2);
+ 	hfbs = tmp & 0x1f;									// HS
+ 	hfbs += tmp >> 10;									// HFP
+-	vfbs = (tmp >> 5) & 0x1f;							// VS
++	vfbs = GDC_VLINES((tmp >> 5) & 0x1f, 32);							// VS
+ 	hfbs += gdc.m.para[GDC_SYNC + 4] & 0x3f;			// HFP
+-	vfbs += gdc.m.para[GDC_SYNC + 5] & 0x3f;			// VFP
++	vfbs += GDC_VLINES(gdc.m.para[GDC_SYNC + 5] & 0x3f, 64);			// VFP
+ 	tmp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6);
+ 	lf = ((tmp - 1) & 0x3ff) + 1;
+-	vfbs += tmp >> 10;									// VBP
++	vfbs += GDC_VLINES(tmp >> 10, 64);									// VBP
+ 
+ 	hfbs += 3;
+ 	x = cr + hfbs;
+@@ -435,7 +435,11 @@
+ 	cnt *= pccore.multiple;
+ 	gdc.rasterclock = cnt / y;
+ 	gdc.hsyncclock = (gdc.rasterclock * cr) / x;
+-	gdc.dispclock = gdc.rasterclock * lf;
++	/* Rounding every line down would add the remainder of up to
++	 * 400 divisions to the vertical blanking interval at low clocks. */
++	gdc.dispclock = (UINT32)(((UINT64)cnt * lf + y - 1) / y);
++	STOREINTELWORD(GDC_LINES, y);
++	STOREINTELDWORD(GDC_HBLANK, (UINT64)cnt * (x - cr) / x);
+ 	gdc.vsyncclock = cnt - gdc.dispclock;
+ 	timing_setrate(y, hclock);
+ }
+@@ -620,6 +624,36 @@
+ 	(void)port;
+ }
+ 
++static REG8 gdc_blank_status(SINT32 remain, const UINT8 *para) {
++	UINT32 lines, period;
++	UINT64 tail;
++
++	if (np2cfg.uPD72020 && (para[GDC_SYNC + 5] & 0x80)) {
++		/* VH selects the entire vertical blank, not the sync pulse. */
++		return (GDC_PHASE != GDC_ACTIVE || gdc.vsync) ? 0x40 : 0;
++	}
++	if (remain < 0 || !gdc.rasterclock) return 0;
++	lines = LOADINTELWORD(GDC_LINES);
++	period = gdc.dispclock + gdc.vsyncclock;
++	if (!lines || !period) {
++		/* State saved before the fractional line timing was added. */
++		UINT32 r = (UINT32)remain % gdc.rasterclock;
++		return r && r + gdc.hsyncclock <= gdc.rasterclock ? 0x40 : 0;
++	}
++	/* Time until the next frame, in units of 1/lines of a CPU clock.
++	 * A zero remainder starts the active part of the next raster. */
++	tail = (UINT32)remain;
++	if (GDC_PHASE == GDC_ACTIVE) {
++		tail += gdc.vsyncclock;
++	} else if (GDC_PHASE == GDC_FRONT) {
++		tail += (UINT64)LOADINTELDWORD(GDC_WIDTH) + LOADINTELDWORD(GDC_TRAIL);
++	} else if (GDC_PHASE == GDC_PULSE) {
++		tail += LOADINTELDWORD(GDC_TRAIL);
++	}
++	tail = (tail * lines) % period;
++	return tail && tail <= LOADINTELDWORD(GDC_HBLANK) ? 0x40 : 0;
++}
++
+ static REG8 gdc_pulse_status(SINT32 remain) {
+ #ifdef TURE_SYNC
+ 	/* An IN can straddle the next event. Entry to the front porch and
+@@ -641,11 +675,7 @@
+ 
+ 	remain = nevent_getremain(NEVENT_FLAMES);
+ 	ret = 0x80 | gdc_pulse_status(remain);		// | m_drawing;
+-	if (remain >= 0) {
+-		if ((remain % gdc.rasterclock) < gdc.hsyncclock) {
+-			ret |= 0x40;
+-		}
+-	}
++	ret |= gdc_blank_status(remain, gdc.m.para);
+ 	if (gdc.m.snd) {
+ 		ret |= 0x01;
+ 	}
+@@ -765,11 +795,7 @@
+ 
+ 	remain = nevent_getremain(NEVENT_FLAMES);
+ 	ret = 0x80 | gdc_pulse_status(remain) | gdc.s_drawing;
+-	if (remain >= 0) {
+-		if ((remain % gdc.rasterclock) < (gdc.hsyncclock)) {
+-			ret |= 0x40;
+-		}
+-	}
++	ret |= gdc_blank_status(remain, gdc.s.para);
+ 	if (gdc.s.snd) {
+ 		ret |= 0x01;
+ 	}
+--- a/pccore.c
++++ b/pccore.c
+@@ -1696,6 +1696,9 @@
+   fp = gdc.m.para[GDC_SYNC + 5] & 63;
+   pulse = (LOADINTELWORD(gdc.m.para + GDC_SYNC + 2) >> 5) & 31;
+   bp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6) >> 10;
++  fp = GDC_VLINES(fp, 64);
++  pulse = GDC_VLINES(pulse, 32);
++  bp = GDC_VLINES(bp, 64);
+   lines = fp + pulse + bp;
+   blank = gdc.vsyncclock;
+   start = lines ? (UINT32)((UINT64)blank * fp / lines) : 0;
