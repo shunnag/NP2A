@@ -19,6 +19,7 @@ enum {
     ND2_LFB_1555 = 0x4c460501, ND2_LFB_RAW1555 = 0x4c460601,
     ND2_LFB_RAW32 = 0x4c460701, ND2_LFB_RAW_Z32 = 0x4c460801,
     ND2_LFB_WINDOW_QUERY = 0x52534c57, ND2_LFB_WINDOW32 = 0x4c460901,
+    ND2_LFB_WINDOW565_QUERY = 0x52534c36, ND2_LFB_WINDOW565 = 0x4c460a01,
     ND2_LFB_H5 = 0x48450000,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
@@ -184,11 +185,27 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
 {
     enum { HEAP = 3 * 1024 * 1024 };
     unsigned bytes = nd2_lfb_size(p->format);
+#if defined(RS_XPDM_GUEST) && !defined(RS_XPDM_DDI9)
+    // DDI 8 never binds a window texture. Only the full-screen
+    // reply, raw and readback packet versions below are accepted.
+    int window = 0;
+#else
+    int window = p->version == ND2_LFB_WINDOW565;
+#endif
+    if (window) {
+        // Scanout remains on the desktop. Colour and D16 are locked
+        // independently, so a depth-only write has no colour offset.
+        if (argb1555 || scan || !width || width > 1024 || !height || height > 768 ||
+            (p->format != 15 && p->color < HEAP)) return 0;
+        width = p->width;
+        height = p->height;
+    }
+    int pair_swap = bytes == 2 && (!!(p->layout & 4) != !!(p->layout & 8));
     // Version 1555 keeps depth in the auxiliary plane. The two
     // independent alpha blend selectors occupy dither bits 2..3.
     if (argb1555 && (p->mode > 4 || p->dither > 15)) return 0;
     if (!bytes || p->layout > 15 || p->origin > 1 ||
-        !width || width > 1024 || (width & 1) || !height || height > 768 ||
+        !width || width > 1024 || ((width & 1) && (!window || pair_swap)) || !height || height > 768 ||
         p->width != width || p->height != height || p->left > width || p->right > width ||
         p->top > height || p->bottom > height || p->alpha > 255 || p->depth > 65535 ||
         (p->mode > 4 && (!nd2_lfb_alpha(p) || p->compare != 7)) ||
@@ -202,8 +219,8 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
         (p->fog && !(p->fog & 255)) || p->fog_color > 0xffffff) return 0;
     unsigned stride = nd2_lfb_stride(p);
     if (!nd2_lfb_texture(p->window, stride, width * bytes, height, texture_end) || p->window < HEAP ||
-        !nd2_lfb_span(scan, width * 2, width * 2, height)) return 0;
-    unsigned end = p->window + stride * height, visible = scan + width * 2 * height;
+        (!window && !nd2_lfb_span(scan, width * 2, width * 2, height))) return 0;
+    unsigned end = p->window + stride * height, visible = window ? HEAP : scan + width * 2 * height;
     if (p->window < visible && end > scan) return 0;
     if (p->format == 15) {
         if (p->color || p->pitch || p->write_rgb || !p->z) return 0;
@@ -218,7 +235,7 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
     unsigned z_end = p->z + p->z_pitch * height;
     if ((p->z < end && z_end > p->window) || (p->z < visible && z_end > scan) ||
         (p->z < rgb && z_end > p->color)) return 0;
-    if (p->version == (argb1555 ? ND2_LFB_1555 : ND2_LFB_REPLY)) return 1;
+    if (window || p->version == (argb1555 ? ND2_LFB_1555 : ND2_LFB_REPLY)) return 1;
     if (p->version == (argb1555 ? ND2_LFB_RAW1555 : ND2_LFB_RAW))
         return !p->left && !p->top && p->right == width && p->bottom == height &&
                !p->mode && !p->chroma && !p->fog && !p->dst && !p->dither && p->test == 7 && p->src == 4 &&

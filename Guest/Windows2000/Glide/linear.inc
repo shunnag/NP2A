@@ -29,9 +29,13 @@ void WINAPI grLfbConstantStencilExt(BYTE value)
 static BOOL linear_supported(void)
 {
 #ifdef RS_GLIDE3
-    if (g.pp.Windowed)
-        return g.rgba && g.wide_pixel && g.prefog && g.state.width <= 1024 &&
+    if (g.pp.Windowed) {
+        if (!g.rgba)
+            return (!g.pp.EnableAutoDepthStencil || g.pp.AutoDepthStencilFormat == D3DFMT_D16_LOCKABLE) &&
+                   display_query(ND2_LFB_WINDOW565_QUERY) == ND2_LFB_WINDOW565;
+        return g.wide_pixel && g.prefog && g.state.width <= 1024 &&
                display_query(ND2_LFB_WINDOW_QUERY) == ND2_LFB_WINDOW32;
+    }
     if (g.rgba) return g.wide_pixel && g.prefog &&
                        display_query(ND2_LFB_ARGB_QUERY) == ND2_LFB_ARGB;
 #endif
@@ -202,6 +206,7 @@ static BOOL bind_linear(unsigned format, unsigned origin, Mapping2 *out, BOOL ra
         p.write_z = !!(s->aux_alpha & 4);
     }
 #ifdef RS_GLIDE3
+    if (g.pp.Windowed && !g.rgba && !raw) p.version = ND2_LFB_WINDOW565;
     if (!raw && narrow_equation(s))
         p.dither |= ND2_LFB_H5 | (s->pixel.rgb_op << 4) | (s->pixel.alpha_op << 6);
     if (g.argb1555) {

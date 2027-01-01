@@ -389,6 +389,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != RS8_GLIDE_AUX_RECT_QUERY &&
                 escape != ND2_LFB_ARGB_QUERY && escape != ND2_LFB_WINDOW_QUERY &&
+                escape != ND2_LFB_WINDOW565_QUERY &&
                 escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
                 escape != RS8_GLIDE_WINDOW_QUERY && escape != RS8_GLIDE_WINDOW_ACTIVE &&
                 escape != RS8_GLIDE_WINDOW_BUFFER_QUERY &&
@@ -407,6 +408,14 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
+    if (escape == ND2_LFB_WINDOW565_QUERY) {
+        BOOL ok = enabled && primary->bpp == 16 && owner && !owner->failed && owner->glide_window565 &&
+                  primary->registers && !primary->registers[ND2_SCAN / 4] &&
+                  nd2_features2(primary->registers[ND2_GPU_FEATURES2 / 4], ND2_PIXEL_PIPE) &&
+                  nd2_features8(primary->registers[ND2_GPU_FEATURES8 / 4], ND2_GLIDE_WINDOW565);
+        EngReleaseSemaphore(lock);
+        return ok ? ND2_LFB_WINDOW565 : 0;
+    }
     if (escape == RS8_GLIDE_WINDOW_BUFFER_QUERY) {
         BOOL ok = enabled && primary->bpp == 32 && primary->glide_prefog && primary->argb &&
                   primary->glide_z24 && primary->glide_tmu && queue_supported(primary);
@@ -611,11 +620,14 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
                 const BOOL argb1555 = owner && owner->glide_1555;
                 const BOOL equations = owner && owner->glide_eq;
+                const BOOL window = request.version == ND2_LFB_WINDOW565;
+                const BOOL target = owner && (window ? glide_lfb565(owner, &request) : !owner->glide_window565);
 #else
                 const BOOL argb1555 = FALSE, equations = FALSE;
+                const BOOL window = FALSE, target = TRUE; // nd2_lfb_valid only accepts full-screen packets.
 #endif
                 ok = owner && !owner->failed && !primary->lfb_window && primary->bpp == 16 &&
-                     (argb1555 || (request.version == ND2_LFB_RAW ? owner->glide_stats :
+                     target && (window || argb1555 || (request.version == ND2_LFB_RAW ? owner->glide_stats :
                       request.version == ND2_LFB_REPLY || readback)) &&
                      (request.mode <= 4 || primary->glide_alpha) && (request.chroma <= 1 || range) &&
                      nd2_lfb_valid_h5(&request, primary->width, primary->height,

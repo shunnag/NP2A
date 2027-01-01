@@ -410,6 +410,14 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
             !rgb565 && !type && primary->bpp == 32 && primary->glide_prefog && primary->argb &&
             queue_supported(primary) && s->fpVidMem >= XPDM_HEAP)
             owner->glide_window_base = s->fpVidMem;
+        if (!(caps & (DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER)) &&
+            rgb565 && !type && primary->bpp == 16 && primary->glide_depth &&
+            s->fpVidMem >= XPDM_HEAP && queue_supported(primary) &&
+            (!zg || depth_surface8(&zg->ddpfSurface) == SURFACE_D16) &&
+            nd2_features8(primary->registers[ND2_GPU_FEATURES8 / 4], ND2_GLIDE_WINDOW565)) {
+            owner->glide_window565 = s->fpVidMem;
+            owner->glide_window_z16 = zg ? zg->fpVidMem : 0;
+        }
         owner->glide_z24 = owner->glide_chain32 && primary->glide_z24;
         owner->glide_prefog = owner->glide_z24 && primary->glide_prefog;
         owner->glide_chain4 = nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_SS4);

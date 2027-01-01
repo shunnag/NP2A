@@ -3466,6 +3466,60 @@ static void linear_writes(void)
     put(ND2_SCAN, 0);
     uint16_t *rgb = (uint16_t *)((uint8_t *)pixels + RGB);
     uint16_t *z = (uint16_t *)((uint8_t *)pixels + Z);
+    // An odd-width D16 window has padded rows independent of the
+    // desktop. Preserve the primary and both neighbouring words.
+    {
+        assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_GLIDE_WINDOW565));
+        ND2Lfb w = p;
+        w.version = ND2_LFB_WINDOW565;
+        w.width = w.right = 391;
+        w.height = w.bottom = 225;
+        w.pitch = 784;
+        w.z_pitch = 800;
+        w.left = w.top = w.origin = w.write_z = w.mode = 1;
+        w.depth = 1234;
+        w.compare = 3;
+        unsigned at = 224*392+390, aux = 224*400+390;
+        uint16_t *front = (uint16_t *)pixels;
+        front[at] = rgb[at-1] = rgb[at+1] = z[aux+1] = 0x3456;
+        rgb[at] = 31;
+        z[aux] = 65535;
+        assert(!nd2_lfb_active_valid(&device, &device.state, RGB, false, &w));
+        assert(!nd2_lfb_active_valid(&device, &device.state, 0, true, &w));
+        assert(bind_linear(w) == ND2_OK);
+        nd2_write(&device, address + 390*4, 4, 0x80ff0000);
+        assert(rgb[at] == 0x800f && z[aux] == 1234);
+        nd2_write(&device, address + 390*4, 4, 0x80ff0000);
+        assert(rgb[at] == 0xc007 && z[aux] == 1234);
+        assert(command(ND2_LFB_END) == ND2_OK);
+        w.depth++;
+        assert(bind_linear(w) == ND2_OK);
+        nd2_write(&device, address + 390*4, 4, 0xff00ff00);
+        assert(rgb[at] == 0xc007 && z[aux] == 1234);
+        assert(front[at] == 0x3456 && rgb[at-1] == 0x3456 && rgb[at+1] == 0x3456 && z[aux+1] == 0x3456);
+        assert(command(ND2_LFB_END) == ND2_OK);
+        for (unsigned i = 0; i < 9; ++i) {
+            ND2Lfb q = w;
+            switch (i) {
+            case 0: q.color = 0; break;
+            case 1: q.color = (3 << 20) - 4; break;
+            case 2: q.pitch = 780; break;
+            case 3: q.z = q.color; break;
+            case 4: q.window = q.z; break;
+            case 5: q.format = 0; q.layout = 4; break;
+            case 6: q.format = 2; q.layout = 8; break;
+            case 7: q.version = ND2_LFB_REPLY; break;
+            case 8: q.height = 769; break;
+            }
+            assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
+        }
+        w.format = 15;
+        w.mode = w.color = w.pitch = w.write_rgb = 0;
+        assert(bind_linear(w) == ND2_OK);
+        nd2_write(&device, address + 390*2, 2, 0x4321);
+        assert(rgb[at] == 0xc007 && z[aux] == 0x4321 && z[aux+1] == 0x3456);
+        assert(command(ND2_LFB_END) == ND2_OK);
+    }
     // Reject an inclusive box before either the RGB or depth write.
     // Each neighbouring colour differs in a single byte and still passes.
     assert(nd2_features4(get(ND2_GPU_FEATURES4), ND2_GLIDE_RANGE | ND2_GLIDE_STATS));

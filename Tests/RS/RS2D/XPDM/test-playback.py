@@ -1205,25 +1205,32 @@ with TemporaryDirectory() as folder:
             raise AssertionError("window texture or border error went undetected")
 
     # Blending 128/255 red and/or green over blue, once and twice.
-    client = [bytearray(3072) for _ in range(768)]
-    for y in range(225):
-        row = client[104+y]
-        row[432:1605] = bytes.fromhex("ff0000") * 391
-        if 8 <= y < 216:
-            colours = ("7f0000 7f0080 7f8000 7f8080" if y < 112 else "3f0000 3f00c0 3fc000 3fc0c0")
-            row[444:1596] = b"".join(bytes.fromhex(v) * 96 for v in colours.split())
-    client[105][1602:1605] = bytes.fromhex("00ff00")
-    client[328][1602:1605] = bytes.fromhex("3f00c0")
-    app["check_glide_winpipe"](client)
-    for x, y in ((144, 104), (534, 105), (147, 112), (148, 112), (244, 215), (244, 216), (534, 328)):
-        client[y][3*x] ^= 1
-        try:
-            app["check_glide_winpipe"](client)
-        except SystemExit:
-            pass
+    for narrow in (False, True):
+        if narrow:
+            top = "7b0000 7b0084 7b8200 7b8284"
+            bottom = "390000 3900c6 39c300 39c3c6"
         else:
-            raise AssertionError("window blend or edge error went undetected")
-        client[y][3*x] ^= 1
+            top = "7f0000 7f0080 7f8000 7f8080"
+            bottom = "3f0000 3f00c0 3fc000 3fc0c0"
+        client = [bytearray(3072) for _ in range(768)]
+        for y in range(225):
+            row = client[104+y]
+            row[432:1605] = bytes.fromhex("ff0000") * 391
+            if 8 <= y < 216:
+                colours = top if y < 112 else bottom
+                row[444:1596] = b"".join(bytes.fromhex(v) * 96 for v in colours.split())
+        client[105][1602:1605] = bytes.fromhex("00ff00")
+        client[328][1602:1605] = bytes.fromhex(bottom.split()[1])
+        app["check_glide_winpipe"](client, narrow)
+        for x, y in ((144, 104), (534, 105), (147, 112), (148, 112), (244, 215), (244, 216), (534, 328)):
+            client[y][3*x] ^= 1
+            try:
+                app["check_glide_winpipe"](client, narrow)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError("window blend or edge error went undetected")
+            client[y][3*x] ^= 1
 
     # Check the three expected stencil outcomes independently.
     pixels = ("f0d764 c1f689 8ff6df 77d7ff 6994ff ab7feb ff91bb ff9b71 "
@@ -2857,15 +2864,19 @@ with TemporaryDirectory() as folder:
     winpipe = [*winbuf[:-1], "--glide-winpipe"]
     pipeline = app["options"](winpipe)
     assert pipeline.glide_mode == "winpipe" and pipeline.glide_winpipe and not pipeline.glide_winbuf
+    winpipe16 = [*winbuf[:-1], "--glide-winpipe16"]
+    narrow = app["options"](winpipe16)
+    assert narrow.glide_mode == "winpipe16" and narrow.glide_winpipe16 and not narrow.glide_winpipe
     window = app["options"](winbuf)
     assert window.glide_mode == "winbuf" and window.glide_winbuf and not window.glide_buffer
     for invalid in (["--flips"], ["--gpu-log", str(log.with_suffix(".winbuf.log"))]):
         bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *winbuf, *invalid],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
         assert bad.returncode == 2 and b"Windowed Glide uses blits" in bad.stderr, bad.stderr
-        bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *winpipe, *invalid],
-                             capture_output=True, env={**os.environ, "LC_ALL": "C"})
-        assert bad.returncode == 2 and b"Windowed Glide uses blits" in bad.stderr, bad.stderr
+        for opts in (winpipe, winpipe16):
+            bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *opts, *invalid],
+                                 capture_output=True, env={**os.environ, "LC_ALL": "C"})
+            assert bad.returncode == 2 and b"Windowed Glide uses blits" in bad.stderr, bad.stderr
     mesa_window = [*window_args, "--glide-fd", "16100", "--llvm-mingw", folder,
                    "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-window"]
     window = app["options"](mesa_window)
@@ -3000,7 +3011,7 @@ with TemporaryDirectory() as folder:
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
         assert bad.returncode == 2 and b"--glide-api 21 uses" in bad.stderr, bad.stderr
-    for other in ("--glide-buffer15", "--glide-winbuf", "--glide-winpipe", "--glide-nobuffer", "--glide-uma", "--glide-tall", "--glide-notall"):
+    for other in ("--glide-buffer15", "--glide-winbuf", "--glide-winpipe", "--glide-winpipe16", "--glide-nobuffer", "--glide-uma", "--glide-tall", "--glide-notall"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "16100", "--glide-api", "3",
                               "--glide-buffer", other], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})
@@ -3213,6 +3224,7 @@ with TemporaryDirectory() as folder:
         (["--glide-buffer"], b"--glide-buffer requires"),
         (["--glide-winbuf"], b"--glide-winbuf requires"),
         (["--glide-winpipe"], b"--glide-winpipe requires"),
+        (["--glide-winpipe16"], b"--glide-winpipe16 requires"),
         (["--glide-buffer15"], b"--glide-buffer15 requires"),
         (["--glide-nobuffer"], b"--glide-nobuffer requires"),
         (["--glide-tall"], b"--glide-tall requires"),

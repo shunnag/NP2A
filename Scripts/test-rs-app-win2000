@@ -1564,19 +1564,25 @@ def check_glide_prefog(rows):
 GLIDE_BUFFER_BGR = [bytes.fromhex(rgb) for rgb in "63ae21 a5c731 ceef63 defbb5 b5ebff 5aa2ff 5249e7 7b3494".split()]
 
 
-def check_glide_winpipe(rows):
+def check_glide_winpipe(rows, rgb565=False):
     require(len(rows) == 768, "Expected a 1024x768 Glide 3 desktop")
-    blue = bytes.fromhex("ff0000")
+    def pixel(b, g, r):
+        if rgb565:
+            b, g, r = b >> 3, g >> 2, r >> 3
+            return bytes((b << 3 | b >> 2, g << 2 | g >> 4, r << 3 | r >> 2))
+        return bytes((b, g, r))
+
+    blue = pixel(255, 0, 0)
     for y in range(225):
         expected = blue * 391
         if 8 <= y < 216:
             # Alpha 128 over blue with one or two writes.
             ink = 128 if y < 112 else 192
-            bands = b"".join(bytes((255-ink, ink if i & 2 else 0, ink if i & 1 else 0)) * 96
+            bands = b"".join(pixel(255-ink, ink if i & 2 else 0, ink if i & 1 else 0) * 96
                              for i in range(4))
             expected = blue * 4 + bands + blue * 3
         elif y in (1, 224):
-            expected = blue * 390 + bytes.fromhex("00ff00" if y == 1 else "3f00c0")
+            expected = blue * 390 + (pixel(0, 255, 0) if y == 1 else pixel(63, 0, 192))
         row = rows[104 + y]
         require(len(row) == 3072 and row[144*3:535*3] == expected, f"Glide 3 window pipeline mismatch in row {y}")
     print("Glide 3 window pipeline: all 87,975 client pixels match")
@@ -1691,7 +1697,7 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                 palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False,
                 fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False, mp=False, chroma_range=False,
                 texchroma=False, stipple=False, pointcast=False, fxt1=False, dxt=False, video=False, uma=False, big=False, combine=False,
-                rgba=False, pixel=False, prefog=False, aux32=False, pipe32=False, buffer=False, winbuf=False, winpipe=False,
+                rgba=False, pixel=False, prefog=False, aux32=False, pipe32=False, buffer=False, winbuf=False, winpipe=False, winpipe16=False,
                 argb1555=False, blend16=False, ss2=False, ss2a1=False, ss2a8=False,
                 ss4=False, ss4a1=False, ss4a8=False, ss8=False, ss8a1=False, ss8a8=False, restore=False):
     # Independent colour oracle. The guest also reads the lockable
@@ -1701,8 +1707,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
     if blend16:
         return check_glide_blend16(list(screen_rows(image, 640, 480)))
     rows = list(screen_rows(image, 1024, 768))
-    if winpipe:
-        return check_glide_winpipe(rows)
+    if winpipe or winpipe16:
+        return check_glide_winpipe(rows, winpipe16)
     if winbuf:
         return check_glide_winbuf(rows)
     if buffer:
@@ -3382,7 +3388,7 @@ def playback(args, binary, path, cpu_profile=None):
                     ss8=args.glide_ss8, ss8a1=args.glide_ss8a1, ss8a8=args.glide_ss8a8,
                     prefog=args.glide_prefog, aux32=args.glide_aux32, pipe32=args.glide_pipe32,
                     buffer=args.glide_buffer or args.glide_tall or args.glide_notall, winbuf=args.glide_winbuf,
-                    winpipe=args.glide_winpipe, uma=args.glide_uma, big=args.glide_big, combine=args.glide_combine, restore=args.glide_restore)
+                    winpipe=args.glide_winpipe, winpipe16=args.glide_winpipe16, uma=args.glide_uma, big=args.glide_big, combine=args.glide_combine, restore=args.glide_restore)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout or args.glide_history, glide_front=args.glide_front,
@@ -3405,7 +3411,7 @@ def playback(args, binary, path, cpu_profile=None):
                      glide_ss8=args.glide_ss8, glide_ss8a1=args.glide_ss8a1, glide_ss8a8=args.glide_ss8a8,
                      glide_prefog=args.glide_prefog, glide_aux32=args.glide_aux32, glide_pipe32=args.glide_pipe32,
                      glide_buffer=args.glide_buffer or args.glide_notall, glide_tall=args.glide_tall,
-                     glide_buffer15=args.glide_buffer15, glide_winbuf=args.glide_winbuf, glide_winpipe=args.glide_winpipe,
+                     glide_buffer15=args.glide_buffer15, glide_winbuf=args.glide_winbuf, glide_winpipe=args.glide_winpipe or args.glide_winpipe16,
                      glide_uma=args.glide_uma, glide_big=args.glide_big,
                      glide_combine=args.glide_combine,
                      glide_legacy=args.glide_legacy, glide_stats_api=args.glide_api if args.glide_stats else 0,
@@ -3650,6 +3656,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-tall", action="store_true", help="draw to 1024-square Glide 3 texture and depth buffers")
     p.add_argument("--glide-notall", action="store_true", help="verify that rejecting tall buffers preserves both bindings")
     p.add_argument("--glide-winpipe", action="store_true", help="check pipelined Glide 3 writes on a 32-bit 1024x768 desktop")
+    p.add_argument("--glide-winpipe16", action="store_true", help="check pipelined Glide 3 writes in a temporary 1024x768 RGB565 mode")
     p.add_argument("--glide-winbuf", action="store_true", help="check a Glide 3 texture in a window on a 1024x768 desktop")
     p.add_argument("--glide-buffer15", action="store_true", help="check Glide 3 ARGB1555 texture colour, alpha and D16")
     p.add_argument("--glide-buffer", action="store_true", help="check Glide 3 texture colour and depth buffers")
@@ -3850,6 +3857,8 @@ def options(argv=None, *, training=False):
         p.error("--glide-notall requires --glide-api 3")
     if args.glide_winpipe and args.glide_api != 3:
         p.error("--glide-winpipe requires --glide-api 3")
+    if args.glide_winpipe16 and args.glide_api != 3:
+        p.error("--glide-winpipe16 requires --glide-api 3")
     if args.glide_winbuf and args.glide_api != 3:
         p.error("--glide-winbuf requires --glide-api 3")
     if args.glide_buffer15 and args.glide_api != 3:
@@ -3884,7 +3893,7 @@ def options(argv=None, *, training=False):
         p.error("--glide-clip requires --glide-api 2 or 21")
     for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "pointcast", "fxt1", "dxt",
                  "video", "ss2", "ss2a1", "ss2a8", "ss4", "ss4a1", "ss4a8", "ss8", "ss8a1", "ss8a8",
-                 "argb1555", "blend16", "rgba", "pixel", "prefog", "aux32", "pipe32", "buffer", "buffer15", "winbuf", "winpipe",
+                 "argb1555", "blend16", "rgba", "pixel", "prefog", "aux32", "pipe32", "buffer", "buffer15", "winbuf", "winpipe", "winpipe16",
                  "nobuffer", "tall", "notall", "uma", "big", "combine", "nocombine", "range", "texchroma",
                  "legacy", "scanout", "history", "history32", "nohistory32",
                  "stats", "stats32", "nostats32", "stipple", "stipple32", "nostipple32", "raw32", "noraw32",
@@ -4034,7 +4043,7 @@ def options(argv=None, *, training=False):
         p.error(f"{args.rsdx9_mode.title()} uses windowed blits. Omit --flips and --gpu-log")
     if (args.rsdx8_mode == "aawin" or args.rsdx9_aawin) and (args.flips or args.gpu_log):
         p.error("Windowed AA uses blits. Omit --flips and --gpu-log for windowed AA tests")
-    if (args.glide_winbuf or args.glide_winpipe) and (args.flips or args.gpu_log):
+    if (args.glide_winbuf or args.glide_winpipe or args.glide_winpipe16) and (args.flips or args.gpu_log):
         p.error("Windowed Glide uses blits. Omit --flips and --gpu-log")
     if args.glide_mesafx_window and (args.flips or args.gpu_log):
         p.error("Windowed MesaFX uses blits. Omit --flips and --gpu-log")

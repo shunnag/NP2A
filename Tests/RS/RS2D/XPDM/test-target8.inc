@@ -252,6 +252,44 @@ static void test_lfb9(void)
     assert(!BEGIN9() && !p.z && !p.z_pitch);
 #undef BEGIN9
     puts("Glide 3: registered ARGB lock windows, device-owned D24S8 and stale handles OK");
+    f.glide_chain32 = f.glide_rgba = f.glide_z24 = f.glide_prefog = FALSE;
+    f.target.rgb565 = TRUE;
+    f.glide_window565 = f.target.base;
+    f.glide_window_z16 = f.target.depth = depth;
+    f.zHandle = z;
+    Surface8 *color = surface8(&f, back), *zs = surface8(&f, z);
+    assert(color && zs);
+    f.target.pitch = color->pitch = 1280;
+    f.target.zPitch = zs->pitch = 1312;
+    zs->depth = SURFACE_D16;
+    p = (ND2Lfb){.version=ND2_LFB_WINDOW565, .window=source, .stride=2048, .width=640, .height=480,
+                 .color=FB_SIZE, .pitch=1280, .z=depth, .z_pitch=1312};
+    assert(glide_lfb565(&f, &p));
+    ++p.color;
+    assert(!glide_lfb565(&f, &p));
+    --p.color;
+    ++p.z;
+    assert(!glide_lfb565(&f, &p));
+    --p.z;
+    ++f.glide_window565;
+    assert(!glide_lfb565(&f, &p));
+    --f.glide_window565;
+    ++f.glide_window_z16;
+    assert(!glide_lfb565(&f, &p));
+    --f.glide_window_z16;
+    p.z = p.z_pitch = 0;
+    assert(glide_lfb565(&f, &p));
+    ++p.window;
+    assert(!glide_lfb565(&f, &p));
+    --p.window;
+    p.format = 15;
+    p.color = p.pitch = 0;
+    p.z = depth;
+    p.z_pitch = 1312;
+    assert(glide_lfb565(&f, &p));
+    forget8(&f, key, source);
+    assert(!glide_lfb565(&f, &p));
+    puts("Glide 3: windowed RGB565 and lockable D16 surfaces OK");
 }
 
 // All nonempty rectangles on a 3x2 image with padding on both

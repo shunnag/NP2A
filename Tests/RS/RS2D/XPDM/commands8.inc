@@ -297,10 +297,47 @@ static DWORD address8(const void *p)
 #ifdef RS_XPDM_GLIDE_8888
 #include "nd2_lfb.h"
 
-// A lock binds either a flip-chain page or the context's original
-// window back buffer. The depth allocation
-// is not lockable and its address never comes from the desktop escape.
-// Match the discard mapping against this device's registered textures.
+// Both mappings must refer to the live discard texture, even if an
+// older surface of the same size has been released and reused.
+static BOOL glide_lfb_texture9(Frame *f, const ND2Lfb *p, DWORD bytes)
+{
+    DWORD format = bytes == 4 ? RS8_8888 : RS8_565;
+    for (unsigned i = 0; i < f->used; ++i) {
+        const RS8Image *image = f->images + i;
+        if (f->keys[i] && !f->cube[i] && !f->volume_depth[i] && image->levels == 1 &&
+            image->format == format && image->width >= p->width && image->height >= p->height &&
+            image->offset[0] == p->window && rs8_pitch_at(image, 0) == p->stride &&
+            *image_link8(f, f->keys[i]) == i + 1) return TRUE;
+    }
+    return FALSE;
+}
+
+// RGB565 and D16 are both lockable. A client can pass either
+// mapping alone or the pair, but never a desktop or texture target.
+static BOOL glide_lfb565(Frame *f, const ND2Lfb *p)
+{
+    const Render *r = &f->target;
+    Surface8 *c = surface8(f, f->handle);
+    if (p->version != ND2_LFB_WINDOW565 || f->failed || f->inside || f->dirty || f->recording ||
+        f->pending_target || f->sampling.type || f->extra_bound || f->fp_bound || f->fp_target ||
+        f->alpha_target || f->packed_depth || f->glide_front || f->glide_aux ||
+        f->glide_1555 || f->glide_rgba || !r->rgb565 || !f->glide_window565 ||
+        f->glide_window565 != r->base || f->glide_window_z16 != r->depth ||
+        r->draw.width != p->width || r->draw.height != p->height ||
+        !c || c->depth || c->alpha || c->offscreen || c->plain || c->sample_type || c->fp ||
+        c->base != r->base || c->pitch != r->pitch || c->width != p->width || c->height != p->height ||
+        (p->format != 15 && (p->color != r->base || p->pitch != r->pitch))) return FALSE;
+    if (p->z) {
+        Surface8 *z = surface8(f, f->zHandle);
+        if (!z || z->depth != SURFACE_D16 || z->sample_type || z->base != r->depth ||
+            z->pitch != r->zPitch || z->width != p->width || z->height != p->height ||
+            p->z != r->depth || p->z_pitch != r->zPitch) return FALSE;
+    }
+    return glide_lfb_texture9(f, p, nd2_lfb_size(p->format));
+}
+
+// A 32-bit lock binds either a flip-chain page or the original window
+// back buffer. D24S8 is not lockable, so the driver supplies its address.
 static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWORD scan)
 {
     const Render *r = &f->target;
@@ -333,19 +370,10 @@ static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWO
         p.z_pitch = r->zPitch;
     } else if (f->packed_depth || f->zHandle || r->zPitch) return FALSE;
     if (!nd2_lfb_valid32(&p, desktop_width, desktop_height, scan, texture_end9())) return FALSE;
-    DWORD format = nd2_lfb_size32(p.format) == 4 ? RS8_8888 : RS8_565;
-    for (unsigned i = 0; i < f->used; ++i) {
-        const RS8Image *image = f->images + i;
-        if (f->keys[i] && !f->cube[i] && !f->volume_depth[i] && image->levels == 1 &&
-            image->format == format && image->width >= width && image->height >= height &&
-            image->offset[0] == p.window && rs8_pitch_at(image, 0) == p.stride &&
-            *image_link8(f, f->keys[i]) == i + 1) {
-            request->z = p.z;
-            request->z_pitch = p.z_pitch;
-            return TRUE;
-        }
-    }
-    return FALSE;
+    if (!glide_lfb_texture9(f, &p, nd2_lfb_size32(p.format))) return FALSE;
+    request->z = p.z;
+    request->z_pitch = p.z_pitch;
+    return TRUE;
 }
 
 static BYTE *glide_heap9(void);
