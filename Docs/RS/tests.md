@@ -197,7 +197,8 @@ Scripts/test-rs-app-win2000 --defaults --disk "$SYSTEM_DISK" --expect-size 800x6
 
 - `underruns` は音声キューが不足した回数、`frames dropped` は捨てた音声フレーム数です。`Padded audio` は不足分を無音で補った長さです。音声をミュートした試験でも集計します。
 - `Renderer timing` の `framesNotShown` は Metal が取り込む前に後続の画面に置き換わった発行分です。`droppedPresents` は混雑や描画先の不足で描画できなかった回数で、同じ画面の再試行もあります。両方を足して映像の欠落数にはできません。
-- `--presentation-window` では `Window timing` の `windowRefreshes`、`windowDraws`、`windowRetries` が実ウインドウの区間です。同じ行のほかの値は起動からの集計です。旧版から届かなかった項目は省きます。
+- `--presentation-window` では `Window timing` の `windowRefreshes`、`windowDraws`、`windowRetries` が実ウインドウの区間です。`framesPublished` は再生開始時の発行数を引いた値です。ほかの値は描画側の累計で、起動直後の 1 枚を含む場合があります。旧版から届かなかった項目は省きます。
+- `draws` は描画の送信回数です。実際に表示された画像は `--presentation-window --flips --gpu-log` と [`--delivery`](../../Scripts/report-rs-gpu) で、Metal から表示時刻が返ったものを数えます。
 
 ### 起動後の画面が進まないとき
 
@@ -246,7 +247,8 @@ Scripts/test-rs-release --all-cores --stress 12800 --freedos "$media/fd98_2hd.im
   --freedos-hdi "$media/fd98_hd_250m.hdi" --elks "$media/fd1232-pc98.img"
 ```
 
-リリース後の本流の修正を先に取り込んだ場合は、`--shared-main` で [`SHARED_TIP`](../../Scripts/export-rs) と比較できます。検査器、起動ディスクの生成コード、依存先が公開時と同じこと、80286 の実装が RS と一致することを確認します。ビルド24への移行時点では両方の比較先は同じです。
+リリース後の本流の修正を先に取り込んだ場合は、`--shared-main` で [`SHARED_TIP`](../../Scripts/export-rs) と比較できます。検査器、起動ディスクの生成コード、依存先が公開時と同じこと、80286 の実装が RS と一致することを確認します。ビルド24の公開版は `ca946a28`、N98 第7版と VSIRRCHK の手順を含む共通の `main` は `77362000` です。
+`Scripts/benchmark-core` が使う検査コードは公開版に固定します。別に起動する DOS 用プログラム群（`Tests/CoreBench/DOS`）は、共通の `main` と RS でソースが完全に一致することを検査します。
 
 2.4576 MHz×8、44,100 HzでPC-9821の81項目に画面診断と音楽を加えます。`--all-cores` では80286とV30でも各38項目を実行します。2行目は[4通りのOS起動](#機種別のosとディスク)も各CPUで比較します。実行時間を比較するときは `--repeat 5 --show-samples` を付けます。計時の対象は指定した基準とRS有効時のPC-9821です。
 

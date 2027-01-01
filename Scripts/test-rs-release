@@ -21,10 +21,13 @@ def build(tmp, revision, label):
     if revision != RELEASE:
         run(ROOT, "git", "merge-base", "--is-ancestor", RELEASE, revision)
         # All three binaries and the input disks must still use the
-        # release verifier. Vector and device tests have their own drivers.
+        # release verifier. Other suites have independent entry points.
+        # The DOS runner copies DOS/main.c while benchmark-core copies
+        # main.c and inspect.c at the root of Tests/CoreBench.
+        run(ROOT, "git", "diff", "--exit-code", revision, "--", "Tests/CoreBench/DOS")
         run(ROOT, "git", "diff", "--exit-code", RELEASE, revision, "--", "Vendor",
             "Scripts/benchmark-core", "Tests/CoreBench", ":(exclude)Tests/CoreBench/Vectors",
-            ":(exclude)Tests/CoreBench/Devices")
+            ":(exclude)Tests/CoreBench/Devices", ":(exclude)Tests/CoreBench/DOS")
         for source in ("i286c.c", "i286c_mn.c"):
             path = "Sources/NP2Core/patched/i286c/" + source
             require(run(ROOT, "git", "show", f"{revision}:{path}") == (ROOT / path).read_bytes(),
