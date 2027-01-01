@@ -1,4 +1,4 @@
-# Run N98 under PC-98 DOS
+# Run N98 and G98 under PC-98 DOS
 
 [Core performance and compatibility](performance.md) · [日本語](../ja/dos.md) · [Source](../../Tests/CoreBench/DOS)
 
@@ -72,3 +72,22 @@ With the internal BIOS at 24 kHz, [core 0dfd51c6](https://github.com/shunnag/NP2
 | 96 | 43,555–43,557 | 791–794 | 3,633–3,634 |
 
 All times in this table are NP2A ARTIC ticks. The nominal 8 of 440 lines (1.82%) agree with [NP21/W's hardware survey](https://simk98.github.io/np21w/docs/vsync.html). IRQ2 follows the leading edge used by most systems surveyed. The Xa10/C and Xe10 trailing-edge variants remain outside this model. Horizontal blank lasts 26 of 106 character periods. Bit 6 follows the [NEC status register description](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107). N98 has yet to be measured on a physical PC-98.
+
+## Compare the two panels with G98
+
+Start `G98 /V` in standard 80-column text DOS. Press a key when done. `G98 /A` returns automatically after a short display. Without arguments G98 only prints usage. Both tests select 640 × 400 digital colour and **overwrite graphics page 0**. G98 returns to text and leaves the new picture, palette and drawing settings in place.
+
+The CPU draws the left panel and the GDC draws the right. Check the ends of the spokes inside the octagon, the dashed lines and the colours. Numbers below the stripes give their width in dots. If only one orientation looks wrong, also check scanout and display scaling.
+
+- Look for `B/R/G sums=2888CF81FEB1 diff bytes=0000` and `G98:OK`. For each plane G98 reads the first 32,000 bytes as words. It rotates the running 16-bit sum left one bit before adding each word.
+- `diff bytes` counts mismatches between the two 288 × 208 panels across three planes. G98 reports the first right-hand address and both bytes. The display may still show errors with matching sums. Record the machine, CPU, GDC, clock rate, DOS version, full output and a photograph.
+- `t` is in hexadecimal ARTIC ticks. The left measurement includes arithmetic and VRAM writes for 341 single-plane lines. The right includes submitting the same number of lines and waiting for completion. Both exclude background setup and verification. Relative speeds depend on this picture and command sequence.
+
+```sh
+Scripts/test-core-dos --display --output G98.COM --kit G98.zip
+Scripts/test-core-dos --display --freedos /path/to/fd98_2hd.img \
+    --freedos-hdi /path/to/fd98_hd_250m.hdi --capture G98.png \
+    --multiplier 1 --multiplier 8 --multiplier 96
+```
+
+The Mac computes each point directly from the slope. It checks all 96,000 VRAM bytes and all 256,000 output pixels twice, eight frames apart. `--capture` saves the first verified frame after all tests pass. The runner compares the entire cloned disk before and after each test. Before the [line fix](../../Patches/NP2kai/0194-gdc-line-steps.patch) the emulator differed in 4,414 bytes and 6,736 pixels. The corrected code matched across 108 configurations. Measurements on a physical PC-98 are pending.

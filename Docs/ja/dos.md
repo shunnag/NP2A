@@ -1,4 +1,4 @@
-# N98 で PC-98 の DOS を検査する
+# N98 と G98 で PC-98 の DOS を検査する
 
 [コアの性能と互換性](performance.md) · [English](../en/dos.md) · [ソース](../../Tests/CoreBench/DOS)
 
@@ -72,3 +72,22 @@ Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
 | 96 | 43,555〜43,557 | 791〜794 | 3,633〜3,634 |
 
 表は NP2A の測定値で、単位は ARTIC カウントです。24 kHz で同期 8 行を全 440 行で割った約 1.82% は [NP21/W の実機調査](https://simk98.github.io/np21w/docs/vsync.html)と整合します。IRQ2 は多数の機種と同じく同期開始時です。Xa10/C や Xe10 の異なる割り込み位置は再現していません。水平帰線は 106 文字分のうち 26 文字分で、[NEC の仕様書](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107) に沿ってビット 6 で示します。実機での N98 の測定は未実施です。
+
+## G98 で表示を比べる
+
+80 桁のテキスト DOS から `G98 /V` を実行し、確認が済んだらキーを押します。`G98 /A` は短く表示した後、自動で戻ります。引数がないと使い方だけを表示します。どちらの検査も 640 × 400 ドットのデジタル 8 色に切り替え、**グラフィックのページ 0 を上書き**します。終了時はテキストに戻ります。元の画像、パレットや描画設定は復元しません。
+
+左は CPU、右は GDC が同じ図を描きます。放射線が八角形から突き抜けていないか、破線と色は左右で同じかを見ます。最下段の数字は白黒の縞の幅をドットで表します。縦縞だけ、または横縞だけが崩れる場合は、画像の拡大や表示の読み出しも確認してください。
+
+- 正常時は `B/R/G sums=2888CF81FEB1 diff bytes=0000` と `G98:OK` です。各プレーンの先頭 32,000 バイトをワード単位で読み、累計を 1 ビット左回転して次の値を足します。
+- `diff bytes` は 288 × 208 ドットの左右の図を 3 プレーンで比較した不一致数です。差があると右側の最初の番地と左右の値も表示します。検査値が一致しても画面に乱れがあれば、実機の型番、CPU、GDC、クロック、DOS、出力全文と写真を記録してください。
+- `t` は 16 進の ARTIC カウントです。左は 341 本分の計算と VRAM 更新、右は同数の描画命令の送信と完了待ちを含みます。背景や比較の処理時間は除きます。CPU と GDC の速度比は、この図と送信手順に依存します。
+
+```sh
+Scripts/test-core-dos --display --output G98.COM --kit G98.zip
+Scripts/test-core-dos --display --freedos /path/to/fd98_2hd.img \
+    --freedos-hdi /path/to/fd98_hd_250m.hdi --capture G98.png \
+    --multiplier 1 --multiplier 8 --multiplier 96
+```
+
+Mac 側では別途、各点の座標を傾きから直接求めます。実行中の VRAM 全 96,000 バイトと表示用バッファの全 256,000 画素を 8 フレーム空けて 2 回比較します。`--capture` は最初に合格した画面を全試験後に保存します。テスト用の複製ディスクは実行前後に全体を照合します。[直線の修正](../../Patches/NP2kai/0194-gdc-line-steps.patch)前のコアでは 4,414 バイト、6,736 画素が異なり、修正後の 108 条件ではいずれも差がありません。実機での G98 の測定は未実施です。

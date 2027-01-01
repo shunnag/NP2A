@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build N98.COM or check it on private copies of pinned FreeDOS(98) images.
+"""Build N98.COM or G98.COM, or check either on private copies of pinned FreeDOS(98) images.
 
 Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 """
@@ -21,7 +21,7 @@ DOS = BENCH["TEST"] / "DOS"
 KEEP = b"N98 must preserve this existing DOS file.\r\n"
 
 
-def install(disk, hdi, program, arguments, v30=False, collision=False):
+def install(disk, hdi, program, arguments, v30=False, collision=False, display=False):
     """Only called on fresh copies of the two exact 20220123 FreeDOS(98) images."""
     # PC-98 HDI header plus one 8 x 17 x 512-byte cylinder before the volume.
     base = 0x12000 if hdi else 0
@@ -62,7 +62,8 @@ def install(disk, hdi, program, arguments, v30=False, collision=False):
             f.write(body)
             struct.pack_into("<I", listing, pos + 28, len(body))
 
-        replace(b"AUTOEXECBAT", b"@echo off\r\nN98 " + arguments.encode("ascii") +
+        name = b"G98" if display else b"N98"
+        replace(b"AUTOEXECBAT", b"@echo off\r\n" + name + b" " + arguments.encode("ascii") +
                 b"\r\nif errorlevel 1 echo N98:BAD\r\necho N98:DONE\r\n")
         if v30:  # Keep 286-only XMS code out of this 8086-compatible boot.
             replace(b"FDCONFIGSYS", b"FILES=20\r\nBUFFERS=6\r\n")
@@ -79,7 +80,7 @@ def install(disk, hdi, program, arguments, v30=False, collision=False):
             f.seek(data + (c - 2) * cluster)
             f.write(program[i * cluster:(i + 1) * cluster])
         listing[pos:pos+32] = bytes(32)
-        listing[pos:pos+12] = b"N98     COM\x20"
+        listing[pos:pos+12] = name + b"     COM\x20"
         struct.pack_into("<HHI", listing, pos + 24, 0x5e21, free[0], len(program))
         marker = None
         if collision:
@@ -99,7 +100,7 @@ def install(disk, hdi, program, arguments, v30=False, collision=False):
         return root, len(listing), marker, listing[pos+32:pos+64], fat0, bytes(fat) * copies
 
 
-def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, collision=False, readonly=None):
+def clone(directory, source, bus):
     hdi = bus != "fd"
     disk = directory / ("boot.hdi" if hdi else "boot.hdm")
     # APFS clone where possible, ordinary private copy across volumes.
@@ -108,6 +109,57 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
     if disk.samefile(source) or BENCH["disk_hash"](disk) != BENCH["SYSTEMS"]["freedos_hdi" if hdi else "freedos"]:
         raise ValueError("expected an unmodified FreeDOS(98) 20220123 image")
     disk.chmod(0o600)
+    return disk
+
+
+def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
+                program, card, memory, rgb, args="/A"):
+    disk = clone(directory, source, bus)
+    install(disk, bus != "fd", program, args, cpu == "v30", display=True)
+    before = BENCH["disk_hash"](disk)
+    valid = args.strip().upper() in ("/V", "/A")
+    raw = directory / "chart.bin"
+    cmd = [exe, cpu, directory, disk, bus, chip, clock, str(multiplier)]
+    if valid:
+        cmd.append(raw)
+        if args.strip().upper() == "/V":
+            cmd.append("key")  # Wait longer than /A before pressing Space.
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
+    if BENCH["disk_hash"](disk) != before:
+        raise SystemExit(f"G98 modified the guest disk on {bus}")
+    info = f"{cpu} {bus} {chip} {clock} x{multiplier} {args}"
+    if not valid:
+        if (r.returncode != 1 or "G98:USAGE" not in r.stdout or "G98:BEGIN" in r.stdout or
+                "N98:BAD" not in r.stdout or "N98:DONE" not in r.stdout):
+            raise SystemExit(f"Unexpected option handling for {info}\n{r.stdout}")
+        return
+    sums = "".join(f"{word:04X}" for word in card["signatures"](memory))
+    required = ("G98:BEGIN", "G98:READY", f"B/R/G sums={sums} diff bytes=0000", "G98:OK", "N98:DONE")
+    ticks = re.findall(r"^(?:CPU software|GDC FIGD\+wait) t=([0-9A-F]{6})$", r.stdout, re.M)
+    if (r.returncode or not raw.is_file() or any(s not in r.stdout for s in required) or
+            len(ticks) != 2 or not all(int(t, 16) for t in ticks)):
+        raise SystemExit(f"G98 failed on {info}\n{r.stdout}")
+    data = raw.read_bytes()
+    if len(data) != len(memory) + len(rgb):
+        raise SystemExit(f"Wrong frame size on {info}")
+    vram, frame = data[:len(memory)], data[len(memory):]
+    if vram != memory:
+        off = next(i for i in range(len(memory)) if vram[i] != memory[i])
+        segment = card["PLANES"][off // 32000]
+        raise SystemExit(f"{info} at {segment:04X}:{off % 32000:04X}: {vram[off]:02X} != {memory[off]:02X}")
+    if frame != rgb:
+        off = next(i for i in range(len(rgb)) if frame[i] != rgb[i]) // 3
+        pos = off * 3
+        raise SystemExit(f"{info} at ({off % 640},{off // 640}): "
+                         f"{frame[pos:pos+3].hex()} != {rgb[pos:pos+3].hex()}")
+    print(r.stdout.splitlines()[0], args, f"CPU={int(ticks[0], 16)} GDC={int(ticks[1], 16)} "
+          "VRAM=96000 pixels=256000 OK", flush=True)
+    return frame
+
+
+def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, collision=False, readonly=None):
+    disk = clone(directory, source, bus)
+    hdi = bus != "fd"
     args = "/W" if collision else "/W /G /X /L" + (" /P /C" if cpu == "ia32" else "")
     if readonly is not None:
         args = readonly
@@ -199,10 +251,11 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
           f"high={int(pulse[1], 16)} H={hm}/{hs} V={vm}/{vs}", flush=True)
 
 
-def write_kit(path, program):
+def write_kit(path, program, display=False):
     """Produce the same small 8.3 archive each time, with DOS text line endings."""
-    files = {"N98.COM": program}
-    for src, name, encoding in ((DOS / "readme.txt", "README.TXT", "cp932"),
+    files = {"G98.COM" if display else "N98.COM": program}
+    guide = "g98.txt" if display else "readme.txt"
+    for src, name, encoding in ((DOS / guide, "README.TXT", "cp932"),
                                 (ROOT / "LICENSE", "COPYING.TXT", "ascii")):
         files[name] = src.read_text(encoding="utf-8").replace("\n", "\r\n").encode(encoding)
     files["SHA256.TXT"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\r\n"
@@ -217,8 +270,10 @@ def write_kit(path, program):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output", type=Path, help="create a standalone N98.COM without overwriting a file")
-    p.add_argument("--kit", type=Path, help="create a ZIP with N98.COM and DOS-readable instructions")
+    p.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
+    p.add_argument("--capture", type=Path, help="save the first verified G98 frame as a PNG")
+    p.add_argument("--output", type=Path, help="create a standalone DOS executable without overwriting a file")
+    p.add_argument("--kit", type=Path, help="create a ZIP with a COM file and DOS-readable instructions")
     p.add_argument("--freedos", type=Path, help="FreeDOS(98) 20220123 fd98_2hd.img")
     p.add_argument("--freedos-hdi", type=Path, help="FreeDOS(98) 20220123 FD98_HD_250M.hdi")
     p.add_argument("--multiplier", type=int, action="append",
@@ -234,15 +289,24 @@ def main():
         media["hdd"] = media["scsi"] = options.freedos_hdi.resolve(strict=True)
     if not options.output and not options.kit and not media:
         p.error("provide --output, --kit, --freedos or --freedos-hdi")
-    program = BENCH["assemble_text"](DOS / "n98.S")
-    if not 0 < len(program) <= 32768:
-        raise ValueError("N98.COM must leave room for buffers and the stack")
-    print(f"N98.COM: {len(program)} bytes, SHA-256 {hashlib.sha256(program).hexdigest()}", flush=True)
+    if options.capture and (not options.display or not media):
+        p.error("--capture requires --display and a FreeDOS(98) image")
+    if options.display:
+        card = runpy.run_path(str(DOS / "chart.py"))
+        with tempfile.TemporaryDirectory(prefix="g98-asm-") as tmp:
+            program, memory, rgb = card["build"](BENCH["assemble_text"], DOS, Path(tmp))
+        name = "G98"
+    else:
+        program = BENCH["assemble_text"](DOS / "n98.S")
+        if not 0 < len(program) <= 32768:
+            raise ValueError("N98.COM must leave room for buffers and the stack")
+        name = "N98"
+    print(f"{name}.COM: {len(program)} bytes, SHA-256 {hashlib.sha256(program).hexdigest()}", flush=True)
     if options.output:
         with options.output.open("xb") as output:
             output.write(program)
     if options.kit:
-        write_kit(options.kit, program)
+        write_kit(options.kit, program, options.display)
     if not media:
         return
     for path in set(media.values()):
@@ -255,6 +319,25 @@ def main():
         shutil.copy2(DOS / "main.c", project / "Bench")
         exe = BENCH["compile_bench"](project, manifest)
         cases = itertools.product(("ia32", "i286", "v30"), media, ("7220", "72020"), ("2.5", "5"), multipliers)
+        if options.display:
+            first = None
+            for cpu, bus, chip, clock, multiplier in cases:
+                with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                    frame = run_display(exe, Path(folder), media[bus], cpu, bus, chip, clock,
+                                        multiplier, program, card, memory, rgb)
+                    if first is None:
+                        first = frame
+            bus = next(iter(media))
+            for cpu in ("ia32", "i286", "v30"):
+                for args in ("/v", " /A ", "", "/A /V", "/Vx", "/?", "A"):
+                    with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                        run_display(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8,
+                                    program, card, memory, rgb, args)
+            if options.capture:
+                card["png"](options.capture, first)
+            print(f"{12 * len(media) * len(multipliers)} G98 configurations and 21 option checks OK. "
+                  "Guest times are decimal ARTIC ticks.")
+            return
         for cpu, bus, chip, clock, multiplier in cases:
             with tempfile.TemporaryDirectory(dir=tmp) as folder:
                 run(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier, program)

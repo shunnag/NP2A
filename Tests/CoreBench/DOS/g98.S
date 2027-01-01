@@ -1,0 +1,346 @@
+/* G98 - dual raster PC-98 display check.
+ * Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+ * Real-mode 8086. Run in ordinary 80-column DOS, not over other graphics.
+ */
+.text
+.code16
+#define OFF(x) (x-origin+0x100)
+.macro say msg
+	movw $OFF(\msg), %dx
+	movb $9, %ah
+	int $0x21
+.endm
+
+origin:
+	cld
+	movw $0x81, %si
+	xorw %cx, %cx
+	movb 0x80, %cl
+	jcxz help
+1:	lodsb
+	cmpb $' ', %al
+	loope 1b
+	cmpb $'/', %al
+	jne help
+	jcxz help
+	lodsb
+	decw %cx
+	andb $0xdf, %al
+	cmpb $'V', %al
+	je 2f
+	cmpb $'A', %al
+	jne help
+	incb OFF(automatic)
+2:	jcxz start
+	lodsb
+	cmpb $' ', %al
+	je 3f
+	jmp help
+3:	decw %cx
+	jmp 2b
+help:
+	say usage
+	movw $0x4c02, %ax
+	int $0x21
+
+start:
+	cmpw $OFF(program_end)+1024, %sp
+	jb help
+	say banner
+	movw $0xa0, %dx
+	call idle
+	jnc 1f
+	jmp timeout
+1:	movb $0x41, %ah
+	int $0x18
+	movw $0xc000, %cx
+	movb $0x42, %ah
+	int $0x18
+	cld
+	xorw %ax, %ax
+	movw %ax, %es
+	testb $4, %es:0x54d
+	jz 1f
+	movb $80, OFF(screen_pitch)
+1:	outb %al, $0x7c
+	outb %al, $0x6a
+	outb %al, $0xa6
+	outb %al, $0xa4
+	movb $0x04, %al
+	outb %al, $0xae
+	movb $0x15, %al
+	outb %al, $0xaa
+	movb $0x26, %al
+	outb %al, $0xac
+	movb $0x37, %al
+	outb %al, $0xa8
+	call background
+	call start_clock
+	call software
+	call stop_clock
+	movw OFF(elapsed), %ax
+	movw %ax, OFF(cpu_ticks)
+	movw OFF(elapsed+2), %ax
+	movw %ax, OFF(cpu_ticks+2)
+	/* Draw while blanked, with a stride of 40 words even when the
+	 * BIOS uses 80 for the 5 MHz display fetch. */
+	movw $OFF(draw_pitch), %si
+	call issue
+	jc restore
+	call idle
+	jc restore
+	call start_clock
+	movw $OFF(commands), %si
+1:	call issue
+	jc restore
+	cmpb $0xff, (%si)
+	jne 1b
+	call idle
+	jc restore
+	call stop_clock
+restore:
+	movw $OFF(restore_pitch), %si
+	call issue
+	jc timeout
+	call idle
+	jc timeout
+	cmpb $0, OFF(failed)
+	jne timeout
+	call compare
+	pushw %ds
+	popw %es
+	say ready
+	movb $0x0d, %ah
+	int $0x18
+	movb $0x40, %ah
+	int $0x18
+	cmpb $0, OFF(automatic)
+	jne 1f
+	xorb %ah, %ah
+	int $0x18
+	jmp finish
+1:	call frames
+finish:
+	movb $0x41, %ah
+	int $0x18
+	movb $0x0c, %ah
+	int $0x18
+	cmpb $0, OFF(failed)
+	je report
+timeout:
+	say io_timeout
+	jmp fail
+
+report:
+	say cpu_label
+	movw $OFF(cpu_ticks), %si
+	call show_clock_at
+	say gdc_label
+	call show_clock
+	say checks
+	movw OFF(signatures), %ax
+	call hex_word
+	movw OFF(signatures+2), %ax
+	call hex_word
+	movw OFF(signatures+4), %ax
+	call hex_word
+	say differences
+	movw OFF(mismatches), %ax
+	call hex_word
+	call newline
+	cmpw $0, OFF(mismatches)
+	je 1f
+	say first
+	movw OFF(segment), %ax
+	call hex_word
+	say offset_label
+	movw OFF(address), %ax
+	call hex_word
+	say data_label
+	movw OFF(values), %ax
+	call hex_word
+	call newline
+	jmp fail
+1:	cmpb $0, OFF(bad_sum)
+	jne fail
+	say success
+	movw $0x4c00, %ax
+	int $0x21
+fail:
+	say error
+	movw $0x4c01, %ax
+	int $0x21
+
+/* Erase the visible 32,000 bytes only. Each run is offset, width in
+ * bytes, number of scanlines, then one copy of the span. */
+background:
+	movw $OFF(static_rows), %si
+	movw $3, %bp
+1:	lodsw
+	movw %ax, %es
+	xorw %di, %di
+	xorw %ax, %ax
+	movw $16000, %cx
+	rep stosw
+2:	lodsw
+	cmpw $0xffff, %ax
+	je 4f
+	movw %ax, %di
+	lodsw
+	movb %ah, %bl
+	xorb %ah, %ah
+	movw %si, %dx
+3:	movw %dx, %si
+	movw %ax, %cx
+	rep movsb
+	subw %ax, %di
+	addw $80, %di
+	decb %bl
+	jnz 3b
+	jmp 2b
+4:	decw %bp
+	jnz 1b
+	ret
+
+/* Independent fixed-point plotter. BX = x, DI = 80*y, BP = remainder,
+ * DX = rotating pattern. Increment the minor axis at half a pixel. */
+software:
+	movw $OFF(cpu_lines), %si
+1:	lodsw
+	testw %ax, %ax
+	jz 5f
+	movw %ax, %es
+	movw (%si), %bx
+	movw 2(%si), %di
+	movw 4(%si), %ax
+	movw %ax, OFF(remaining)
+	movw 8(%si), %bp
+	movw 20(%si), %dx
+2:	rorw $1, %dx
+	jnc 3f
+	pushw %di
+	movw %bx, %ax
+	movb %al, %cl
+	andb $7, %cl
+	shrw $1, %ax
+	shrw $1, %ax
+	shrw $1, %ax
+	addw %ax, %di
+	movb $0x80, %al
+	shrb %cl, %al
+	orb %al, %es:(%di)
+	popw %di
+3:	addw 12(%si), %bx
+	addw 14(%si), %di
+	addw 6(%si), %bp
+	cmpw 10(%si), %bp
+	jb 4f
+	subw 10(%si), %bp
+	addw 16(%si), %bx
+	addw 18(%si), %di
+4:	decw OFF(remaining)
+	jnz 2b
+	addw $22, %si
+	jmp 1b
+5:	ret
+
+/* Check the three complete planes, then the two 288 x 208 panels.
+ * Record the first mismatch at the right-hand (GDC) address. */
+compare:
+	movw $0xa800, %ax
+	xorw %si, %si
+1:	movw %ax, %es
+	xorw %di, %di
+	xorw %dx, %dx
+	movw $16000, %cx
+2:	rolw $1, %dx
+	addw %es:(%di), %dx
+	addw $2, %di
+	loop 2b
+	movw %dx, OFF(signatures)(%si)
+	cmpw OFF(expected)(%si), %dx
+	je 3f
+	movb $1, OFF(bad_sum)
+3:	movw $(112*80+2), %di
+	movw $208, %bp
+4:	movw $36, %cx
+5:	movb %es:(%di), %ah
+	movb %es:40(%di), %al
+	cmpb %ah, %al
+	je 7f
+	cmpw $0, OFF(mismatches)
+	jne 6f
+	movw %es, OFF(segment)
+	leaw 40(%di), %bx
+	movw %bx, OFF(address)
+	movw %ax, OFF(values)
+6:	incw OFF(mismatches)
+7:	incw %di
+	loop 5b
+	addw $44, %di
+	decw %bp
+	jnz 4b
+	addw $2, %si
+	movw %es, %ax
+	addw $0x800, %ax
+	cmpw $0xc000, %ax
+	jb 1b
+	ret
+
+/* At least 31 full frames for unattended tests. Bound every poll, even
+ * if this board has no vertical sync or the signal is stuck high. */
+frames:
+	movw $64, %bx
+	xorb %ah, %ah
+1:	xorw %cx, %cx
+2:	inb $0x60, %al
+	andb $0x20, %al
+	cmpb %ah, %al
+	je 3f
+	loop 2b
+	jmp io_error
+3:	xorb $0x20, %ah
+	decw %bx
+	jnz 1b
+	ret
+
+#include "clock.inc"
+#include "idle.inc"
+#include "issue.inc"
+
+usage: .ascii "G98:USAGE  PC-98 DOS  /V wait for key  /A auto return\r\n"
+       .ascii "Sets 640x400 8 colors, changes palette and overwrites graphics page 0.\r\n$"
+banner: .ascii "G98:BEGIN  PC-98 DOS 1  hex ARTIC ticks (307200 Hz)\r\n$"
+ready: .ascii "G98:READY\r\n$"
+cpu_label: .ascii "CPU software$"
+gdc_label: .ascii "GDC FIGD+wait$"
+checks: .ascii "B/R/G sums=$"
+differences: .ascii " diff bytes=$"
+first: .ascii "First GDC address=$"
+offset_label: .ascii ":$"
+data_label: .ascii " CPU/GDC=$"
+io_timeout: .ascii "Controller or vertical sync timeout.\r\n$"
+error: .ascii "G98:FAIL\r\n$"
+success: .ascii "G98:OK\r\n$"
+crlf: .ascii "\r\n$"
+elapsed_label: .ascii " t=$"
+missing: .ascii "N/A\r\n$"
+automatic: .byte 0
+failed: .byte 0
+no_clock: .byte 0
+bad_sum: .byte 0
+draw_pitch: .byte 1,0x47,40,0xff
+restore_pitch: .byte 0,0x20,1,0x47
+screen_pitch: .byte 40,0xff
+.balign 2
+remaining: .word 0
+t0: .space 4
+elapsed: .space 4
+cpu_ticks: .space 4
+signatures: .space 6
+mismatches: .word 0
+segment: .word 0
+address: .word 0
+values: .word 0
+#include "chart.inc"
+program_end:

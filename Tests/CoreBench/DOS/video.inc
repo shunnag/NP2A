@@ -128,20 +128,7 @@ hslave: .word 0
 vmaster: .word 0
 vslave: .word 0
 
-/* DX = status port. Wait for empty command FIFO and no drawing. */
-idle:
-	movw $0x4000, %cx
-1:	inb %dx, %al
-	andb $0x0d, %al
-	cmpb $4, %al
-	je 2f
-	loop 1b
-io_error:
-	movb $1, OFF(failed)
-	stc
-	ret
-2:	clc
-	ret
+#include "idle.inc"
 
 /* Wait for each result byte. Record FIFO flags separately from the data
  * so a bad empty bit cannot leave any of the five CSRR bytes unread. */
@@ -173,48 +160,7 @@ read_data:
 	call idle
 3:	ret
 
-/* Wait for space separately for each command and parameter. */
-send:
-	pushw %ax
-	pushw %cx
-	movw $0x4000, %cx
-1:	inb $0xa0, %al
-	testb $2, %al
-	jz 2f
-	loop 1b
-	popw %cx
-	popw %ax
-	jmp io_error
-2:	popw %cx
-	popw %ax
-	outb %al, %dx
-	clc
-	ret
-
-/* A table entry contains parameter count, command, then parameters.
- * FF terminates a sequence. Input SI, output DX = A0h. */
-issue:
-	movw $0xa0, %dx
-	call idle
-	jc 4f
-1:	lodsb
-	cmpb $0xff, %al
-	je 3f
-	xorb %ah, %ah
-	movw %ax, %cx
-	lodsb
-	movw $0xa2, %dx
-	call send
-	jc 4f
-	movw $0xa0, %dx
-	jcxz 1b
-2:	lodsb
-	call send
-	jc 4f
-	loop 2b
-	jmp 1b
-3:	clc
-4:	ret
+#include "issue.inc"
 
 gdc_check:
 	pushfw

@@ -35,10 +35,54 @@ static int read_screen(const np2a_core_api *api, char *text)
 	return 0;
 }
 
+/* The caller compares raw memory, the actual scanout and two times within
+ * the same still image. Do not use the core's palette to build a reference. */
+static int capture(const np2a_core_api *api, const np2a_framebuffer *fb,
+                   const char *path, bool repeat)
+{
+	static uint8_t image[3 * 32000 + 400 * 640 * 3];
+	static uint8_t first[sizeof(image)];
+	if (!fb->pixels || fb->format != NP2A_PIXEL_FORMAT_BGRX8888 ||
+	    fb->width != 640 || fb->height != 400 || fb->bytes_per_row < 640 * 4) {
+		fprintf(stderr, "Unexpected display: %d x %d, stride %d, format %d\n",
+		        fb->width, fb->height, fb->bytes_per_row, fb->format);
+		return 1;
+	}
+	uint8_t *out = image;
+	for (unsigned p = 0; p < 3; ++p) {
+		CHECK(api->debug_read_memory(0xa8000 + p * 0x8000, out, 32000));
+		out += 32000;
+	}
+	for (int y = 0; y < 400; ++y) {
+		const uint8_t *row = fb->pixels + y * fb->bytes_per_row;
+		for (int x = 0; x < 640; ++x, row += 4) {
+			*out++ = row[2];
+			*out++ = row[1];
+			*out++ = row[0];
+		}
+	}
+	if (!repeat) {
+		memcpy(first, image, sizeof(image));
+		return 0;
+	}
+	if (memcmp(first, image, sizeof(image))) {
+		fprintf(stderr, "The test card changed between frames\n");
+		return 1;
+	}
+	FILE *f = fopen(path, "wbx");
+	if (!f) return 1;
+	size_t n = fwrite(image, 1, sizeof(image), f);
+	return fclose(f) != 0 || n != sizeof(image);
+}
+
 int main(int argc, char **argv)
 {
 	/* CPU, private directory, disk, controller, graphics chip, clock, multiplier. */
-	if (argc != 8) return 2;
+	bool interactive = argc == 10 && !strcmp(argv[9], "key");
+	if (argc != 8 && argc != 9 && !interactive) return 2;
+	const char *chart = argc >= 9 ? argv[8] : NULL;
+	int ready = 0;
+	bool captured = false;
 	bool ia32 = !strcmp(argv[1], "ia32");
 	bool v30 = !strcmp(argv[1], "v30");
 	bool floppy = !strcmp(argv[4], "fd");
@@ -83,6 +127,17 @@ int main(int argc, char **argv)
 		}
 		if (i % 4) continue;
 		if (read_screen(api, text)) return 1;
+		if (chart && !captured && strstr(text, "G98:READY")) {
+			if (!ready) ready = i;
+			if (i == ready + 8 || i == ready + 16) {
+				captured = (i == ready + 16);
+				if (capture(api, &fb, chart, captured)) return 1;
+			}
+		}
+		if (interactive && ready) {
+			if (i == ready + 40) api->key_down(0x34);  /* Space */
+			if (i == ready + 44) api->key_up(0x34);
+		}
 		const char *end = strstr(text, "N98:DONE");
 		if (!end) continue;
 		double ms = (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - start) / 1e6;
@@ -95,7 +150,8 @@ int main(int argc, char **argv)
 		CHECK(api->debug_read_memory(0x54d, &bios, 1));
 		printf("HOST %s %s %s %s x%s dip=%s 54d=%02x frames=%d ms=%.1f\n",
 		       argv[1], argv[4], argv[5], argv[6], argv[7], value, bios, i, ms);
-		status = strstr(text, "N98:BAD") || !strstr(text, "N98:OK");
+		status = strstr(text, "N98:BAD") || !strstr(text, chart ? "G98:OK" : "N98:OK") ||
+		         (chart && !captured) || (interactive && i <= ready + 40);
 		break;
 	}
 	printf("%s", text);
