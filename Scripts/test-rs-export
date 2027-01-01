@@ -19,7 +19,7 @@ CR4_SOURCE = "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c"
 CR4_PATCH = "Patches/NP2kai/0134-rs-cr4-pages.patch"
 HOSTDRV_SOURCE = "Sources/NP2Core/patched/generic/hostdrv.c"
 HOSTDRV_PATCH = "Patches/NP2kai/0116-rs-hostdrive.patch"
-SHARED_TIP = "7a094ce8336cececd44c24bdb09a2b24f65cb092"  # last common 80286 and NP21/W update
+SHARED_TIP = "3ecc6b6ea3e35b5681a8bc12b326119954aba992"  # shared descriptions and note format
 # These files already ship with the base. Changes here deserve a separate
 # review instead of quietly becoming part of a CPU import.
 SHARED = {
