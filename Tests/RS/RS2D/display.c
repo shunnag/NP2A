@@ -389,6 +389,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != ND2_LFB_ARGB_QUERY &&
                 escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
                 escape != RS8_GLIDE_WINDOW_QUERY && escape != RS8_GLIDE_WINDOW_ACTIVE &&
+                escape != RS8_GLIDE_WINDOW_BUFFER_QUERY &&
                 escape != RS8_GLIDE_BUFFER_QUERY && escape != RS8_GLIDE_TALL_QUERY &&
 #endif
                 escape != RS8_GLIDE_COMBINE_QUERY &&
@@ -404,6 +405,12 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
+    if (escape == RS8_GLIDE_WINDOW_BUFFER_QUERY) {
+        BOOL ok = enabled && primary->bpp == 32 && primary->glide_prefog && primary->argb &&
+                  primary->glide_z24 && primary->glide_tmu && queue_supported(primary);
+        EngReleaseSemaphore(lock);
+        return ok ? RS8_GLIDE_WINDOW_BUFFER_REPLY : 0;
+    }
     if (escape == RS8_GLIDE_WINDOW_QUERY || escape == RS8_GLIDE_WINDOW_ACTIVE) {
         BOOL ok = enabled && primary->bpp == 32 && primary->glide_prefog && primary->argb &&
                   queue_supported(primary);

@@ -364,9 +364,12 @@ static BOOL glide_aux9(Frame *f, const BYTE *p, DWORD n)
     f->glide_aux = 0;
     // A window uses the same D24S8 staging operation but has no flip
     // chain. Neither the application back buffer nor the desktop can
-    // serve as scratch. Whole-plane restores are for texture buffers.
+    // serve as scratch. Packed restores are only for an independent
+    // texture depth surface, never the original window depth.
     BOOL window = f->glide_window_base && !f->glide_front && !f->glide_pages &&
-                  r->base != f->glide_window_base && action != RS8_GLIDE_AUX_LOAD;
+                  r->base != f->glide_window_base &&
+                  (action != RS8_GLIDE_AUX_LOAD ||
+                   (f->glide_window_depth && r->depth != f->glide_window_depth));
     if (!f->glide_rgba || !f->glide_z24 || !(f->glide_chain32 || window) || f->alpha_target ||
         f->inside || f->dirty || f->failed || f->recording || f->pending_target ||
         f->sampling.type || f->extra_bound || f->fp_bound || f->fp_target || r->rgb565 ||
@@ -450,8 +453,10 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
             !f->sampling.type && !f->fp_target && !f->alpha_target && !f->glide_chain32 &&
             !f->glide_front && !f->glide_pages && !f->glide_timing &&
             (!f->target.depth || f->packed_depth == SURFACE_D24S8)) {
-            if (!f->recording && !f->glide_rgba && !f->glide_samples && !f->glide_1555)
+            if (!f->recording && !f->glide_rgba && !f->glide_samples && !f->glide_1555) {
+                f->glide_window_depth = f->target.depth;
                 f->glide_rgba = f->glide_z24 = f->glide_prefog = TRUE;
+            }
             return TRUE;
         }
         // Sampling is a property of the owning display chain. Do not

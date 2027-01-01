@@ -1042,9 +1042,14 @@ with TemporaryDirectory() as folder:
                         ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
+                        ("glide_winbuf", (2, 2, 64)),
                         ("glide_buffer", (42, 30, 684)), ("glide_buffer15", (9, 6, 96)), ("glide_tall", (18, 18, 684))):
         e, d, f = valid
         extra = ((e+1, d, f), (e, d+1, f)) if flag == "glide_history32" else ()
+        if flag == "glide_winbuf":
+            extra = ((4, d, f), (3, d+1, f))
+            (path / "log").write_text("RS8 ends=3 draws=2 batches=2 metal=64 direct=0 replays=0 replayed=0 refused=0\n")
+            app["check_raster"](path, 0, "metal", glide=True, glide_winbuf=True)
         for ends, draws, faces in (valid, (e, d-1, f), (e-1, d, f), (e, d, f-1), (e, d, f+1), *extra):
             (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
@@ -1123,6 +1128,29 @@ with TemporaryDirectory() as folder:
             pass
         else:
             raise AssertionError("sampling the first texture twice went undetected")
+
+    # The desktop outside the client area has unrelated contents.
+    window = [bytes(3072)] * 768
+    pink = bytes.fromhex("ff00ff")
+    for y in range(130, 354):
+        row = bytearray(b"\x19" * (149*3) + pink * 384 + b"\x2a" * (491*3))
+        if 162 <= y < 322:
+            border = (y - 162) // 40
+            for x in range(4):
+                left = (213 + x*64)*3
+                row[left:left+192] = shade(tones[(x + 2*border) % 8]) * 64
+        window[y] = row
+    app["check_glide_winbuf"](window)
+    for x, y in ((149, 130), (212, 162), (213, 162), (277, 201), (468, 321), (469, 321), (532, 353)):
+        damaged = list(window)
+        damaged[y] = bytearray(window[y])
+        damaged[y][3*x+2] ^= 1
+        try:
+            app["check_glide_winbuf"](damaged)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("window texture or border error went undetected")
 
     # Check the three expected stencil outcomes independently.
     pixels = ("f0d764 c1f689 8ff6df 77d7ff 6994ff ab7feb ff91bb ff9b71 "
@@ -2726,6 +2754,13 @@ with TemporaryDirectory() as folder:
     rgba = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
                            "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-rgba"])
     assert rgba.glide_mesafx_rgba and not rgba.glide_mode
+    winbuf = [*window_args, "--glide-fd", "16100", "--llvm-mingw", folder, "--glide-api", "3", "--glide-winbuf"]
+    window = app["options"](winbuf)
+    assert window.glide_mode == "winbuf" and window.glide_winbuf and not window.glide_buffer
+    for invalid in (["--flips"], ["--gpu-log", str(log.with_suffix(".winbuf.log"))]):
+        bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *winbuf, *invalid],
+                             capture_output=True, env={**os.environ, "LC_ALL": "C"})
+        assert bad.returncode == 2 and b"Windowed Glide uses blits" in bad.stderr, bad.stderr
     mesa_window = [*window_args, "--glide-fd", "16100", "--llvm-mingw", folder,
                    "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-window"]
     window = app["options"](mesa_window)
@@ -2860,7 +2895,7 @@ with TemporaryDirectory() as folder:
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
         assert bad.returncode == 2 and b"--glide-api 21 uses" in bad.stderr, bad.stderr
-    for other in ("--glide-buffer15", "--glide-nobuffer", "--glide-uma", "--glide-tall", "--glide-notall"):
+    for other in ("--glide-buffer15", "--glide-winbuf", "--glide-nobuffer", "--glide-uma", "--glide-tall", "--glide-notall"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "16100", "--glide-api", "3",
                               "--glide-buffer", other], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})
@@ -3065,6 +3100,7 @@ with TemporaryDirectory() as folder:
         (["--glide-aux32"], b"--glide-aux32 requires"),
         (["--glide-pipe32"], b"--glide-pipe32 requires"),
         (["--glide-buffer"], b"--glide-buffer requires"),
+        (["--glide-winbuf"], b"--glide-winbuf requires"),
         (["--glide-buffer15"], b"--glide-buffer15 requires"),
         (["--glide-nobuffer"], b"--glide-nobuffer requires"),
         (["--glide-tall"], b"--glide-tall requires"),

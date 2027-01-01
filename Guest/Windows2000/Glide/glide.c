@@ -605,7 +605,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.samples = samples;
     // Single-sample 1555 keeps its A1 bit in the same 16-bit word
     // on the display and in TMU memory. D16 has a separate surface.
-    g.tb.supported = !windowed && !samples && rs && has_texture_buffers3();
+    g.tb.supported = !samples && rs && has_texture_buffers3() &&
+        (!windowed || (rgba ? display_query(RS8_GLIDE_WINDOW_BUFFER_QUERY) == RS8_GLIDE_WINDOW_BUFFER_REPLY
+                            : !aux || lockable));
     g.wide_pixel = wide;
     g.prefog = wide && display_query(RS8_GLIDE_PREFOG_QUERY) == RS8_GLIDE_PREFOG_REPLY;
     if ((rgba || five || samples) && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
@@ -793,6 +795,7 @@ static BOOL WINAPI resize_window3(HWND window, DWORD width, DWORD height)
     RECT area;
     if (!g.dev || !g.pp.Windowed || g.pp.hDeviceWindow != window ||
         g.device_thread != GetCurrentThreadId() || g.locked || g.resetting ||
+        g.tb.color_on || g.tb.depth_on || g.tb.paused || g.tb.saved ||
         !width || width > LFB_COLS || !height || height > LFB_ROWS ||
         (!g.rgba && (width > 1024 || height > 768)) ||
         !GetClientRect(window, &area) || area.right != (LONG)width || area.bottom != (LONG)height)

@@ -361,22 +361,28 @@ static void test_aux9(void)
     for (unsigned i = 0; i < 10; ++i)
         assert(z[i] == (i%5 < 3 ? c[i-i/5] : before[i]));
     // A window cannot treat its own back buffer as a staging image.
-    // A separate XRGB surface may read D24S8 or upload just Z, never
-    // the packed texture restore operation, even with matching tags.
+    // Uploading stencil as well as Z needs a separate texture depth
+    // surface and the original window depth recorded at activation.
     f.glide_chain32 = FALSE;
     f.glide_window_base = stage;
     assert(!GET_AUX() && f.glide_aux_count == 1);
     f.glide_window_base = stage + 128;
     memcpy(before, z, sizeof before);
     assert(!PUT_AUX() && !memcmp(z, before, sizeof before));
+    f.glide_window_depth = depth;
+    assert(!PUT_AUX() && !memcmp(z, before, sizeof before));
+    f.glide_window_depth = depth + 256;
+    c[0] ^= 0xff;
+    assert(PUT_AUX() && f.glide_aux_count == 2 && z[0] == c[0]);
+    f.glide_window_depth = depth;
     f.glide_pages = TRUE;
     assert(!GET_AUX() && !f.glide_aux);
     f.glide_pages = FALSE;
-    assert(GET_AUX() && f.glide_aux_count == 2 && !f.glide_aux);
+    assert(GET_AUX() && f.glide_aux_count == 3 && !f.glide_aux);
     c[0] = 0x34567812;
     put[2] = put[5] = RS8_GLIDE_AUX_WRITE;
     memcpy(unaligned + 1, put, sizeof put);
-    assert(PUT_AUX() && f.glide_aux_count == 3 && z[0] == (0x34567800 | (before[0] & 255)));
+    assert(PUT_AUX() && f.glide_aux_count == 4 && z[0] == (0x34567800 | ((before[0] ^ 255) & 255)));
     test_aux_rect9(&f, c, z);
     f.glide_window_base = 0;
     f.glide_chain32 = TRUE;

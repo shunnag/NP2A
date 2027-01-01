@@ -86,7 +86,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma_test;
 #ifdef RS_GLIDE3
-static BOOL window_test;
+static BOOL window_test, window_buffer_test, no_window_buffer;
 static BOOL blend16_test, argb1555_test, ss8_test, ss4_test, ss_test, ss_a1_test, ss_a8_test;
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, no_history32, mirror_test;
@@ -1000,11 +1000,13 @@ static BOOL window_pixel(unsigned x, unsigned y, COLORREF value)
 static BOOL window_rgb565(HWND window)
 {
     step = "RGB565 window";
+    if (no_window_buffer) return FALSE;
     unsigned context = grSstWinOpen(window, 0xff, 0xff, 0, 0, 2, 1);
     if (!context) return FALSE;
     int v[4];
     width = 384;
     WORD pixel;
+    if (window_buffer_test) return window_texture3(window, context, FALSE);
     if (grGet(0x26, sizeof v, v) != sizeof v || v[2] != 384 || v[3] != 224 ||
         grGet(0x05, 4, v) || grGet(0x09, 4, v) != 4 || v[0] ||
         grLfbReadRegion(FRONT, 0, 0, 1, 1, sizeof pixel, &pixel)) return FALSE;
@@ -1043,6 +1045,9 @@ static BOOL window_scene(HWND window)
         open(window, 0xff, 0, 0, 0, 5, 3, 1) || open(window, 0xff, 0, 0, 0, 8, 2, 0) ||
         grSstWinOpen(window, 0xff, 0, 0, 0, 2, 1) || !grSelectContext(context) ||
         grLfbReadRegion(FRONT, 0, 0, 1, 1, sizeof pixel, &pixel)) return FALSE;
+    if (window_buffer_test) return window_texture3(window, context, TRUE);
+    if (no_window_buffer && (has_extension("TEXTUREBUFFER") || grGetProcAddress("grTextureBufferExt") ||
+        grGetProcAddress("grTextureAuxBufferExt") || grGetProcAddress("grAuxBufferExt"))) return FALSE;
     step = "window first present";
     grBufferClear(0x2468ad, 0x48, 0xffffff);
     if (!rgba_pixel(BACK, 7, 211, 0x482468ad)) return FALSE;
@@ -1227,6 +1232,8 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/window")) window_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/winbuf")) window_test = window_buffer_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nowinbuf")) window_test = no_window_buffer = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pointcast")) pointcast_test = TRUE;
@@ -1298,7 +1305,9 @@ void start(void)
     if (restore_test) restore_result(message, ok);
     else
 #ifdef RS_GLIDE3
-    if (ok && window_test)
+    if (ok && window_buffer_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\nTexture in a Glide 3 window", frames, samples);
+    else if (ok && window_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\nWindowed Glide 3", frames, samples);
     else if (ok && tall_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n1024 x 1024 texture and depth", frames, samples);

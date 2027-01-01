@@ -359,7 +359,7 @@ typedef struct {
     BOOL glide_chain2, glide_chain2a1, glide_chain2a8, glide_chain4, glide_chain8, glide_eq;
     DWORD glide_samples, glide_color_pages[3], glide_depth_page;
     BOOL glide_chain15, glide_1555, glide_chain32, glide_rgba, glide_z24, glide_prefog;
-    DWORD glide_window_base;
+    DWORD glide_window_base, glide_window_depth;
     DWORD glide_control, glide_front_base, glide_aux, glide_aux_count;
 #endif
 #endif

@@ -310,6 +310,96 @@ static BOOL texture15(HWND window, OpenExt3 open, TextureBufferExt3 image,
     return TRUE;
 }
 
+// Check a texture-backed colour/depth pair while a window owns its
+// own back buffer. The final swap must still be clipped to the window.
+static BOOL window_texture3(HWND window, unsigned context, BOOL wide)
+{
+    typedef BOOL (WINAPI *Resize3)(HWND, DWORD, DWORD);
+    TextureBufferExt3 image = (TextureBufferExt3)grGetProcAddress("grTextureBufferExt");
+    TextureBufferExt3 aux = (TextureBufferExt3)grGetProcAddress("grTextureAuxBufferExt");
+    AuxBufferExt3 pick = (AuxBufferExt3)grGetProcAddress("grAuxBufferExt");
+    Resize3 resize = (Resize3)grGetProcAddress("grNP2AResizeWindow");
+    FillExt3 clear = (FillExt3)grGetProcAddress("grBufferClearExt");
+    WriteExt3 write = (WriteExt3)grGetProcAddress("grStencilMaskExt");
+    step = "Window texture extensions";
+    if (!has_extension("TEXTUREBUFFER") || !image || !aux || !pick || !resize ||
+        (wide && (!clear || !write)) || !grReset(0x29)) return FALSE;
+    vertex_layout3();
+    grDitherMode(0);
+    grColorMask(TRUE, wide);
+    grDepthBufferMode(1);
+    grDepthMask(TRUE);
+    grDepthBufferFunction(7);
+    if (wide) {
+        grEnable(7);
+        write(255);
+        clear(0xff00ff, 0x7e, 0x123456, 0x7c);
+    } else grBufferClear(0xff00ff, 255, 0x2468);
+    const unsigned base = 8192, fmt = wide ? ARGB8888 : RGB565;
+    image(0, base, 6, 6, 0, fmt, 3);
+    aux(0, base + 65536, 6, 6, 0, fmt, 3);
+    grRenderBuffer(TEXTURE_BUFFER3);
+    pick(TEXTURE_AUX3);
+    step = "Window texture clear";
+    if (wide) clear(0, 255, 0x654321, 0xa5);
+    else grBufferClear(0, 255, 0x6543);
+    if (!buffer_expect3(TEXTURE_AUX3, 31, 0, wide, wide ? 0xa5654321 : 0x6543)) return FALSE;
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    for (unsigned y = 0; y < 64; y += 16) for (unsigned x = 0; x < 64; x += 16)
+        buffer_rect3(x, y, 16, 16, buffer_color3(buffer_index3(0, x, y), TRUE),
+                     wide ? 0x3210ab : 0x3210, 0, 0);
+    step = "Window resize during texture draw";
+    if (resize(window, 384, 224)) return FALSE;
+    grRenderBuffer(BACK);
+    pick(AUX_BUFFER);
+    step = "Retained window buffers";
+    if (!resize(window, 384, 224) ||
+        !buffer_expect3(BACK, 383, 223, wide, wide ? 0x7eff00ff : 0xf81f) ||
+        !buffer_expect3(AUX_BUFFER, 15, 15, wide, wide ? 0x7c123456 : 0x2468)) return FALSE;
+    grRenderBuffer(TEXTURE_BUFFER3);
+    pick(TEXTURE_AUX3);
+    step = "Window texture colour";
+    if (!buffer_map3(wide, 0, FALSE, FALSE)) return FALSE;
+    step = "Window texture Z";
+    if (!buffer_map3(wide, 0, FALSE, TRUE)) return FALSE;
+    grRenderBuffer(BACK);
+    pick(AUX_BUFFER);
+    if (wide) grDisable(7);
+    grDepthMask(FALSE);
+    grDepthBufferMode(0);
+    Texture2 tex = {6, 6, 0, (int)fmt, NULL};
+    grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+    grTexFilterMode(0, 0, 0);
+    grTexMipMapMode(0, 0, FALSE);
+    grTexSource(0, base, 3, &tex);
+    grColorCombine(3, 8, 0, 1, FALSE);
+    grAlphaCombine(3, 8, 0, 1, FALSE);
+    for (unsigned y = 0; y < 4; ++y) for (unsigned x = 0; x < 4; ++x)
+        buffer_rect3(64+x*64, 32+y*40, 64, 40, ~0u, 0, x*16+8, y*16+8);
+    step = "Texture in window";
+#ifdef RS_GLIDE_HOLD
+    SetCursor(NULL);
+#endif
+    grBufferSwap(0);
+    ++frames;
+    static DWORD rows[224][385];
+    if (!grLfbReadRegion(BACK, 0, 0, 384, 224, sizeof rows[0], rows)) return FALSE;
+    for (unsigned y = 0; y < 224; ++y) for (unsigned x = 0; x < 384; ++x) {
+        BOOL tile = x >= 64 && x < 320 && y >= 32 && y < 192;
+        wanted = tile ? buffer_color3((x-64)/64 + 2*((y-32)/40), wide) :
+                        wide ? 0x7eff00ff : 0xf81f;
+        actual = buffer_read3((const BYTE *)rows[y] + x*(wide ? 4 : 2), wide);
+        if (actual != wanted) {
+            failed_x = x; failed_y = y;
+            return FALSE;
+        }
+        ++samples;
+    }
+    hold_screen();
+    return grSstWinClose(context);
+}
+
 static BOOL buffer_screens3(HWND window)
 {
     static const unsigned modes[] = {7, 8, 12}, widths[] = {640, 800, 1024};

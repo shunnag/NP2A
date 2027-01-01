@@ -10,6 +10,8 @@ PC-98 用 Windows 2000 に DirectX 8.1b と RS-GPU 0.7.12 以降を導入して
   Glide 2  GLIDE2X.DLL  RSGLTEST.EXE (GTA2 はこちら)
   Glide 3  GLIDE3X.DLL  RSGL3TST.EXE
            /window  1024x768 のデスクトップ上でウインドウ表示を確認
+           /winbuf  同じ画面でテクスチャに描画し、窓に戻して表示
+           /nowinbuf  旧版の32ビット表示で拡張を使わずに描画
            32 ビットでは RS-GPU DDI 9 0.8.127 以降が必要です。
 各解像度の検査後、元の画面に戻って PASS が出れば試験は完了です。
 全画面からデスクトップに戻る試験は 3 版とも /restore を付けます。

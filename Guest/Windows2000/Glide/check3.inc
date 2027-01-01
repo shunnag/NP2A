@@ -229,6 +229,16 @@ static BOOL query3(void)
     return grQueryResolutions(&q, NULL) == (count == 14 ? sizeof(Query) : 0);
 }
 
+static void vertex_layout3(void)
+{
+    grVertexLayout(1, offsetof(Vertex2, x), 1);
+    grVertexLayout(2, offsetof(Vertex2, ooz), 1);
+    grVertexLayout(4, offsetof(Vertex2, oow), 1);
+    grVertexLayout(0x10, offsetof(Vertex2, a), 1);
+    grVertexLayout(0x20, offsetof(Vertex2, r), 1);
+    grVertexLayout(0x40, offsetof(Vertex2, uv), 1);
+}
+
 static BOOL setup3(unsigned context)
 {
     if (!extensions3() || !devices3() || !settings3()) return FALSE;
@@ -237,12 +247,7 @@ static BOOL setup3(unsigned context)
         grGet(0x26, sizeof v, v) != sizeof v || v[0] || v[1] || (unsigned)v[2] != width ||
         (unsigned)v[3] != width * 3 / 4 || grGet(7, 4, v) != 4 || !v[0] ||
         (unsigned)v[0] >= sizeof layout_bytes || !grReset(0x29)) return FALSE;
-    grVertexLayout(1, offsetof(Vertex2, x), 1);
-    grVertexLayout(2, offsetof(Vertex2, ooz), 1);
-    grVertexLayout(4, offsetof(Vertex2, oow), 1);
-    grVertexLayout(0x10, offsetof(Vertex2, a), 1);
-    grVertexLayout(0x20, offsetof(Vertex2, r), 1);
-    grVertexLayout(0x40, offsetof(Vertex2, uv), 1);
+    vertex_layout3();
     layout_bytes[v[0]] = 0x5a;
     grGlideGetVertexLayout(layout_bytes);
     return layout_bytes[v[0]] == 0x5a;
