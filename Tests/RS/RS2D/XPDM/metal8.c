@@ -2130,6 +2130,10 @@ int main(void)
     mesh_alpha_batch(false, false);
     mesh_alpha_batch(true, false);
     mesh_alpha_batch(false, true);
+    for (unsigned n = 1; n <= 9; n = n == 4 ? 9 : n*2)
+        for (unsigned indexed = 1; indexed <= 3; ++indexed)
+            for (unsigned i = 0; i < 8; ++i) mesh_blend_order(n, indexed, i & 1, i & 2, i & 4);
+    puts("RS-GPU translucent textures: both orders, reused addresses, mixed vertex paths, 1/2/4/9 samples and replay exact");
     puts("RS-GPU indexed alpha: mixed 4x draws, cache fallback and recovery OK");
     // Cached alpha draws can hit the same tint and format pipelines.
     // Count the following format tests independently.
