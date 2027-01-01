@@ -1,6 +1,6 @@
 /* N98 - PC-98 DOS checks and fixed-work measurements.
  * Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
- * 8086, real mode, one segment. /F requires a working 287 or newer.
+ * 8086, real mode, one segment. /F requires a working 287 or newer, /P a 387+.
  * The Intel ELF assembler has no .COM origin. Use section differences so
  * the extracted text contains no link-time relocations.
  */
@@ -36,6 +36,11 @@ parse:
 	jne 1f
 	movb $1, OFF(do_fpu)
 	jmp next
+1:	cmpb $'P', %al
+	jne 1f
+	movb $1, OFF(do_fpu)
+	movb $1, OFF(do_prec)
+	jmp next
 1:	cmpb $'W', %al
 	jne 1f
 	movb $1, OFF(do_file)
@@ -62,10 +67,14 @@ launch:
 	int $0x21
 1:	say banner
 	call cpu_check
+	call arithmetic
 	call memory_check
 	cmpb $0, OFF(do_fpu)
 	je 1f
 	call fpu_check
+	cmpb $0, OFF(do_prec)
+	je 1f
+	call precision
 1:	cmpb $0, OFF(do_file)
 	je 1f
 	call file_check
@@ -148,18 +157,20 @@ stop_clock:
 	movb %dl, OFF(elapsed+2)
 	ret
 show_clock:
+	movw $OFF(elapsed), %si
+show_clock_at:
 	say elapsed_label
 	cmpb $0, OFF(no_clock)
 	jne 2f
-	movw OFF(elapsed), %ax
-	orb OFF(elapsed+2), %al
+	movw (%si), %ax
+	orb 2(%si), %al
 	testw %ax, %ax
 	jnz 1f
 2:	say missing
 	ret
-1:	movb OFF(elapsed+2), %al
+1:	movb 2(%si), %al
 	call hex_byte
-	movw OFF(elapsed), %ax
+	movw (%si), %ax
 	call hex_word
 	jmp newline
 
@@ -299,11 +310,13 @@ fpu_check:
 	call hex_word
 	jmp show_clock
 
+#include "arithmetic.inc"
+#include "precision.inc"
 #include "file.inc"
 #include "video.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 1  hex ARTIC ticks (307200 Hz)\r\n$"
-usage: .ascii "N98 [/F x87] [/G GDC] [/X WMASK] [/W create/read/remove N98TEST.TMP]\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 2  hex ARTIC ticks (307200 Hz)\r\n$"
+usage: .ascii "N98 [/F 287+] [/P 387+] [/G GDC] [/X WMASK] [/W 64KiB N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"
 success: .ascii "N98:OK\r\n$"

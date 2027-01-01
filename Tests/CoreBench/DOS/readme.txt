@@ -1,4 +1,4 @@
-N98 1   PC-9800 DOS 検証プログラム
+N98 2   PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -9,8 +9,11 @@ Copyright (c) 2027 shunnag  MIT License
 PC-98 の DOS で実行してください。通常はオプションを付けずに始めます。
 N98 自体は既定ではファイルを書きません。DOS や ROM は含みません。
   /F  動作する 80287 以降の x87 があるときだけ指定します。
+  /P  動作する 80387 以降の x87 が必要です。/F の後に剰余、指数、
+      18 桁 BCD、円周率の丸めを検査します。
   /W  DOS 3 以降。現在のディレクトリに N98TEST.TMP を新規作成し、
-      64 KiB を書き、閉じて再度開き、照合後に削除します。
+      64 KiB を書き、再度開いて全体を照合します。
+      16 か所の境界と末尾を順不同で読み直してから削除します。
       同名ファイルがあると失敗します。書き込み用の作業ディスクで
       試してください。強制終了した場合はファイルが残り得ます。
   /G  640 x 400 ドットの標準プレーン画面に切り替えます。画面外の
@@ -29,8 +32,10 @@ SCAN の H と V は 8000h 回のうち該当ビットが立っていた回数�
 ディスクの種類、オプションと出力全体を記録してください。
 
 N98 without options runs read-only CPU, RAM and display timing probes.
-Use /F only with a working 287 or newer x87. /W writes, checks and
-removes a new 64 KiB N98TEST.TMP in the current DOS directory.
+/F requires a working 287 or newer. /P adds 387+ tests for remainders,
+exponents, packed decimal and pi. It includes the /F checks.
+/W creates a new 64 KiB N98TEST.TMP in the current DOS directory,
+checks the file sequentially, seeks and reads again, then removes it.
 /G changes video mode to planar 640 x 400 and tests off-screen VRAM.
 /X also changes the uPD72020 write mask. Display settings may persist.
 Times are hexadecimal 307200 Hz ARTIC ticks. See the full guide at

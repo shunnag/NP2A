@@ -16,7 +16,8 @@ N98 > RUN01.TXT
 | Option | Requirements and effects |
 | --- | --- |
 | `/F` | **Requires a working 287 or later x87**. Saves the FPU state, tests rounding of 2.5 and a square root, times 8,192 additions and restores the state. |
-| `/W` | Requires DOS 3 or later and at least 64 KiB free. Creates a new `N98TEST.TMP` in the current directory, writes in 8 KiB blocks, closes, reopens, checks every byte and EOF, then deletes it. An existing name fails the test. An interruption can leave the temporary file behind. |
+| `/P` | **Requires a working 387 or later x87**. Includes `/F`, then checks remainders, extraction and scaling, negative packed decimal and directed rounding of pi. |
+| `/W` | Requires DOS 3 or later and at least 64 KiB free. Creates a new `N98TEST.TMP` in the current directory, writes in 8 KiB blocks, closes, reopens and checks every byte. It reopens again for 16 seeks and a short read at EOF before deleting the file. An existing name fails the test. An interruption can leave the temporary file behind. |
 | `/G` | Uses BIOS INT 18h to select planar 640×400. Tests eight off-screen bytes of the blue plane and restores their contents, the cursor address and mask on normal completion. **Video mode and some drawing settings persist.** |
 | `/X` | Includes `/G` and tests the μPD72020 write mask. Use only on compatible hardware. Leaves the mask open and normal addressing enabled. |
 
@@ -29,13 +30,19 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | Row | Interpretation |
 | --- | --- |
 | CPU | Addition and subtraction flags `08940814` and signed division. The 65,536 multiply, add and rotate iterations produce `67C7`. |
+| ALU | Signed product `FFFEA070`, decimal adjustments `3458`. The difference between the initial SP and the value pushed by `PUSH SP` is `0002` on the V30 and `0000` on the 286 and IA-32. |
 | RAM | Copy 8 KiB 128 times, expecting `782A`. Separately check overlapping backward moves and guards on both sides. |
 | FPU / FILE | Expect `000200036001` and `OK`. File time includes checking and closing. DOS caching affects it. |
+| 387 | `FPREM` and `FPREM1` quotient flags `42000100`, twice the reconstructed 12.5 and its exponent `00190003`, and scaling 8 by ±1.5 gives `00100004`. |
+| 387 BCD | Add 1 to −123456789012345678 to get `80123456789012345677`. The low word of pi is `C234` rounded down and `C235` rounded up. |
+| SEEK | Check data around 16 boundaries using the tag in each 128-byte chunk. A final read must return only the last 16 bytes and preserve the following byte. |
 | SYNC | BIOS byte 054Dh bit 2, changed status bits and the combined time `high` in vertical sync over eight periods of total time `t`. The duty cycle is `high / t`. |
 | SCAN | H and V count asserted status bits 6 and 5 over 32,768 samples. The first four digits are port 60h and the last four are A0h. Samples are sequential and depend on start phase and polling rate. |
 | FIFO / WDAT | Low three CSRR status bits `0101`, masks `00083CC3`. Replace, complement, clear and set give `BDDB99998118BDDB`. A separate timer covers 16,384 masked words. |
 | DRAW / burst / RDAT | Expect `FF1F00FC`, `FFFFFFFF00009999` and `9966A55A`. |
 | WMASK | NP2A returns `3CC33C0300C0` with the μPD72020 and `FFFFFF1F00FC` with the μPD7220. Do not rely on this for hardware detection. |
+
+N98 2 with `/P` reproduces the [x87 cases](../upstream-reports/22-x87-instructions.md) in DOS. Build 23 passed `/F` but returned `scale=00170003` and `PI low=C000C000` under `/P`.
 
 ## Reproducing a run on the Mac
 
@@ -50,12 +57,12 @@ Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
 
 Supply either or both of the [FreeDOS(98) 20220123](https://bauxite.sakura.ne.jp/software/dos/freedos.htm) 2HD and 250 MB HDI images. The runner verifies the SHA-256 of each private copy before adding the program to FAT12 or FAT16. It boots DOS and reads text VRAM. Host summaries show decimal ticks and H/V counts. The separate `ms` column measures wall time including boot.
 
-With the internal BIOS at 24 kHz, [core 4ff36f0e](https://github.com/shunnag/NP2A/commit/4ff36f0e508cfd986ec47505910e1b29ce7da930) passed 108 cases covering three CPUs, three disk paths, two controllers, two GDC clocks and three CPU multipliers. Three more checks preserved a pre-existing file. Only IA-32 used `/F`. The runner compares `/X` across both emulated models.
+With the internal BIOS at 24 kHz, [core 3599e6c3](https://github.com/shunnag/NP2A/commit/3599e6c302d3a9577017d3284f1ad5a3ae8288f8) passed 108 cases covering three CPUs, three disk paths, two controllers, two GDC clocks and three CPU multipliers. Three more checks preserved a pre-existing file. Both copies of the allocation table matched the original after cleanup. Only IA-32 used `/P`. The runner compares `/X` across both emulated models.
 
 | Multiplier | Eight periods | In sync | Masked 16,384-word transfer |
 | --- | ---: | ---: | ---: |
-| 1 | 43,554–43,562 | 780–802 | 3,785–3,813 |
-| 8 | 43,555–43,557 | 791–794 | 3,651–3,654 |
-| 96 | 43,555–43,556 | 791–794 | 3,633–3,634 |
+| 1 | 43,554–43,562 | 788–793 | 3,785–3,813 |
+| 8 | 43,555–43,557 | 790–794 | 3,651–3,654 |
+| 96 | 43,555–43,557 | 791–792 | 3,633–3,634 |
 
 All times in this table are NP2A ARTIC ticks. The nominal 8 of 440 lines (1.82%) agree with [NP21/W's hardware survey](https://simk98.github.io/np21w/docs/vsync.html). IRQ2 follows the leading edge used by most systems surveyed. The Xa10/C and Xe10 trailing-edge variants remain outside this model. Horizontal blank lasts 26 of 106 character periods. Bit 6 follows the [NEC status register description](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107). N98 has yet to be measured on a physical PC-98.
