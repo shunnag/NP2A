@@ -318,8 +318,43 @@ static void sparse_lights(void)
 #include "test-autogen9.inc"
 #include "test-palette9.inc"
 
-// The Direct3D 9 runtime submits planes 0..5 before its first clear
-// with software vertex processing, even though the clip mask is zero.
+// D3DTOP_DISABLE terminates the fixed cascade, even if stage zero
+// still names a texture. Programmable samplers ignore COLOROP.
+static void test_disabled_stage9(void)
+{
+    static Frame f;
+    PixelFunction8 pixel = { .samples = 1 };
+    const DWORD disable[] = {0x10019, 1<<16, 1};
+    const DWORD enable[] = {0x10019, 1<<16, 4};
+    for (unsigned a = 0; a < 4; ++a) {
+        memset(&f, 0, sizeof f);
+        vertex_init8(&f);
+        f.packet.style.stage = (RS8Stage){.color=4, .color1=2, .color2=1, .alpha=2, .alpha1=2};
+        f.tex = 31;
+        *replace8(&f, 31) = (RS8Image){1,1,RS8_8888,1,.offset={FB_SIZE},.pitch={4}};
+        assert(texture_ok(&f) && f.layers == 1 && f.copied[0] == 31);
+        assert(block_send8(&f, disable, sizeof disable, a));
+        assert(texture_ok(&f) && !f.layers && !f.copied[0] && !rs8_active(&f.packet.image));
+        assert(f.tex == 31);
+        f.active_ps = &pixel;
+        assert(texture_ok(&f) && f.extended && f.pixel.maps[0]);
+        f.active_ps = NULL;
+        assert(block_send8(&f, enable, sizeof enable, a));
+        assert(texture_ok(&f) && f.layers == 1 && f.copied[0] == 31 && f.packet.image.levels == 1);
+        assert(block_send8(&f, disable, sizeof disable, a));
+        f.tex = 32;
+        f.transform = 3;
+        f.second.layer.stage.color = 4;
+        f.tex1 = 33;
+        assert(texture_ok(&f) && !f.layers && !rs8_active(&f.packet.image));
+        f.transform = 0;
+        f.active_ps = &pixel;
+        assert(!texture_ok(&f));
+        f.active_ps = NULL;
+        assert(block_send8(&f, enable, sizeof enable, a) && !texture_ok(&f));
+    }
+}
+
 static void test_texture_inputs(void)
 {
     static Frame f;
@@ -382,6 +417,8 @@ static void test_texture_inputs(void)
     puts("RS-GPU: ARG0, TEMP and stage constants across state blocks and texture rebind OK");
 }
 
+// The Direct3D 9 runtime submits planes 0..5 before its first clear
+// with software vertex processing, even though the clip mask is zero.
 static void test_disabled_planes(void)
 {
     static Frame f;
@@ -455,6 +492,7 @@ int main(void)
     test_blocks8();
     test_disabled_planes();
     test_texture_inputs();
+    test_disabled_stage9();
     test_events9();
     test_layout9();
     test_ps9();

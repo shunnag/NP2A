@@ -859,7 +859,14 @@ static BOOL texture_ok(Frame *f)
     const RS8Stage *second = &f->second.layer.stage;
     const RS8Stage *third = &f->third.layer.stage;
     f->layers = 0;
-    if (!f->tex && !rs8_untextured(first)) {
+    // D3DTOP_DISABLE ends the fixed cascade. Do not resolve a stale
+    // handle or regenerate mip levels for a stage that cannot sample.
+    // Active pixel programs have already selected their own bindings.
+    BOOL unused = !f->tex && !rs8_untextured(first);
+#ifdef RS_XPDM_FIXED8
+    unused = unused || first->color == 1;
+#endif
+    if (unused) {
         f->copied[0] = 0;
         f->packet.image.levels = f->packet.image.format = 0;
         return TRUE;

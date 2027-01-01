@@ -45,6 +45,8 @@ static unsigned fixed_mask(unsigned band)
 
 static unsigned fixed_color(unsigned pass, unsigned x)
 {
+    // One band keeps all three images bound but uses only diffuse.
+    if (fixed_uv && pass == FIXED_MODEL && x / (SIDE/4) == 1) return 0xffffff;
     unsigned mask = fixed_mask(x / (SIDE/4)), value = 0;
     unsigned stages = fixed_stages(pass);
     for (unsigned i = 0; i < stages; ++i) {
@@ -80,6 +82,16 @@ static BOOL draw_fixed(unsigned pass)
         TRY("Fixed load", IDirect3DDevice9_SetTextureStageState(dev, n-1, D3DTSS_COLORARG2, D3DTA_TEMP));
     }
     for (unsigned i = 0; i < 4; ++i) {
+        if (fixed_uv && model && (i == 1 || i == 2)) {
+            // Leave the later stages enabled and all three textures
+            // bound. COUNT3 on the disabled stage must not reach a 2D
+            // sample. Resume without rebinding for the last two bands.
+            DWORD op = i == 1 ? D3DTOP_DISABLE : D3DTOP_SELECTARG1;
+            TRY("Stage zero RGB", IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLOROP, op));
+            TRY("Stage zero alpha", IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_ALPHAOP, op));
+            TRY("Stage zero transform", IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS,
+                                                                             i == 1 ? D3DTTFF_COUNT3 : 0));
+        }
         // Use one packed array so a six-stage host never needs FVF_TEX8.
         unsigned stride = (model ? 4 : 5) + 2*sets + project;
         float data[4*(5+2*8)];
