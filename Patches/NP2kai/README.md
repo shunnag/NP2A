@@ -289,7 +289,7 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 | 結果 | 対応 |
 | --- | --- |
 | `applies` | 新しい上流ファイルからコピーを再生成 |
-| `applies, hunks moved` | 適用可能。必要に応じて行番号を更新 |
+| `applies, hunks moved` | 表示されたファイルと差分の位置を確認。先行パッチでも行はずれるため、[個別の適用順](review.md)と一括適用で内容が合えば公開済みの差分はそのまま使う |
 | `upstream has it` | 上流に同じ変更があることを確認して廃止 |
 | `conflict` | 上流の修正で解決したか確認し、必要なら新しい版で差分を作り直す |
 
@@ -317,7 +317,7 @@ The RS branch also leaves all `-rs-` patches out of the core reference build and
 
 [Scripts/patch-upstream](../../Scripts/patch-upstream) applies patches in filename order and adjusts relative includes in the copies. Direct edits to the copies are overwritten. With `--check` it verifies applicability, every byte of each copy and the manifest without rewriting anything.
 
-When [updating upstream](../../Docs/en/maintenance.md), `applies` means the copy can be regenerated. For `applies, hunks moved`, refresh line numbers when convenient. For `upstream has it`, verify the upstream change and retire the patch. On `conflict`, check whether the new code fixes the problem, then retire or rework the patch.
+When [updating upstream](../../Docs/en/maintenance.md), `applies` means the copy can be regenerated. For `applies, hunks moved`, check the reported file and hunk in both the [review sequence](review.md) and the full series. Keep released patches intact if earlier edits only shifted the lines. For `upstream has it`, verify the upstream change and retire the patch. On `conflict`, check whether the new code fixes the problem, then retire or rework the patch.
 
 Retire the patch and its note together, remove both table entries and update any links to archived copies. Remove only paths untouched by remaining patches from the source list. Regenerating removes the obsolete copies.
 

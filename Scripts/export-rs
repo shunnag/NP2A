@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.86.104.260905.21"
 BASE = "46106cd47340a25793c366710e1148c8266ef48b"  # v0.86.104.260905.21^{}
-SHARED_TIP = "320122dc03ea3efaad4a659676de4bf86c762815"  # reviewed main fixes since the base
+SHARED_TIP = "8e4bedebc75861a20ca22def16964d7bde83faa8"  # reviewed main fixes since the base
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
@@ -131,7 +131,8 @@ def export(parts, work):
     elif parts & {"core", "settings"}:
         paths = {p for p in changed if p.startswith((
             "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs",
-            "Scripts/test-patch-order", "Scripts/test-font-transfer", "Docs/upstream-reports/",
+            "Scripts/test-patch-order", "Scripts/patch-upstream", "Scripts/test-font-transfer",
+            "Docs/upstream-reports/",
             "Guest/Windows2000/Mouse/", "Scripts/build-rs-mouse", "Scripts/prepare-rs-win2000-pci",
             "Guest/Windows2000/Mix/", "Scripts/build-rs-mix",
             "Scripts/prepare-rs-win2000-display"
