@@ -1692,6 +1692,24 @@ with TemporaryDirectory() as folder:
     assert (runs[0]["first_source"], runs[0]["last_source"], runs[0]["next_source"]) == (3, 3, 4)
     assert window["interior_black_pictures"] == 6 and window["interior_intervals"][0]["duration_ms"] == 16
     assert runs[-1]["end_ns"] is None and runs[-1]["next_source"] is None
+    assert window["recovered_sources"] == []
+    # First draw skipped, skipped again, then shown twice. A failed
+    # redraw after success, or an unknown first attempt, is different.
+    # Source zero is a clear. Callbacks arrive out of draw order.
+    retries = [(1, 0), (1, 0), (1, 4), (1, 6), (1, 0), (1, 7),
+               (2, 0), (0, 8), (2, 11), (3, None), (3, 12), (4, 0)]
+    log.write_bytes(tagged + b"".join(draw(i, s) for i, (s, _) in enumerate(retries, 1)) +
+                    b"".join(shown(i, ns) for i, (_, ns) in reversed(list(enumerate(retries, 1)))
+                             if ns is not None))
+    retried = track(log, log.with_suffix(".retry.json"), 3, window_draws=len(retries), require_window=True)
+    result = retried["window"]
+    assert result["recovered_sources"] == [
+        dict(source=1, render=7, first=1, shown=3, ns=4),
+        dict(source=2, render=0, first=7, shown=9, ns=11)]
+    assert (result["shown"], result["unique_sources"], result["skipped"]) == (5, 3, 5)
+    assert (result["no_source"], result["pending"]) == (1, 1)
+    assert result["intervals"][0]["gap_at"] == 10
+    assert result["interior_intervals"][0]["gap_at"] == 8
     for invalid in [stream.replace(draw(1, 1), b""), stream.replace(draw(3, 3), draw(2, 3)),
                     stream.replace(draw(4, 3), draw(4, 2)), stream.replace(draw(11, 9), draw(11, 10)),
                     stream + shown(1, 0), stream + shown(12, 1), stream + shown(7, 1 << 64),

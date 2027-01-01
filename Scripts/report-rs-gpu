@@ -449,7 +449,7 @@ class BlackIntervals:
             active.update(end_ns=now, next_render=render, duration_ms=(now - active["start_ns"]) / 1e6)
 
 
-def observe_pages(lines, history, *, timed=True):
+def observe_pages(lines, history, *, timed=True, renders=None):
     """Keep GDI pages as well as flips. Never carry unvalidated log text."""
     pattern = re.compile(r"RS-Frame seq=(\d{1,20}) ns=(\d{1,20}) width=(\d{1,5}) height=(\d{1,5}) "
                          r"flip=([01]) render=(\d{1,20}) black=([01])(?: interior=([01]))?\n", re.ASCII)
@@ -489,6 +489,8 @@ def observe_pages(lines, history, *, timed=True):
                 if (int(event["frame"]) != render or int(event["flip"]) != 1 or int(event["ns"]) > now or
                         int(event["width"]) != w or int(event["height"]) != h):
                     raise ValueError("frame publication does not match the preceding flip")
+            if renders is not None:
+                renders[seq] = render
         first = first or now
         last, count = now, seq
         flips += flip

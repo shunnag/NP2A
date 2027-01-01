@@ -107,12 +107,21 @@ def window_records(stream, draws):
             draws[index - 1] = draws[index - 1][0], ns
 
 
-def window_history(history, draws):
+def window_history(history, draws, renders):
     """Join by publication ID. Never subtract host uptime from display time."""
-    previous = last_time = 0
-    for source, ns in draws:
+    previous = last_time = first_skip = 0
+    recovered = []
+    for draw, (source, ns) in enumerate(draws, 1):
         if source:
             require(previous <= source <= history["pages"], "Unknown or reversed window source")
+            # A zero presentation time is an explicit skip. A missing
+            # callback on the first draw gives no such evidence.
+            if source != previous:
+                first_skip = draw if ns == 0 else 0
+            elif first_skip and ns:
+                recovered.append(dict(source=source, render=renders.get(source, 0),
+                                      first=first_skip, shown=draw, ns=ns))
+                first_skip = 0
             previous = source
         if ns:
             require(ns > last_time, "Repeated or reversed window time")
@@ -120,7 +129,8 @@ def window_history(history, draws):
     pages = [source for source, ns in draws if ns and source]
     result = dict(draws=len(draws), shown=len(pages), unique_sources=len(set(pages)),
                   skipped=sum(ns == 0 for _, ns in draws), pending=sum(ns is None for _, ns in draws),
-                  no_source=sum(bool(ns) and not source for source, ns in draws))
+                  no_source=sum(bool(ns) and not source for source, ns in draws),
+                  recovered_sources=recovered)
     for prefix in ("", "interior_"):
         key = prefix + "intervals"
         if key not in history:
@@ -161,11 +171,12 @@ def save_black_intervals(log, target, required_flips, *, required_pages=0, windo
     """Time black pages published to the Mac frame store, including GDI draws."""
     timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
     result = {}
+    renders = {} if window_draws else None
     draws = []
     with log.open("rb") as stream:
         lines = window_records(stream, draws)
         try:
-            for _ in timing["observe_pages"](lines, result, timed=False):
+            for _ in timing["observe_pages"](lines, result, timed=False, renders=renders):
                 pass
         except ValueError as error:
             raise SystemExit(f"Invalid frame history: {error}") from error
@@ -174,7 +185,7 @@ def save_black_intervals(log, target, required_flips, *, required_pages=0, windo
             "Missing frame publication records")
     if draws or require_window:
         require(draws and len(draws) == window_draws, "Missing window draws. Use a matching app build")
-        result["window"] = window_history(result, draws)
+        result["window"] = window_history(result, draws, renders)
         require(result["window"]["shown"] > 0, "No confirmed window picture")
     with private_output(target) as out:
         out.write((json.dumps(result, indent=2) + "\n").encode("ascii"))
@@ -2875,6 +2886,8 @@ def playback(args, binary, path, cpu_profile=None):
             print(f"Window sources: {window['black_pictures']} black of {window['shown']} presentations, "
                   f"{window['unique_sources']} different publications, {window['skipped']} skipped, "
                   f"{window['pending']} pending, {window['no_source']} without source")
+            if window["recovered_sources"]:
+                print(f"Shown after a skipped first draw: {len(window['recovered_sources'])} different publications")
         elif args.presentation_window:
             print("No window source records from this app. Black intervals cover publication only.")
     if args.gpu_log:

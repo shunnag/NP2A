@@ -1767,6 +1767,10 @@ Scripts/test-rs-app-win2000 --clone-only --disk "$disk" --display native \
   そのうち異なる元画像の数を `unique_sources` に記録します。同じ画像が複数回表示されることがあります。
 - `skipped` は表示時刻が 0、`pending` は通知なし、`no_source` は表示時刻があって元画像がない場合です。
   この 3 つと `shown` の和が `draws` です。
+- `recovered_sources` には初回の表示時刻が 0 で、後の送信で表示を確認できた元画像を 1 件ずつ記録します。
+  `source` は元画像の番号、`render` は 3D の描画番号（番号なしは 0）、`first` と `shown` は初回と
+  初めて表示を確認した送信の番号、`ns` はその表示時刻です。初回の通知がない画像は含めません。
+  描画ごとの `delivery` と `--require-display-60` の判定には、従来どおり初回送信だけを使います。
 - `window.intervals` は全画面、`window.interior_intervals` は外周を除いた範囲の記録です。
   `first` と `last` は送信番号、`first_source` と `last_source` は起動時からの元画像の番号です。
   同じ画像を再送しても暗転は継続し、色のある画像が表示されると区間が終わります。
