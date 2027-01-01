@@ -8,7 +8,7 @@ usage() {
     echo 'usage: Scripts/test-ymfm [--upstream PATCHED_TREE] [--ymfm-dir DIR] [--candidate REF] [--locate BYTE] [--sanitize|--size|--stress|--universal|--guards|--time|--breakdown|--variants] [--show-samples]' >&2
     echo '  --candidate REF  test a local ymfm-fix commit with freshly patched headers in a temporary copy' >&2
     echo '  --locate BYTE    map a one-based cmp position to its test, chip and PCM sample or state byte' >&2
-    echo '  --guards         check that eleven deliberate errors trip the expected assertions' >&2
+    echo '  --guards         check that twelve deliberate errors trip the expected assertions' >&2
     echo '  --breakdown      time synthesis and NEON separately on arm64, output TSV' >&2
     echo '  --variants       retest five tuning decisions in temporary arm64 builds, output TSV' >&2
     echo '  --show-samples   include individual trials for --breakdown or --variants' >&2

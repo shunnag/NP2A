@@ -9,6 +9,27 @@
 #include "np2_fm.h"
 #include <cstdio>
 
+// Use the chip's live register cache but check 10-bit attenuation against
+// the original ranges, including SL=15 and steps that skip the band.
+template<class Reg>
+bool check_sustain(ymfm::fm_engine_base<Reg> &engine, unsigned sl) {
+	using Block = np2sound::ChannelBlock<ymfm::fm_engine_base<Reg>>;
+	const uint32_t target = engine.debug_channel(0)->debug_operator(0)->debug_cache().eg_sustain;
+	const unsigned low = (sl == 15 ? 31 : sl) * 32;
+	for (unsigned level = 0; level != 1024; ++level) {
+		const bool expected = level >= low && level < low + (Reg::OUTPUTS == 4 ? 32 : 16);
+		if (Block::template at_sustain<Reg>(level, target) != expected) {
+			std::fprintf(stderr, "Sustain mismatch at SL %u, attenuation %u\n", sl, level);
+			return false;
+		}
+	}
+	return true;
+}
+
+template bool check_sustain(ymfm::fm_engine_base<ymfm::opn_registers> &, unsigned);
+template bool check_sustain(ymfm::fm_engine_base<ymfm::opna_registers> &, unsigned);
+template bool check_sustain(ymfm::fm_engine_base<ymfm::opl3_registers> &, unsigned);
+
 // Exhaust the lookup table against the chip's own waveform and
 // power conversion. Also exercise fixed_span across the counter wrap.
 template<class Reg>

@@ -79,7 +79,7 @@ struct opdata_cache
 	uint32_t lfo_pm_step;             // phase step for this PM value (OPM/OPZ only)
 	int32_t detune;                   // detuning value (used to compute phase_step)
 	uint32_t multiple;                // multiple value (x.1, used to compute phase_step)
-	uint32_t eg_sustain;              // sustain level, shifted up to envelope values
+	uint32_t eg_sustain;              // sustain level, compared with the envelope >> EG_SUSTAIN_SHIFT
 	uint8_t eg_rate[EG_STATES];       // envelope rate, including KSR
 	uint8_t eg_shift = 0;             // envelope shift amount
 	bool eg_reverb = false;           // true to use the reverb rate once the channel switches to it
@@ -119,7 +119,7 @@ public:
 	//
 	// the following constants are uncommon:
 	//          bool DYNAMIC_OPS: True if ops/channel can be changed at runtime (OPL3+)
-	//  uint32_t EG_COUNTER_BITS: The size of the envelope counter, where too small for the slowest rates (OPN)
+	//  uint32_t EG_COUNTER_BITS: The size of the envelope counter; affects very slow rates (OPN)
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
 	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ)
 	// bool EG_HAS_CHANNEL_REVERB: True if one operator switches its channel to the reverb rates (OPZ)
@@ -131,7 +131,7 @@ public:
 	//      bool EG_BYPASS_QUIET: True if eg_bypass() also plays operators whose envelope has run out (OPL)
 	//       bool EG_OUTPUT_GATE: True if an operator whose envelope has run out is shut off at the output, not in the operator (OPL pre-OPL3)
 	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
-	//  uint32_t EG_SUSTAIN_BAND: The size of the band at the sustain level where a decay ends (OPL differs)
+	// uint32_t EG_SUSTAIN_SHIFT: The low bits of the envelope to ignore in the check for the sustain level (OPL differs)
 	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
 	//     bool TOTAL_LEVEL_RAMP: True if the total levels can ramp to a new value (OPP/OPZ)
 	// uint32_t TOTAL_LEVEL_RAMP_STOP: How far above a lower total level its ramp stops, in 1/8 steps (OPP; a real YM2414 reaches it)
@@ -149,7 +149,7 @@ public:
 	static constexpr bool EG_BYPASS_QUIET = false;
 	static constexpr bool EG_OUTPUT_GATE = false;
 	static constexpr uint32_t CYMBAL_PHASE = 0x100;
-	static constexpr uint32_t EG_SUSTAIN_BAND = 16;
+	static constexpr uint32_t EG_SUSTAIN_SHIFT = 4;
 	static constexpr uint32_t MODE_WRITE_DELAY = 0;
 	static constexpr bool TOTAL_LEVEL_RAMP = false;
 	static constexpr uint32_t TOTAL_LEVEL_RAMP_STOP = 0;

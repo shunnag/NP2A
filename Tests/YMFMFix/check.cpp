@@ -22,6 +22,7 @@
 
 #ifndef NP2_YMFM_REFERENCE
 template<class Reg> bool check_operator_tables(ymfm::fm_engine_base<Reg> &engine);
+template<class Reg> bool check_sustain(ymfm::fm_engine_base<Reg> &engine, unsigned sl);
 #endif
 
 namespace {
@@ -328,7 +329,12 @@ void operator_tables() {
 	chip.write(0, opl ? 0xb0 : 0x28);
 	chip.write(1, opl ? 0x20 : 0x10); // first operator, zero attack rate
 	typename Chip::output_data samples[32];
-	chip.generate(samples, 32);
+	for (unsigned sl = 0; sl != 16; ++sl) {
+		chip.write(0, 0x80);
+		chip.write(1, uint8_t(sl << 4));
+		chip.generate(samples, 32);
+		REQUIRE(check_sustain(chip.m_fm, sl));
+	}
 	REQUIRE(check_operator_tables(chip.m_fm));
 }
 #endif

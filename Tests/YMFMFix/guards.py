@@ -22,6 +22,8 @@ GUARDS = (
      "check_operator_tables(chip.m_fm)"),
     ("envelope", "np2_fm.h", " + wait * divider);", " + wait * divider + 1);", 1,
      "check_operator_tables(chip.m_fm)"),
+    ("sustain", "np2_fm.h", "(level >> Reg::EG_SUSTAIN_SHIFT) == target",
+     "(level >> Reg::EG_SUSTAIN_SHIFT) >= target", 1, "check_sustain(chip.m_fm, sl)"),
     ("eg-width", "np2_fm.h", "Reg::EG_COUNTER_BITS + 2", "Reg::EG_COUNTER_BITS + 4", 1,
      "save(a.get()) == save(b.get())"),
     ("stereo", "np2_rate.h", "matching >= filter.taps", "matching > 0", 2,

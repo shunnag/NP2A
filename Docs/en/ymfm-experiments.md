@@ -180,19 +180,20 @@ A different compiler or surrounding implementation can change the outcome. After
 
 ### Testing the checks themselves
 
-These eleven changes were **deliberate faults applied one at a time to temporary copies**. They test our assumptions. Find the checks in [check.cpp](../../Tests/YMFMFix/check.cpp) and [tables.cpp](../../Tests/YMFMFix/tables.cpp).
+These twelve changes were **deliberate faults applied one at a time to temporary copies**. They test our assumptions. Find the checks in [check.cpp](../../Tests/YMFMFix/check.cpp) and [tables.cpp](../../Tests/YMFMFix/tables.cpp).
 
 ```sh
 Scripts/test-ymfm --guards
 ```
 
-The [reproduction script](../../Tests/YMFMFix/guards.py) records the expressions to replace, occurrence counts and expected assertions. After the two unmodified builds agree, `--guards` builds eleven more binaries. For example, it changes both stereo checks together, in the single-frame and batch paths. A build error, crash, different assertion or undetected fault fails the experiment. The last line should read `All 11 deliberate faults detected`.
+The [reproduction script](../../Tests/YMFMFix/guards.py) records the expressions to replace, occurrence counts and expected assertions. After the two unmodified builds agree, `--guards` builds twelve more binaries. For example, it changes both stereo checks together, in the single-frame and batch paths. A build error, crash, different assertion or undetected fault fails the experiment. The last line should read `All 12 deliberate faults detected`.
 
 Use `--candidate "$next" --guards` for an upstream candidate. If a substitution or an assertion no longer matches, check whether the same mistake is still possible. Identify the equivalent condition in the new code and make sure the test detects the specific difference.
 
 | Temporary change | Current detection | Property protected |
 | --- | --- | --- |
 | Discard ten low bits of `phase_step × ticks` when silent | `check_operator_tables` | Phase when the volume comes back up |
+| Compare sustain with `>=` instead of `==` | `check_sustain` | Decay when a step skips the target range |
 | Let `fixed_span` run one tick too far | `check_operator_tables` at rate 1, counter 0 | First possible envelope change |
 | Pass two extra counter bits to an FM channel | State comparison in `envelopes` | Slow decays in blocks and single frames |
 | Share output after one matching stereo input pair | `filter_batches` | Different tails after a pan change |

@@ -225,6 +225,13 @@ struct ChannelBlock {
 	static constexpr unsigned span = 128;
 	static constexpr unsigned minimum = 12;
 
+	// ymfm caches the high bits of the target. OPN compares six bits,
+	// OPL3 five. Using a threshold would also accept a skipped band.
+	template<class Reg>
+	static bool at_sustain(uint32_t level, uint32_t target) {
+		return (level >> Reg::EG_SUSTAIN_SHIFT) == target;
+	}
+
 	// Return only the ticks *before* the first possible envelope event.
 	// SSG-EG may change direction or restart a phase on any tick.
 	template<class Reg>
@@ -240,8 +247,7 @@ struct ChannelBlock {
 			if (state == ymfm::EG_RELEASE && level == 0x3ff) continue;
 			// ymfm tests both state transitions before testing the rate.
 			if ((state == ymfm::EG_ATTACK && level == 0) ||
-			    (state == ymfm::EG_DECAY &&
-			     (level & ~(Reg::EG_SUSTAIN_BAND - 1)) == cache.eg_sustain)) return 0;
+			    (state == ymfm::EG_DECAY && at_sustain<Reg>(level, cache.eg_sustain))) return 0;
 			fastest = std::max(fastest, unsigned(cache.eg_rate[state]));
 		}
 		if (!fastest) return count;
