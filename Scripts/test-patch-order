@@ -28,13 +28,49 @@ def git(cwd, *args, check=True):
 
 def check_index(files):
     index = (SERIES / "README.md").read_text(encoding="utf-8")
-    kinds = set(re.findall(r"^- \*\*([^*\n]+)\*\* ", index, re.M))
-    rows = re.findall(r"^\| \[(\d{4})\]\(([^)]+)\) \| ([^|\n]+) \| .+ \| .+ \|$", index, re.M)
-    require([number for number, _, _ in rows] == sorted(files),
-            "Check active patch numbers, order and columns in Patches/NP2kai/README.md")
-    for number, name, kind in rows:
-        require(files[number].name == name, f"Check index link for {number}")
+    listing = index.partition("## パッチ一覧\n")[2].partition("\n## ")[0]
+    kinds = set(re.findall(r"^- \*\*([^*\n]+)\*\* ", listing, re.M))
+    require("| Patch | 種別 / Type | 変更内容 | Change |" in listing, "Missing patch index header")
+    rows = re.findall(r"^\| \[(\d{4})\]\(([^)]+)\) · \[解説\]\(([^)]+)\) \| ([^|\n]+) \| .+ \| .+ \|$",
+                      listing, re.M)
+    require([row[0] for row in rows] == sorted(files),
+            "Check active patch numbers, order, note links and columns in Patches/NP2kai/README.md")
+
+    # Link to the section that actually contains this patch. GitHub drops
+    # punctuation such as the middle dot from the Japanese heading IDs.
+    sections = {}
+    anchor = ""
+    for line in (SERIES / "review.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            anchor = re.sub(r"[^\w-]", "", line[3:].lower().replace(" ", "-"))
+        match = re.match(r"^\| \[(\d{4})\]\(", line)
+        if match:
+            sections[match[1]] = anchor
+
+    expected = {p.with_suffix(".md") for p in files.values()}
+    extra = sorted(p.name for p in SERIES.glob("[0-9][0-9][0-9][0-9]-*.md") if p not in expected)
+    require(not extra, f"Notes without active patches: {extra}")
+    for number, name, link, kind in rows:
+        patch = files[number]
+        note = patch.with_suffix(".md")
+        require(patch.name == name and link == note.name, f"Check patch and note links for {number}")
         require(kind in kinds, f"Unknown patch type for {number}: {kind}")
+        require(sections.get(number), f"Missing review section for {number}")
+        require(note.is_file() and not note.is_symlink(), f"Missing note: {note.name}")
+        lines = note.read_text(encoding="utf-8").splitlines()
+        require(len(lines) == 7 and not lines[1] and not lines[5] and
+                re.fullmatch(rf"# {number} \S.*（{re.escape(kind)}）", lines[0]),
+                f"Check title, type and layout in {note.name}")
+        for label, line in zip(("効果", "変更点", "確認"), lines[2:5]):
+            require(re.fullmatch(rf"- \*\*{label}\*\*　\S.*。", line), f"Check {label} in {note.name}")
+        require(lines[6] == f"[差分]({name}) · [適用順と試験](review.md#{sections[number]}) · [一覧](README.md#パッチ一覧)",
+                f"Check return links in {note.name}")
+
+    # Retired and build-only diffs have no active row or review sequence.
+    for patch in SERIES.glob("*/*.patch"):
+        note = patch.with_suffix(".md")
+        require(note.is_file() and f"[解説]({note.relative_to(SERIES)})" in index and
+                f"[差分]({patch.name})" in note.read_text(encoding="utf-8"), f"Check links for {patch.name}")
 
 
 def read_order(files):
@@ -88,6 +124,7 @@ def check(work, files, paths, original, keys, *, row=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("numbers", metavar="NNNN", nargs="*", help="test specific rows, e.g. 0146 0148")
+    parser.add_argument("--notes-only", action="store_true", help="check the patch index and notes without Git")
     args = parser.parse_args()
     for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         os.environ.pop(name, None)
@@ -95,6 +132,11 @@ def main():
     files = {p.name[:4]: p for p in ordered}
     require(files and len(files) == len(ordered), "Missing or duplicate NP2kai patch numbers")
     check_index(files)
+    if args.notes_only:
+        if args.numbers:
+            parser.error("--notes-only checks all active patches, omit the numbers")
+        print(f"NP2kai: {len(files)} patch notes and links OK")
+        return
     rows = read_order(files)
     wanted = args.numbers or list(files)
     require(set(wanted) <= files.keys(), "Expected active four-digit patch numbers")
