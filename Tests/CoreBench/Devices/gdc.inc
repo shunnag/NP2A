@@ -434,6 +434,8 @@ static int check_raster(const char *state)
 
 static int check_controller(void);
 static int check_scanout(void);
+static int check_splits(void);
+static int check_display_changes(void);
 static int check_attributes(void);
 static int check_cursor_image(void);
 static int check_figures(void);
@@ -456,7 +458,9 @@ __attribute__((visibility("default"))) int check_gdc(const char *state)
     GDC_TEST(check_drawing_clock());
     GDC_TEST(check_raster(state));
     GDC_TEST(check_scanout());
+    GDC_TEST(check_splits());
     GDC_TEST(check_attributes());
     GDC_TEST(check_cursor_image());
+    GDC_TEST(check_display_changes());
     return 1;
 }

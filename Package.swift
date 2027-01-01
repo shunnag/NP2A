@@ -270,6 +270,7 @@ let upstreamSources: [String] = [
 // BEGIN NP2A-PATCHED-SOURCES
 let patchedSources: Set<String> = [
     "bios/bios.c",
+    "bios/bios18.c",
     "bios/bios1a.c",
     "bios/bios1b.c",
     "bios/sxsibios.c",
@@ -379,6 +380,7 @@ let patchedSources: Set<String> = [
     "vram/makegrph.c",
     "vram/maketext.c",
     "vram/maketgrp.c",
+    "vram/palettes.c",
     "vram/sdraw.c",
     "wab/cirrus_vga.c",
 ]

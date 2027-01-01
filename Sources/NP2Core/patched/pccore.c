@@ -1533,6 +1533,16 @@ static void drawscreen(void) {
       pcstat.screenupdate |= 2;
     }
   }
+  /* Attribute-coloured graphics use the same TRAM on both pages.
+   * maketext consumes the attribute flags even if graphics are off. */
+  if ((gdc.mode1 & 2) && (gdcs.textdisp & GDCSCRN_ENABLE) &&
+      (gdcs.textdisp & GDCSCRN_MAKE)) {
+    if (gdcs.grphdisp & GDCSCRN_ENABLE) {
+      gdcs.grphdisp |= GDCSCRN_ALLDRAW << !gdcs.disp;
+    } else {
+      gdcs.grphdisp |= GDCSCRN_ALLDRAW2;
+    }
+  }
   if (gdcs.palchange) {
     gdcs.palchange = 0;
     pal_change(0);

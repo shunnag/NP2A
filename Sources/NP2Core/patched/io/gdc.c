@@ -269,6 +269,17 @@ const GDCVECT	*vect;
 	gdc_vectreset(&gdc.s);
 }
 
+/* Enabling text also selects the attribute-coloured graphics
+ * renderer in monochrome mode. A screen copy alone is not enough. */
+static void gdc_text_output(int id, BOOL enable) {
+
+	if ((id == GDCWORK_MASTER) && (gdc.mode1 & 2) &&
+			(!!(gdcs.textdisp & GDCSCRN_ENABLE) != enable)) {
+		gdcs.grphdisp |= GDCSCRN_ALLDRAW2;
+		gdcs.palchange = GDCSCRN_REDRAW;
+	}
+}
+
 void gdc_work(int id) {
 
 	GDCDATA		item;
@@ -324,6 +335,7 @@ void gdc_work(int id) {
 				case CMD_START_:
 				case CMD_START:
 				case CMD_SYNC_ON:
+					gdc_text_output(id, 1);
 					(*dispflag) |= GDCSCRN_ENABLE | GDCSCRN_ALLDRAW2;
 					pcstat.screenupdate |= 2;
 					break;
@@ -331,6 +343,7 @@ void gdc_work(int id) {
 				case CMD_STOP_:
 				case CMD_STOP:
 				case CMD_SYNC_OFF:
+					gdc_text_output(id, 0);
 					(*dispflag) &= (~GDCSCRN_ENABLE);
 //					(*dispflag) |= GDCSCRN_ALLDRAW2;
 					pcstat.screenupdate |= 2;
@@ -550,6 +563,7 @@ static BOOL gdc_reset_command(int id, REG8 cmd) {
 	item->snd = 0;
 	ZeroMemory(item->para + GDC_WMASK, 4);
 	/* RESET1/2 blank the display, RESET3 leaves it enabled. */
+	gdc_text_output(id, cmd == 0x09);
 	*dispflag &= ~GDCSCRN_ENABLE;
 	if (cmd == 0x09) *dispflag |= GDCSCRN_ENABLE;
 	*dispflag |= GDCSCRN_ALLDRAW2;
@@ -595,6 +609,11 @@ static void IOOUTCALL gdc_o68(UINT port, REG8 dat) {
 	
 	if (!(dat & 0xf0)) {
 		bit = 1 << ((dat >> 1) & 7);
+		/* Column width and vertical rule / semigraphics selection
+		 * also affect text that was already in TRAM. */
+		if ((bit & (0x01 | 0x04)) && (!!(gdc.mode1 & bit) != (dat & 1))) {
+			gdcs.textdisp |= GDCSCRN_ALLDRAW;
+		}
 		if (dat & 1) {
 			gdc.mode1 |= bit;
 		}

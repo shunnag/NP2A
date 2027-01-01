@@ -102,6 +102,10 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0217](0217-bios-floppy-mode-bits.patch) | rev108β8 | 0Eh・8Eh の 4 台分の指定と SENSE。未挿入のまま設定も確認 | `bios/biosmem.h` `io/fdc.c` | `test-core-devices` |
 | [0218](0218-bios-floppy-id-wrap.patch) | rev108β8 | READ ID の一周後のヘッドとシリンダ。FDC 直接操作と区別 | `diskimage/fddfile.c` `io/fdc.c` | `test-core-devices` |
 | [0219](0219-bios-floppy-request-eot.patch) | rev108β8 | 前の操作に由来する EOT と BIOS の 1 セクタ転送 | `diskimage/fd/fdd_xdf.c` `diskimage/fd/fdd_dcp.c` | `test-core-devices` |
+| [0220](0220-gdc-attribute-splits.patch) | rev108β8 | 走査線の反復中の領域境界、上下の表示位置差と領域別 IM | `vram/makegrph.c` `vram/dispsync.c` | `test-core-devices` |
+| [0221](0221-gdc-text-mode-redraw.patch) | rev108β8 | ポート 68h の桁数、縦線と簡易グラフィックの切替 | `vram/maketext.c` `pccore.c` | `test-core-devices` |
+| [0222](0222-gdc-attribute-pages.patch) | rev108β8 | 裏画面の属性更新、モノクロ合成に使うパレットの変更 | `vram/maketgrp.c` `mem/memtram.c` | `test-core-devices` |
+| [0223](0223-gdc-text-output-mix.patch) | rev108β8 | 文字面の停止・再開・初期化とグラフィックの合成方法 | `vram/palettes.c` `pccore.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -139,7 +143,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 77 件中 39 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 81 件中 42 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -161,7 +165,7 @@ Scripts/review-np21w --simulate 0156
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156
 Scripts/review-np21w --simulate 0166 0167 0168 0169 0170 0171
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156 0166 0167 0168 0169 0170 0171 0172 0173 0174 0175 0176 0177
-Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195 0196 0197 0198 0199 0200 0201 0208 0209 0210 0211 0212 0213 0214 0215 0216 0217 0218 0219
+Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195 0196 0197 0198 0199 0200 0201 0208 0209 0210 0211 0212 0213 0214 0215 0216 0217 0218 0219 0220 0221 0222 0223
 Scripts/review-np21w --simulate 0179 0180 0181 0182 0183 0184 0185 0186 0187
 Scripts/review-np21w --simulate 0189 0190 0191
 ```

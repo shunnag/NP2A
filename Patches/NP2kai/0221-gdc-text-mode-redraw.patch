@@ -1,0 +1,25 @@
+Subject: io/gdc: repaint existing text when port 68h changes its layout
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Request a text redraw when the 40/80 column or vertical
+rule / semigraphics selector actually changes.
+
+Why: Port 68h updated the graphics redraw flags only. Existing
+text retained the old width or glyph until an unrelated TRAM write.
+
+Check: Reverse adjacent cells in different colours. Output 05h
+and 04h to 68h without editing TRAM. Repeat the test with 01h
+and 00h on cells with bit 4 of the attribute set.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -485,4 +485,9 @@
+ 	if (!(dat & 0xf0)) {
+ 		bit = 1 << ((dat >> 1) & 7);
++		/* Column width and vertical rule / semigraphics selection
++		 * also affect text that was already in TRAM. */
++		if ((bit & (0x01 | 0x04)) && (!!(gdc.mode1 & bit) != (dat & 1))) {
++			gdcs.textdisp |= GDCSCRN_ALLDRAW;
++		}
+ 		if (dat & 1) {
+ 			gdc.mode1 |= bit;

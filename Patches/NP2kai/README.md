@@ -193,6 +193,10 @@
 | [0217](0217-bios-floppy-mode-bits.patch) · [解説](0217-bios-floppy-mode-bits.md) | バグ修正 | 640 KB 用の片面・両面とトラック密度を 4 台それぞれに反映 | Apply all four floppy side and track density settings from AL |
 | [0218](0218-bios-floppy-id-wrap.patch) · [解説](0218-bios-floppy-id-wrap.md) | バグ修正 | フロッピーで ID を一周分読むと勝手に隣のトラックへ進む問題を修正 | Keep repeated BIOS READ ID calls on the selected floppy track |
 | [0219](0219-bios-floppy-request-eot.patch) · [解説](0219-bios-floppy-request-eot.md) | バグ修正 | 以前の FDC 操作のセクタ数で別のディスクへの転送が失敗する問題を修正 | Keep an old FDC end-of-track value out of BIOS transfers |
+| [0220](0220-gdc-attribute-splits.patch) · [解説](0220-gdc-attribute-splits.md) | バグ修正 | 属性色表示で行を繰り返すと画面の切替位置がずれる問題を修正 | Count scanlines at graphics splits in attribute colour mode |
+| [0221](0221-gdc-text-mode-redraw.patch) · [解説](0221-gdc-text-mode-redraw.md) | バグ修正 | 40 桁切替や縦線と簡易グラフィックの切替時に既存の文字も更新 | Refresh text on column and semigraphics mode changes |
+| [0222](0222-gdc-attribute-pages.patch) · [解説](0222-gdc-attribute-pages.md) | バグ修正 | 属性色の変更やパレットによる表示切替を裏画面にも反映 | Refresh cached attribute colours on both graphics pages |
+| [0223](0223-gdc-text-output-mix.patch) · [解説](0223-gdc-text-output-mix.md) | バグ修正 | 文字表示を切り替えた後に以前の色が残る問題を修正 | Rebuild graphics when text output changes the mono renderer |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

@@ -1,0 +1,57 @@
+Subject: vram: invalidate cached attribute colours on both graphics pages
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Preserve a redraw request for the hidden page before clearing
+text flags. Rebuild both pages when the monochrome palette lookup
+changes in attribute mode. Keep the active page incremental on edits.
+
+Why: A page flip could bring back old text colours. Selecting another
+plane by the palette alone could leave both pages unchanged.
+
+Check: Cache both pages, change the first attribute on page zero, and
+switch to page one. Update the digital green bit or change analog green
+from 15 to 0 without touching VRAM. Check both pages again.
+
+--- a/pccore.c
++++ b/pccore.c
+@@ -1538,6 +1538,16 @@
+     tramflag.renewal |= 1;
+     if (dispsync_renewalmode()) {
+       pcstat.screenupdate |= 2;
++    }
++  }
++  /* Attribute-coloured graphics use the same TRAM on both pages.
++   * maketext consumes the attribute flags even if graphics are off. */
++  if ((gdc.mode1 & 2) && (gdcs.textdisp & GDCSCRN_ENABLE) &&
++      (gdcs.textdisp & GDCSCRN_MAKE)) {
++    if (gdcs.grphdisp & GDCSCRN_ENABLE) {
++      gdcs.grphdisp |= GDCSCRN_ALLDRAW << !gdcs.disp;
++    } else {
++      gdcs.grphdisp |= GDCSCRN_ALLDRAW2;
+     }
+   }
+   if (gdcs.palchange) {
+--- a/vram/palettes.c
++++ b/vram/palettes.c
+@@ -431,6 +431,9 @@
+ static void pal_makeingmono(void) {							// ver0.28/pr4
+ 
+ 	int		i;
++	UINT8	previous[16];
++
++	CopyMemory(previous, pal_monotable, sizeof(previous));
+ 
+ 	if (gdc.analog) {
+ 		for (i=0; i<16; i++) {
+@@ -445,6 +448,11 @@
+ 			pal_monotable[i+12] = gdc.degpal[i] & 0x4;
+ 		}
+ 	}
++	/* The mixed pixel cache stores text colours after this lookup. */
++	if ((gdcs.textdisp & GDCSCRN_ENABLE) &&
++			memcmp(previous, pal_monotable, sizeof(previous))) {
++		gdcs.grphdisp |= GDCSCRN_ALLDRAW2;
++	}
+ }
+ 
+ 

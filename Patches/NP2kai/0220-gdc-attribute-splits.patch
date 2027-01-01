@@ -1,0 +1,276 @@
+Subject: vram: count graphics partitions in scanlines in attribute mode
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Share a graphics scan counter between the 40 and 80 column
+paths. Reload SAD, IM pitch and the line repeat counter at every area.
+Account for the difference in back porch once, in either direction.
+
+Why: Repeating a source row twice also doubled the first area's
+display length. A graphics start below text skipped source lines,
+and the stride could diverge from planar display across a split.
+
+Check: Set SL=5, LR=1 and different data at the second SAD. Compare
+the sixth line with planar output. Repeat with offsets of +/-3 lines,
+two and four areas, page wrap and a per-area change of IM.
+
+--- a/vram/maketgrp.c
++++ b/vram/maketgrp.c
+@@ -18,6 +18,50 @@
+ #define	displaymoder	dsync.scrnxextend
+ 
+ 
++/* Use the same graphics address sequence as makegrph. SL counts
++ * output lines. LR repeats an address only within the current area. */
++typedef struct {
++	UINT	addr;
++	UINT	area;
++	UINT	lines;
++	UINT	pitch;
++	UINT	height;
++	UINT	repeat;
++} TGRPHSCAN;
++
++static void tgrph_area(TGRPHSCAN *scan, UINT area) {
++
++	const UINT8 *p = gdc.s.para + GDC_SCROLL + area;
++	UINT flags = LOADINTELWORD(p + 2);
++	scan->area = area;
++	scan->addr = LOW15(LOADINTELWORD(p) << 1);
++	scan->lines = LOW14(flags) >> 4;
++	scan->pitch = GDC_SCAN_PITCH(gdc.s.para, !(flags & 0x4000));
++	scan->repeat = scan->height;
++}
++
++static void tgrph_next(TGRPHSCAN *scan) {
++
++	if (!--scan->lines) {
++		UINT mask = np2cfg.uPD72020 ? 4 : 12;
++		tgrph_area(scan, (scan->area + 4) & mask);
++	}
++	else if (!--scan->repeat) {
++		scan->repeat = scan->height;
++		scan->addr = LOW15(scan->addr + scan->pitch);
++	}
++}
++
++static void tgrph_begin(TGRPHSCAN *scan) {
++
++	UINT y;
++	scan->height = (gdc.s.para[GDC_CSRFORM] & 0x1f) + 1;
++	tgrph_area(scan, 0);
++	for (y = dsync.grph_vbp; y < dsync.text_vbp; y++) {
++		tgrph_next(scan);
++	}
++}
++
+ void maketextgrph(int plane, int text_renewal, int grph_renewal) {
+ 
+ 	UINT8	TEXT_LR;
+@@ -34,13 +78,7 @@
+ 	UINT	esi;
+ 	UINT	m_scr;
+ 	int		m_scrp;
+-	UINT	s_pitch;
+-	UINT	ebp;
+-	UINT	s_scr;
+-	int		s_scrp;
+-	int		s_scrpmask;
+-	UINT8	GRPH_LR;
+-	UINT8	GRPH_LRcnt;
++	TGRPHSCAN	scan;
+ 	UINT32	ppage;
+ 	UINT32	gbit;
+ 	UINT	ymax;
+@@ -94,43 +132,7 @@
+ 	m_scr = LOW14(m_scr) >> 4;
+ 	m_scrp = 0;
+ 
+-	s_pitch = GDC_SCAN_PITCH(gdc.s.para, !(gdc.clock & 0x80));
+-	ebp = LOADINTELWORD(gdc.s.para + GDC_SCROLL);
+-	ebp = LOW15(ebp << 1);
+-	s_scr = LOADINTELWORD(gdc.s.para + GDC_SCROLL + 2);
+-	s_scr = LOW14(s_scr) >> 4;
+-	s_scrp = 0;
+-	s_scrpmask = (np2cfg.uPD72020)?0x4:0xc;
+-
+-	GRPH_LR = gdc.s.para[GDC_CSRFORM] & 0x1f;
+-	GRPH_LRcnt = GRPH_LR;
+-
+-	// グラフのほーが上…
+-	if (dsync.text_vbp > dsync.grph_vbp) {
+-		UINT remain;
+-		remain = dsync.text_vbp - dsync.grph_vbp;
+-		do {
+-			if (!GRPH_LRcnt) {
+-				GRPH_LRcnt = GRPH_LR;
+-				s_scr--;
+-				if (!s_scr) {
+-					s_scrp = (s_scrp + 4) & s_scrpmask;
+-					ebp = LOADINTELWORD(gdc.s.para + GDC_SCROLL + s_scrp);
+-					ebp = LOW15(ebp << 1);
+-					s_scr = LOADINTELWORD(gdc.s.para + GDC_SCROLL +
+-																s_scrp + 2);
+-					s_scr = LOW14(s_scr) >> 4;
+-				}
+-				else {
+-					ebp = LOW15(ebp + s_pitch);
+-				}
+-			}
+-			else {
+-				GRPH_LRcnt--;
+-			}
+-		} while(--remain);
+-	}
+-
++	tgrph_begin(&scan);
+ 	ppage = (plane)?VRAM_STEP:0;
+ 	gbit = 0x01010101 << plane;
+ 	ymax = MIN(dsync.textymax, dsync.grphymax);
+@@ -183,7 +185,7 @@
+ 			if (y >= dsync.grph_vbp) {
+ 				grph_new = new_flag | grph_renewal;
+ 				if (!grph_new) {
+-					UINT vc = ebp;
++					UINT vc = scan.addr;
+ 					for (x=0; x<TEXTXMAX; x++) {
+ 						if (vramupdate[vc] & (UINT8)gbit) {
+ 							grph_new = 1;
+@@ -194,7 +196,7 @@
+ 				}
+ 			}
+ 			if (grph_new) {
+-				UINT32 vc = ebp + ppage;
++				UINT32 vc = scan.addr + ppage;
+ 				UINT32 *p;
+ 				UINT8 *d;
+ 				UINT xdot;
+@@ -232,23 +234,8 @@
+ 				m_scr = LOW14(m_scr) >> 4;
+ 				reloadline = TRUE;
+ 			}
+-			if (!GRPH_LRcnt) {
+-				GRPH_LRcnt = GRPH_LR;
+-				s_scr--;
+-				if (!s_scr) {
+-					s_scrp = (s_scrp + 4) & s_scrpmask;
+-					ebp = LOADINTELWORD(gdc.s.para + GDC_SCROLL + s_scrp);
+-					ebp = LOW15(ebp << 1);
+-					s_scr = LOADINTELWORD(gdc.s.para + GDC_SCROLL +
+-																s_scrp + 2);
+-					s_scr = LOW14(s_scr) >> 4;
+-				}
+-				else {
+-					ebp = LOW15(ebp + s_pitch);
+-				}
+-			}
+-			else {
+-				GRPH_LRcnt--;
++			if (y > dsync.grph_vbp) {
++				tgrph_next(&scan);
+ 			}
+ 		}
+ 		else {
+@@ -288,13 +275,7 @@
+ 	UINT	esi;
+ 	UINT	m_scr;
+ 	int		m_scrp;
+-	UINT	s_pitch;
+-	UINT	ebp;
+-	UINT	s_scr;
+-	int		s_scrp;
+-	int		s_scrpmask;
+-	UINT8	GRPH_LR;
+-	UINT8	GRPH_LRcnt;
++	TGRPHSCAN	scan;
+ 	UINT32	ppage;
+ 	UINT32	gbit;
+ 	UINT	ymax;
+@@ -348,43 +329,7 @@
+ 	m_scr = LOW14(m_scr) >> 4;
+ 	m_scrp = 0;
+ 
+-	s_pitch = GDC_SCAN_PITCH(gdc.s.para, !(gdc.clock & 0x80));
+-	ebp = LOADINTELWORD(gdc.s.para + GDC_SCROLL);
+-	ebp = LOW15(ebp << 1);
+-	s_scr = LOADINTELWORD(gdc.s.para + GDC_SCROLL + 2);
+-	s_scr = LOW14(s_scr) >> 4;
+-	s_scrp = 0;
+-	s_scrpmask = (np2cfg.uPD72020)?0x4:0xc;
+-
+-	GRPH_LR = gdc.s.para[GDC_CSRFORM] & 0x1f;
+-	GRPH_LRcnt = GRPH_LR;
+-
+-	// グラフのほーが上…
+-	if (dsync.text_vbp > dsync.grph_vbp) {
+-		UINT remain;
+-		remain = dsync.text_vbp - dsync.grph_vbp;
+-		do {
+-			if (!GRPH_LRcnt) {
+-				GRPH_LRcnt = GRPH_LR;
+-				s_scr--;
+-				if (!s_scr) {
+-					s_scrp = (s_scrp + 4) & s_scrpmask;
+-					ebp = LOADINTELWORD(gdc.s.para + GDC_SCROLL + s_scrp);
+-					ebp = LOW15(ebp << 1);
+-					s_scr = LOADINTELWORD(gdc.s.para + GDC_SCROLL +
+-																s_scrp + 2);
+-					s_scr = LOW14(s_scr) >> 4;
+-				}
+-				else {
+-					ebp = LOW15(ebp + s_pitch);
+-				}
+-			}
+-			else {
+-				GRPH_LRcnt--;
+-			}
+-		} while(--remain);
+-	}
+-
++	tgrph_begin(&scan);
+ 	ppage = (plane)?VRAM_STEP:0;
+ 	gbit = 0x01010101 << plane;
+ 	ymax = MIN(dsync.textymax, dsync.grphymax);
+@@ -437,7 +382,7 @@
+ 			if (y >= dsync.grph_vbp) {
+ 				grph_new = new_flag | grph_renewal;
+ 				if (!grph_new) {
+-					UINT vc = ebp;
++					UINT vc = scan.addr;
+ 					for (x=0; x<TEXTXMAX; x++) {
+ 						if (vramupdate[vc] & (UINT8)gbit) {
+ 							grph_new = 1;
+@@ -448,7 +393,7 @@
+ 				}
+ 			}
+ 			if (grph_new) {
+-				UINT32 vc = ebp + ppage;
++				UINT32 vc = scan.addr + ppage;
+ 				UINT32 *p;
+ 				UINT8 *d;
+ 				UINT xdot;
+@@ -486,23 +431,8 @@
+ 				m_scr = LOW14(m_scr) >> 4;
+ 				reloadline = TRUE;
+ 			}
+-			if (!GRPH_LRcnt) {
+-				GRPH_LRcnt = GRPH_LR;
+-				s_scr--;
+-				if (!s_scr) {
+-					s_scrp = (s_scrp + 4) & s_scrpmask;
+-					ebp = LOADINTELWORD(gdc.s.para + GDC_SCROLL + s_scrp);
+-					ebp = LOW15(ebp << 1);
+-					s_scr = LOADINTELWORD(gdc.s.para + GDC_SCROLL +
+-																s_scrp + 2);
+-					s_scr = LOW14(s_scr) >> 4;
+-				}
+-				else {
+-					ebp = LOW15(ebp + s_pitch);
+-				}
+-			}
+-			else {
+-				GRPH_LRcnt--;
++			if (y > dsync.grph_vbp) {
++				tgrph_next(&scan);
+ 			}
+ 		}
+ 		else {

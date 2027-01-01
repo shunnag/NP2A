@@ -1,0 +1,92 @@
+Subject: io/gdc: rebuild graphics on a change of text output in mono mode
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Rebuild both graphics pages and the palette when enabling
+or disabling text changes the renderer. Cover direct commands,
+RESET and the BIOS paths that update display state without I/O.
+
+Why: A screen flip alone could show a stale attribute colour even
+after STOP. START could in turn display the old monochrome palette.
+Retain both existing renderers and their colour mapping.
+
+Check: With graphics enabled, compare incremental to full redraw
+after a master STOP and START, then INT 18h AH=0Dh and AH=0Ch.
+Check both pages and repeat in colour mode as a control.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -258,4 +258,15 @@
+ }
+ 
++/* Enabling text also selects the attribute-coloured graphics
++ * renderer in monochrome mode. A screen copy alone is not enough. */
++static void gdc_text_output(int id, BOOL enable) {
++
++	if ((id == GDCWORK_MASTER) && (gdc.mode1 & 2) &&
++			(!!(gdcs.textdisp & GDCSCRN_ENABLE) != enable)) {
++		gdcs.grphdisp |= GDCSCRN_ALLDRAW2;
++		gdcs.palchange = GDCSCRN_REDRAW;
++	}
++}
++
+ void gdc_work(int id) {
+ 
+@@ -313,4 +324,5 @@
+ 				case CMD_START:
+ 				case CMD_SYNC_ON:
++					gdc_text_output(id, 1);
+ 					(*dispflag) |= GDCSCRN_ENABLE | GDCSCRN_ALLDRAW2;
+ 					pcstat.screenupdate |= 2;
+@@ -320,4 +332,5 @@
+ 				case CMD_STOP:
+ 				case CMD_SYNC_OFF:
++					gdc_text_output(id, 0);
+ 					(*dispflag) &= (~GDCSCRN_ENABLE);
+ //					(*dispflag) |= GDCSCRN_ALLDRAW2;
+@@ -518,4 +531,5 @@
+ 	ZeroMemory(item->para + GDC_WMASK, 4);
+ 	/* RESET1/2 blank the display, RESET3 leaves it enabled. */
++	gdc_text_output(id, cmd == 0x09);
+ 	*dispflag &= ~GDCSCRN_ENABLE;
+ 	if (cmd == 0x09) *dispflag |= GDCSCRN_ENABLE;
+--- a/bios/bios18.c
++++ b/bios/bios18.c
+@@ -192,8 +192,18 @@
+ }
+ 
++/* The direct BIOS path bypasses the display command port. */
++static void bios18_text_output(void) {
++
++	if (gdc.mode1 & 2) {
++		gdcs.grphdisp |= GDCSCRN_ALLDRAW2;
++		gdcs.palchange = GDCSCRN_REDRAW;
++	}
++}
++
+ void bios0x18_0c(void) {
+ 
+ 	if (!(gdcs.textdisp & GDCSCRN_ENABLE)) {
+ 		gdcs.textdisp |= GDCSCRN_ENABLE;
++		bios18_text_output();
+ 		pcstat.screenupdate |= 2;
+  	}
+@@ -524,4 +534,5 @@
+ 	{
+ 		gdcs.textdisp &= ~GDCSCRN_ENABLE;
++		bios18_text_output();
+ 		gdcs.textdisp |= GDCSCRN_EXT;
+ 		gdcs.grphdisp |= GDCSCRN_EXT;
+@@ -700,4 +711,7 @@
+ //		}
+ //#endif
++	}
++	if (!!(gdc.mode1 & 2) != !!(mode & 0x20)) {
++		gdcs.palchange = GDCSCRN_REDRAW;
+ 	}
+ 	if (!(mode & 0x20)) {
+@@ -1146,4 +1160,5 @@
+ 				if (gdcs.textdisp & GDCSCRN_ENABLE) {
+ 					gdcs.textdisp &= ~(GDCSCRN_ENABLE);
++					bios18_text_output();
+ 					pcstat.screenupdate |= 2;
+ 				}
