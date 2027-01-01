@@ -38,13 +38,13 @@ static int read_screen(const np2a_core_api *api, char *text)
 /* The caller compares raw memory, the actual scanout and two times within
  * the same still image. Do not use the core's palette to build a reference. */
 static int capture(const np2a_core_api *api, const np2a_framebuffer *fb,
-                   const char *path, bool repeat, bool wide)
+                   FILE *file, bool repeat, bool wide, bool text)
 {
 	static uint8_t image[3 * 32768 + 400 * 640 * 3];
 	static uint8_t first[sizeof(image)];
 	static size_t first_size;
 	const size_t plane = wide ? 32768 : 32000;
-	const size_t size = 3 * plane + 400 * 640 * 3;
+	const size_t size = (text ? 6000 : 3 * plane) + 400 * 640 * 3;
 	if (!fb->pixels || fb->format != NP2A_PIXEL_FORMAT_BGRX8888 ||
 	    fb->width != 640 || fb->height != 400 || fb->bytes_per_row < 640 * 4) {
 		fprintf(stderr, "Unexpected display: %d x %d, stride %d, format %d\n",
@@ -52,9 +52,17 @@ static int capture(const np2a_core_api *api, const np2a_framebuffer *fb,
 		return 1;
 	}
 	uint8_t *out = image;
-	for (unsigned p = 0; p < 3; ++p) {
-		CHECK(api->debug_read_memory(0xa8000 + p * 0x8000, out, plane));
-		out += plane;
+	if (text) {
+		uint8_t attrs[4000];
+		CHECK(api->debug_read_memory(0xa0000, out, 4000));
+		out += 4000;
+		CHECK(api->debug_read_memory(0xa2000, attrs, sizeof(attrs)));
+		for (size_t k = 0; k < sizeof(attrs); k += 2) *out++ = attrs[k];
+	} else {
+		for (unsigned p = 0; p < 3; ++p) {
+			CHECK(api->debug_read_memory(0xa8000 + p * 0x8000, out, plane));
+			out += plane;
+		}
 	}
 	for (int y = 0; y < 400; ++y) {
 		const uint8_t *row = fb->pixels + y * fb->bytes_per_row;
@@ -73,20 +81,24 @@ static int capture(const np2a_core_api *api, const np2a_framebuffer *fb,
 		fprintf(stderr, "The test card changed between frames\n");
 		return 1;
 	}
-	FILE *f = fopen(path, "wbx");
-	if (!f) return 1;
-	size_t n = fwrite(image, 1, size, f);
-	return fclose(f) != 0 || n != size;
+	return fwrite(image, 1, size, file) != size;
 }
 
 int main(int argc, char **argv)
 {
 	/* CPU, private directory, disk, controller, graphics chip, clock, multiplier. */
-	bool interactive = argc == 10 && !strcmp(argv[9], "key");
-	if (argc != 8 && argc != 9 && !interactive) return 2;
-	const char *chart = argc >= 9 ? argv[8] : NULL;
-	int ready = 0;
-	bool captured = false;
+	const char *action = argc == 10 ? argv[9] : "";
+	bool escape = !strcmp(action, "esc");
+	bool step = !strcmp(action, "step") || escape;
+	bool text_card = step || !strcmp(action, "text");
+	bool interactive = step || !strcmp(action, "key");
+	if (argc != 8 && argc != 9 && !text_card && !interactive) return 2;
+	FILE *chart = argc >= 9 ? fopen(argv[8], "wbx") : NULL;
+	if (argc >= 9 && !chart) return 1;
+	const int phases = text_card && !escape ? 3 : 1;
+	const int length = interactive ? 40 : 32;
+	const uint8_t key = escape ? 0x00 : 0x34; /* Esc or Space */
+	int ready = 0, captured = 0;
 	bool ia32 = !strcmp(argv[1], "ia32");
 	bool v30 = !strcmp(argv[1], "v30");
 	bool floppy = !strcmp(argv[4], "fd");
@@ -131,16 +143,20 @@ int main(int argc, char **argv)
 		}
 		if (i % 4) continue;
 		if (read_screen(api, text)) return 1;
-		if (chart && !captured && strstr(text, "G98:READY")) {
-			if (!ready) ready = i;
-			if (i == ready + 8 || i == ready + 16) {
-				captured = (i == ready + 16);
-				if (capture(api, &fb, chart, captured, strstr(text, "G98:READY 32K") != NULL)) return 1;
+		if (chart && !ready && strstr(text, text_card ? "T98:READY" : "G98:READY")) ready = i;
+		if (ready) {
+			int age = i - ready;
+			int offset = age - length * captured;
+			if (captured < phases && (offset == 8 || offset == 16)) {
+				if (!strstr(text, text_card ? "T98:READY" : "G98:READY")) return 1;
+				if (capture(api, &fb, chart, offset == 16,
+				            strstr(text, "G98:READY 32K") != NULL, text_card)) return 1;
+				if (offset == 16) ++captured;
 			}
-		}
-		if (interactive && ready) {
-			if (i == ready + 40) api->key_down(0x34);  /* Space */
-			if (i == ready + 44) api->key_up(0x34);
+			if (interactive && age >= length) {
+				if (age <= phases * length && age % length == 0) api->key_down(key);
+				if (age <= phases * length + 4 && age % length == 4) api->key_up(key);
+			}
 		}
 		const char *end = strstr(text, "N98:DONE");
 		if (!end) continue;
@@ -154,11 +170,13 @@ int main(int argc, char **argv)
 		CHECK(api->debug_read_memory(0x54d, &bios, 1));
 		printf("HOST %s %s %s %s x%s dip=%s 54d=%02x frames=%d ms=%.1f\n",
 		       argv[1], argv[4], argv[5], argv[6], argv[7], value, bios, i, ms);
-		status = strstr(text, "N98:BAD") || !strstr(text, chart ? "G98:OK" : "N98:OK") ||
-		         (chart && !captured) || (interactive && i <= ready + 40);
+		const char *success = text_card ? "T98:OK" : chart ? "G98:OK" : "N98:OK";
+		status = strstr(text, "N98:BAD") || !strstr(text, success) ||
+		         (chart && captured != phases) || (interactive && i <= ready + length * phases);
 		break;
 	}
 	printf("%s", text);
 	api->terminate();
+	if (chart && fclose(chart)) return 1;
 	return status;
 }

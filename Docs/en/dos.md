@@ -1,4 +1,4 @@
-# Run N98 and G98 under PC-98 DOS
+# Run N98, G98 and T98 under PC-98 DOS
 
 [Core performance and compatibility](performance.md) · [日本語](../ja/dos.md) · [Source](../../Tests/CoreBench/DOS)
 
@@ -111,3 +111,27 @@ The Mac computes points from the line or circle equation and samples the source 
 `/V3` sets PITCH to 128. Display fetches advance 256 bytes per row at 2.5 MHz and 128 bytes per row at 5 MHz. At 5 MHz, G98 compacts the rows after timing and makes a second copy of the 16 KiB band. At either rate you should see three full 128-line bands and a final 16-line header. The test turns off graphics output before returning to the standard BIOS pitch.
 
 Before the [pitch fix](../upstream-reports/27-gdc-reset-pitch.md) all 54 configurations at 2.5 MHz had correct VRAM. Their screens were solid blue with 207,018 incorrect pixels. All 54 at 5 MHz matched. Both clocks passed after the fix. Measurements on a physical PC-98 are pending.
+
+## Check cursor shape and row pitch with T98
+
+Use standard colour text DOS at 80 × 25 with 16 dots per row. Start at the top of text page zero with graphics off. Disable custom display drivers and resident programs that write to the screen. T98 temporarily overwrites the displayed text and attributes. It writes no files.
+
+`T98 /V` waits for a key at each step. Esc exits early. `T98 /A` displays each stage for about 32 frames. With no arguments T98 prints instructions.
+
+| Stage | What to look for | Setting |
+| --- | --- | --- |
+| 1 | T98 above a white block in a cyan box, eight colours and stripes below | 80 cells per row, cursor on all 16 lines |
+| 2 | Only the white block changes to a three-dot-high underline | CCHAR starts at 13 instead of 0 |
+| 3 | Each successive row shifts two cells to the right. The picture wraps. | PITCH changes from 80 to 78 |
+
+Text memory stays constant across all three stages. T98 restores and reads back 2,000 words and 2,000 attribute bytes. It restores the cursor position before printing. It resets the pitch and cursor to standard settings. Custom shapes and cursor hiding are lost. Inspect the screen even when T98 reports `T98:OK`.
+
+```sh
+Scripts/test-core-dos --text --output T98.COM --kit T98.zip
+Scripts/test-core-dos --text --freedos /path/to/fd98_2hd.img \
+    --freedos-hdi /path/to/fd98_hd_250m.hdi --capture T98.png \
+    --capture-cursor T98C.png --capture-pitch T98P.png \
+    --multiplier 1 --multiplier 8 --multiplier 96
+```
+
+The Mac checks 6,000 bytes of text memory and 256,000 pixels twice per stage, eight frames apart. It computes the reference from reverse video, vertical rules, underlines and the cursor without using a font. The PNGs show the first verified configuration. Across 108 configurations the [pitch change](../upstream-reports/27-gdc-reset-pitch.md) corrected 98,666 pixels in stage three. The [cursor fix](../upstream-reports/28-text-cursor.md) corrected 104 pixels in stage two. All three stages matched in all configurations after the fixes. Physical PC-98 testing is pending.

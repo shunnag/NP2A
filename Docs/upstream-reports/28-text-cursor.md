@@ -22,6 +22,24 @@ ignores changes to just the rate bits. Cursor movement and blink use
 the existing refresh path. The test uses row two to avoid the original
 7220's [first-row restriction](https://www.bitsavers.org/components/nec/uPD7220/uPD7220-uPD7220A_User_Manual_Dec85.pdf#page=72).
 
+### Reproduce on DOS
+
+Run [T98 /V](../en/dos.md#check-cursor-shape-and-row-pitch-with-t98)
+in standard 80 × 25 colour DOS with graphics off. It uses cursor
+address 03E7h in the middle of the display. The second picture should
+lose 8 × 13 white pixels. The third changes the pitch to 78. All 6,000
+bytes of text and attributes stay identical. The last step also checks
+[master PITCH invalidation](27-gdc-reset-pitch.md).
+
+| NP2A revision | Wrong pixels after CCHAR | Wrong pixels after PITCH |
+| --- | ---: | ---: |
+| 378d01da (before 0214) | 104 | 0 |
+| e8aec387 | 0 | 0 |
+
+Both rows use the same T98.COM and 108 configurations. Use
+`Scripts/test-core-dos --text` with a FreeDOS(98) image to compare
+two samples of each screen against a separate per-pixel calculation.
+
 ## Double-width text
 
 The internal 1024-dot line has 64 double-width cells. Underline the

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build N98.COM or G98.COM, or check either on private copies of pinned FreeDOS(98) images.
+"""Build N98.COM, G98.COM or T98.COM, or check them on private copies of pinned FreeDOS(98) images.
 
 Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 """
@@ -21,7 +21,7 @@ DOS = BENCH["TEST"] / "DOS"
 KEEP = b"N98 must preserve this existing DOS file.\r\n"
 
 
-def install(disk, hdi, program, arguments, v30=False, collision=False, display=False):
+def install(disk, hdi, program, arguments, v30=False, collision=False, name=b"N98"):
     """Only called on fresh copies of the two exact 20220123 FreeDOS(98) images."""
     # PC-98 HDI header plus one 8 x 17 x 512-byte cylinder before the volume.
     base = 0x12000 if hdi else 0
@@ -62,7 +62,8 @@ def install(disk, hdi, program, arguments, v30=False, collision=False, display=F
             f.write(body)
             struct.pack_into("<I", listing, pos + 28, len(body))
 
-        name = b"G98" if display else b"N98"
+        if name not in (b"N98", b"G98", b"T98"):
+            raise ValueError("unknown test program")
         replace(b"AUTOEXECBAT", b"@echo off\r\n" + name + b" " + arguments.encode("ascii") +
                 b"\r\nif errorlevel 1 echo N98:BAD\r\necho N98:DONE\r\n")
         if v30:  # Keep 286-only XMS code out of this 8086-compatible boot.
@@ -115,7 +116,7 @@ def clone(directory, source, bus):
 def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
                 program, card, frames, args="/A"):
     disk = clone(directory, source, bus)
-    install(disk, bus != "fd", program, args, cpu == "v30", display=True)
+    install(disk, bus != "fd", program, args, cpu == "v30", name=b"G98")
     before = BENCH["disk_hash"](disk)
     command = args.strip().upper()
     valid = command in ("/V", "/A", "/V2", "/A2", "/V3", "/A3")
@@ -164,6 +165,51 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
     print(r.stdout.splitlines()[0], args, f"{cpu_task}={int(ticks[0], 16)} GDC={int(ticks[1], 16)} "
           f"VRAM={len(memory)} pixels=256000 OK", flush=True)
     return frame
+
+
+def run_text(exe, directory, source, cpu, bus, chip, clock, multiplier, program, memory, frames,
+             args="/A", escape=False):
+    disk = clone(directory, source, bus)
+    install(disk, bus != "fd", program, args, cpu == "v30", name=b"T98")
+    before = BENCH["disk_hash"](disk)
+    command = args.strip().upper()
+    valid = command in ("/A", "/V")
+    raw = directory / "chart.bin"
+    cmd = [exe, cpu, directory, disk, bus, chip, clock, str(multiplier)]
+    if valid:
+        cmd.extend([raw, "esc" if escape else "step" if command == "/V" else "text"])
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
+    info = f"{cpu} {bus} {chip} {clock} x{multiplier} {args}"
+    if BENCH["disk_hash"](disk) != before:
+        raise SystemExit(f"T98 modified the guest disk on {info}")
+    if not valid:
+        if (r.returncode != 1 or "T98:USAGE" not in r.stdout or "T98:OK" in r.stdout or
+                "N98:BAD" not in r.stdout or "N98:DONE" not in r.stdout):
+            raise SystemExit(f"Unexpected T98 option handling on {info}\n{r.stdout}")
+        return
+    if r.returncode or not raw.is_file() or "T98:OK" not in r.stdout or "N98:DONE" not in r.stdout:
+        raise SystemExit(f"T98 failed on {info}\n{r.stdout}")
+    data = raw.read_bytes()
+    count = 1 if escape else 3
+    size = len(memory) + 640 * 400 * 3
+    if len(data) != count * size:
+        raise SystemExit(f"Wrong T98 frame count or size on {info}")
+    result = []
+    for k in range(count):
+        part = data[k*size:(k+1)*size]
+        tram, rgb = part[:len(memory)], part[len(memory):]
+        if tram != memory:
+            off = next(i for i in range(len(memory)) if tram[i] != memory[i])
+            address = 0xa0000 + off if off < 4000 else 0xa2000 + (off-4000)*2
+            raise SystemExit(f"{info} phase {k+1} at {address:05X}: {tram[off]:02X} != {memory[off]:02X}")
+        if rgb != frames[k]:
+            off = next(i for i in range(len(rgb)) if rgb[i] != frames[k][i]) // 3
+            pos = off * 3
+            raise SystemExit(f"{info} phase {k+1} at ({off % 640},{off // 640}): "
+                             f"{rgb[pos:pos+3].hex()} != {frames[k][pos:pos+3].hex()}")
+        result.append(rgb)
+    print(r.stdout.splitlines()[0], args, f"TRAM=6000 pixels=256000 phases={count} OK", flush=True)
+    return result
 
 
 def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, collision=False, readonly=None,
@@ -282,10 +328,10 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
           f"high={int(pulse[1], 16)} H={hm}/{hs} V={vm}/{vs}", flush=True)
 
 
-def write_kit(path, program, display=False):
+def write_kit(path, program, name):
     """Produce the same small 8.3 archive each time, with DOS text line endings."""
-    files = {"G98.COM" if display else "N98.COM": program}
-    guide = "g98.txt" if display else "readme.txt"
+    files = {name + ".COM": program}
+    guide = {"N98": "readme.txt", "G98": "g98.txt", "T98": "t98.txt"}[name]
     for src, name, encoding in ((DOS / guide, "README.TXT", "cp932"),
                                 (ROOT / "LICENSE", "COPYING.TXT", "ascii")):
         files[name] = src.read_text(encoding="utf-8").replace("\n", "\r\n").encode(encoding)
@@ -301,9 +347,12 @@ def write_kit(path, program, display=False):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
-    p.add_argument("--capture", type=Path, help="save the verified G98 lines frame as a PNG")
-    p.add_argument("--capture-pitch", type=Path, help="save the verified G98 pitch frame as a PNG")
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument("--text", action="store_true", help="build or exercise the T98 text test instead of N98")
+    kind.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
+    p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
+    p.add_argument("--capture-cursor", type=Path, help="save the verified T98 underline frame as a PNG")
+    p.add_argument("--capture-pitch", type=Path, help="save the verified G98 or T98 pitch frame as a PNG")
     p.add_argument("--capture-areas", type=Path, help="save the verified G98 shapes frame as a PNG")
     p.add_argument("--output", type=Path, help="create a standalone DOS executable without overwriting a file")
     p.add_argument("--kit", type=Path, help="create a ZIP with a COM file and DOS-readable instructions")
@@ -322,9 +371,22 @@ def main():
         media["hdd"] = media["scsi"] = options.freedos_hdi.resolve(strict=True)
     if not options.output and not options.kit and not media:
         p.error("provide --output, --kit, --freedos or --freedos-hdi")
-    if (options.capture or options.capture_areas or options.capture_pitch) and (not options.display or not media):
-        p.error("PNG capture requires --display and a FreeDOS(98) image")
-    if options.display:
+    captures = (options.capture, options.capture_areas, options.capture_pitch, options.capture_cursor)
+    if any(captures) and (not (options.display or options.text) or not media):
+        p.error("PNG capture requires --display or --text and a FreeDOS(98) image")
+    if options.capture_areas and not options.display:
+        p.error("--capture-areas requires --display")
+    if options.capture_cursor and not options.text:
+        p.error("--capture-cursor requires --text")
+    paths = [x.resolve() for x in (*captures, options.output, options.kit) if x]
+    if len(paths) != len(set(paths)) or any(x.exists() for x in paths):
+        p.error("each output needs a separate new filename")
+    if options.text:
+        text = runpy.run_path(str(DOS / "text.py"))
+        with tempfile.TemporaryDirectory(prefix="t98-asm-") as tmp:
+            program, memory = text["build"](BENCH["assemble_text"], DOS, Path(tmp))
+        name = "T98"
+    elif options.display:
         card = runpy.run_path(str(DOS / "chart.py"))
         with tempfile.TemporaryDirectory(prefix="g98-asm-") as tmp:
             program, *frames = card["build"](BENCH["assemble_text"], DOS, Path(tmp))
@@ -339,7 +401,7 @@ def main():
         with options.output.open("xb") as output:
             output.write(program)
     if options.kit:
-        write_kit(options.kit, program, options.display)
+        write_kit(options.kit, program, name)
     if not media:
         return
     for path in set(media.values()):
@@ -352,6 +414,32 @@ def main():
         shutil.copy2(DOS / "main.c", project / "Bench")
         exe = BENCH["compile_bench"](project, manifest)
         cases = itertools.product(("ia32", "i286", "v30"), media, ("7220", "72020"), ("2.5", "5"), multipliers)
+        if options.text:
+            frames = [text["render"](memory, k) for k in range(3)]
+            first = None
+            for cpu, bus, chip, clock, multiplier in cases:
+                with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                    rgb = run_text(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier,
+                                   program, memory, frames)
+                    if first is None:
+                        first = rgb
+            bus = next(iter(media))
+            checks = ("/v", " /A ", "", "/V2", "/A /V", "V", "/?", "/Vx", "/A2", "/")
+            for cpu in ("ia32", "i286", "v30"):
+                for args in checks:
+                    with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                        run_text(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8,
+                                 program, memory, frames, args)
+                with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                    run_text(exe, Path(folder), media[bus], cpu, bus, "7220", "2.5", 8,
+                             program, memory, frames, "/V", escape=True)
+            png = runpy.run_path(str(DOS / "chart.py"))["png"]
+            for path, rgb in zip((options.capture, options.capture_cursor, options.capture_pitch), first):
+                if path:
+                    png(path, rgb)
+            print(f"{12 * len(media) * len(multipliers)} T98 configurations x 3 phases and "
+                  f"{3 * (len(checks) + 1)} option and Esc checks OK.")
+            return
         if options.display:
             first = {}
             for cpu, bus, chip, clock, multiplier in cases:

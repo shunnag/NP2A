@@ -6,7 +6,7 @@ NP2A reduces the time the Mac needs to perform the same work while preserving th
 
 ## Comparing DOS with a physical PC-98
 
-[Running N98](dos.md) explains how to compare CPU, x87, memory, disk and GDC results using the same DOS executable on each system.
+[PC-98 DOS tests](dos.md) cover CPU, x87, memory, disk and GDC measurements with N98 and visual checks of graphics and text with G98 and T98.
 
 ## Changes in build 14
 
