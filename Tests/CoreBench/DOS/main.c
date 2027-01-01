@@ -88,16 +88,20 @@ int main(int argc, char **argv)
 {
 	/* CPU, private directory, disk, controller, graphics chip, clock, multiplier. */
 	const char *action = argc == 10 ? argv[9] : "";
-	bool escape = !strcmp(action, "esc");
+	enum { text_phases = 8 };
+	int escape = 0;
+	if (!strncmp(action, "esc", 3) && action[3] >= '1' &&
+	    action[3] <= '0' + text_phases && !action[4]) {
+		escape = action[3] - '0';
+	}
 	bool step = !strcmp(action, "step") || escape;
 	bool text_card = step || !strcmp(action, "text");
 	bool interactive = step || !strcmp(action, "key");
 	if (argc != 8 && argc != 9 && !text_card && !interactive) return 2;
 	FILE *chart = argc >= 9 ? fopen(argv[8], "wbx") : NULL;
 	if (argc >= 9 && !chart) return 1;
-	const int phases = text_card && !escape ? 3 : 1;
+	const int phases = escape ? escape : (text_card ? text_phases : 1);
 	const int length = interactive ? 40 : 32;
-	const uint8_t key = escape ? 0x00 : 0x34; /* Esc or Space */
 	int ready = 0, captured = 0;
 	bool ia32 = !strcmp(argv[1], "ia32");
 	bool v30 = !strcmp(argv[1], "v30");
@@ -154,6 +158,8 @@ int main(int argc, char **argv)
 				if (offset == 16) ++captured;
 			}
 			if (interactive && age >= length) {
+				/* Step with Space, then escape from the requested screen. */
+				uint8_t key = escape && age >= escape * length ? 0x00 : 0x34;
 				if (age <= phases * length && age % length == 0) api->key_down(key);
 				if (age <= phases * length + 4 && age % length == 4) api->key_up(key);
 			}

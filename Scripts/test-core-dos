@@ -168,7 +168,7 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
 
 
 def run_text(exe, directory, source, cpu, bus, chip, clock, multiplier, program, memory, frames,
-             args="/A", escape=False):
+             args="/A", escape=0):
     disk = clone(directory, source, bus)
     install(disk, bus != "fd", program, args, cpu == "v30", name=b"T98")
     before = BENCH["disk_hash"](disk)
@@ -177,7 +177,8 @@ def run_text(exe, directory, source, cpu, bus, chip, clock, multiplier, program,
     raw = directory / "chart.bin"
     cmd = [exe, cpu, directory, disk, bus, chip, clock, str(multiplier)]
     if valid:
-        cmd.extend([raw, "esc" if escape else "step" if command == "/V" else "text"])
+        action = "step" if command == "/V" else "text"
+        cmd.extend([raw, f"esc{escape}" if escape else action])
     r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
     info = f"{cpu} {bus} {chip} {clock} x{multiplier} {args}"
     if BENCH["disk_hash"](disk) != before:
@@ -190,7 +191,7 @@ def run_text(exe, directory, source, cpu, bus, chip, clock, multiplier, program,
     if r.returncode or not raw.is_file() or "T98:OK" not in r.stdout or "N98:DONE" not in r.stdout:
         raise SystemExit(f"T98 failed on {info}\n{r.stdout}")
     data = raw.read_bytes()
-    count = 1 if escape else 3
+    count = escape or len(frames)
     size = len(memory) + 640 * 400 * 3
     if len(data) != count * size:
         raise SystemExit(f"Wrong T98 frame count or size on {info}")
@@ -353,6 +354,8 @@ def main():
     p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
     p.add_argument("--capture-cursor", type=Path, help="save the verified T98 underline frame as a PNG")
     p.add_argument("--capture-pitch", type=Path, help="save the verified G98 or T98 pitch frame as a PNG")
+    p.add_argument("--capture-wide", type=Path, help="save the verified T98 40-column frame as a PNG")
+    p.add_argument("--capture-no-rules", type=Path, help="save T98 without vertical rules as a PNG")
     p.add_argument("--capture-areas", type=Path, help="save the verified G98 shapes frame as a PNG")
     p.add_argument("--output", type=Path, help="create a standalone DOS executable without overwriting a file")
     p.add_argument("--kit", type=Path, help="create a ZIP with a COM file and DOS-readable instructions")
@@ -371,13 +374,16 @@ def main():
         media["hdd"] = media["scsi"] = options.freedos_hdi.resolve(strict=True)
     if not options.output and not options.kit and not media:
         p.error("provide --output, --kit, --freedos or --freedos-hdi")
-    captures = (options.capture, options.capture_areas, options.capture_pitch, options.capture_cursor)
+    captures = (options.capture, options.capture_areas, options.capture_pitch, options.capture_cursor,
+                options.capture_wide, options.capture_no_rules)
     if any(captures) and (not (options.display or options.text) or not media):
         p.error("PNG capture requires --display or --text and a FreeDOS(98) image")
     if options.capture_areas and not options.display:
         p.error("--capture-areas requires --display")
     if options.capture_cursor and not options.text:
         p.error("--capture-cursor requires --text")
+    if (options.capture_wide or options.capture_no_rules) and not options.text:
+        p.error("--capture-wide and --capture-no-rules require --text")
     paths = [x.resolve() for x in (*captures, options.output, options.kit) if x]
     if len(paths) != len(set(paths)) or any(x.exists() for x in paths):
         p.error("each output needs a separate new filename")
@@ -415,7 +421,7 @@ def main():
         exe = BENCH["compile_bench"](project, manifest)
         cases = itertools.product(("ia32", "i286", "v30"), media, ("7220", "72020"), ("2.5", "5"), multipliers)
         if options.text:
-            frames = [text["render"](memory, k) for k in range(3)]
+            frames = [text["render"](memory, k) for k in range(len(text["PHASES"]))]
             first = None
             for cpu, bus, chip, clock, multiplier in cases:
                 with tempfile.TemporaryDirectory(dir=tmp) as folder:
@@ -430,15 +436,17 @@ def main():
                     with tempfile.TemporaryDirectory(dir=tmp) as folder:
                         run_text(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8,
                                  program, memory, frames, args)
-                with tempfile.TemporaryDirectory(dir=tmp) as folder:
-                    run_text(exe, Path(folder), media[bus], cpu, bus, "7220", "2.5", 8,
-                             program, memory, frames, "/V", escape=True)
+                for stop in range(1, len(frames) + 1):
+                    with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                        run_text(exe, Path(folder), media[bus], cpu, bus, "7220", "2.5", 8,
+                                 program, memory, frames, "/V", escape=stop)
             png = runpy.run_path(str(DOS / "chart.py"))["png"]
-            for path, rgb in zip((options.capture, options.capture_cursor, options.capture_pitch), first):
+            for k, path in ((0, options.capture), (1, options.capture_cursor), (2, options.capture_pitch),
+                            (4, options.capture_wide), (6, options.capture_no_rules)):
                 if path:
-                    png(path, rgb)
-            print(f"{12 * len(media) * len(multipliers)} T98 configurations x 3 phases and "
-                  f"{3 * (len(checks) + 1)} option and Esc checks OK.")
+                    png(path, first[k])
+            print(f"{12 * len(media) * len(multipliers)} T98 configurations x {len(frames)} phases and "
+                  f"{3 * (len(checks) + len(frames))} option and Esc checks OK.")
             return
         if options.display:
             first = {}

@@ -118,7 +118,7 @@ The Mac computes points from the line or circle equation and samples the source 
 
 Before the [pitch fix](../upstream-reports/27-gdc-reset-pitch.md) all 54 configurations at 2.5 MHz had correct VRAM. Their screens were solid blue with 207,018 incorrect pixels. All 54 at 5 MHz matched. Both clocks passed after the fix. Measurements on a physical PC-98 are pending.
 
-## Check cursor shape and row pitch with T98
+## Check cursor shape, pitch, columns and rules with T98
 
 Use standard colour text DOS at 80 × 25 with 16 dots per row. Start at the top of text page zero with graphics off. Disable custom display drivers and resident programs that write to the screen. T98 temporarily overwrites the displayed text and attributes. It writes no files.
 
@@ -129,15 +129,23 @@ Use standard colour text DOS at 80 × 25 with 16 dots per row. Start at the top 
 | 1 | T98 above a white block in a cyan box, eight colours and stripes below | 80 cells per row, cursor on all 16 lines |
 | 2 | Only the white block changes to a three-dot-high underline | CCHAR starts at 13 instead of 0 |
 | 3 | Each successive row shifts two cells to the right. The picture wraps. | PITCH changes from 80 to 78 |
+| 4 | Alignment returns and the cursor disappears | Restore PITCH=80 and hide the cursor |
+| 5 | The fine stripes and borders change | Select 40 columns with 05h at port 68h |
+| 6 | Same picture as stage 4 | Select 80 columns with 04h |
+| 7 | Vertical rules disappear while underlines remain | Select semigraphics with 01h |
+| 8 | Rules return as in stage 4 | Select vertical rules with 00h |
 
-Text memory stays constant across all three stages. T98 restores and reads back 2,000 words and 2,000 attribute bytes. It restores the cursor position before printing. It resets the pitch and cursor to standard settings. Custom shapes and cursor hiding are lost. Inspect the screen even when T98 reports `T98:OK`.
+Text memory stays constant across all eight stages. T98 restores and reads back 2,000 words and 2,000 attribute bytes. It restores the cursor position before printing. It restores 80 columns and resets the pitch and cursor to standard settings. Custom shapes and cursor hiding are lost. Inspect the screen even when T98 reports `T98:OK`.
 
 ```sh
 Scripts/test-core-dos --text --output T98.COM --kit T98.zip
 Scripts/test-core-dos --text --freedos /path/to/fd98_2hd.img \
     --freedos-hdi /path/to/fd98_hd_250m.hdi --capture T98.png \
     --capture-cursor T98C.png --capture-pitch T98P.png \
+    --capture-wide T98W.png --capture-no-rules T98N.png \
     --multiplier 1 --multiplier 8 --multiplier 96
 ```
 
-The Mac checks 6,000 bytes of text memory and 256,000 pixels twice per stage, eight frames apart. It computes the reference from reverse video, vertical rules, underlines and the cursor without using a font. The PNGs show the first verified configuration. Across 108 configurations the [pitch change](../upstream-reports/27-gdc-reset-pitch.md) corrected 98,666 pixels in stage three. The [cursor fix](../upstream-reports/28-text-cursor.md) corrected 104 pixels in stage two. All three stages matched in all configurations after the fixes. Physical PC-98 testing is pending.
+The Mac checks 6,000 bytes of text memory and 256,000 pixels twice per stage, eight frames apart. It computes the reference from reverse video, vertical rules, underlines and the cursor without using a font. The PNGs show the first verified configuration. Across 108 configurations the [pitch change](../upstream-reports/27-gdc-reset-pitch.md) corrected 98,666 pixels in stage three. The [cursor fix](../upstream-reports/28-text-cursor.md) corrected 104 pixels in stage two.
+
+Version 2 adds stages 4–8. Before the [port 68h fix](../upstream-reports/30-attribute-scanout.md), all 108 cases differed by 20,341 pixels in stage 5 and 3,087 in stage 7. All eight stages matched in every configuration after the fixes. Stages 4, 6 and 8 must be identical. Physical PC-98 testing is pending.

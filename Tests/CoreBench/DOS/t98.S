@@ -110,6 +110,8 @@ start:
 	call issue_master
 	jc restore
 	call pause
+	jc restore
+	call layout
 	jmp restore
 
 early_error:
@@ -119,6 +121,8 @@ restore:
 	pushw %cs
 	popw %ds
 	cld
+	movb $4, %al
+	outb %al, $0x68
 	call put_back
 	movb OFF(old_vl), %al
 	outb %al, $0x68
@@ -133,6 +137,31 @@ fail:
 	say bad
 	movw $0x4c01, %ax
 	int $0x21
+
+/* Hide the cursor at the standard pitch. During the next four changes
+ * the only video output is a single byte at 68h. */
+layout:
+	movw $OFF(plain), %si
+	call issue_master
+	jc 1f
+	call pause
+	jc 1f
+	movb $5, %al
+	outb %al, $0x68
+	call pause
+	jc 1f
+	movb $4, %al
+	outb %al, $0x68
+	call pause
+	jc 1f
+	movb $1, %al
+	outb %al, $0x68
+	call pause
+	jc 1f
+	xorb %al, %al
+	outb %al, $0x68
+	jmp pause
+1:	ret
 
 /* Save only the first 2000 display words and their even attributes.
  * Never write into the memory-switch area at the end of TRAM. */
@@ -265,7 +294,7 @@ frames:
 	ret
 
 help: .ascii "T98:USAGE  PC-98 DOS 80x25.  /V step with a key, Esc exits.  /A auto.\r\n"
-      .ascii "Block cursor, underline, 78-cell pitch. Returns to a normal cursor.\r\n$"
+      .ascii "Cursor, pitch, 80/40/80 columns and rules. Standard cursor on return.\r\n$"
 mode_label: .ascii "T98:MODE  Use PC-98 80x25 text DOS, page 0 with graphics off.\r\n$"
 io_label: .ascii "T98:ERROR  GDC timeout or text memory error.\r\n$"
 passed: .ascii "T98:OK  Text words and attributes restored. Check the screen too.\r\n$"
@@ -278,6 +307,7 @@ first: .byte 1,0x47,80,2,0x49
        .word 80*12+39
        .byte 3,0x4b,0x8f,0x20,0x7b,0xff
 shorter: .byte 3,0x4b,0x8f,0x2d,0x7b,0xff
+plain: .byte 1,0x47,80,3,0x4b,0x0f,0x20,0x7b,0xff
 narrow: .byte 1,0x47,78,0xff
 normal: .byte 1,0x47,80,2,0x49
 old_pos: .word 0

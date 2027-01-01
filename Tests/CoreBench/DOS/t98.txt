@@ -1,4 +1,4 @@
-T98 1   PC-9800 DOS テキスト画面検査
+T98 2   PC-9800 DOS テキスト画面検査
 Copyright (c) 2027 shunnag  MIT License
 
 標準の 80 桁 25 行、1 行 16 ドットのカラー DOS 専用です。
@@ -8,32 +8,42 @@ Copyright (c) 2027 shunnag  MIT License
 
   T98       説明のみ
   T98 /V    1 枚ずつ表示。キーで次へ。Esc で途中終了
-  T98 /A    3 枚を順に短く表示して自動終了
+  T98 /A    8 枚を順に短く表示して自動終了
 
 1. 上に T98 と表示され、中央の水色の枠に白い縦長の四角が出ます。
    下には 8 色の帯、下線、縦線、縞模様があります。
 2. 中央の四角だけが下 3 ドットの白い下線に変わります。
 3. 行幅を 80 文字から 78 文字に変えます。下の行ほど右にずれ、
    文字や縞が折り返すのが正常です。同期の設定は変更しません。
+4. 行幅を戻し、カーソルを消します。比較の基準になる画面です。
+5. 40 桁。下の細かい縞と左右の枠に注目してください。
+6. 80 桁。4 枚目に戻ります。
+7. 縦線だけが消えます。下線は残ります。
+8. 縦線が戻り、4 枚目と同じになります。
 
-3 枚とも文字と属性の内容は同じです。変化が見えない場合は
+8 枚とも文字と属性の内容は同じです。変化が見えない場合は
 機種名、CPU、GDC と周波数、DOS、写真、結果を記録してください。
 T98:OK は文字と属性を戻して読み直した結果です。
 表示そのものは目で確認してください。
-終了時に元のカーソル位置と標準の行幅、通常のカーソルに戻して
+終了時に80 桁、元の位置、標準の行幅、通常のカーソルに戻して
 結果を表示します。独自の形や非表示の設定は復元しません。
 実行中にリセットや強制終了をすると画面が乱れたままになります。
 終了値は正常 0、時間切れや復元エラー 1、引数や画面等の条件違い 2。
 
 Use standard PC-98 colour text DOS, 80 x 25, 16 dots per line.
 Start on page zero with graphics off. Avoid custom screen drivers.
-T98 /V steps with any key. Esc returns early. T98 /A runs all three.
+T98 /V steps with any key. Esc returns early. T98 /A runs all eight.
 1. Look for a white block inside the centre box.
 2. Only that block should change to a three-dot-high underline.
 3. A 78-cell pitch shifts successive rows two cells to the right.
    The broken lettering and wrapped stripes are intentional.
-All three use identical text memory. T98:OK checks the restoration
+4. Standard pitch, cursor hidden. Use this as the reference.
+5. 40 columns. Check the stripes and the two borders.
+6. Back to 80 columns. Compare with stage 4.
+7. Only vertical rules disappear. Underlines remain.
+8. Rules return. Compare with stage 4 again.
+All eight use identical text memory. T98:OK checks the restoration
 of the characters and attributes. Inspect the actual screen too.
-T98 restores the position and a standard cursor before printing.
+T98 restores 80 columns, the position and a standard cursor.
 Custom shapes and cursor hiding are lost. T98 writes no files.
 https://github.com/shunnag/NP2A/blob/main/Docs/en/dos.md

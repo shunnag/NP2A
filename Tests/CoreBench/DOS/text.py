@@ -3,6 +3,7 @@ Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 """
 CURSOR = 12*80+39
 TAG = "T98:READY"
+PHASES = ("block", "underline", "pitch", "plain", "wide", "narrow", "no-rules", "rules")
 
 
 def attributes():
@@ -86,8 +87,10 @@ def build(assemble, folder, scratch):
 
 def render(memory, phase):
     # Derive the colour of each output pixel from a cell and its left neighbour.
-    pitch = 78 if phase == 2 else 80
-    top = 0 if phase == 0 else 13
+    mode = PHASES[phase]
+    pitch = 78 if mode == "pitch" else 80
+    cell = 16 if mode == "wide" else 8
+    top = {"block": 0, "underline": 13, "pitch": 13}.get(mode, 16)
     attrs = memory[4000:]
     assert len(attrs) == 2000
     palette = [bytes(255 if c & b else 0 for b in (2, 4, 1)) for c in range(8)]
@@ -96,12 +99,12 @@ def render(memory, phase):
         fy = y % 16
         start = (y//16)*pitch
         for x in range(640):
-            address = start + x//8
+            address = start + (x//cell)*(cell//8)
             a = attrs[address]
             on = bool(a & 4) ^ (address == CURSOR and fy >= top)
-            if (a & 16) and x % 8 == 4:
+            if mode != "no-rules" and (a & 16) and x % 8 == 4:
                 on = True
-            if fy == 15 and x >= 4 and attrs[start + (x-4)//8] & 8:
+            if fy == 15 and x >= 4 and attrs[start + ((x-4)//cell)*(cell//8)] & 8:
                 on = True
             rgb.extend(palette[a >> 5 if on else 0])
     return bytes(rgb)
