@@ -428,7 +428,13 @@ def check(label, outputs, expected, counts):
 
 COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
            "register", "memory", "stack", "branch", "string", "input", "tested", "different",
-           "undefined_sib", "different_sib", "revoked")
+           "undefined_sib", "different_sib")
+
+
+def report_columns(suite):
+    # The standard corpus has a pinned, byte-for-byte CI report. Only
+    # focused suites recognise the publisher's withdrawn fault records.
+    return (*COLUMNS, "revoked") if suite is not None else COLUMNS
 
 
 def compare(cpu, paths, binaries, base, *, ram_bus=False, suite=None):
@@ -440,6 +446,7 @@ def compare(cpu, paths, binaries, base, *, ram_bus=False, suite=None):
     (base / "np2a.ini").write_text(settings + "\n")
     total = Counter()
     report = []
+    columns = report_columns(suite)
     for name, path in paths.items():
         # A single digit after a dot selects a group suboperation
         # (83.2). A full byte can be the opcode after a prefix (26.8B).
@@ -449,7 +456,7 @@ def compare(cpu, paths, binaries, base, *, ram_bus=False, suite=None):
         model = cpu + "-flags" if full_flags else cpu
         outputs = [subprocess.check_output([exe, model, base], input=blob, timeout=90) for exe in binaries]
         check(f"{cpu}/{name}", outputs, expected, counts)
-        report.append("\t".join([cpu, name] + [str(counts[k]) for k in COLUMNS]))
+        report.append("\t".join([cpu, name] + [str(counts[k]) for k in columns]))
         total.update(counts)
     n = total["tested"]
     revoked = total["revoked"]
@@ -548,7 +555,7 @@ def main():
     paths = {cpu: corpus(options.data, cpu, options.download, suite=suite)
              for cpu in dict.fromkeys(options.cpu or DATA)}
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
-    rows = ["\t".join(("dataset", "opcode", *COLUMNS))]
+    rows = ["\t".join(("dataset", "opcode", *report_columns(suite)))]
     differences = 0
     with tempfile.TemporaryDirectory(prefix="np2a-vectors-") as tmp:
         directory = Path(tmp)
