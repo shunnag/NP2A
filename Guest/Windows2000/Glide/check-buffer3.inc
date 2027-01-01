@@ -208,6 +208,108 @@ static void __cdecl tall_error3(const char *message, BOOL fatal)
     else ++tall_errors;
 }
 
+// The Mac scanout only shows RGB. Read the front page as 1555 to
+// catch an incorrect alpha bit anywhere in a tile, including edges.
+static BOOL sampled15(unsigned height)
+{
+    Mapping2 view = {.size = sizeof view};
+    if (!grLfbLock(READ_BUFFER, FRONT, 0xff, 0, FALSE, &view)) return FALSE;
+    BOOL ok = view.format == 2 && view.pixels && view.stride >= width*2;
+    for (unsigned y = 0; y < height && ok; ++y) {
+        const BYTE *row = (const BYTE *)view.pixels + y*view.stride;
+        for (unsigned x = 0; x < width; ++x) {
+            wanted = words15[x/(width/4)] | (y < height/2 ? 0 : 0x8000);
+            actual = buffer_read3(row + 2*x, FALSE);
+            if (actual != wanted) {
+                failed_x = x; failed_y = y;
+                ok = FALSE;
+                break;
+            }
+            ++samples;
+        }
+    }
+    return grLfbUnlock(READ_BUFFER, FRONT) && ok;
+}
+
+// Draw both A1 values into TMU memory, then sample that image on
+// the display. A 565 copy would lose the alpha and shift red and green.
+static BOOL texture15(HWND window, OpenExt3 open, TextureBufferExt3 image,
+                      TextureBufferExt3 aux, AuxBufferExt3 pick)
+{
+    static const unsigned modes[] = {7, 8, 12}, widths[] = {640, 800, 1024};
+    static WORD pixels[64][65];
+    const unsigned base = 8192, zbase = base + 65536;
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        width = widths[mode];
+        unsigned height = 3*width/4;
+        step = "1555 texture open";
+        unsigned context = open(window, modes[mode], 0, 0, 0, 4, mode == 1 ? 3 : 2, 1);
+        if (!context || !setup3(context)) return FALSE;
+        grDitherMode(0);
+        grColorMask(TRUE, FALSE);
+        grDepthBufferMode(1);
+        grDepthMask(TRUE);
+        grDepthBufferFunction(7);
+        grBufferClear(0xff00ff, 127, 0x2468);
+        grColorCombine(1, 0, 0, 0, FALSE);
+        grAlphaCombine(1, 0, 0, 0, FALSE);
+        image(0, base, 6, 6, 0, ARGB1555, 3);
+        aux(0, zbase, 6, 6, 0, ARGB1555, 3);
+        grRenderBuffer(TEXTURE_BUFFER3);
+        pick(TEXTURE_AUX3);
+        grBufferClear(0, 255, 0x1357);
+        for (unsigned i = 0; i < 8; ++i) {
+            DWORD c = rgb15[i%4] | (i < 4 ? 0x7f000000u : 0x80000000u);
+            buffer_rect3((i%4)*16, (i/4)*32, 16, 32, c, 0x3210 + i, 0, 0);
+        }
+        // Force a store to physical TMU bytes, not just a lock on the
+        // working surface. The display's colour and depth are separate.
+        grRenderBuffer(BACK);
+        pick(AUX_BUFFER);
+        step = "1555 retained display";
+        if (!page_word3(BACK, 9, 5, 0x7c1f) || !page_word3(AUX_BUFFER, 9, 5, 0x2468)) return FALSE;
+        grRenderBuffer(TEXTURE_BUFFER3);
+        pick(TEXTURE_AUX3);
+        for (unsigned z = 0; z <= 1; ++z) {
+            step = z ? "1555 texture Z16" : "1555 texture colour";
+            for (unsigned y = 0; y < 64; ++y) pixels[y][64] = 0xb794;
+            if (!grLfbReadRegion(z ? TEXTURE_AUX3 : TEXTURE_BUFFER3, 0, 0, 64, 64,
+                                 sizeof pixels[0], pixels)) return FALSE;
+            for (unsigned y = 0; y < 64; ++y) {
+                if (pixels[y][64] != 0xb794) return FALSE;
+                for (unsigned x = 0; x < 64; ++x) {
+                    unsigned i = 4*(y/32) + x/16;
+                    wanted = z ? 0x3210+i : words15[i%4] | (i < 4 ? 0 : 0x8000);
+                    actual = pixels[y][x];
+                    if (actual != wanted) { failed_x = x; failed_y = y; return FALSE; }
+                    ++samples;
+                }
+            }
+        }
+        grRenderBuffer(BACK);
+        pick(AUX_BUFFER);
+        grDepthMask(FALSE);
+        grDepthBufferMode(0);
+        Texture2 tex = {6, 6, 0, ARGB1555, NULL};
+        grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+        grTexFilterMode(0, 0, 0);
+        grTexMipMapMode(0, 0, FALSE);
+        grTexSource(0, base, 3, &tex);
+        grColorCombine(3, 8, 0, 1, FALSE);
+        grAlphaCombine(3, 8, 0, 1, FALSE);
+        step = "1555 texture sample";
+        for (unsigned i = 0; i < 8; ++i)
+            buffer_rect3((i%4)*width/4, (i/4)*height/2, width/4, height/2, ~0u, 0,
+                         (i%4)*16+8, (i/4)*32+16);
+        if (!present15(height)) return FALSE;
+        step = "1555 front alpha";
+        if (!sampled15(height)) return FALSE;
+        if (mode == 2) hold_screen();
+        if (!grSstWinClose(context)) return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL buffer_screens3(HWND window)
 {
     static const unsigned modes[] = {7, 8, 12}, widths[] = {640, 800, 1024};
@@ -223,6 +325,7 @@ static BOOL buffer_screens3(HWND window)
         missing_extension = "Glide 3 TEXTUREBUFFER";
         return FALSE;
     }
+    if (buffer15_test) return texture15(window, open, image, aux, pick);
     for (unsigned mode = 0; mode < 3; ++mode) for (unsigned wide = 0; wide < 2; ++wide) {
         width = widths[mode];
         step = wide ? "ARGB context" : "565 context";

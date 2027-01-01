@@ -1032,7 +1032,7 @@ with TemporaryDirectory() as folder:
                         ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
-                        ("glide_buffer", (42, 30, 684)), ("glide_tall", (18, 18, 684))):
+                        ("glide_buffer", (42, 30, 684)), ("glide_buffer15", (9, 6, 96)), ("glide_tall", (18, 18, 684))):
         e, d, f = valid
         extra = ((e+1, d, f), (e, d+1, f)) if flag == "glide_history32" else ()
         for ends, draws, faces in (valid, (e, d-1, f), (e-1, d, f), (e, d, f-1), (e, d, f+1), *extra):
@@ -2677,11 +2677,12 @@ with TemporaryDirectory() as folder:
     pipeline = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                "--glide-api", "3", "--glide-pipe32"])
     assert pipeline.glide_mode == "pipe32" and not pipeline.glide_aux32
-    for mode in ("buffer", "nobuffer", "tall", "notall"):
+    for mode in ("buffer", "buffer15", "nobuffer", "tall", "notall"):
         target = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
                                   "--glide-api", "3", "--glide-" + mode])
         assert target.glide_mode == mode and getattr(target, "glide_" + mode)
-        assert target.glide_buffer + target.glide_nobuffer + target.glide_tall + target.glide_notall == 1
+        assert (target.glide_buffer + target.glide_buffer15 + target.glide_nobuffer +
+                target.glide_tall + target.glide_notall) == 1
     shared = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-uma"])
     assert shared.glide_mode == "uma" and not shared.glide_fxt1
@@ -2845,7 +2846,7 @@ with TemporaryDirectory() as folder:
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
         assert bad.returncode == 2 and b"--glide-api 21 uses" in bad.stderr, bad.stderr
-    for other in ("--glide-nobuffer", "--glide-uma", "--glide-tall", "--glide-notall"):
+    for other in ("--glide-buffer15", "--glide-nobuffer", "--glide-uma", "--glide-tall", "--glide-notall"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "16100", "--glide-api", "3",
                               "--glide-buffer", other], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})
@@ -3048,6 +3049,7 @@ with TemporaryDirectory() as folder:
         (["--glide-aux32"], b"--glide-aux32 requires"),
         (["--glide-pipe32"], b"--glide-pipe32 requires"),
         (["--glide-buffer"], b"--glide-buffer requires"),
+        (["--glide-buffer15"], b"--glide-buffer15 requires"),
         (["--glide-nobuffer"], b"--glide-nobuffer requires"),
         (["--glide-tall"], b"--glide-tall requires"),
         (["--glide-notall"], b"--glide-notall requires"),

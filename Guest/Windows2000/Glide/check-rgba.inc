@@ -202,6 +202,23 @@ static BOOL page_word3(unsigned page, unsigned x, unsigned y, WORD expected)
     return TRUE;
 }
 
+static const DWORD rgb15[] = {0xf84c20, 0x38d090, 0x3880f8, 0xf8b840};
+static const WORD words15[] = {0x7d24, 0x1f52, 0x1e1f, 0x7ee8};
+
+static BOOL present15(unsigned height)
+{
+#ifdef RS_GLIDE_HOLD
+    if (width == 1024) SetCursor(NULL);
+#endif
+    grBufferSwap(0);
+    ++frames;
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned x = width/4 * (i%4) + width/8, y = height/2 * (i/4) + height/4;
+        if (!page_word3(FRONT, x, y, words15[i%4] | (i < 4 ? 0 : 0x8000))) return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL scene15(void)
 {
     unsigned height = width * 3/4;
@@ -286,24 +303,13 @@ static BOOL scene15(void)
     grBufferSwap(0);
     ++frames;
     step = "1555 display";
-    static const DWORD rgb[] = {0xf84c20, 0x38d090, 0x3880f8, 0xf8b840};
-    static const WORD words[] = {0x7d24, 0x1f52, 0x1e1f, 0x7ee8};
     for (unsigned i = 0; i < 8; ++i) {
         unsigned x = width/4 * (i%4), y = height/2 * (i/4);
         grClipWindow(x, y, x + width/4, y + height/2);
-        grBufferClear(rgb[i%4], i < 4 ? 0 : 255, 0);
+        grBufferClear(rgb15[i%4], i < 4 ? 0 : 255, 0);
     }
     grClipWindow(0, 0, width, height);
-#ifdef RS_GLIDE_HOLD
-    if (width == 1024) SetCursor(NULL);
-#endif
-    grBufferSwap(0);
-    ++frames;
-    for (unsigned i = 0; i < 8; ++i) {
-        unsigned x = width/4 * (i%4) + width/8, y = height/2 * (i/4) + height/4;
-        if (!page_word3(FRONT, x, y, words[i%4] | (i < 4 ? 0 : 0x8000))) return FALSE;
-    }
-    return TRUE;
+    return present15(height);
 }
 
 static BOOL screens15(HWND window)

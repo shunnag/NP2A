@@ -603,7 +603,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.rgba = rgba;
     g.argb1555 = five;
     g.samples = samples;
-    g.tb.supported = !windowed && !five && !samples && rs && has_texture_buffers3();
+    // Single-sample 1555 keeps its A1 bit in the same 16-bit word
+    // on the display and in TMU memory. D16 has a separate surface.
+    g.tb.supported = !windowed && !samples && rs && has_texture_buffers3();
     g.wide_pixel = wide;
     g.prefog = wide && display_query(RS8_GLIDE_PREFOG_QUERY) == RS8_GLIDE_PREFOG_REPLY;
     if ((rgba || five || samples) && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
