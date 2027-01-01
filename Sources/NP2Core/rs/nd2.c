@@ -354,6 +354,32 @@ static bool bitmap_view(ND2 *d, uint32_t address, Bitmap *b, int64_t x, int64_t 
            b->scan0 && b->stride && x >= 0 && y >= 0 && x + w <= b->width && y + h <= b->height;
 }
 
+// For tightly packed rows in the same direction, a page split is
+// independent of the scanline boundaries. A page can supply several
+// rows, or just one byte. Resolve it once for this request only.
+static bool upload_packed(ND2 *d, int64_t start, unsigned bytes, uint8_t *out)
+{
+    if (start <= 0 || start > UINT32_MAX - (bytes - 1) || !d->page) return false;
+    unsigned offset = (uint32_t)start % ND2_PAGE;
+    unsigned count = (offset + bytes + ND2_PAGE - 1) / ND2_PAGE;
+    if (!reserve(d, count * (sizeof(uint8_t *) / 4))) return false;
+    uint8_t **pages = (uint8_t **)d->scratch;
+    uint32_t base = (uint32_t)start - offset;
+    for (unsigned i = 0; i < count; ++i) {
+        pages[i] = d->page(d->context, base + i * ND2_PAGE, false);
+        if (!pages[i]) return false;
+    }
+    // No screen write until even the final partial page is accessible.
+    for (unsigned i = 0; i < count; ++i, offset = 0) {
+        unsigned n = ND2_PAGE - offset;
+        if (n > bytes) n = bytes;
+        memcpy(out, pages[i] + offset, n);
+        out += n;
+        bytes -= n;
+    }
+    return true;
+}
+
 // A screen SRCCOPY can read ordinary RAM directly. The page callback
 // exposes no VRAM, and the mappings stay live for this MMIO transaction.
 // Resolve every page before writing anything, including the last split
@@ -362,6 +388,8 @@ static bool upload_bitmap(ND2 *d, const Bitmap *b, int64_t x, int64_t y,
                           unsigned w, unsigned h, uint32_t *dst, unsigned pitch)
 {
     const unsigned bytes = w * 4;
+    if (w == pitch && b->stride == (int32_t)bytes && h > 1)
+        return upload_packed(d, (int64_t)b->scan0 + y * b->stride + 4 * x, h * bytes, (uint8_t *)dst);
     unsigned parts = (bytes + ND2_PAGE - 1) / ND2_PAGE;
     if (!reserve(d, h * parts * (sizeof(Span) / 4))) return false;
     Span *spans = (Span *)d->scratch, *next = spans;

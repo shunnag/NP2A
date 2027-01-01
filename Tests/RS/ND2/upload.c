@@ -31,10 +31,10 @@ static void measure(ND2 *d, unsigned mode, unsigned w, unsigned h, unsigned pad,
     select_mode(d, mode, 1);
     unsigned width, height;
     assert(nd2_geometry(d, &width, &height) && width >= w && height >= h);
-    // The second layout crosses page boundaries and walks bottom-up
-    // through groups of eight non-contiguous guest pages.
-    permute = reverse ? 7 * ND2_PAGE : 0;
-    uint32_t base = IMAGE + pad, pitch = 4 * w + (pad ? 12 : 0);
+    // Place successive virtual pages out of order for both split
+    // layouts. Only the bottom-up bitmap has padding between rows.
+    permute = pad ? 7 * ND2_PAGE : 0;
+    uint32_t base = IMAGE + pad, pitch = 4 * w + (reverse ? 12 : 0);
     Bitmap b = {.width = (int)w, .height = (int)h, .bytes = h * pitch, .bits = base,
                 .scan0 = base + (reverse ? (h - 1) * pitch : 0),
                 .stride = reverse ? -(int)pitch : (int)pitch, .format = 6};
@@ -58,7 +58,7 @@ static void measure(ND2 *d, unsigned mode, unsigned w, unsigned h, unsigned pad,
         for (unsigned x = 0; x < w * 4; ++x)
             assert(out[4 * y * width + x] == image[(row + x) ^ permute]);
     }
-    printf("DIB %ux%u %s %u page lookups %.3f us/copy\n", w, h, reverse ? "split" : "aligned",
+    printf("DIB %ux%u %s %u page lookups %.3f us/copy\n", w, h, reverse ? "split" : pad ? "packed" : "aligned",
            calls / loops, (double)elapsed * 1e6 / CLOCKS_PER_SEC / loops);
 }
 
@@ -70,6 +70,8 @@ int main(void)
     measure(&d, 2, 32, 32, 1, true, 20000);
     measure(&d, 1, 640, 480, 61, true, 1200);
     measure(&d, 2, 1024, 375, 0, false, 1200);
+    measure(&d, 2, 1024, 375, 64, false, 1200);
+    measure(&d, 0, 640, 480, 4095, false, 1200);
     measure(&d, 2, 1024, 375, 5, true, 1200);
     measure(&d, 9, 1920, 1080, 3, true, 200);
     measure(&d, 16, 2437, 1280, 4095, true, 150);

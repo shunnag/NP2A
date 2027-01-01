@@ -270,13 +270,15 @@ static void rendering(void)
 
 // Put consecutive virtual image pages in reverse physical order. Every
 // request re-resolves them, even at the same virtual address and stride.
+static unsigned dib_walks, dib_swap;
 static uint8_t *dib_page(void *ctx, uint32_t a, bool write)
 {
     if (a < IMAGE) return page(ctx, a, write);
     assert(!(a & (ND2_PAGE - 1)) && !write && ctx == ram);
+    ++dib_walks;
     if (a == UINT32_MAX - ND2_PAGE + 1) return ram + IMAGE;
     if (a >= sizeof ram || a == blocked) return NULL;
-    return ram + sizeof ram - ND2_PAGE - (a - IMAGE);
+    return ram + sizeof ram - ND2_PAGE - ((a ^ dib_swap) - IMAGE);
 }
 
 static void bitmap_uploads(void)
@@ -343,6 +345,49 @@ static void bitmap_uploads(void)
             }
         }
     }
+    // Full-width positive-stride copies start one row down on both
+    // surfaces. Change the actual pages between requests, then deny
+    // the final one. No mapping or partial write may survive.
+    q[1] = 100; q[19] = q[20] = 0;
+    memcpy(ram + POINT, (int32_t[]){0, 1}, 8);
+    memcpy(ram + RECT, (int32_t[]){0, 1, W, H}, 16);
+    const unsigned pads[] = {0, 1, 2047, 2048, 4095};
+    for (unsigned n = 0; n < sizeof pads / sizeof *pads; ++n) {
+        unsigned base = IMAGE + pads[n], start = base + 4*W;
+        unsigned pages = ((start % ND2_PAGE) + (H-1)*4*W + ND2_PAGE-1) / ND2_PAGE;
+        uint32_t b[13] = {0, 0, 0, 0, W, H, W*H*4, base, base, 4*W, 0, 6, 0};
+        memcpy(ram + SURFACE, b, sizeof b);
+        for (unsigned k = 0; k < 3; ++k) {
+            dib_swap = k ? ND2_PAGE : 0;
+            blocked = k == 2 ? (base + 4*W*H - 1) & ~(ND2_PAGE - 1u) : UINT32_MAX;
+            dib_walks = 0;
+            memset(pixels, 0x5c, 4*W*(H+1));
+            device.dirty = false;
+            device.written = device.changed_end = 0;
+            device.changed_start = ND2_SIZE;
+            device.texture_epoch = 12;
+            draw(q, k == 2 ? ND2_UNSUPPORTED : ND2_OK);
+            assert(dib_walks == pages);
+            if (k == 2) {
+                assert(!device.dirty && !device.written && !device.changed_end && device.texture_epoch == 12);
+            } else {
+                assert(device.dirty && device.changed_start == 4*W && device.changed_end == 4*W*H);
+                assert(device.written == device.changed_end && !device.texture_epoch);
+            }
+            for (unsigned i = 0; i < 4*W*(H+1); ++i) {
+                uint8_t expected = 0x5c;
+                if (k != 2 && i >= 4*W && i < 4*W*H) {
+                    unsigned pos = base + i;
+                    expected = dib_page(ram, pos - pos % ND2_PAGE, false)[pos % ND2_PAGE];
+                }
+                assert(((uint8_t *)pixels)[i] == expected);
+            }
+        }
+    }
+    dib_swap = 0;
+    blocked = UINT32_MAX;
+    memcpy(ram + POINT, (int32_t[]){0, 0}, 8);
+    puts("GDI packed uploads: 15 split, remapped and failed full-row copies, one lookup per page OK");
     // Map pages at both ends of the guest address space simultaneously.
     // An invalid second row must not wrap into the other valid mapping,
     // nor commit the first row or invalidate any dependent texture.
