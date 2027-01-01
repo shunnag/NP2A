@@ -509,6 +509,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (args[5] >= 0x900 && primary && primary->depth_textures &&
             (f.dwFourCC == 70 || f.dwFourCC == 75 || f.dwFourCC == 77 ||
              (primary->float_shadow && f.dwFourCC == D32F_LOCKABLE9) ||
+             (primary->d24fs8_shadow && f.dwFourCC == D24FS8_9) ||
              (primary->packed_shadows && (f.dwFourCC == 73 || f.dwFourCC == 79))))
             f.dwOperations |= D3DFORMAT_OP_TEXTURE;
 #endif

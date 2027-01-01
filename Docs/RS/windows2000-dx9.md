@@ -40,8 +40,9 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.150の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.151の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
+0.8.151 は、ステンシルの値に影響されずに [D24FS8 の影](#d24fs8-の影)を描けます。
 0.8.150 は、[浮動小数点の深度とステンシル](#浮動小数点の深度とステンシル)を併用できる D24FS8 に対応します。
 0.8.149 は、DirectDraw 7 の[反転と拡縮](windows2000-ddraw-keys.md#反転と拡縮)に対応します。
 
@@ -1486,7 +1487,8 @@ Windows 2000 SP4 の検証環境で、Metal と CPU、ハードウェアとソ�
 
 DDI 9 版 0.8.150 と対応する Mac 版では、[D24FS8](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dformat)
 で浮動小数点の深度と 8 ビットのステンシルを同じ面に保持できます。
-対象は 1 サンプルの深度面です。直接ロック、深度テクスチャ、マルチサンプルには対応しません。
+対象は 1 サンプルの深度面です。直接ロックとマルチサンプルには対応しません。
+[深度テクスチャ](#d24fs8-の影)には 0.8.151 以降と対応する Mac 版が必要です。
 
 - [CPU と Metal の変換](../../Sources/NP2Core/rs/voodoo2/depth9.h)では上位 24 ビットに深度、下位 8 ビットにステンシルを格納します。
   20e4 の指数バイアスは RS では 15 とし、最も近い値に丸め、同距離なら偶数を選びます。実機との一致は未確認です。
@@ -1747,6 +1749,17 @@ DDI 9 版 0.8.147 と対応する Mac 版では、`D32F_LOCKABLE` を深度テ�
 
 Windows 2000 SP4 で Metal と CPU の両方を確認しました。各回とも 5 回のリセットを挟む
 6 画面で 3,147,264 画素、Mac 側で最終画面の 786,432 画素が一致しました。
+
+### D24FS8 の影
+
+DDI 9 版 0.8.151 と対応する Mac 版では、[D24FS8](#浮動小数点の深度とステンシル) を影の描画にも使えます。
+[サンプラー](../../Sources/NP2Core/rs/voodoo2/volume_math8.h)はステンシルを除いた深度を各点で比較し、明暗の結果を補間します。
+
+- [試験](../../Guest/Windows2000/Voodoo2/d3d9/shadow.inc)は `A:\RSDX9.EXE /pcf24f`（ソフトウェア頂点処理は `/pcf24fsw`）です。
+  左の 2 列は深度 1/8 の前後、右の 2 列は 0 と最小の正の値、その 2 倍を使います。
+  ステンシルを 0 と 255 に切り替えても、32 ビット画面の下半分はどの列も上から 255、64、128、191 の明るさになります。
+- 通常版での試験引数は `--rsdx9-pcf24f` です。旧版との組み合わせでは `--rsdx9-nopcf24f`（`/nopcf24f`）で
+  D24FS8 が深度テクスチャの候補に出ず、D16・D24 の影が使えることを確認します。
 
 ### 平行光源と点光源のシャドウマップ
 

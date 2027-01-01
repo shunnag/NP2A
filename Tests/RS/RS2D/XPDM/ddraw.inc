@@ -139,7 +139,8 @@ static BOOL depth_texture9(const Display *p, const DDPIXELFORMAT *fmt, DWORD cap
     return p && p->depth_textures && w && h && w <= xpdm_columns(surface_rows9(p)) &&
            h <= surface_rows9(p) && !(caps & (DDSCAPS_MIPMAP | DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE |
                                              DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM)) &&
-           !float_stencil9(fmt) && (p->float_shadow || !float_depth9(fmt)) && depth_format(fmt) &&
+           (p->d24fs8_shadow || !float_stencil9(fmt)) && (p->float_shadow || !float_depth9(fmt)) &&
+           depth_format(fmt) &&
            (!(fmt->dwFlags & DDPF_STENCILBUFFER) || fmt->dwStencilBitDepth == 8 || p->packed_shadows);
 }
 #endif
@@ -954,6 +955,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->depth_textures = p->ddi9 && p->fixed8 && p->d24s8 &&
                         nd2_features7(dd_features, ND2_DEPTH_TEXTURES);
     p->float_shadow = p->depth_textures && p->d32f && nd2_features7(dd_features, ND2_FLOAT_SHADOW);
+    p->d24fs8_shadow = p->depth_textures && p->d24fs8 && nd2_features7(dd_features, ND2_D24FS8_SHADOW);
     p->packed_shadows = p->depth_textures && p->d15s1 && p->d24x4s4 &&
                         nd2_features7(dd_features, ND2_PACKED_SHADOWS);
     p->srgb_channels = p == primary && p->ddi9 && p->srgb &&

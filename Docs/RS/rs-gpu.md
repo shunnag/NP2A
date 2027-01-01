@@ -8,12 +8,13 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.52 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.52 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.150 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.151 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
+DDI 9 版 0.8.151 では、[D24FS8 の影](windows2000-dx9.md#d24fs8-の影)を描けます。
 DDI 9 版 0.8.150 では、D24FS8 で[浮動小数点の深度とステンシル](windows2000-dx9.md#浮動小数点の深度とステンシル)を併用できます。
 DDI 9 版 0.8.149 では、DirectDraw 7 で[透過色を保ったまま画像を反転・拡縮](windows2000-ddraw-keys.md#反転と拡縮)できます。
 DDI 9 版 0.8.147 では、Direct3D 9 で[32 ビット浮動小数点の影](windows2000-dx9.md#32-ビット浮動小数点の影)を描けます。

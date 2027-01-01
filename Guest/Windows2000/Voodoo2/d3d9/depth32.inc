@@ -162,8 +162,7 @@ static BOOL check_d24fs8_format(IDirect3D9 *api, D3DFORMAT color)
                            color, color, D3DFMT_D24FS8));
     if (IDirect3D9_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, D3DFMT_D24FS8, FALSE,
         D3DMULTISAMPLE_2_SAMPLES, NULL) != D3DERR_NOTAVAILABLE) return fail("D24FS8 MSAA");
-    if (IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, color, D3DUSAGE_DEPTHSTENCIL,
-        D3DRTYPE_TEXTURE, D3DFMT_D24FS8) != D3DERR_NOTAVAILABLE) return fail("D24FS8 texture");
+    // Texture support is negotiated separately by /pcf24f and /nopcf24f.
     return TRUE;
 }
 

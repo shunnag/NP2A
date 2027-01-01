@@ -2046,10 +2046,10 @@ def check_shadow_rows(rows, software):
     check_copy_rows(rows, shadow_rows(software), "Shadow map")
 
 
-PCF_MODES = ("pcf", "pcfpacked", "nopcfpacked", "pcf32f", "nopcf32f")
+PCF_MODES = ("pcf", "pcfpacked", "nopcfpacked", "pcf32f", "nopcf32f", "pcf24f", "nopcf24f")
 
 
-def pcf_rows(software, packed=False, floating=False):
+def pcf_rows(software, packed=False, floating=False, float24=False):
     # Last Reset. The centre covers a quarter of each quadrant.
     # For D32F, compare the ordered bit patterns of positive depths.
     if floating:
@@ -2063,6 +2063,16 @@ def pcf_rows(software, packed=False, floating=False):
         for col in range(4):
             values = depths
             threshold = reference
+            if float24:
+                # Express the first pair in units of 2^-26 relative to
+                # 1/8, and the second in units of half the minimum
+                # positive depth. Each pair differs only in stencil.
+                if col < 2:
+                    values = (-4, 0, 8, 3 * (1 << 24))
+                    threshold = (1, 0, 1, 0, -4, 9, 1, 0)[i]
+                else:
+                    values = (0, 2, 4, 7 * (1 << 32))
+                    threshold = (3, 2, 3, 2, 0, 5, 3, 2)[i]
             if packed and col < 2:
                 # D15S1 with stencil cleared, then set. Compare each rounded
                 # depth before averaging. Values here are in eighths.
@@ -2076,9 +2086,9 @@ def pcf_rows(software, packed=False, floating=False):
         yield from [bytes(row)] * 96
 
 
-def check_pcf_rows(rows, software, packed=False, floating=False):
-    label = "D32F PCF" if floating else "Packed PCF" if packed else "PCF"
-    check_copy_rows(rows, pcf_rows(software, packed, floating), label)
+def check_pcf_rows(rows, software, packed=False, floating=False, float24=False):
+    label = "D24FS8 PCF" if float24 else "D32F PCF" if floating else "Packed PCF" if packed else "PCF"
+    check_copy_rows(rows, pcf_rows(software, packed, floating, float24), label)
 
 
 def pcfvs_rows(software):
@@ -3183,7 +3193,7 @@ def playback(args, binary, path, cpu_profile=None):
             print("Direct3D 9 HAL shadow maps matched 62,916,096 guest and 786,432 displayed pixels across 5 resets")
         elif args.rsdx9_mode in PCF_MODES:
             check_pcf_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw,
-                           args.rsdx9_pcfpacked, args.rsdx9_pcf32f)
+                           args.rsdx9_pcfpacked, args.rsdx9_pcf32f, args.rsdx9_pcf24f)
             print("Direct3D 9 HAL PCF matched 3,147,264 guest and 786,432 displayed pixels across 5 resets")
         elif args.rsdx9_pcfvs:
             check_pcfvs_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw)
@@ -3452,6 +3462,10 @@ def options(argv=None, *, training=False):
                    help="compare adjacent D32F depths before filtering a projected shadow")
     p.add_argument("--rsdx9-nopcf32f", action="store_true",
                    help="check D32F texture fallback on older drivers or hosts")
+    p.add_argument("--rsdx9-pcf24f", action="store_true",
+                   help="compare normal and subnormal D24FS8 depths with opposite stencil bytes")
+    p.add_argument("--rsdx9-nopcf24f", action="store_true",
+                   help="check D24FS8 texture fallback on older drivers or hosts")
     p.add_argument("--rsdx9-pcfpacked", action="store_true",
                    help="sample D15S1 and D24X4S4 shadow maps with opposite stencil values (0.8.142)")
     p.add_argument("--rsdx9-nopcfpacked", action="store_true",

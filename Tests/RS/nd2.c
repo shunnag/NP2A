@@ -3020,6 +3020,8 @@ static void raw_argb_depth(ND2Lfb p, uint32_t *rgb, uint32_t *z)
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 2047, ND2_FLOAT_SHADOW));
     assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_D24FS8));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 16383, ND2_D24FS8));
+    assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_D24FS8 | ND2_DEPTH_TEXTURES | ND2_D24FS8_SHADOW));
+    assert(!nd2_features7(ND2_FEATURE_TAG7 | 32767, ND2_D24FS8_SHADOW));
     p.version = ND2_LFB_RAW_Z32;
     p.mode = p.write_rgb = 0;
     p.format = 8;

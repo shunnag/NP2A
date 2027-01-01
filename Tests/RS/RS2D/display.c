@@ -34,7 +34,7 @@ typedef struct {
     BOOL coordinate_wrap;
 #ifdef RS_XPDM_DDI9
     BOOL volume_anisotropy, wrap_sm3, fixed8, packed_rgb, srgb_channels, front8888, glide_z24, glide_prefog;
-    BOOL d24x4s4, d15s1, d32f, d24fs8, depth_textures, packed_shadows, float_shadow;
+    BOOL d24x4s4, d15s1, d32f, d24fs8, depth_textures, packed_shadows, float_shadow, d24fs8_shadow;
     BOOL dd_source_key, dd_submit, dd_mirror, dd_stretch;
     ULONG videoBytes;
 #endif

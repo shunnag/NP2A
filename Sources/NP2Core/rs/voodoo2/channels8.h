@@ -128,10 +128,14 @@ enum { RS8_PS_RANGE_255 = 1u << 29 };
 
 // Single-level depth comparisons are a distinct sampler operation.
 // D24X8, D24X4S4 and D24S8 all store depth in the top 24 bits.
-enum { RS8_SHADOW16 = 50, RS8_SHADOW24, RS8_SHADOW15, RS8_SHADOW32F };
+enum { RS8_SHADOW16 = 50, RS8_SHADOW24, RS8_SHADOW15, RS8_SHADOW32F, RS8_SHADOW24F };
 static inline int rs8_shadow_format(unsigned f)
 {
-    return f >= RS8_SHADOW16 && f <= RS8_SHADOW32F;
+    return f >= RS8_SHADOW16 && f <= RS8_SHADOW24F;
+}
+static inline int rs8_shadow_wide(unsigned f)
+{
+    return f == RS8_SHADOW24 || f == RS8_SHADOW32F || f == RS8_SHADOW24F;
 }
 
 // Match the NT5 StretchRect path: convert studio-range BT.601 to bytes,

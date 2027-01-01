@@ -81,13 +81,20 @@ static inline float rs8_shadow_tap(PS_SHARED const unsigned char *ram, PS_SHARED
     unsigned pitch = PS_PITCH(m->face[0]);
     unsigned base = m->face[0].offset[0] + (unsigned)y * pitch;
     unsigned format = m->face[0].format;
-    int wide = format == RS8_SHADOW24 || format == RS8_SHADOW32F;
+    int wide = rs8_shadow_wide(format);
     PS_SHARED const unsigned char *p = ram + base + (unsigned)x * (wide ? 4u : 2u);
     unsigned depth = wide ? p[1] | (p[2] << 8) | (p[3] << 16) : p[0] | (p[1] << 8);
     // D32F has no stencil byte. Reassemble all 32 bits before
     // comparing each sample, including the low mantissa bits.
     if (format == RS8_SHADOW32F)
         return reference <= PS_FLOAT_BITS((depth << 8) | p[0]) ? 1.f : 0.f;
+    if (format == RS8_SHADOW24F) {
+        // Ignore the low stencil byte. Every unsigned 20e4 value
+        // expands exactly to binary32, including 2^-34 subnormals.
+        float z = depth < 0x100000u ? (float)depth * 0x1p-34f :
+                  PS_FLOAT_BITS((depth << 3) + (112u << 23));
+        return reference <= z ? 1.f : 0.f;
+    }
     // D15S1 stores stencil in bit zero. Discard it at each tap
     // and compare using the full 15-bit range before filtering.
     if (format == RS8_SHADOW15)

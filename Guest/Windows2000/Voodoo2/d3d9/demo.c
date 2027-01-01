@@ -383,13 +383,13 @@ static BOOL mode(IDirect3D9 *api)
     if ((d32f || no_d32f) && !check_d32f_format(api, pp.BackBufferFormat)) return FALSE;
     if ((d24fs8 || no_d24fs8) && !check_d24fs8_format(api, pp.BackBufferFormat)) return FALSE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
-    if (pcf_float || no_pcf_float) {
+    if (pcf_float || no_pcf_float || pcf_24f || no_pcf_24f) {
         HRESULT support = IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
-            D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, D3DFMT_D32F_LOCKABLE);
-        if (no_pcf_float) {
-            if (support != D3DERR_NOTAVAILABLE) return fail("Unexpected D32F shadow support");
+            D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, pcf_24f || no_pcf_24f ? D3DFMT_D24FS8 : D3DFMT_D32F_LOCKABLE);
+        if (no_pcf_float || no_pcf_24f) {
+            if (support != D3DERR_NOTAVAILABLE) return fail("Unexpected floating depth texture");
         } else {
-            TRY("PCF D32F", support);
+            TRY("PCF floating depth", support);
         }
     }
     if (pcf_packed || pcf_fallback) {
@@ -1206,6 +1206,13 @@ void start(void)
             pcf_float = !no_pcf_float;
             software = !lstrcmpiA(p+1, "/pcf32fsw") || !lstrcmpiA(p+1, "/nopcf32fsw");
         }
+        if (!lstrcmpiA(p+1, "/pcf24f") || !lstrcmpiA(p+1, "/pcf24fsw") ||
+            !lstrcmpiA(p+1, "/nopcf24f") || !lstrcmpiA(p+1, "/nopcf24fsw")) {
+            pcf_test = TRUE;
+            no_pcf_24f = !lstrcmpiA(p+1, "/nopcf24f") || !lstrcmpiA(p+1, "/nopcf24fsw");
+            pcf_24f = !no_pcf_24f;
+            software = !lstrcmpiA(p+1, "/pcf24fsw") || !lstrcmpiA(p+1, "/nopcf24fsw");
+        }
         if (!lstrcmpiA(p+1, "/pcfvs") || !lstrcmpiA(p+1, "/pcfvssw")) {
             pcf_test = pcf_vs_test = TRUE;
             software = !lstrcmpiA(p+1, "/pcfvssw");
@@ -1372,8 +1379,8 @@ void start(void)
         "VS3 projected shadows, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (pcf_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "%s PCF, %s T&L, 5 resets", frames, samples,
-        pcf_float ? "D32F" : pcf_packed ? "D15S1/D24X4S4" :
-        pcf_fallback || no_pcf_float ? "D16/D24 fallback" : "D16/D24",
+        pcf_24f ? "D24FS8" : pcf_float ? "D32F" : pcf_packed ? "D15S1/D24X4S4" :
+        pcf_fallback || no_pcf_float || no_pcf_24f ? "D16/D24 fallback" : "D16/D24",
         software ? "software" : "hardware");
     else if (square_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "1024 x 1024, D16 and D24S8, %s T&L, 5 resets", frames, samples,

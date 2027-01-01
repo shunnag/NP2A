@@ -685,7 +685,8 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                 Surface8 *z = surface8(owner, handle);
                 RS8Image map = {0};
                 if (z && primary->depth_textures)
-                    map.format = depth_sampler9(z->depth, primary->packed_shadows, primary->float_shadow);
+                    map.format = depth_sampler9(z->depth, primary->packed_shadows,
+                                                primary->float_shadow, primary->d24fs8_shadow);
                 if (z && map.format && !z->sample_type &&
                     z->base == g->fpVidMem && !(cube_flags8(s) & (DDSCAPS2_CUBEMAP | DDSCAPS2_VOLUME))) {
                     map.width = z->width;
