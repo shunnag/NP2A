@@ -123,6 +123,7 @@ static struct {
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
     unsigned samples;
     BOOL h5_active, argb1555, rgba, rgba_mapped, wide_pixel, narrow_eq, prefog, aux_detached, aux_staged, big_textures;
+    D3DRECT aux_area; // Empty for whole-plane locks and older drivers.
     struct {
         BOOL supported, color_on, depth_on;
         TextureBuffer3 image, aux;

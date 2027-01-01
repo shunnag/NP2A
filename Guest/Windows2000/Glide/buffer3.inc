@@ -46,8 +46,8 @@ static BOOL copy_aux3(BOOL store)
     if (!success(IDirect3DDevice8_CreateRenderTarget(g.dev, b.width, b.height, D3DFMT_X8R8G8B8,
                                                     D3DMULTISAMPLE_NONE, TRUE, &stage)) || !stage)
         return FALSE;
-    BOOL ok = store ? aux_transfer(stage, RS8_GLIDE_AUX_READ) && copy_buffer3(stage, b, TRUE, TRUE) :
-                      copy_buffer3(stage, b, TRUE, FALSE) && aux_transfer(stage, RS8_GLIDE_AUX_LOAD);
+    BOOL ok = store ? aux_transfer(stage, RS8_GLIDE_AUX_READ, NULL) && copy_buffer3(stage, b, TRUE, TRUE) :
+                      copy_buffer3(stage, b, TRUE, FALSE) && aux_transfer(stage, RS8_GLIDE_AUX_LOAD, NULL);
     IDirect3DSurface8_Release(stage);
     return ok;
 }

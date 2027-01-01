@@ -385,7 +385,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_EQ_QUERY &&
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
-                escape != RS8_GLIDE_AUX_QUERY && escape != ND2_LFB_ARGB_QUERY &&
+                escape != RS8_GLIDE_AUX_QUERY && escape != RS8_GLIDE_AUX_RECT_QUERY &&
+                escape != ND2_LFB_ARGB_QUERY &&
                 escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
                 escape != RS8_GLIDE_WINDOW_QUERY && escape != RS8_GLIDE_WINDOW_ACTIVE &&
                 escape != RS8_GLIDE_BUFFER_QUERY && escape != RS8_GLIDE_TALL_QUERY &&
@@ -447,7 +448,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL a8 = escape == RS8_GLIDE_SS2A8_QUERY || escape == RS8_GLIDE_SS2A8_ACTIVE;
     if (a8 || escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
         escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
-        escape == RS8_GLIDE_AUX_QUERY || escape == ND2_LFB_ARGB_QUERY ||
+        escape == RS8_GLIDE_AUX_QUERY || escape == RS8_GLIDE_AUX_RECT_QUERY ||
+        escape == ND2_LFB_ARGB_QUERY ||
         escape == RS8_GLIDE_S8Z24_QUERY || escape == RS8_GLIDE_BUFFER_QUERY ||
         escape == RS8_GLIDE_TALL_QUERY) {
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
@@ -480,10 +482,11 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                      owner->glide_rgba && owner->glide_prefog && !owner->glide_window_base;
                 reply = ND2_LFB_ARGB;
             }
-        } else if (escape == RS8_GLIDE_AUX_QUERY) {
+        } else if (escape == RS8_GLIDE_AUX_QUERY || escape == RS8_GLIDE_AUX_RECT_QUERY) {
             ok = ok && owner && !owner->failed && owner->glide_rgba &&
                  owner->glide_z24 && owner->packed_depth == SURFACE_D24S8;
-            if (ok) reply = RS8_GLIDE_AUX_REPLY | owner->glide_aux_count;
+            if (ok) reply = escape == RS8_GLIDE_AUX_RECT_QUERY ? RS8_GLIDE_AUX_RECT_REPLY :
+                            (RS8_GLIDE_AUX_REPLY | owner->glide_aux_count);
         }
         EngReleaseSemaphore(lock);
         return ok ? reply : 0;

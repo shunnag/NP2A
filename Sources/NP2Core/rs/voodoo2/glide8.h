@@ -75,10 +75,12 @@ enum {
     RS8_GLIDE_Z24_QUERY = 0x5253475a, RS8_GLIDE_Z24_REPLY = 0x475a0002,
     RS8_GLIDE_PREFOG_QUERY = 0x52534766, RS8_GLIDE_PREFOG_REPLY = 0x47660001,
     RS8_GLIDE_AUX_QUERY = 0x5253477a, RS8_GLIDE_AUX_REPLY = 0x477a0000,
+    RS8_GLIDE_AUX_RECT_QUERY = 0x52534778, RS8_GLIDE_AUX_RECT_REPLY = 0x47780001,
     // Format enumeration precedes device creation. This says nothing
     // about ownership of the active target or any LFB mapping.
     RS8_GLIDE_S8Z24_QUERY = 0x52534773, RS8_GLIDE_S8Z24_REPLY = 0x47730001,
     RS8_GLIDE_AUX_READ = 0x475a5231, RS8_GLIDE_AUX_WRITE = 0x475a5731,
+    RS8_GLIDE_AUX_RECT_READ = 0x475a5232, RS8_GLIDE_AUX_RECT_WRITE = 0x475a5732,
     // Rebinding a texture auxiliary buffer restores both Z and
     // stencil, unlike the depth-only Z32 linear write.
     RS8_GLIDE_BUFFER_QUERY = 0x52534772, RS8_GLIDE_BUFFER_REPLY = 0x47720001,

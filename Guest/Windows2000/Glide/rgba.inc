@@ -26,7 +26,7 @@ static void map_rgba(BOOL commit)
 // H5 32 bpp auxiliary access. D3D8 never locks the D24S8 surface.
 // Pair it with a lockable XRGB staging target, then restore the
 // previous binding before returning control to the caller.
-static BOOL aux_transfer(IDirect3DSurface8 *stage, DWORD action)
+static BOOL aux_transfer(IDirect3DSurface8 *stage, DWORD action, const D3DRECT *area)
 {
     unsigned serial = display_query(RS8_GLIDE_AUX_QUERY);
     if ((serial & 0xffff0000u) != RS8_GLIDE_AUX_REPLY) return FALSE;
@@ -36,7 +36,7 @@ static BOOL aux_transfer(IDirect3DSurface8 *stage, DWORD action)
               success(IDirect3DDevice8_SetRenderTarget(g.dev, stage, depth));
     if (ok) {
         ok = success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, action)) &&
-             success(IDirect3DDevice8_Clear(g.dev, 0, NULL, D3DCLEAR_TARGET, action, 1.f, 0));
+             success(IDirect3DDevice8_Clear(g.dev, area ? 1 : 0, area, D3DCLEAR_TARGET, action, 1.f, 0));
         // A previous ZBIAS can be a consumed page-rotation request.
         // The next draw reinstalls the Glide bias with the other state.
         if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, 0))) ok = FALSE;
@@ -56,18 +56,25 @@ static BOOL aux_transfer(IDirect3DSurface8 *stage, DWORD action)
     return display_query(RS8_GLIDE_AUX_QUERY) == (RS8_GLIDE_AUX_REPLY | ((serial + 1) & 0xffff));
 }
 
+static BOOL aux_linear(IDirect3DSurface8 *stage, BOOL read)
+{
+    if (g.aux_area.x2)
+        return aux_transfer(stage, read ? RS8_GLIDE_AUX_RECT_READ : RS8_GLIDE_AUX_RECT_WRITE, &g.aux_area);
+    return aux_transfer(stage, read ? RS8_GLIDE_AUX_READ : RS8_GLIDE_AUX_WRITE, NULL);
+}
+
 static IDirect3DSurface8 *aux_snapshot(void)
 {
     IDirect3DSurface8 *stage = NULL;
     // The default auxiliary surface can be larger than a texture
-    // colour target. Stage its entire allocation, map the active area.
+    // colour target. Allocate a matching surface even for a small read.
     unsigned w = g.tb.depth_on ? g.tb.aux.width : g.pp.BackBufferWidth;
     unsigned h = g.tb.depth_on ? g.tb.aux.height : g.pp.BackBufferHeight;
     if (!g.wide_pixel || g.pp.AutoDepthStencilFormat != D3DFMT_D24S8 ||
         (display_query(RS8_GLIDE_AUX_QUERY) & 0xffff0000u) != RS8_GLIDE_AUX_REPLY ||
         !success(IDirect3DDevice8_CreateRenderTarget(g.dev, w, h,
                  D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, TRUE, &stage)) || !stage) return NULL;
-    if (aux_transfer(stage, RS8_GLIDE_AUX_READ)) return stage;
+    if (aux_linear(stage, TRUE)) return stage;
     IDirect3DSurface8_Release(stage);
     return NULL;
 }

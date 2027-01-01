@@ -414,6 +414,24 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
         if (actual != wanted) return FALSE;
         ++samples;
     }
+    // An odd ZA16 span can touch the two pixels outside the
+    // requested columns after word swapping. Its partners stay put.
+    step = "AUX swapped rectangle";
+    WORD ends[2][3] = {{0x1234, 0x5678, 0xdead}, {0x91ab, 0xcdef, 0xbeef}};
+    grLfbWriteColorSwizzle(FALSE, TRUE);
+    if (!grLfbWriteRegion(AUX_BUFFER, width-3, height-2, 15, 2, 2, FALSE, -6, ends[1])) return FALSE;
+    grLfbWriteColorSwizzle(FALSE, FALSE);
+    DWORD span[2][5] = {{0,0,0,0,0x01020304}, {0,0,0,0,0x05060708}};
+    const DWORD edge[2][5] = {{0xa591ab91,0xa5123456,0xa5123456,0xa5cdefcd,0x01020304},
+                              {0xa5123412,0xa5123456,0xa5123456,0xa5567856,0x05060708}};
+    if (!grLfbReadRegion(AUX_BUFFER, width-4, height-2, 4, 2, sizeof span[0], span)) return FALSE;
+    for (unsigned j = 0; j < 2; ++j) {
+        for (unsigned i = 0; i < 5; ++i) {
+            wanted = edge[j][i]; actual = span[j][i];
+            if (wanted != actual) return FALSE;
+            if (i < 4) ++samples;
+        }
+    }
     if (!rgba_pixel(BACK, 1, 2, 0x41183549)) return FALSE;
     if (!paired_aux(height)) return FALSE;
     step = "AUX Z32 write";

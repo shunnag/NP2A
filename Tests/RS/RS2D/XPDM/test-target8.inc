@@ -231,6 +231,47 @@ static void test_lfb9(void)
     puts("Glide 3: registered ARGB lock windows, device-owned D24S8 and stale handles OK");
 }
 
+// All nonempty rectangles on a 3x2 image with padding on both
+// sides of the transfer. Model both DP2 records on an odd address.
+static void test_aux_rect9(Frame *f, DWORD *c, DWORD *z)
+{
+    DWORD packet[] = {0x10008, 47, 0, 0x1002a, 1, 0, 0, 0, 0, 0, 3, 2};
+    BYTE command[sizeof packet + 1];
+    DWORD error, rgb[8], depth[10];
+    unsigned serial = f->glide_aux_count;
+    for (unsigned read = 0; read < 2; ++read) {
+        packet[2] = packet[5] = read ? RS8_GLIDE_AUX_RECT_READ : RS8_GLIDE_AUX_RECT_WRITE;
+        for (unsigned y = 0; y < 2; ++y) for (unsigned end = y + 1; end <= 2; ++end)
+        for (unsigned x = 0; x < 3; ++x) for (unsigned right = x + 1; right <= 3; ++right) {
+            packet[8] = x; packet[9] = y; packet[10] = right; packet[11] = end;
+            for (unsigned i = 0; i < 8; ++i) rgb[i] = c[i] = 0xdef047f0 + i;
+            for (unsigned i = 0; i < 10; ++i) depth[i] = z[i] = 0x12345000 + i * 0x010203;
+            for (unsigned j = y; j < end; ++j) for (unsigned i = x; i < right; ++i) {
+                if (read) rgb[4*j+i] = z[5*j+i];
+                else depth[5*j+i] = (c[4*j+i] & ~255u) | (z[5*j+i] & 255);
+            }
+            memcpy(command + 1, packet, sizeof packet);
+            assert(commands(f, command + 1, sizeof packet, NULL, &error));
+            serial = (serial + 1) & 0xffff;
+            assert(f->glide_aux_count == serial && !f->glide_aux && f->reload_target && !f->dirty);
+            assert(!memcmp(c, rgb, sizeof rgb) && !memcmp(z, depth, sizeof depth));
+        }
+        const DWORD bad[][4] = {{1,0,1,2}, {0,1,3,1}, {2,0,1,1}, {0,1,1,0},
+                                {0,0,4,2}, {0,0,1,3}, {~0u,0,2,1}, {0,0,3,~0u}};
+        for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+            memcpy(packet + 8, bad[i], sizeof bad[i]);
+            memcpy(command + 1, packet, sizeof packet);
+            assert(!commands(f, command + 1, sizeof packet, NULL, &error) && !f->glide_aux);
+        }
+        for (unsigned n = 0; n <= 2; n += 2) {
+            f->glide_aux = packet[2];
+            assert(!glide_aux9(f, (const BYTE *)(packet+4), n) && !f->glide_aux);
+        }
+        assert(f->glide_aux_count == serial);
+        assert(!memcmp(c, rgb, sizeof rgb) && !memcmp(z, depth, sizeof depth));
+    }
+}
+
 // Model the device stream with different colour/depth strides and
 // a deliberately unaligned command page. Padding and the stencil byte are live.
 static void test_aux9(void)
@@ -336,8 +377,11 @@ static void test_aux9(void)
     put[2] = put[5] = RS8_GLIDE_AUX_WRITE;
     memcpy(unaligned + 1, put, sizeof put);
     assert(PUT_AUX() && f.glide_aux_count == 3 && z[0] == (0x34567800 | (before[0] & 255)));
+    test_aux_rect9(&f, c, z);
     f.glide_window_base = 0;
     f.glide_chain32 = TRUE;
+    f.glide_aux_count = 0xffff;
+    test_aux_rect9(&f, c, z);
     f.glide_front = TRUE;
     f.glide_front_base = 0;
     assert(keep_surface8(&f, 73, 0, 12, 3, 2, FALSE));
@@ -350,7 +394,7 @@ static void test_aux9(void)
     aux_heap = NULL;
 #undef GET_AUX
 #undef PUT_AUX
-    puts("Glide 3: staged Z32 read/write, texture Z24S8 restore and rejected transfers OK");
+    puts("Glide 3: staged Z32, 72 rectangle transfers, texture Z24S8 restore and rejected transfers OK");
 }
 #endif
 

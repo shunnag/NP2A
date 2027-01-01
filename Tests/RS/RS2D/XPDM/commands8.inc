@@ -341,9 +341,15 @@ static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWO
 static BYTE *glide_heap9(void);
 static BOOL activate_1555(void);
 
+static BOOL glide_aux_rect(DWORD action)
+{
+    return action == RS8_GLIDE_AUX_RECT_READ || action == RS8_GLIDE_AUX_RECT_WRITE;
+}
+
 static BOOL glide_aux_action(DWORD action)
 {
-    return action == RS8_GLIDE_AUX_READ || action == RS8_GLIDE_AUX_WRITE || action == RS8_GLIDE_AUX_LOAD;
+    return action == RS8_GLIDE_AUX_READ || action == RS8_GLIDE_AUX_WRITE ||
+           action == RS8_GLIDE_AUX_LOAD || glide_aux_rect(action);
 }
 
 // D24S8 itself is not lockable. The active device pairs its depth
@@ -370,22 +376,35 @@ static BOOL glide_aux9(Frame *f, const BYTE *p, DWORD n)
         z->sample_type || z->base != r->depth || z->pitch != r->zPitch ||
         z->width != w || z->height != h || !heap_rows_valid(r->depth, w, h, r->zPitch, 4, target_rows9(f)) ||
         !r->base || !targets_rows_valid(r->base, w, h, r->pitch, r->depth, r->zPitch, 0, target_rows9(f)) ||
-        !glide_aux_action(action) ||
-        wide(p) != 1 || wide(p + 4) != action || n > 1 ||
-        (n && (wide(p + 16) || wide(p + 20) || wide(p + 24) != w || wide(p + 28) != h)))
+        !glide_aux_action(action) || wide(p) != 1 || wide(p + 4) != action || n > 1)
         return FALSE;
+    // A missing rectangle must never turn a partial upload into a
+    // whole-plane write. Older operations keep their full-size check.
+    DWORD left = 0, top = 0, right = w, bottom = h;
+    if (glide_aux_rect(action)) {
+        if (n != 1) return FALSE;
+        left = wide(p + 16);
+        top = wide(p + 20);
+        right = wide(p + 24);
+        bottom = wide(p + 28);
+        if (left >= right || top >= bottom || right > w || bottom > h) return FALSE;
+    } else if (n && (wide(p + 16) || wide(p + 20) || wide(p + 24) != w || wide(p + 28) != h)) {
+        return FALSE;
+    }
     BYTE *heap = glide_heap9();
     if (!heap) return FALSE;
-    for (DWORD y = 0; y < h; ++y) {
+    BOOL read = action == RS8_GLIDE_AUX_READ || action == RS8_GLIDE_AUX_RECT_READ;
+    DWORD bytes = (right - left) * 4;
+    for (DWORD y = top; y < bottom; ++y) {
         DWORD *row = (DWORD *)(heap + r->base + y * r->pitch);
         DWORD *depth = (DWORD *)(heap + r->depth + y * r->zPitch);
-        if (action == RS8_GLIDE_AUX_READ) vertex_copy8(row, depth, w * 4);
-        else if (action == RS8_GLIDE_AUX_LOAD) vertex_copy8(depth, row, w * 4);
+        if (read) vertex_copy8(row + left, depth + left, bytes);
+        else if (action == RS8_GLIDE_AUX_LOAD) vertex_copy8(depth, row, bytes);
         // Raw LFB writes carry 24 depth bits, not a stencil mask.
-        else for (DWORD x = 0; x < w; ++x)
+        else for (DWORD x = left; x < right; ++x)
             depth[x] = (row[x] & 0xffffff00u) | (depth[x] & 255);
     }
-    if (action == RS8_GLIDE_AUX_READ) dirty_image9(f, f->handle, r->base);
+    if (read) dirty_image9(f, f->handle, r->base);
     f->reload_target = TRUE;
     f->glide_aux_count = (f->glide_aux_count + 1) & 0xffff;
     return TRUE;

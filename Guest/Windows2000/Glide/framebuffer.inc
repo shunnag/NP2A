@@ -98,7 +98,7 @@ static BOOL unlock_surface(void)
         IDirect3DSurface8 *stage = g.locked_z ? g.locked_z : g.locked;
         if (g.locked_z && !release_mapping(g.locked)) ok = FALSE;
         if (!success(IDirect3DSurface8_UnlockRect(stage))) ok = FALSE;
-        if (ok) ok = aux_transfer(stage, RS8_GLIDE_AUX_WRITE);
+        if (ok) ok = aux_linear(stage, FALSE);
         IDirect3DSurface8_Release(stage);
     } else
 #endif
@@ -150,10 +150,11 @@ static IDirect3DSurface8 *acquire_mapping(BOOL depth, unsigned mode, D3DLOCKED_R
 // The auxiliary buffer is shared by both pages. A depth-only lock must
 // leave the front/back association alone. Acquire both mappings before
 // exposing or editing either one for a combined write.
-static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipeline)
+static BOOL begin_lfb_area(unsigned mode, unsigned buffer, unsigned format, BOOL pipeline, const D3DRECT *area)
 {
     unsigned w = g.state.width, h = g.state.height;
 #ifndef RS_GLIDE3
+    (void)area;
     static const D3DFORMAT depth_format = D3DFMT_D16_LOCKABLE;
 #else
     D3DFORMAT depth_format = g.rgba ? D3DFMT_D24S8 : D3DFMT_D16_LOCKABLE;
@@ -181,6 +182,17 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
 #ifdef RS_GLIDE3
     if (buffer == AUX_BUFFER && (g.tb.color_on || g.tb.depth_on) && !select_page(g.state.front))
         return FALSE;
+    g.aux_area = (D3DRECT){0};
+    if (area && g.rgba && !pipeline && (buffer == AUX_BUFFER || pair) &&
+        display_query(RS8_GLIDE_AUX_RECT_QUERY) == RS8_GLIDE_AUX_RECT_REPLY) {
+        g.aux_area = *area;
+        // ZA16 swaps adjacent lanes. Snapshot their partners as well
+        // so the untouched lane can be restored at either end.
+        if (format == LFB_ZA16 && lfb_pair_swap(g.state.lfb)) {
+            g.aux_area.x1 &= ~1;
+            g.aux_area.x2 = (g.aux_area.x2 + 1) & ~1;
+        }
+    }
     if (g.rgba && pipeline) {
         // The monitored write window never stages depth. Keep the
         // selected page mapped even when the input only carries Z.
@@ -220,6 +232,11 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
     g.lock_target = buffer;
     g.lock_origin = g.lock_format = g.lock_layout = 0;
     return TRUE;
+}
+
+static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipeline)
+{
+    return begin_lfb_area(mode, buffer, format, pipeline, NULL);
 }
 
 static BOOL lock_surface(unsigned type, unsigned buffer, unsigned format, unsigned origin,
@@ -378,7 +395,8 @@ static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned forma
     }
     // Convert only the requested rectangle. A raw surface lock avoids
     // applying the selected colour order and swizzle a second time.
-    if (!begin_lfb(WRITE_BUFFER, buffer, format, FALSE)) return FALSE;
+    D3DRECT area = {x, y, x+w, y+h};
+    if (!begin_lfb_area(WRITE_BUFFER, buffer, format, FALSE, &area)) return FALSE;
     unsigned layout = g.state.lfb;
     if (buffer == AUX_BUFFER) {
 #ifdef RS_GLIDE3
@@ -520,7 +538,8 @@ static BOOL read_lfb(unsigned buffer, unsigned x, unsigned y, unsigned w, unsign
 #ifdef RS_GLIDE3
     if (g.rgba && buffer == AUX_BUFFER) {
         // Mesa reads individual rows. Convert only the requested span.
-        if (!begin_lfb(READ_BUFFER, buffer, LFB_Z32, FALSE)) return FALSE;
+        D3DRECT area = {x, y, x+w, y+h};
+        if (!begin_lfb_area(READ_BUFFER, buffer, LFB_Z32, FALSE, &area)) return FALSE;
         for (unsigned j = 0; j < h; ++j)
             lfb_aux32_read((BYTE *)data + j * pitch,
                            (const BYTE *)g.rect.pBits + (y + j) * g.rect.Pitch + x * 4, w);
