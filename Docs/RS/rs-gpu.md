@@ -49,6 +49,17 @@ DDI 9版0.8.134では、デスクトップより大きい描画先を作る[ウ�
 | 深度と表示 | [D15S1](windows2000-dx9.md#1-ビットのステンシル)、D24S8、[D24X8](windows2000-dx9.md#ステンシルを使わない-24-ビット深度)、[D24X4S4](windows2000-dx9.md#4-ビットのステンシル)、両面ステンシル、深度バイアス、[深度とステンシルの一括転送](windows2000-dx9.md#深度とステンシルの一括転送)、[テクスチャからの転送](windows2000-dx9.md#テクスチャから描画先への転送)、[sRGB での読み取り](windows2000-dx9.md#追加の-17-形式での-srgb-読み取り)、表示ガンマ、[全画面のアンチエイリアス](windows2000-dx9.md#全画面のアンチエイリアス) |
 | 照会 | [可視画素数](windows2000-dx9.md#0829の可視画素数の照会)、[描画完了](windows2000-dx9.md#0828の描画完了通知)、[描画時刻](windows2000-dx9.md#描画区間の計測) |
 
+## ドライバの変更を確認する
+
+`Scripts/test-rs-xpdm --check` は Mac 上で [DDI 8 用の構成](../../Tests/RS/RS2D/XPDM/guest8.c)も検査します。
+通常の深度と全画面の転送を受け付け、DDI 9 専用の浮動小数点深度の多重サンプリング、ウィンドウ転送、符号付き立体テクスチャを拒否することを確認します。
+
+[LLVM-MinGW とヘッダー](windows2000-dx8.md#ドライバをビルドする)がある場合は、同じ検査で DDI 8 と DDI 9 のインストール用 FD を一時フォルダに作れます。Windows の起動は不要です。
+
+```sh
+Scripts/test-rs-xpdm --check --llvm-mingw "$llvm" --ddi-headers "$headers"
+```
+
 ## 導入手順
 
 1. Windows 2000 Professional PC-9800シリーズ版の**検証用HDDの複製**を用意します。PCIとCPUの構成はインストール時に合わせます。今回の検証環境はSP4とKB891861 v2を適用済みの2 CPU、256 MBです。[DirectX 8.1bを導入](windows2000-dx8.md#directx-81bの導入)しておきます。

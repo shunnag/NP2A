@@ -405,6 +405,7 @@ def check(tmp):
     check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True)
     check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True, pixel_shader=True)
     check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True, pixel_shader=True, gpu=True)
+    check_parser(tmp, "guest8", native_ddi8=True, vertex_shader=True, pixel_shader=True, gpu=True)
 
 
 def check_metal8(tmp):
@@ -439,7 +440,8 @@ def check_parser(tmp, name, *, native_ddi8=False, vertex_shader=False, pixel_sha
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--check", action="store_true", help="host checks alone, no Windows SDK required")
+    p.add_argument("--check", action="store_true",
+                   help="run host checks, also build both RS-GPU profiles if the toolchain and headers are supplied")
     p.add_argument("--llvm-mingw", type=Path)
     p.add_argument("--ddi-headers", type=Path)
     p.add_argument("--cards", type=int, choices=(0, 1, 2), default=2)
@@ -464,8 +466,10 @@ def main():
     args = p.parse_args()
     if args.modulate:
         args.texture = True
-    if args.check and (args.hdi or args.llvm_mingw or args.ddi_headers or args.texture):
-        p.error("use --check alone for the host checks")
+    if args.check and (args.hdi or args.texture):
+        p.error("--check does not run a guest or texture demo")
+    if args.check and bool(args.llvm_mingw) != bool(args.ddi_headers):
+        p.error("to check RS-GPU builds, supply both --llvm-mingw and --ddi-headers")
     if not args.check and not (args.llvm_mingw and args.ddi_headers):
         p.error("provide --llvm-mingw and --ddi-headers or use --check")
     if args.retire_xe10 and not args.hdi:
@@ -501,6 +505,13 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="rs-xpdm-") as folder:
         tmp = Path(folder).resolve()
+        if args.check and args.llvm_mingw:
+            # Host parser tests include the DDI 9 fields. Compile the real
+            # DDI 8 guest as well, with its smaller display and frame structs.
+            for profile in ("--rs-gpu", "--rs-gpu-ddi9"):
+                subprocess.run([sys.executable, ROOT / "Scripts/build-rs-voodoo2", profile,
+                                "--llvm-mingw", args.llvm_mingw, "--ddi-headers", args.ddi_headers,
+                                "--output", tmp / (profile[2:] + ".hdm")], check=True)
         check(tmp)
         if args.check:
             if args.verify_metal:
