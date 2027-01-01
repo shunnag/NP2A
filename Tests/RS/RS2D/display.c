@@ -19,6 +19,7 @@ typedef struct {
     HDEV device;
     HSURF surface;
 #ifdef RS_XPDM_DDI9
+    BOOL gdi_submit;
     HSURF oval_bitmap; // Unhooked, unlocked, at most one per live surface.
 #endif
     HPALETTE palette;
@@ -27,8 +28,8 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, vs2x, npot, volume;
-    DWORD volume_formats;
-    BOOL autogen, ps20, ps2b, ps2a, ps_static, ps_dynamic, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
+    DWORD volume_formats, autogen;
+    BOOL ps20, ps2b, ps2a, ps_static, ps_dynamic, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
     BOOL matrix_palette, vertex_tween, texture_blend, texture_inputs, premodulate;
     BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, glide_combine, glide_fog, glide_dither, glide_alpha, table_fog, raster;
     DWORD anisotropy; // 0, 8 or 16 taps
@@ -295,6 +296,7 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
     p->registers = ranges.VirtualAddress;
     if (!p->registers || p->registers[0] != 0x3244504e) goto fail;
 #ifdef RS_XPDM_DDI9
+    p->gdi_submit = nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_GDI_SUBMIT);
     if (p->videoBytes > VRAM && (p->registers[12] < p->videoBytes ||
         !nd2_features6(p->registers[ND2_GPU_FEATURES6 / 4], ND2_TEXTURE_HEAP))) goto fail;
 #endif

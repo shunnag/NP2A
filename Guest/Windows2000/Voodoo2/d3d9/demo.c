@@ -21,6 +21,8 @@ static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20
 static BOOL wrap_test, wrap_fallback, wrap_sm3;
 static BOOL output_ops, multipass, bias, stencil, stencil4, stencil1, no_s1, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, linear_textures, rgb_pair, video_texture, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
+static BOOL packed_mips, auto_channels, no_auto_channels, auto_unorm, no_auto_unorm, auto_float, no_auto_float;
+static BOOL auto_signed, no_auto_signed;
 static BOOL autogen, volume_formats, volnpot, cubenpot, cubeaniso, volaniso, volfallback, psmip, sprites, bumpmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
 static HRESULT hr;
@@ -297,7 +299,7 @@ static BOOL check(unsigned pass)
             else if (pass >= VS_BRANCH) rgb = vs2x_color(pass, x, y);
             else if (pass >= BLOCK_FIRST) rgb = block_color(pass, x, y);
             else if (pass >= VFMT_FIRST) rgb = volume_format_color(pass, x, y);
-            else if (pass >= AUTO_DYNAMIC) rgb = auto_color(pass, x);
+            else if (pass >= AUTO_DYNAMIC) rgb = auto_color(pass, x, y);
             else if (pass >= VOL_DYNAMIC) rgb = volume_color(pass, x, y);
             else if (pass == STENCIL_OPS) rgb = 0x00ff00;
             else if (pass == STENCIL_DEPTH) rgb = 0xffff00;
@@ -615,6 +617,12 @@ static BOOL mode(IDirect3D9 *api)
     static const unsigned volaniso_tests[] = {
         VOL_DYNAMIC, VOL_MANAGED, VOL_DIRTY, VOL_MIP, VOL_SYSTEM, VOL_LINEAR, FLAT, SCREEN, INDEXED, PROGRAM
     };
+    static const unsigned packed_tests[] = {
+        AUTO_DYNAMIC, AUTO_WRITE, AUTO_MANAGED, AUTO_POINT,
+        CUBE_DYNAMIC, CUBE_WRITE, CUBE_MANAGED, CUBE_POINT
+    };
+    static const unsigned basic_tests[] = {FLAT, SCREEN, INDEXED, PROGRAM};
+    enum { MIP_PASSES = sizeof packed_tests / sizeof *packed_tests };
     static const unsigned cubeaniso_tests[] = {
         ANISOTROPIC, CUBE_MANAGED, CUBE_POINT, FLAT, SCREEN, INDEXED, PROGRAM
     };
@@ -630,13 +638,14 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : linear_textures || rgb_pair || video_texture || p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : bump_volume ? bump_volume_tests : bump_cube ? bump_cube_tests : norm_vs ? vertex_tests : fptex ? fp_tests : all_tests;
+    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : packed_mips ? basic_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : linear_textures || rgb_pair || video_texture || p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : bump_volume ? bump_volume_tests : bump_cube ? bump_cube_tests : norm_vs ? vertex_tests : fptex ? fp_tests : all_tests;
     unsigned count = fixed_units ? sizeof fixed_tests / sizeof *fixed_tests :
                      wrap_test ? sizeof wrap_tests / sizeof *wrap_tests :
                      bumpmip ? sizeof bump_tests / sizeof *bump_tests :
                      sprites ? sizeof sprite_tests / sizeof *sprite_tests :
                      psmip ? sizeof psmip_tests / sizeof *psmip_tests :
                      volaniso ? sizeof volaniso_tests / sizeof *volaniso_tests :
+                     packed_mips ? sizeof basic_tests / sizeof *basic_tests :
                      cubeaniso ? sizeof cubeaniso_tests / sizeof *cubeaniso_tests :
                      cubenpot ? sizeof cubenpot_tests / sizeof *cubenpot_tests :
                      volnpot ? sizeof volnpot_tests / sizeof *volnpot_tests :
@@ -646,7 +655,7 @@ static BOOL mode(IDirect3D9 *api)
                      bump_cube ? sizeof bump_cube_tests / sizeof *bump_cube_tests :
                      norm_vs ? sizeof vertex_tests / sizeof *vertex_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : linear_textures || rgb_pair || video_texture || p8_test || unorm || snorm || cxv8u8 ? CHANNELS : bump_volume ? FP_VOLUME : bump_cube ? FP_CUBE : norm_vs ? FP_VERTEX : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : packed_mips ? FLAT : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : linear_textures || rgb_pair || video_texture || p8_test || unorm || snorm || cxv8u8 ? CHANNELS : bump_volume ? FP_VOLUME : bump_cube ? FP_CUBE : norm_vs ? FP_VERTEX : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -657,8 +666,20 @@ static BOOL mode(IDirect3D9 *api)
     unsigned start = 0;
     while (start < count && tests[start] != first) ++start;
     if (start == count) return fail("Missing first test");
+    unsigned extra = packed_mips ? MIP_PASSES * auto_format_count() : 0;
+    count += extra;  // The held test must stop only after all six display modes.
     for (unsigned step = start; step < count; ++step) {
-        unsigned pass = tests[step];
+        unsigned pass;
+        if (step < extra) {
+            unsigned format = step / MIP_PASSES;
+            auto_format = auto_format_at(format);
+            auto_bytes = auto_signed ? auto_signed_case(format)->bytes :
+                         auto_float ? (auto_format >= D3DFMT_R32F ? 4u << (auto_format-D3DFMT_R32F) :
+                                         2u << (auto_format-D3DFMT_R16F)) :
+                         auto_unorm ? (auto_format == D3DFMT_A16B16G16R16 ? 8 : 4) :
+                         auto_channels ? channel_cases[format].bytes : 2;
+            pass = packed_tests[step % MIP_PASSES];
+        } else pass = tests[step - extra];
         if (unorm && pass == FP_SIGNED) continue;
         BOOL pixel = pass == PIXEL20 || pass == LOOKUP20 || (pass >= PS_LONG && pass < SHARED_TYPE);
         BOOL output = pass == COLOR_MASK || pass == BLENDING || pass == BIASED || pass == CONSTANT_BLEND;
@@ -1073,6 +1094,42 @@ void start(void)
             volaniso = volumes = aniso = sampler_lod = ps20 = TRUE;
             volfallback = !lstrcmpiA(p+1, "/volfallback") || !lstrcmpiA(p+1, "/volfallbacksw");
             software = !lstrcmpiA(p+1, "/volanisosw") || !lstrcmpiA(p+1, "/volfallbacksw");
+        }
+        if (!lstrcmpiA(p+1, "/noautosign") || !lstrcmpiA(p+1, "/noautosignsw")) {
+            no_auto_signed = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/noautosignsw");
+        }
+        if (!lstrcmpiA(p+1, "/autosign") || !lstrcmpiA(p+1, "/autosignsw")) {
+            auto_signed = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/autosignsw");
+        }
+        if (!lstrcmpiA(p+1, "/noautofp") || !lstrcmpiA(p+1, "/noautofpsw")) {
+            no_auto_float = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/noautofpsw");
+        }
+        if (!lstrcmpiA(p+1, "/autofp") || !lstrcmpiA(p+1, "/autofpsw")) {
+            auto_float = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/autofpsw");
+        }
+        if (!lstrcmpiA(p+1, "/noautowide") || !lstrcmpiA(p+1, "/noautowidesw")) {
+            no_auto_unorm = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/noautowidesw");
+        }
+        if (!lstrcmpiA(p+1, "/autowide") || !lstrcmpiA(p+1, "/autowidesw")) {
+            auto_unorm = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/autowidesw");
+        }
+        if (!lstrcmpiA(p+1, "/noautoch") || !lstrcmpiA(p+1, "/noautochsw")) {
+            no_auto_channels = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/noautochsw");
+        }
+        if (!lstrcmpiA(p+1, "/autoch") || !lstrcmpiA(p+1, "/autochsw")) {
+            auto_channels = packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/autochsw");
+        }
+        if (!lstrcmpiA(p+1, "/auto16") || !lstrcmpiA(p+1, "/auto16sw")) {
+            packed_mips = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/auto16sw");
         }
         if (!lstrcmpiA(p+1, "/cubeaniso") || !lstrcmpiA(p+1, "/cubeanisosw")) {
             cubeaniso = aniso = sampler_lod = autogen = TRUE;
@@ -1491,6 +1548,15 @@ void start(void)
                       wrap_test ? "\r\nWRAP0, WRAP1, WRAP7, 393216 samples" :
                       volfallback ? "\r\nVolume linear fallback on a pre-anisotropy host" :
                       volaniso ? "\r\nVolume anisotropy 1x-16x and oblique UVW" :
+                      no_auto_signed ? "\r\nEight signed formats report NOAUTOGEN, RGB16 mip chains verified" :
+                      auto_signed ? "\r\nSigned vectors, generated 2D and cube levels, RGB and alpha" :
+                      no_auto_float ? "\r\nSix float formats report NOAUTOGEN, RGB16 mip chains verified" :
+                      auto_float ? "\r\nFP16/FP32, generated 2D and cube levels, RGB and alpha" :
+                      no_auto_unorm ? "\r\nFour UNORM formats report NOAUTOGEN, RGB16 mip chains verified" :
+                      auto_unorm ? "\r\n10/16-bit UNORM, generated 2D and cube levels, RGB and alpha" :
+                      no_auto_channels ? "\r\nTen formats report NOAUTOGEN, four RGB16 mip chains verified" :
+                      auto_channels ? "\r\nTen channel formats, generated 2D and cube levels, RGB and alpha" :
+                      packed_mips ? "\r\nFour 16-bit formats, generated 2D and cube levels, RGB and alpha" :
                       cubeaniso ? "\r\nCube anisotropy 1x-16x, mip bias and generation" :
                       cubenpot ? "\r\n13x13 cubes, generated mips and 12x12 DXT1-5 updates" :
                       volnpot ? "\r\n11x7x19 and 12x20x9 volumes, odd edges and DXT blocks" :

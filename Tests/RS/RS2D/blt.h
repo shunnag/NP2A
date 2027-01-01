@@ -26,6 +26,20 @@ static Copy packet;
 static BOOL send_gdi(Display *display, const void *q, ULONG command)
 {
     __asm__ volatile("" : : : "memory");
+#ifdef RS_XPDM_DDI9
+    if (display->gdi_submit && command >= 0x10 && command <= 0x12) {
+        _Static_assert(ND2_OUTPUT_PORT == ND2_BLIT_PORT + 4 &&
+                       ND2_GDI_PORT == ND2_BLIT_PORT + 8, "GDI register order");
+        ULONG port = ND2_BLIT_PORT / 4 + (command - 0x10);
+        display->registers[port] = (ULONG)q;
+        ULONG result = display->registers[port];
+        __asm__ volatile("" : : : "memory");
+        // No port on this host after a restore. Retry only an
+        // ignored write, never an explicit failure.
+        if (result) return result == (ND2_GDI_RESULT | ND2_OK);
+        display->gdi_submit = FALSE;
+    }
+#endif
     display->registers[13] = (ULONG)q;
     display->registers[14] = command;
     ULONG status = display->registers[15];

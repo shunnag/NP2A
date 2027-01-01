@@ -26,8 +26,14 @@ static BOOL generate9(Frame *f, unsigned slot)
     const RS8Image *s = &f->images[slot];
     const Cube8 *cube = f->cube[slot];
     unsigned filter = f->mip_filter[slot] & 3;
+#ifdef RS_XPDM_AUTOGEN16
+    if (!filter || !rs8_auto_enabled(f->autogen, s->format)) return FALSE;
+    unsigned version = rs8_auto_version(s->format);
+#else
     if (!filter || !f->autogen || !rs8_auto_format(s->format)) return FALSE;
-    RS8AutoMip q = {RS8_AUTOGEN_VERSION, sizeof q, filter, s->format,
+    unsigned version = RS8_AUTOGEN_VERSION;
+#endif
+    RS8AutoMip q = {version, sizeof q, filter, s->format,
                     s->width, s->height, cube ? 6u : 1u, {{0,0}}};
     for (unsigned j = 0; j < q.count; ++j) {
         const RS8Image *m = cube ? cube->map.face + j : s;

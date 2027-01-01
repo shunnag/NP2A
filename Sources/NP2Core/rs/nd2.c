@@ -772,6 +772,13 @@ static bool packet_part(const Gdi *q, uint32_t off, unsigned bytes)
     return off >= sizeof(*q) && off <= q->size && bytes <= q->size - off;
 }
 
+enum { TEXT_BITMAP_LIMIT = 1024 * 1024 };
+
+static unsigned glyph_bytes(const Glyph *g)
+{
+    return ((g->width + 7) / 8) * g->height;
+}
+
 // Stage every bitmap before touching the surface. If a later glyph
 // cannot be read, GDI may redraw the entire request in software.
 static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *used)
@@ -783,9 +790,9 @@ static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *us
     *g = (Glyph){(int64_t)p.pos.x + shape.origin.x + origin.x,
                  (int64_t)p.pos.y + shape.origin.y + origin.y,
                  (unsigned)shape.width, (unsigned)shape.height, *used};
-    unsigned n = ((g->width + 7) / 8) * g->height;
+    unsigned n = glyph_bytes(g);
     if (!n) return true;
-    if (sizeof(shape) + n - 1 > UINT32_MAX - base || n > 1024*1024 - *used) return false;
+    if (sizeof(shape) + n - 1 > UINT32_MAX - base || n > TEXT_BITMAP_LIMIT - *used) return false;
     unsigned words = (*used + n + 3) / 4;
     if (words > d->capacity && !reserve(d, words > 2*d->capacity ? words : 2*d->capacity)) return false;
     for (unsigned i = 0; i < n; i += ND2_PAGE) {
@@ -799,6 +806,35 @@ static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *us
 
 #include "nd2_effects.h"
 #include "nd2_output.h"
+
+static bool stage_text(ND2 *d, Glyph *glyphs, const GlyphPos *pos, unsigned count, Point origin)
+{
+    unsigned used = 0;
+    if (count == 1) return stage_glyph(d, glyphs, pos[0], origin, &used);
+    // One GLYPHPOS batch can point to the same GLYPHDEF many
+    // times. Reuse only our staged bits, never a guest mapping.
+    // Neither handles nor definitions identify a glyph in later calls.
+    uint16_t recent[64] = {0};
+    for (unsigned i = 0; i < count; ++i) {
+        uint32_t ref = pos[i].definition;
+        unsigned slot = ((ref >> 3) ^ (ref >> 9)) & 63;
+        unsigned prev = recent[slot];
+        if (!prev || pos[prev-1].definition != ref) {
+            if (!stage_glyph(d, &glyphs[i], pos[i], origin, &used)) return false;
+            recent[slot] = (uint16_t)(i + 1);
+            continue;
+        }
+        unsigned j = prev - 1;
+        glyphs[i] = glyphs[j];
+        glyphs[i].x += (int64_t)pos[i].pos.x - pos[j].pos.x;
+        glyphs[i].y += (int64_t)pos[i].pos.y - pos[j].pos.y;
+        // Keep the same work bound for a string of large glyphs.
+        unsigned n = glyph_bytes(&glyphs[i]);
+        if (n > TEXT_BITMAP_LIMIT - used) return false;
+        used += n;
+    }
+    return true;
+}
 
 // In this optional direct layout GDI may leave either coordinate
 // undefined after the first glyph. Work only on our private copy.
@@ -873,14 +909,13 @@ static unsigned gdi(ND2 *d, unsigned *operation)
     }
     GlyphPos pos[MAX_GLYPHS];
     Glyph glyphs[MAX_GLYPHS];
-    unsigned bytes = q.glyphs * sizeof(GlyphPos), used = 0;
+    unsigned bytes = q.glyphs * sizeof(GlyphPos);
     if (bytes) {
         if (!q.value[4] && !packet_part(&q, q.extra, bytes)) return INVALID;
         if (!fetch(d, q.value[4] ? q.arg[10] : address + q.extra, pos, bytes)) return INVALID;
         if (q.value[4] == ND2_TEXT_POSITIONED &&
             !text_positions(pos, q.glyphs, q.value[5], q.value[6])) return UNSUPPORTED;
-        for (unsigned i = 0; i < q.glyphs; ++i)
-            if (!stage_glyph(d, &glyphs[i], pos[i], q.dst_origin, &used)) return UNSUPPORTED;
+        if (!stage_text(d, glyphs, pos, q.glyphs, q.dst_origin)) return UNSUPPORTED;
     }
 
     for (unsigned i = 0; i < count; ++i) {
@@ -898,12 +933,37 @@ static unsigned gdi(ND2 *d, unsigned *operation)
                       clamp_axis(g->x + g->width, w), clamp_axis(g->y + g->height, h)};
             if (!intersect(clip[i], r, &box)) continue;
             unsigned stride = (g->width + 7) / 8;
+            unsigned first = (unsigned)(box.left - g->x), end = (unsigned)(box.right - g->x);
+            if (end == first + 1) {
+                const uint8_t *p = (const uint8_t *)d->scratch + g->offset + (first >> 3);
+                unsigned mask = 128u >> (first & 7);
+                for (int y = box.top; y < box.bottom; ++y)
+                    if (p[(y - g->y)*stride] & mask) d->pixels[y*w+box.left] = q.value[2];
+                touched(d, box.top * w * 4, box.bottom * w * 4);
+                continue;
+            }
+            unsigned start = first >> 3, last = (end - 1) >> 3;
+            unsigned head = 255u >> (first & 7), tail = 255u << (7 - ((end - 1) & 7));
             for (int y = box.top; y < box.bottom; ++y) {
                 const uint8_t *bits = (const uint8_t *)d->scratch + g->offset + (y - g->y)*stride;
                 uint32_t *row = d->pixels + y*w;
-                for (int x = box.left; x < box.right; ++x) {
-                    unsigned bit = (unsigned)(x - g->x);
-                    if (bits[bit >> 3] & (128u >> (bit & 7))) row[x] = q.value[2];
+                // Monochrome GDI rows are MSB first and byte aligned.
+                // Visit only inked pixels inside this clip, including
+                // when the first and last masks apply to the same byte.
+                for (unsigned i = start; i <= last; ++i) {
+                    unsigned mask = bits[i];
+                    if (i == start) mask &= head;
+                    if (i == last) mask &= tail;
+                    if (mask == 255) {
+                        unsigned x = box.left + (i*8 - first);
+                        for (unsigned k = 0; k < 8; ++k) row[x+k] = q.value[2];
+                        continue;
+                    }
+                    while (mask) {
+                        unsigned bit = i*8 + 7 - (unsigned)__builtin_ctz(mask);
+                        row[box.left + (bit - first)] = q.value[2];
+                        mask &= mask - 1;
+                    }
                 }
             }
             touched(d, box.top * w * 4, box.bottom * w * 4);
@@ -1219,19 +1279,6 @@ static inline void mirror_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q
     }
 }
 
-// The NT5 DirectDraw software blitter and Direct3D do not choose
-// the same pixels. For an enlarged image, a tie selects the lower
-// column but the higher row. For a reduction, round the step from
-// the first sampled pixel. With either reflection flag, both axes
-// start at the left/top edge before reversing the destination.
-static unsigned dd_sample(unsigned pos, unsigned src, unsigned dst,
-                          bool reflected, bool horizontal)
-{
-    if (reflected) return pos * src / dst;
-    if (src < dst) return ((2*pos + 1)*src - horizontal) / (2*dst);
-    return src / (2*dst) + (pos*src + dst/2) / dst;
-}
-
 static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
                        unsigned sw, unsigned sh, unsigned mirror, unsigned mode, unsigned step, DDColors keys)
 {
@@ -1241,12 +1288,12 @@ static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
     uint32_t mask = step == 2 ? 0xffffu : 0xffffffu;
     for (unsigned x = 0; x < q->width; ++x) {
         unsigned dx = mirror & ND2_RECT_MIRROR_X ? q->width - 1 - x : x;
-        offsets[dx] = (uint16_t)(step * dd_sample(x, sw, q->width, mirror != 0, true));
+        offsets[dx] = (uint16_t)(step * nd2_dd_sample(x, sw, q->width, mirror != 0, true));
     }
     for (unsigned y = 0; y < q->height; ++y) {
         unsigned dy = mirror & ND2_RECT_MIRROR_Y ? q->height - 1 - y : y;
         uint8_t *dst = out + dy * q->target.pitch;
-        const uint8_t *src = in + dd_sample(y, sh, q->height, mirror != 0, false) * q->source.pitch;
+        const uint8_t *src = in + nd2_dd_sample(y, sh, q->height, mirror != 0, false) * q->source.pitch;
         for (unsigned x = 0; x < q->width; ++x) {
             dd_pixel(dst + x * step, src + offsets[x], step, mode, mask, keys);
         }
@@ -1664,6 +1711,11 @@ static bool submitting(const ND2 *d)
     return d->submit && !nd2_paged(d->state.active);
 }
 
+static bool drawing_ports(const ND2 *d)
+{
+    return d->gpu && d->accelerate;
+}
+
 static uint32_t reg_read(const ND2 *d, unsigned offset)
 {
     const ND2State *s = &d->state;
@@ -1689,9 +1741,17 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_Z_FAIL: return d->counting_pixels ? d->stats.depth : 0;
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
+    case ND2_BLIT_PORT:
+    case ND2_OUTPUT_PORT:
+    case ND2_GDI_PORT:
+    case ND2_RECT_PORT:
+        // Reuse the ordinary status. A guest resumed on an older
+        // core must not mistake an earlier success for this reply.
+        return drawing_ports(d) ? ND2_GDI_RESULT | s->status : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
-                                           ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES |
-                                           (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY : 0) |
+                                           ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |
+                                           ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM | ND2_AUTOGEN_FLOAT | ND2_AUTOGEN_SIGNED |
+                                           (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY | ND2_GDI_SUBMIT | ND2_DD_REPLY : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_D24FS8_MS : 0) : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |
                                            ND2_GLIDE_RAW_Z32 | ND2_D15S1 | ND2_PACKED_SHADOWS |
@@ -1991,6 +2051,17 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         // A negotiated, aligned store replaces the two address and
         // command writes. Keep the same status, mapping, draw fence
         // and queued-flip checks, including a later driver fallback.
+        if (off >= ND2_BLIT_PORT && off <= ND2_RECT_PORT) {
+            if (drawing_ports(d)) {
+                static const unsigned ops[] = { BLIT, OUTPUT, GDI, ND2_RECT };
+                _Static_assert(ND2_OUTPUT_PORT == ND2_BLIT_PORT + 4 &&
+                               ND2_GDI_PORT == ND2_BLIT_PORT + 8 &&
+                               ND2_RECT_PORT == ND2_BLIT_PORT + 12, "RS-GPU register order");
+                reg_write(d, 0x34, value);
+                reg_write(d, 0x38, ops[(off - ND2_BLIT_PORT) / 4]);
+            }
+            return;
+        }
         if (off == ND2_RECT_SUBMIT) {
             if (d->gpu) {
                 reg_write(d, 0x34, value);
@@ -2025,7 +2096,8 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
         if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP ||
-            index == ND2_RECT_SUBMIT || index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL ||
+            index == ND2_RECT_SUBMIT || (index >= ND2_BLIT_PORT && index <= ND2_RECT_PORT) ||
+            index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL ||
             index == ND2_STIPPLE_CONTROL || index == ND2_STIPPLE_DATA) continue;
         unsigned shift = 8 * ((off + i) & 3);
         uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));

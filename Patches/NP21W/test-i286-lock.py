@@ -16,11 +16,11 @@ PATCH = "rev108b7-i286-lock.patch"
 SOURCES = ("i286c/i286c_mn.c", "i286c/v30patch.c")
 
 
-def win_objects(root, tools):
+def win_objects(root, tools, sources):
     project = ET.parse(root / "win9x/np2vs2019.vcxproj")
     compiled = {node.get("Include", "").replace("\\", "/"): node
                 for node in project.findall(".//{*}ClCompile")}
-    for name in SOURCES:
+    for name in sources:
         file = compiled["../" + name]
         excluded = {e.get("Condition", "").split("==")[-1].strip("'")
                     for e in file.findall("{*}ExcludedFromBuild") if e.text == "true"}
@@ -38,20 +38,33 @@ def win_objects(root, tools):
                *("-D" + s for s in defs if s and not s.startswith("%")),
                *("-U" + s for s in undefs if s and not s.startswith("%")),
                *("-I" + s for s in includes if s)]
-    return [TOOLS["build"](root, tools, "x64", name, options) for name in SOURCES]
+    return [TOOLS["build"](root, tools, "x64", name, options) for name in sources]
 
 
-def compare_objects(before, after, tools):
-    a, b = win_objects(before, tools), win_objects(after, tools)
-    for name, (code, symbols, warnings), (changed, exported, diagnostics) in zip(SOURCES, a, b):
+def compare_objects(before, after, tools, sources=SOURCES):
+    a, b = win_objects(before, tools, sources), win_objects(after, tools, sources)
+    for name, (code, symbols, warnings), (changed, exported, diagnostics) in zip(sources, a, b):
         if code == changed or symbols != exported or diagnostics - warnings:
             raise SystemExit(f"{name}: check changed code, exports and new warnings: {diagnostics - warnings}")
-    print("NP2 Release x64: both objects changed, public symbols stable, no new warnings")
+    print(f"NP2 Release x64: {len(sources)} objects changed, public symbols stable, no new warnings")
 
 
 def function(source, signature):
     start = source.index(signature)
     return source[start:source.index("\n}", start) + 2]
+
+
+def check_tables(main, nec, common, private):
+    """Check every dispatch path, including the V30 replacements."""
+    for suffix in ("", "_repe", "_repne"):
+        table = main.split("const I286OP i286op" + suffix + "[] = {")[1].split("};")[0]
+        ops = [s.strip() for s in re.sub(r"//.*", "", table).split(",") if s.strip()]
+        patch = nec.split("static const V30PATCH v30patch" + (suffix or "_op") + "[] = {")[1].split("};")[0]
+        overrides = [(int(n, 16), op) for n, op in re.findall(r"\{0x(\w+),\s*(\w+)\}", patch)
+                     if int(n, 16) in common]
+        if (len(ops) != 256 or any(ops[i] != op for i, op in common.items()) or
+                overrides != private):
+            raise SystemExit("Recheck shared and private V30 handlers")
 
 
 def check_prefixes(root, patched):

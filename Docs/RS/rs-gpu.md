@@ -8,13 +8,20 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.52 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.52 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.162 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.169 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で DDI 9 版 0.8.156、16 ビット表示で 0.8.157 以降を使います。
+DDI 9 版 0.8.169 は、[符号付きの 8 形式](windows2000-dx9.md#符号付きテクスチャの自動ミップマップ)で 2D 画像とキューブの縮小画像を自動生成できます。
+DDI 9 版 0.8.168 は、[保存状態を旧版の本体で開いたときの色抜き転送](windows2000-ddraw-keys.md#旧版の本体で保存状態を開く場合)を修正します。
+DDI 9 版 0.8.167 では、[浮動小数点の 6 形式](windows2000-dx9.md#浮動小数点の自動ミップマップ)でも縮小画像を自動生成できます。
+DDI 9 版 0.8.166 は、対応する本体で [GDI の要求](windows2000-benchmarks.md#gdi-の要求を送る回数)を 1 回の書き込みで送ります。
+DDI 9 版 0.8.165 では、[10・16 ビット成分の 4 形式](windows2000-dx9.md#高精度カラーの自動ミップマップ)でも縮小画像を自動生成できます。
+DDI 9 版 0.8.164 では、[輝度や透明度などの 10 形式](windows2000-dx9.md#輝度と透明度の自動ミップマップ)でも縮小画像を自動生成できます。
+DDI 9 版 0.8.163 では、[16 ビットの自動ミップマップ](windows2000-dx9.md#16-ビットの自動ミップマップ)を 2D とキューブで使えます。
 DDI 9 版 0.8.154 では、[D32 を使った影](windows2000-dx9.md#d32-の影)を描けます。
 DDI 9 版 0.8.153 では、[D32 の深度面](windows2000-dx9.md#d32-の深度面)を使えます。
 DDI 9 版 0.8.152 では、[D24FS8 のマルチサンプル](windows2000-dx9.md#d24fs8-のマルチサンプル)を使えます。
@@ -1791,7 +1798,15 @@ Scripts/report-rs-gpu --window-log black.json gpu.log
 `delivery` は初回送信の結果です。`window_coverage` は元画像ごとに 1 回だけ数えます。
 
 - `shown` は初回の表示を確認した `first_shown` と、初回の時刻が 0 で後から同じ画像を表示した `recovered` の合計です。
-- `unconfirmed` は送信前に次の画像に替わった `not_submitted`、時刻が 0 のままの `skipped`、初回の通知がない `pending` の合計です。
+- `unconfirmed` は初回送信の記録がない `not_submitted`、時刻が 0 のままの `skipped`、初回の通知がない `pending` の合計です。
+
+`window_gaps` は表示を確認できなかった画像の連続回数 `runs` と、最長の並び `longest_run` を示します。
+
+- `black` と `nonblack` は元画像の全黒とそれ以外の枚数です。画像の記録がないものは `no_source` に分けます。
+- `longest_source` は次の画像が届くまでが最も長い元画像の番号と時間（ns）です。
+  デスクトップの更新も次の画像に含め、後続の記録がないものは `no_successor` に分けます。
+- `next_before_queue` は初回送信の記録より先に次の画像が届いた枚数です。
+  これらは Mac が受け取った画像の記録で、画面が暗転した時間は示しません。
 
 別の試行のログや、再送記録のない古い形式では集計を中止します。
 デスクトップの再描画は 3D の枚数に加えません。`--require-display-60` は引き続き初回の表示時刻で判定します。

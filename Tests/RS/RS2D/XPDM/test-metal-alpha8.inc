@@ -950,6 +950,85 @@ static void mesh_hidden_colour(bool replay)
     free(ref.gpu);
 }
 
+// Two textures share the same blend state and depth. Neither writes
+// depth, so sorting by texture or by vertex path changes the result.
+// Poison both guest inputs before the batch is submitted or replayed.
+static void mesh_blend_order(unsigned n, unsigned indexed, bool reverse, bool replay, bool reuse)
+{
+    enum { W = 32, F = 192 };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(n, ND2_GPU_BYTES), .gpu_capacity = n};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = W, .height = W,
+        .vertices = 0x100000, .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE,
+        .stride = 20, .bytes = 4*20, .fvf = 0x102,
+        .style = {.z = 1, .compare_z = 4, .blend = 1, .source = 5, .destination = 6,
+                  .shade = 2, .cull = 1, .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                      .u = 3, .v = 3, .min = 1, .mag = 1, .mip = 1}},
+        .image = {.width = 1, .height = 1, .levels = 1, .format = RS8_8888, .pitch = {4}}};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    const uint16_t ix[] = {0, 1, 2, 2, 1, 3};
+    memcpy(input + 0x10000, ix, sizeof ix); // remaining indices form degenerate triangles
+    for (unsigned j = 0; j < 4; ++j) {
+        float v[] = {j&1 ? 1.f : -1.f, j<2 ? 1.f : -1.f, .5f, .5f, .5f};
+        memcpy(input + j*sizeof v, v, sizeof v);
+    }
+    const uint32_t ink[] = {0x58ca7a28, 0x63423992};
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, &q));
+    r.aa = n == 1 ? 0 : sample_bits8(n, (1u<<n)-1);
+    for (unsigned k = 0; k < n; ++k) {
+        RS8View p = rs8_sample_view(r.view[0], k);
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+            p.xrgb[y*p.stride+x] = 0x556a84;
+            p.d24s8[y*p.stride+x] = (x <= k+1 ? 0x40000000u : 0x80000000u) | (0x60+k);
+        }
+    }
+    RS8Stats before = rs8_stats;
+    for (unsigned i = 0; i < 2; ++i) {
+        // With no texture epoch the same address can have new contents.
+        unsigned layer = i ^ reverse;
+        q.image.offset[0] = XPDM_HEAP + (reuse ? 0 : 4*layer);
+        d.pixels[q.image.offset[0]/4] = ink[layer];
+        if (indexed & (1u << i)) {
+            q.count = F;
+            assert(rs8_mesh_triangles(&d, &r, &t, NULL));
+        } else {
+            q.count = 2;
+            RS8Vertex v[6];
+            for (unsigned j = 0; j < 6; ++j)
+                v[j] = (RS8Vertex){(ix[j]&1)*W, (ix[j]>>1)*W, .5f, 1.f, ~0u, 0, .5f, .5f, .fog = 0.f};
+            assert(rs8_enqueue(&r, v));
+        }
+    }
+    assert(rs8_queue.materials == 2 && rs8_queue.mesh_bytes);
+    memset(input, 0xcc, MESH8_DATA);
+    memset(d.pixels + XPDM_HEAP/4, 0, 8);
+    mesh_error = replay;
+    rs8_flush();
+    mesh_error = false;
+    assert(!rs8_pending() && rs8_stats.refused == before.refused);
+    assert(rs8_stats.replays == before.replays + (replay ? n : 0));
+    assert(rs8_stats.batches == before.batches + (replay ? 0 : n));
+    // Round (source*a + destination*(255-a))/255 after each pass.
+    // The first layer yields 0x7d7064 in forward order and 0x4e5789 in reverse.
+    unsigned color = reverse ? 0x796368 : 0x665b76;
+    for (unsigned k = 0; k < n; ++k) {
+        RS8View p = rs8_sample_view(r.view[0], k);
+        for (unsigned y = 1; y < W; ++y) for (unsigned x = 1; x < W; ++x) {
+            assert(p.xrgb[y*p.stride+x] == (x <= k+1 ? 0x556a84 : color));
+            assert(p.d24s8[y*p.stride+x] == ((x <= k+1 ? 0x40000000u : 0x80000000u) | (0x60+k)));
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // One command stream switches between prepared T&L, an ordinary
 // projected quad, prepared VS, ordinary and sparse T&L, varying W and
 // a clipped VS quad. The four sample positions straddle each cutout.

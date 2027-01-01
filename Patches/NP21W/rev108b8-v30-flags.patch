@@ -1,0 +1,72 @@
+Subject: format native V30 flags on PUSHF, AH transfers and interrupt entry
+Upstream-Status: proposal for rev108 beta 8, portable NP2 C core
+
+With TF, IF, DF and OF clear, run MOV AH,28h / SAHF / LAHF / PUSHF /
+INT 3. At handler entry AH is 28h, SS:SP+6 holds F028h and SS:SP+4
+holds 0028h. The native V30 recordings give 02h, F002h and F002h for
+these status bits. Target the uPD70116C-8 samples for the otherwise
+undefined AH bits. See the nuV30 v0.1 collection and capture notes:
+https://github.com/wickerwaka/nuV30/tree/5375b6a089eadd2562180d7b062d719948d747f2/tests/v30/v0.1
+
+Use the same five status bits for both low bytes. Keep OF in its
+latch until export, and set bits 15:12 only on a native V30 export.
+Reuse the common formatter for V30 PUSHF and POPF. Keep the 286
+high nibble, trap decisions and cycles unchanged. No 8080 mode.
+
+Check: test-v30-flags.py. NP2 Release x64 uses this interpreter.
+The Win32 assembly core and NP21 IA-32 core are outside the change.
+
+--- a/i286c/i286c.mcr
++++ b/i286c/i286c.mcr
+@@ -16,14 +16,15 @@
+ 
+ #define	SEGMENTPTR(s)	(((UINT16 *)&I286_SEGREG) + (s))
+ 
+-/* Normalize reserved FLAGS bits only at the 286 architectural boundary.
+- * Preserve the existing V30 behavior and the existing low-12-bit model. */
+-#define I286_FLAGS8(v) ((CPU_TYPE & CPUTYPE_V30) ? (UINT8)(v) : (UINT8)(((v) & 0xd5) | 2))
+-#define I286_FLAGS16(v) ((CPU_TYPE & CPUTYPE_V30) ? (UINT16)((v) & 0x7ff) : (UINT16)(((v) & 0x7d5) | 2))
++/* Keep OF in the separate latch. SAHF imports five status bits.
++ * Both cores read bit 1 set and bits 3 and 5 clear. */
++#define I286_FLAGS8(v) ((UINT8)(((v) & 0xd5) | 2))
++#define I286_FLAGS16(v) ((UINT16)(((v) & 0x7d5) | 2))
+ /* The 286 single-step exception is independent of maskable IRQ enable.
+  * Keep the original V30 condition for shared opcodes. */
+ #define I286_TRAP_ENABLED(v) ((CPU_TYPE & CPUTYPE_V30) ? (((v) & (T_FLAG | I_FLAG)) == (T_FLAG | I_FLAG)) : (((v) & T_FLAG) != 0))
+-#define REAL_FLAGREG	(UINT16)(I286_FLAGS16(I286_FLAG) | (I286_OV?O_FLAG:0))
++#define REAL_FLAGREG (UINT16)(I286_FLAGS16(I286_FLAG) | (I286_OV?O_FLAG:0) | \
++                              ((CPU_TYPE & CPUTYPE_V30) ? 0xf000 : 0))
+ 
+ #define	STRING_DIR		((I286_FLAG & D_FLAG)?-1:1)
+ #define	STRING_DIRx2	((I286_FLAG & D_FLAG)?-2:2)
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -21,9 +21,6 @@
+ 			I286_BASECLOCK += (1 - I286_REMCLOCK);				\
+ 			I286_REMCLOCK = 1;									\
+ 		}
+-
+-#define REAL_V30FLAG	(UINT16)((I286_FLAG & 0x7ff) + \
+-											(I286_OV?O_FLAG:0) + 0xf000)
+ 
+ typedef struct {
+ 	UINT	opnum;
+@@ -212,16 +209,15 @@
+ 
+ I286FN v30_pushf(void) {					// 9C:	pushf
+ 
+-	REGPUSH(REAL_V30FLAG, 3)
++	REGPUSH(REAL_FLAGREG, 3)
+ }
+ 
+ I286FN v30_popf(void) {						// 9D:	popf
+ 
+ 	I286_WORKCLOCK(5);
+ 	REGPOP0(I286_FLAG)
+-	I286_FLAG |= 0xf000;
+ 	I286_OV = I286_FLAG & O_FLAG;
+-	I286_FLAG &= (0xfff ^ O_FLAG);
++	I286_FLAG = I286_FLAGS16(I286_FLAG);
+ 	I286_TRAP = ((I286_FLAG & 0x300) == 0x300);
+ 	I286IRQCHECKTERM
+ }
