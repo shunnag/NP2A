@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.158の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.159の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で 0.8.156、16 ビット表示で 0.8.157 以降が必要です。
 0.8.154 は、[D32 を使った影](#d32-の影)に対応します。
@@ -2294,6 +2294,19 @@ DDI 9 で追加の頂点形式が使えるときに `D3DDEVCAPS2_VERTEXELEMENTSC
 Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
 通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
 Metal が 1 件と 5 件、CPU が 42 件と 73 件でした。
+
+### 0.8.159 の符号付きキューブテクスチャ
+
+[符号付き 5 形式](#08158-の符号付き頂点テクスチャ)で方向ごとに異なる凹凸や変位を記録し、
+[キューブの 6 面](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3ddevice9-createcubetexture)
+から頂点・ピクセルシェーダーで読み出せます。
+
+- Windows 2000 で `A:\RSDX9.EXE /bumpcube` を実行します。`/bumpcubesw` は DirectX 9.0c のソフトウェア頂点処理を使います。
+- [試験](../../Guest/Windows2000/Voodoo2/d3d9/fptex.inc)は、各形式で読む面だけにデータを入れます。
+  ピクセルシェーダーで各面の 2 点を読み、頂点シェーダーで同じ 2 点と中間の値を確かめます。
+- Mac 側の試験は `--rsdx9-fd` に `--rsdx9-bumpcube` を追加します。
+  42 画面で 688,128 画素を照合し、`--gpu-log` 付きでは 1,800 回のピクセルシェーダー描画と、
+  ハードウェア頂点処理で 1,440 回、ソフトウェア頂点処理で 0 回の RS 側の頂点シェーダー描画を確認します。
 
 ### 0.8.158 の符号付き頂点テクスチャ
 

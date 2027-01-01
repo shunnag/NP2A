@@ -416,14 +416,15 @@ def d3d9_pixels(software):
     xrgb = [row.replace(bytes.fromhex("403020"), bytes.fromhex("503060")) for row in rows]
     chanvs = [row.replace(bytes.fromhex("403020"), bytes.fromhex("307050")) for row in rows]
     bumpvs = [row.replace(bytes.fromhex("403020"), bytes.fromhex("305070")) for row in rows]
+    bumpcube = [row.replace(bytes.fromhex("403020"), bytes.fromhex("607050")) for row in rows]
     normvs = [row.replace(bytes.fromhex("403020"), bytes.fromhex("506040")) for row in rows]
     unormrt = [row.replace(bytes.fromhex("403020"), bytes.fromhex("304070")) for row in rows]
     for image, mode in ((rows, {}), (stamped, {"timestamp": True}),
                         (wide, {"index32": True}), (up, {"index32up": True}), (xrgb, {"xrgb": True}),
                         (unormrt, {"unormrt": True}), (normvs, {"normvs": True}), (chanvs, {"chanvs": True}),
-                        (bumpvs, {"bumpvs": True})):
+                        (bumpvs, {"bumpvs": True}), (bumpcube, {"bumpcube": True})):
         check(image, software, **mode)
-        for other in (rows, stamped, wide, up, xrgb, unormrt, normvs, chanvs, bumpvs):
+        for other in (rows, stamped, wide, up, xrgb, unormrt, normvs, chanvs, bumpvs, bumpcube):
             if image is other:
                 continue
             try:
@@ -777,7 +778,8 @@ with TemporaryDirectory() as folder:
                     assert (de or dd or df) and "Incomplete" in str(error)
                 else:
                     assert not (de or dd or df)
-    for mode, ends, draws in (("unormrt", 30, 96), ("normvs", 36, 384), ("chanvs", 36, 528), ("bumpvs", 36, 288)):
+    for mode, ends, draws in (("unormrt", 30, 96), ("normvs", 36, 384), ("chanvs", 36, 528), ("bumpvs", 36, 288),
+                              ("bumpcube", 42, 1848)):
         for renderer in ("metal", "cpu"):
             for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
                 gpu = renderer == "metal"
@@ -2174,9 +2176,10 @@ with TemporaryDirectory() as folder:
                     assert "lookup count" in str(error) and (ps_count != pixels or v == 142)
                 else:
                     assert ps_count == pixels and v == (0 if sw else 144)
-        for mode, count in (("normvs", 336), ("chanvs", 480), ("bumpvs", 240)):
+        for mode, count, vs_count in (("normvs", 336, 336), ("chanvs", 480, 480), ("bumpvs", 240, 240),
+                                     ("bumpcube", 1800, 1440)):
             for dv, dp, da in ((0,0,0), (-1,0,0), (0,-1,0), (0,0,-1)):
-                vertices = (0 if sw else count) - dv
+                vertices = (0 if sw else vs_count) - dv
                 shader_log.write_bytes(event(1)[:-1].replace(b"draws=12", f"draws={count+48}".encode()) +
                                        f" pixel_shaders={count+12+da} two_phase=0 shader_depth=0 six_samplers=0".encode() +
                                        f" vs20_draws={vertices} ps20_draws={count+dp} object_draws=0\n".encode())
@@ -2574,6 +2577,9 @@ with TemporaryDirectory() as folder:
     bv = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                          "--rsdx9-bumpvs", "--rsdx9-sw"])
     assert bv.rsdx9_mode == "bumpvs" and bv.rsdx9_sw and not bv.rsdx9_aa
+    bc = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                         "--rsdx9-bumpcube", "--rsdx9-sw"])
+    assert bc.rsdx9_mode == "bumpcube" and bc.rsdx9_sw and not bc.rsdx9_aa
     nv = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                         "--rsdx9-normvs", "--rsdx9-sw"])
     assert nv.rsdx9_mode == "normvs" and nv.rsdx9_sw and not nv.rsdx9_aa
@@ -3277,6 +3283,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-timestamp", "--rsdx9-index32"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-index32", "--rsdx9-index32up"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-chanvs", "--rsdx9-normvs"], b"without other Direct3D 9 scenes"),
+        (["--rsdx9-bumpcube", "--rsdx9-bumpvs"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-bumpvs", "--rsdx9-chanvs"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-unormrt", "--rsdx9-normvs"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-unormrt", "--rsdx9-unorm"], b"without other Direct3D 9 scenes"),

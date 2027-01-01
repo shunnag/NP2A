@@ -62,9 +62,16 @@ static unsigned vertex_channel_count(void)
     return channel_vs ? CHANNEL_CASES : NORM_CASES;
 }
 
+// Each cube face is visited once per format. Five formats and six
+// faces repeat together after thirty strips.
+static unsigned lookup_rows(void)
+{
+    return vertex_channel_count() * (bump_cube ? 6 : 1);
+}
+
 static const TextureCase *normalized_channel(unsigned i)
 {
-    if (bump_vs) return &bump_vertices[i].first;
+    if (bump_vs) return &bump_vertices[i % BUMP_VERTICES].first;
     if (channel_vs) return &channel_cases[i];
     if (i < WIDE_CASES) return &wide_cases[i];
     if (i < WIDE_CASES + SIGNED_CASES) return &snorm_cases[i-WIDE_CASES];
@@ -151,14 +158,15 @@ static unsigned unorm_color(unsigned pass, unsigned x, unsigned y)
 
 // Two texels on the second row. The first row catches an ignored pitch.
 // Preserve the low two bits of L16 and magnify them in the vertex shader.
-static BOOL vertex_channel_rows(unsigned i, const D3DLOCKED_RECT *r)
+static BOOL vertex_channel_rows(unsigned i, const D3DLOCKED_RECT *r, BOOL active)
 {
     const TextureCase *c = normalized_channel(i);
     unsigned n = c->bytes;
     if (!r->pBits || r->Pitch < (int)(2*n) || r->Pitch >= 0x40000000) return FALSE;
     BOOL l16 = c->format == D3DFMT_L16;
     DWORD left = l16 ? 1 : (DWORD)c->texel;
-    DWORD right = bump_vs ? bump_vertices[i].second : l16 ? 3 : ~left;
+    DWORD right = bump_vs ? bump_vertices[i % BUMP_VERTICES].second : l16 ? 3 : ~left;
+    if (!active) left = right = 0;
     for (unsigned j = 0; j < n; ++j) {
         BYTE *p = (BYTE *)r->pBits + j;
         p[0] = p[n] = 0x5a;
@@ -170,8 +178,9 @@ static BOOL vertex_channel_rows(unsigned i, const D3DLOCKED_RECT *r)
 
 static unsigned norm_vertex_color(unsigned pass, unsigned x, unsigned y)
 {
-    unsigned i = y*vertex_channel_count() / SIDE;
+    unsigned i = y*lookup_rows() / SIDE;
     if (bump_vs) {
+        i %= BUMP_VERTICES;
         DWORD value = pass == FP_VERTEX_LINEAR ? bump_vertices[i].linear :
                       x & 32 ? bump_vertices[i].point : bump_vertices[i].first.argb;
         return x < 64 ? value & 0xffffff : (value >> 24) * 0x010101;

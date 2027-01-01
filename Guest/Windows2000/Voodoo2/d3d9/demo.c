@@ -17,7 +17,7 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt, norm_vs, channel_vs, bump_vs;
+static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt, norm_vs, channel_vs, bump_vs, bump_cube;
 static BOOL wrap_test, wrap_fallback, wrap_sm3;
 static BOOL output_ops, multipass, bias, stencil, stencil4, stencil1, no_s1, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, linear_textures, rgb_pair, video_texture, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
@@ -419,7 +419,10 @@ static BOOL mode(IDirect3D9 *api)
     if (norm_vs) for (unsigned i = 0; i < vertex_channel_count(); ++i) {
         const TextureCase *c = normalized_channel(i);
         TRY(c->name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
-            D3DUSAGE_QUERY_VERTEXTEXTURE, D3DRTYPE_TEXTURE, c->format));
+            D3DUSAGE_QUERY_VERTEXTEXTURE, bump_cube ? D3DRTYPE_CUBETEXTURE : D3DRTYPE_TEXTURE, c->format));
+        if (bump_cube)
+            TRY(c->name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
+                D3DUSAGE_QUERY_FILTER, D3DRTYPE_CUBETEXTURE, c->format));
     }
     if (fptex && !fp_formats(api, pp.BackBufferFormat)) return FALSE;
     if (srgb && !srgb_formats(api, pp.BackBufferFormat)) return FALSE;
@@ -596,6 +599,7 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
+    static const unsigned bump_cube_tests[] = {FP_CUBE, FP_VERTEX, FP_VERTEX_LINEAR, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned vertex_tests[] = {FP_VERTEX, FP_VERTEX_LINEAR, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned norm_tests[] = {CHANNELS, FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_CUBE,
@@ -623,7 +627,7 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : linear_textures || rgb_pair || video_texture || p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : norm_vs ? vertex_tests : fptex ? fp_tests : all_tests;
+    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : linear_textures || rgb_pair || video_texture || p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : bump_cube ? bump_cube_tests : norm_vs ? vertex_tests : fptex ? fp_tests : all_tests;
     unsigned count = fixed_units ? sizeof fixed_tests / sizeof *fixed_tests :
                      wrap_test ? sizeof wrap_tests / sizeof *wrap_tests :
                      bumpmip ? sizeof bump_tests / sizeof *bump_tests :
@@ -635,9 +639,10 @@ static BOOL mode(IDirect3D9 *api)
                      volnpot ? sizeof volnpot_tests / sizeof *volnpot_tests :
                      linear_textures || rgb_pair || video_texture || p8_test ? sizeof p8_tests / sizeof *p8_tests :
                      unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
+                     bump_cube ? sizeof bump_cube_tests / sizeof *bump_cube_tests :
                      norm_vs ? sizeof vertex_tests / sizeof *vertex_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : linear_textures || rgb_pair || video_texture || p8_test || unorm || snorm || cxv8u8 ? CHANNELS : norm_vs ? FP_VERTEX : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : linear_textures || rgb_pair || video_texture || p8_test || unorm || snorm || cxv8u8 ? CHANNELS : bump_cube ? FP_CUBE : norm_vs ? FP_VERTEX : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -684,7 +689,7 @@ static BOOL mode(IDirect3D9 *api)
         // software VP path can discard whole XYZRHW triangles at Z=1.
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         // Detect an older demo that ignores a requested test switch.
-        DWORD clear_color = bump_vs ? 0xff705030 : channel_vs ? 0xff507030 : norm_vs ? 0xff406050 : unorm_rt ? 0xff704030 : xrgb_test ? 0xff603050 : index32_up ? 0xff305060 : index32_test ? 0xff506030 :
+        DWORD clear_color = bump_cube ? 0xff507060 : bump_vs ? 0xff705030 : channel_vs ? 0xff507030 : norm_vs ? 0xff406050 : unorm_rt ? 0xff704030 : xrgb_test ? 0xff603050 : index32_up ? 0xff305060 : index32_test ? 0xff506030 :
                             timestamp_test ? 0xff305070 : 0xff203040;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, clear_color, clear_z, 0x3c));
         if (timestamp_test && !start_stamps()) return FALSE;
@@ -973,6 +978,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/bumpcube") || !lstrcmpiA(p+1, "/bumpcubesw")) {
+            bump_cube = bump_vs = norm_vs = TRUE;
+            software = !lstrcmpiA(p+1, "/bumpcubesw");
+        }
         if (!lstrcmpiA(p+1, "/bumpvs") || !lstrcmpiA(p+1, "/bumpvssw")) {
             bump_vs = norm_vs = TRUE;
             software = !lstrcmpiA(p+1, "/bumpvssw");
@@ -1482,6 +1491,7 @@ void start(void)
                       rgb_pair ? "\r\nRGBG/GRGB, fixed, PS 1.1 to 3.0, linear and final mip" :
                       video_texture ? "\r\nYUY2/UYVY textures, point, linear, mips, rectangles and PS2" :
                        p8_test ? "\r\nP8/A8P8, palette switches, updates, alpha, filtering, mips and PS2" :
+                      bump_cube ? "\r\n5 signed UV cube formats, all faces, pixel and vertex reads" :
                       bump_vs ? "\r\n5 signed UV vertex textures, point and linear" :
                       channel_vs ? "\r\n10 channel vertex textures, point and linear" :
                       norm_vs ? "\r\n7 normalized vertex textures, point and linear" :

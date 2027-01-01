@@ -467,7 +467,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             f.dwOperations = D3DFORMAT_OP_TEXTURE;
 #ifdef RS_XPDM_DDI9
             if (primary && primary->ddi9 && primary->float_textures && args[5] >= 0x900)
-                f.dwOperations |= D3DFORMAT_OP_VERTEXTEXTURE;
+                f.dwOperations |= D3DFORMAT_OP_VERTEXTEXTURE | D3DFORMAT_OP_CUBETEXTURE;
 #endif
         } else {
             f.dwFourCC = format < RS8_DXT1 ? formats[format - 1] :
@@ -477,6 +477,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             if (rs8_matches_image(2, format)) f.dwOperations |= D3DFORMAT_OP_CUBETEXTURE;
 #ifdef RS_XPDM_DDI9
             if (primary && primary->sm3) f.dwOperations |= D3DFORMAT_OP_VERTEXTEXTURE;
+            if (primary && primary->ddi9 && primary->float_textures && args[5] >= 0x900 &&
+                format >= RS8_V8U8 && format <= RS8_X8L8V8U8)
+                f.dwOperations |= D3DFORMAT_OP_CUBETEXTURE;
 #endif
 #endif
             if (format == RS8_565 || format == RS8_X8888)
