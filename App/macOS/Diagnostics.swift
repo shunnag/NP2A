@@ -60,10 +60,25 @@ enum Diagnostics {
         if let renderer = model.renderer {
             let r = renderer.info
             add("Renderer", "\(r.deviceName), \(r.pixelFormat), filter \(r.filter), aspect \(r.aspect)")
+            let stats = renderer.statistics
+            add("Window presentation", stats.firstWindowPresentationTime == nil ? "unconfirmed" : "confirmed")
+            add("Renderer activity", "refreshes \(stats.ticks), idle \(stats.idleTicks), uploads \(stats.uploads), "
+                + "replaced before upload \(stats.framesNotShown), draws \(stats.draws), window retries \(stats.windowRetries), "
+                + "GPU busy \(stats.droppedBusy), no drawable \(stats.droppedNoDrawable)")
         } else {
             add("Renderer", "not created")
         }
         add("Screen", "\(session.screenSize.width)x\(session.screenSize.height)")
+        if let frame = session.frameStore.inspectLatestFrame() {
+            let rgb = switch frame.content {
+            case .black: "all black"
+            case .borderOnly: "colour only on the outermost row or column"
+            case .nonBlack: "nonzero RGB"
+            }
+            add("Latest published frame", "#\(frame.sequence), \(frame.width)x\(frame.height), \(rgb)")
+        } else {
+            add("Latest published frame", "none")
+        }
 
         section("Audio")
         add("Output device", outputDevice())

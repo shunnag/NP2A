@@ -174,6 +174,12 @@ M4 Maxの120 Hz画面でPC-9801の `mixed` を各4回、順序を入れ替えて
 
 ### 黒い画面を調べる
 
+画面が黒いままのときは、Option を押しながら「ヘルプ」→「診断情報をコピー」を選び、`[Video]` を確認します。
+
+- `Latest published frame` は直近の画像です。`none` は未受信、`all black` は全面が黒、`colour only on the outermost row or column` は外周 1 画素にだけ色がある状態です。コピー時だけ調べ、画像や画素値を記録しません。
+- `Window presentation` は、ウインドウを開いたり再表示したりしてから Metal の表示通知が一度でも届くと `confirmed` になります。直近の画像が映ったかまでは分かりません。
+- 数秒後にもう一度コピーします。画像番号が進むときは `Renderer activity` で画面更新の要求（`refreshes`）、転送（`uploads`）、描画（`draws`）のどこまで進んでいるかを比べます。静止画では番号が進まないことがあります。
+
 `NP2A_TRACE_BLACK_FRAMES=1` で起動すると、再生中に描画側へ渡した画像の総数と、表示範囲のRGBがすべて0だった数が、レポートの `publications.total` と `publications.black` に入ります。行末の余白と各画素の未使用の1バイトは無視します。全画面を調べるため、速度測定時には無効にしてください。
 
 `--presentation-window` は通常ウインドウと同じ画面部品を使います。`renderer.windowPresented` は、Metalが画像を実際に表示した時刻を返したときに真になります。黒い画像でも表示できれば真になります。
