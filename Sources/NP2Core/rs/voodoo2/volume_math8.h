@@ -65,6 +65,18 @@ static inline RS8Color rs8_volume_mip(PS_SHARED const unsigned char *ram, PS_SHA
     return a;
 }
 
+// Scaling by 2^-32 alone would tie on some conversion midpoints.
+// The exact denominator 2^32-1 puts each such value just above the
+// midpoint. Add half a code before the single binary32 rounding for
+// codes above 24 bits; all other midpoints are integer codes there.
+static inline float rs8_shadow_unorm32(unsigned code)
+{
+    PS_MATH
+    float hi = (float)(code & 0xffffff00u);
+    float lo = (float)(code & 255u) + (code >= 0x1000000u ? .5f : 0.f);
+    return (hi + lo) * 0x1p-32f;
+}
+
 // Direct3D 9 hardware shadow maps. A comparison returns a scalar,
 // not a colour made from the stored depth and stencil bytes. Compare
 // each addressed texel before doing any spatial filtering.
@@ -84,6 +96,8 @@ static inline float rs8_shadow_tap(PS_SHARED const unsigned char *ram, PS_SHARED
     int wide = rs8_shadow_wide(format);
     PS_SHARED const unsigned char *p = ram + base + (unsigned)x * (wide ? 4u : 2u);
     unsigned depth = wide ? p[1] | (p[2] << 8) | (p[3] << 16) : p[0] | (p[1] << 8);
+    if (format == RS8_SHADOW32)
+        return reference <= rs8_shadow_unorm32((depth << 8) | p[0]) ? 1.f : 0.f;
     // D32F has no stencil byte. Reassemble all 32 bits before
     // comparing each sample, including the low mantissa bits.
     if (format == RS8_SHADOW32F)

@@ -140,6 +140,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /pcfpacked  D15S1 と D24X4S4 の影を検査。未対応時は /nopcfpacked\n"
                          "A:\\RSDX9.EXE /pcf32f  D32F の影で 1/8 前後の深度を比較（0.8.147 と対応 Mac 版）。未対応時は /nopcf32f\n"
                          "A:\\RSDX9.EXE /pcf24f  D24FS8 の影で 1/8 付近と最小の深度を比較（0.8.151 と対応 Mac 版）。未対応時は /nopcf24f\n"
+                         "A:\\RSDX9.EXE /pcf32   D32 の影で隣り合う深度と最小の整数値を比較（0.8.154 と対応 Mac 版）。未対応時は /nopcf32\n"
                          "A:\\RSDX9.EXE /pcfvs  シェーダーモデル 3 で D16 と D24 の影を同時に投影（DDI 9 版 0.8.126、対応 Mac 版、ソフトウェア頂点処理は /pcfvssw）\n"
                          "A:\\RSDX9.EXE /rtmip  通常テクスチャとキューブ6面の各ミップを描画先に指定（DDI 9 版 0.8.104、ソフトウェア頂点処理は /rtmipsw）\n"
                          "A:\\RSDX9.EXE /palette   頂点ごとに行列番号を選ぶ変形を検査（DDI 8 も可）\n"

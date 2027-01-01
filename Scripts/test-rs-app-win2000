@@ -2050,10 +2050,10 @@ def check_shadow_rows(rows, software):
     check_copy_rows(rows, shadow_rows(software), "Shadow map")
 
 
-PCF_MODES = ("pcf", "pcfpacked", "nopcfpacked", "pcf32f", "nopcf32f", "pcf24f", "nopcf24f")
+PCF_MODES = ("pcf", "pcfpacked", "nopcfpacked", "pcf32f", "nopcf32f", "pcf24f", "nopcf24f", "pcf32", "nopcf32")
 
 
-def pcf_rows(software, packed=False, floating=False, float24=False):
+def pcf_rows(software, packed=False, floating=False, float24=False, unorm32=False):
     # Last Reset. The centre covers a quarter of each quadrant.
     # For D32F, compare the ordered bit patterns of positive depths.
     if floating:
@@ -2067,6 +2067,16 @@ def pcf_rows(software, packed=False, floating=False, float24=False):
         for col in range(4):
             values = depths
             threshold = reference
+            if unorm32:
+                # Express the sampled binary32 depths in units of 2^-32.
+                # The last two columns store the first three integer codes.
+                if col < 2:
+                    values = (0x1fffffe0, 0x20000000, 0x20000040, 7 << 29)
+                    threshold = (0x20000040, 0x1fffffe0, 0x20000000, 0x20000080,
+                                 0x20000040, 0x20000080, 0x1fffffe0, 0x20000000)[i]
+                else:
+                    values = (0, 1, 2, 7 << 29)
+                    threshold = (2, 0, 1, 3, 2, 3, 0, 1)[i]
             if float24:
                 # Express the first pair in units of 2^-26 relative to
                 # 1/8, and the second in units of half the minimum
@@ -2090,9 +2100,10 @@ def pcf_rows(software, packed=False, floating=False, float24=False):
         yield from [bytes(row)] * 96
 
 
-def check_pcf_rows(rows, software, packed=False, floating=False, float24=False):
-    label = "D24FS8 PCF" if float24 else "D32F PCF" if floating else "Packed PCF" if packed else "PCF"
-    check_copy_rows(rows, pcf_rows(software, packed, floating, float24), label)
+def check_pcf_rows(rows, software, packed=False, floating=False, float24=False, unorm32=False):
+    label = ("D32 PCF" if unorm32 else "D24FS8 PCF" if float24 else "D32F PCF" if floating else
+             "Packed PCF" if packed else "PCF")
+    check_copy_rows(rows, pcf_rows(software, packed, floating, float24, unorm32), label)
 
 
 def pcfvs_rows(software):
@@ -3197,7 +3208,7 @@ def playback(args, binary, path, cpu_profile=None):
             print("Direct3D 9 HAL shadow maps matched 62,916,096 guest and 786,432 displayed pixels across 5 resets")
         elif args.rsdx9_mode in PCF_MODES:
             check_pcf_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw,
-                           args.rsdx9_pcfpacked, args.rsdx9_pcf32f, args.rsdx9_pcf24f)
+                           args.rsdx9_pcfpacked, args.rsdx9_pcf32f, args.rsdx9_pcf24f, args.rsdx9_pcf32)
             print("Direct3D 9 HAL PCF matched 3,147,264 guest and 786,432 displayed pixels across 5 resets")
         elif args.rsdx9_pcfvs:
             check_pcfvs_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw)
@@ -3479,6 +3490,10 @@ def options(argv=None, *, training=False):
                    help="compare normal and subnormal D24FS8 depths with opposite stencil bytes")
     p.add_argument("--rsdx9-nopcf24f", action="store_true",
                    help="check D24FS8 texture fallback on older drivers or hosts")
+    p.add_argument("--rsdx9-pcf32", action="store_true",
+                   help="sample adjacent D32 depths and the first three integer codes")
+    p.add_argument("--rsdx9-nopcf32", action="store_true",
+                   help="check D32 texture fallback on older drivers or hosts")
     p.add_argument("--rsdx9-pcfpacked", action="store_true",
                    help="sample D15S1 and D24X4S4 shadow maps with opposite stencil values (0.8.142)")
     p.add_argument("--rsdx9-nopcfpacked", action="store_true",

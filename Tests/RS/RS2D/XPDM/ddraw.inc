@@ -139,16 +139,16 @@ static unsigned surface_rows9(const Display *p)
 #endif
 
 #ifdef RS_XPDM_DDI9
+static BOOL shadow_view9(const Display *p, const DDPIXELFORMAT *fmt);
+
 // Depth textures share the single-sample depth allocation. They must
 // fit both the raster target and the texture descriptor for that target.
 static BOOL depth_texture9(const Display *p, const DDPIXELFORMAT *fmt, DWORD caps, DWORD w, DWORD h)
 {
-    return p && p->depth_textures && w && h && w <= xpdm_columns(surface_rows9(p)) &&
+    return p && p->shadow_depths && w && h && w <= xpdm_columns(surface_rows9(p)) &&
            h <= surface_rows9(p) && !(caps & (DDSCAPS_MIPMAP | DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE |
                                              DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM)) &&
-           (p->d24fs8_shadow || !float_stencil9(fmt)) && (p->float_shadow || !float_depth9(fmt)) &&
-           !unorm_depth32(fmt) && depth_format(fmt) &&
-           (!(fmt->dwFlags & DDPF_STENCILBUFFER) || fmt->dwStencilBitDepth == 8 || p->packed_shadows);
+           depth_format(fmt) && shadow_view9(p, fmt);
 }
 #endif
 
@@ -964,12 +964,18 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     // NT5 can reject combined stretch and reflection when only reflection
     // is exposed. Leave both with the runtime on an older host.
     p->dd_mirror = p->dd_stretch && nd2_features7(dd_features, ND2_DD_MIRROR);
-    p->depth_textures = p->ddi9 && p->fixed8 && p->d24s8 &&
-                        nd2_features7(dd_features, ND2_DEPTH_TEXTURES);
-    p->float_shadow = p->depth_textures && p->d32f && nd2_features7(dd_features, ND2_FLOAT_SHADOW);
-    p->d24fs8_shadow = p->depth_textures && p->d24fs8 && nd2_features7(dd_features, ND2_D24FS8_SHADOW);
-    p->packed_shadows = p->depth_textures && p->d15s1 && p->d24x4s4 &&
-                        nd2_features7(dd_features, ND2_PACKED_SHADOWS);
+    p->shadow_depths = 0;
+    if (p->ddi9 && p->fixed8 && p->d24s8 && nd2_features7(dd_features, ND2_DEPTH_TEXTURES)) {
+        p->shadow_depths = (1u << SURFACE_D16) | (1u << SURFACE_D24S8) | (1u << SURFACE_D24X8);
+        if (p->d15s1 && p->d24x4s4 && nd2_features7(dd_features, ND2_PACKED_SHADOWS))
+            p->shadow_depths |= (1u << SURFACE_D15S1) | (1u << SURFACE_D24X4S4);
+        if (p->d32f && nd2_features7(dd_features, ND2_FLOAT_SHADOW))
+            p->shadow_depths |= 1u << SURFACE_D32F;
+        if (p->d24fs8 && nd2_features7(dd_features, ND2_D24FS8_SHADOW))
+            p->shadow_depths |= 1u << SURFACE_D24FS8;
+        if (p->d32 && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_D32_SHADOW))
+            p->shadow_depths |= 1u << SURFACE_D32;
+    }
     p->srgb_channels = p == primary && p->ddi9 && p->srgb &&
                        nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_SRGB_CHANNELS);
     p->packed_rgb = p == primary && p->ddi9 && p->ps20 &&

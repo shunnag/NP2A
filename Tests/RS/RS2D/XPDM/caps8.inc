@@ -26,6 +26,22 @@ static BOOL sample_format8(DWORD format)
 #endif
 
 #ifdef RS_XPDM_DDI9
+// The NT5 runtime derives D16 from the D16_LOCKABLE entry.
+static DWORD shadow_surface9(DWORD format)
+{
+    switch (format) {
+    case 70: return SURFACE_D16;
+    case 73: return SURFACE_D15S1;
+    case 75: return SURFACE_D24S8;
+    case 77: return SURFACE_D24X8;
+    case 79: return SURFACE_D24X4S4;
+    case D32_9: return SURFACE_D32;
+    case D32F_LOCKABLE9: return SURFACE_D32F;
+    case D24FS8_9: return SURFACE_D24FS8;
+    default: return 0;
+    }
+}
+
 // The two SDK headers define incompatible versions of the same types.
 // D3DCAPS9 retains the 212-byte prefix through PixelShader1xMaxValue.
 // All additional fields (including floats) occupy one DWORD each.
@@ -507,13 +523,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
 #endif
 #ifdef RS_XPDM_GPU
 #ifdef RS_XPDM_DDI9
-        // The NT5 runtime derives D16 from the D16_LOCKABLE entry.
-        // Packed and floating depth formats are only 2D pixel samplers.
-        if (args[5] >= 0x900 && primary && primary->depth_textures &&
-            (f.dwFourCC == 70 || f.dwFourCC == 75 || f.dwFourCC == 77 ||
-             (primary->float_shadow && f.dwFourCC == D32F_LOCKABLE9) ||
-             (primary->d24fs8_shadow && f.dwFourCC == D24FS8_9) ||
-             (primary->packed_shadows && (f.dwFourCC == 73 || f.dwFourCC == 79))))
+        // Only 2D pixel samplers may read the negotiated depth surfaces.
+        if (args[5] >= 0x900 && primary &&
+            depth_sampler9(shadow_surface9(f.dwFourCC), primary->shadow_depths))
             f.dwOperations |= D3DFORMAT_OP_TEXTURE;
 #endif
         if (sample_format8(f.dwFourCC) &&

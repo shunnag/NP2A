@@ -45,6 +45,13 @@ static DWORD depth_surface8(const DDPIXELFORMAT *format)
     return format->dwFlags & DDPF_STENCILBUFFER ? SURFACE_D24S8 : SURFACE_D24X8;
 }
 
+#ifdef RS_XPDM_DDI9
+static BOOL shadow_view9(const Display *p, const DDPIXELFORMAT *fmt)
+{
+    return depth_sampler9(depth_surface8(fmt), p->shadow_depths) != 0;
+}
+#endif
+
 static BOOL rectangle9(const ND2Rect *q)
 {
 #ifdef RS_XPDM_DDI9
@@ -687,9 +694,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                 // for this handle. The ordinary colour path rejects Z.
                 Surface8 *z = surface8(owner, handle);
                 RS8Image map = {0};
-                if (z && primary->depth_textures)
-                    map.format = depth_sampler9(z->depth, primary->packed_shadows,
-                                                primary->float_shadow, primary->d24fs8_shadow);
+                if (z) map.format = depth_sampler9(z->depth, primary->shadow_depths);
                 if (z && map.format && !z->sample_type &&
                     z->base == g->fpVidMem && !(cube_flags8(s) & (DDSCAPS2_CUBEMAP | DDSCAPS2_VOLUME))) {
                     map.width = z->width;

@@ -167,23 +167,18 @@ static void test_depth_textures9(void)
     memset(&f, 0, sizeof f);
     f.packet.style.stage = (RS8Stage){.color=2, .color1=2, .alpha=2, .alpha1=2, .u=3, .v=3, .mag=1, .min=1};
     f.tex = 19;
-    assert(depth_sampler9(SURFACE_D16, FALSE, FALSE, FALSE) == RS8_SHADOW16);
-    assert(!depth_sampler9(SURFACE_D32F, TRUE, FALSE, FALSE) && !stencil_bits8(SURFACE_D32F));
+    const unsigned views[] = {0, RS8_SHADOW16, RS8_SHADOW24, RS8_SHADOW24, RS8_SHADOW24,
+                              RS8_SHADOW15, RS8_SHADOW32F, RS8_SHADOW24F, RS8_SHADOW32};
+    for (unsigned caps = 0; caps < (1u << (SURFACE_D32 + 1)); caps += 2)
+        for (unsigned depth = 0; depth <= SURFACE_D32; ++depth)
+            assert(depth_sampler9(depth, caps) == (caps & (1u << depth) ? views[depth] : 0));
+    assert(!depth_sampler9(0, ~0u) && !depth_sampler9(9, ~0u) && !depth_sampler9(~0u, ~0u));
+    assert(!stencil_bits8(SURFACE_D32F) && !stencil_bits8(SURFACE_D32));
+    assert(stencil_bits8(SURFACE_D24FS8) == 255);
     assert(depth_bytes8(SURFACE_D32F) == 4 && depth_op8(SURFACE_D32F) == RS8_D24S8);
     assert(depth_bytes8(SURFACE_D24FS8) == 4 && depth_op8(SURFACE_D24FS8) == RS8_D24S8);
-    assert(stencil_bits8(SURFACE_D24FS8) == 255 && !depth_sampler9(SURFACE_D24FS8, TRUE, TRUE, FALSE));
-    assert(depth_sampler9(SURFACE_D24X8, FALSE, FALSE, FALSE) == RS8_SHADOW24);
-    assert(depth_sampler9(SURFACE_D24S8, FALSE, FALSE, FALSE) == RS8_SHADOW24);
-    assert(!depth_sampler9(SURFACE_D15S1, FALSE, FALSE, FALSE) && !depth_sampler9(SURFACE_D24X4S4, FALSE, FALSE, FALSE));
-    assert(depth_sampler9(SURFACE_D15S1, TRUE, FALSE, FALSE) == RS8_SHADOW15);
-    assert(depth_sampler9(SURFACE_D24X4S4, TRUE, FALSE, FALSE) == RS8_SHADOW24);
-    assert(!depth_sampler9(0, TRUE, FALSE, FALSE) && !depth_sampler9(9, TRUE, TRUE, TRUE));
-    assert(!depth_sampler9(SURFACE_D32, TRUE, TRUE, TRUE) && !stencil_bits8(SURFACE_D32));
     assert(depth_bytes8(SURFACE_D32) == 4 && depth_op8(SURFACE_D32) == RS8_D24S8);
-    assert(depth_sampler9(SURFACE_D32F, FALSE, TRUE, FALSE) == RS8_SHADOW32F);
-    assert(depth_sampler9(SURFACE_D24FS8, FALSE, FALSE, TRUE) == RS8_SHADOW24F);
-    assert(!depth_sampler9(SURFACE_D32F, TRUE, FALSE, TRUE));
-    for (unsigned format = RS8_SHADOW16; format <= RS8_SHADOW24F; ++format) {
+    for (unsigned format = RS8_SHADOW16; format <= RS8_SHADOW32; ++format) {
         RS8Image *tex = replace8(&f, f.tex);
         assert(tex);
         *tex = (RS8Image){.width=4, .height=4, .format=format, .levels=1, .offset={FB_SIZE}, .pitch={16}};

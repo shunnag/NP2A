@@ -129,15 +129,16 @@ enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
 enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3, SURFACE_D24X4S4 = 4,
        SURFACE_D15S1 = 5, SURFACE_D32F = 6, SURFACE_D24FS8 = 7, SURFACE_D32 = 8 };
 #ifdef RS_XPDM_DEPTH_TEXTURES
-static inline unsigned depth_sampler9(DWORD depth, BOOL packed, BOOL d32f, BOOL d24fs8)
+static inline unsigned depth_sampler9(DWORD depth, DWORD formats)
 {
+    if (depth > SURFACE_D32 || !(formats & (1u << depth))) return 0;
     switch (depth) {
     case SURFACE_D16: return RS8_SHADOW16;
-    case SURFACE_D32F: return d32f ? RS8_SHADOW32F : 0;
-    case SURFACE_D24FS8: return d24fs8 ? RS8_SHADOW24F : 0;
-    case SURFACE_D24S8: case SURFACE_D24X8: return RS8_SHADOW24;
-    case SURFACE_D15S1: return packed ? RS8_SHADOW15 : 0;
-    case SURFACE_D24X4S4: return packed ? RS8_SHADOW24 : 0;
+    case SURFACE_D32F: return RS8_SHADOW32F;
+    case SURFACE_D32: return RS8_SHADOW32;
+    case SURFACE_D24FS8: return RS8_SHADOW24F;
+    case SURFACE_D24S8: case SURFACE_D24X8: case SURFACE_D24X4S4: return RS8_SHADOW24;
+    case SURFACE_D15S1: return RS8_SHADOW15;
     default: return 0;
     }
 }

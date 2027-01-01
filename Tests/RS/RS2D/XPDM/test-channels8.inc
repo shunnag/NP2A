@@ -313,16 +313,17 @@ static void check_depth_textures(void)
     // The view is only valid on the device, through the 2D pixel sampler.
     // Leave a gap at the start and between rows. Treat the low byte
     // of D24 as padding even when it contains a nonzero stencil.
-    for (unsigned f = RS8_SHADOW16; f <= RS8_SHADOW24F; ++f) {
+    for (unsigned f = RS8_SHADOW16; f <= RS8_SHADOW32; ++f) {
         unsigned step = f == RS8_SHADOW16 || f == RS8_SHADOW15 ? 2 : 4;
         uint8_t ram[28] = {0};
         const unsigned max = f == RS8_SHADOW15 ? 32767 : step == 2 ? 65535 : 16777215;
         const unsigned z[4] = {0, max/2, max/2 + 1, max};
+        const unsigned u32[4] = {0, 0x7fffff80, 0x80000000, ~0u};
         const unsigned fp[4] = {0, 0x3effffff, 0x3f000000, 0x3f800000};
         const unsigned f24[4] = {0, 0xdfffff, 0xe00000, 0xf00000};
         const float f24_values[4] = {0, 0x1.fffffp-2f, .5f, 1.f};
         for (unsigned i = 0; i < 4; ++i) {
-            unsigned word = f == RS8_SHADOW32F ? fp[i] :
+            unsigned word = f == RS8_SHADOW32 ? u32[i] : f == RS8_SHADOW32F ? fp[i] :
                             f == RS8_SHADOW24F ? (f24[i] << 8) | (i & 1 ? 255 : 0) :
                             f == RS8_SHADOW15 ? (z[i] << 1) | (i & 1) :
                             f == RS8_SHADOW16 ? z[i] : (z[i] << 8) | (i & 1 ? 255 : 0);
@@ -336,6 +337,23 @@ static void check_depth_textures(void)
         assert(!rs8_image_valid(&im, 4, sizeof ram-1));
         assert(!rs8_image_layout(&im, 4, sizeof ram, 0));
         RS8PSMap m = {.face={im}, .stage={.u=3, .v=3, .min=1, .mag=1, .mip=1}};
+        if (f == RS8_SHADOW32) {
+            // An intermediate double can round 0xfffffd7f and 0xffffff7f
+            // onto a midpoint. Use exact integer mantissas at each boundary.
+            for (unsigned bit = 0; bit < 32; ++bit) {
+                unsigned last = (2u << bit) - 1;
+                for (unsigned j = 0; j < 1024 && j < (1u << bit); ++j) {
+                    unsigned code = last - j;
+                    uint64_t sig = (uint64_t)code << (55 - bit);
+                    unsigned bits = ((bit + 94) << 23) + (unsigned)((sig + 0x7fffffffu) / 0xffffffffu);
+                    float expected = __builtin_bit_cast(float, bits);
+                    for (unsigned k = 0; k < 4; ++k) ram[4+k] = (uint8_t)(code >> (8*k));
+                    assert(rs8_shadow_tap(ram, &m, 0, 0, expected) == 1.f);
+                    assert(rs8_shadow_tap(ram, &m, 0, 0, nextafterf(expected, 2.f)) == 0.f);
+                }
+            }
+            memset(ram + 4, 0, 4);
+        }
         if (f == RS8_SHADOW24F) {
             // Independent arithmetic reference for every finite 20e4
             // depth in [0, 1]. A stencil change must not shift a tie.
@@ -368,7 +386,8 @@ static void check_depth_textures(void)
         }
         for (unsigned i = 0; i < 4; ++i) {
             RS8UV uv = {i&1 ? .75f : .25f, i&2 ? .75f : .25f};
-            float reference = f == RS8_SHADOW32F ? __builtin_bit_cast(float, fp[i]) :
+            float reference = f == RS8_SHADOW32 ? (float)((double)u32[i] / 4294967295.) :
+                              f == RS8_SHADOW32F ? __builtin_bit_cast(float, fp[i]) :
                               f == RS8_SHADOW24F ? f24_values[i] : (float)z[i] / (float)max;
             assert(rs8_pack(rs8_ps_filter(ram,&m,0,uv,reference,0,(RS8Color)0,0)) == 0xffffffffu);
             assert(rs8_pack(rs8_ps_filter(ram,&m,0,uv,.5f,0,(RS8Color)0,0)) == (i >= 2 ? 0xffffffffu : 0));

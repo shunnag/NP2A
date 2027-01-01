@@ -204,7 +204,7 @@ static BOOL shadow_mode(void)
 
 // Compare the reference depth at each tap before filtering. Use real
 // depth writes with colour masked, then unbind the surface before reading.
-static BOOL pcf_test, pcf_packed, pcf_fallback, pcf_float, no_pcf_float, pcf_24f, no_pcf_24f;
+static BOOL pcf_test, pcf_packed, pcf_fallback, pcf_float, no_pcf_float, pcf_24f, no_pcf_24f, pcf_32, no_pcf_32;
 // Three adjacent IEEE binary32 depths that all round to the same D24.
 // The fourth quadrant retains the clear value (7/8).
 static const float pcf_depths[] = {0x1.fffffep-4f, 0.125f, 0x1.000002p-3f, 0x1.000004p-3f};
@@ -218,13 +218,17 @@ static const float z24f_read[2][4] = {
     {0x1.fffffp-4f, .125f, 0x1.000002p-3f, 0x1.000012p-3f},
     {0, 0x1p-34f, 3*0x1p-35f, 5*0x1p-35f}
 };
+// The last two columns write 1/4, 3/4 and 7/4 of a D32 unit.
+// Quantization gives 0, 1 and 2. D32F would preserve the fractions.
+static const float z32_write[3] = {0x1p-34f, 3*0x1p-34f, 7*0x1p-34f};
 static const D3DFORMAT packed_maps[] = {D3DFMT_D15S1, D3DFMT_D24X4S4};
 
 static BOOL pcf_write(unsigned col)
 {
     static const D3DFORMAT formats[] = {D3DFMT_D16,D3DFMT_D16_LOCKABLE,D3DFMT_D24X8,D3DFMT_D24S8};
     static const DWORD stencil_bits[] = {0,1,0,15};
-    D3DFORMAT format = pcf_24f ? D3DFMT_D24FS8 : pcf_float ? D3DFMT_D32F_LOCKABLE :
+    D3DFORMAT format = pcf_32 ? D3DFMT_D32 : pcf_24f ? D3DFMT_D24FS8 :
+                       pcf_float ? D3DFMT_D32F_LOCKABLE :
                        pcf_packed ? packed_maps[col / 2] : formats[col];
     TRY("Create PCF texture", IDirect3DDevice9_CreateTexture(dev,width,height,1,D3DUSAGE_DEPTHSTENCIL,
         format,D3DPOOL_DEFAULT,&shadow_map[0],NULL));
@@ -235,12 +239,13 @@ static BOOL pcf_write(unsigned col)
     TRY("PCF mask", IDirect3DDevice9_SetRenderState(dev,D3DRS_COLORWRITEENABLE,0));
     TRY("PCF writer FVF", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1));
     TRY("Clear PCF map", IDirect3DDevice9_Clear(dev,0,NULL,
-        D3DCLEAR_ZBUFFER | (pcf_24f || pcf_packed || (!pcf_float && col == 3) ? D3DCLEAR_STENCIL : 0),0,.875f,
+        D3DCLEAR_ZBUFFER | (pcf_24f || pcf_packed || (!pcf_float && !pcf_32 && col == 3) ? D3DCLEAR_STENCIL : 0),0,.875f,
         pcf_24f ? (col & 1 ? 0xff : 0) : pcf_packed ? stencil_bits[col] : 0xe9));
     for (unsigned i = 0; i < 3; ++i) {
         unsigned quadrant = i ^ ((frames + col + software) & 3);
-        if (!square_quad((quadrant&1)*width/2,(quadrant>>1)*height/2,width/2,height/2,
-                         pcf_24f ? z24f_write[col/2][i] : pcf_float ? pcf_depths[i] : (2*i+1)/8.f,0xffff0000)) return FALSE;
+        float z = pcf_32 && col >= 2 ? z32_write[i] : pcf_24f ? z24f_write[col/2][i] :
+                  pcf_float || pcf_32 ? pcf_depths[i] : (2*i+1)/8.f;
+        if (!square_quad((quadrant&1)*width/2,(quadrant>>1)*height/2,width/2,height/2,z,0xffff0000)) return FALSE;
     }
     TRY("Detach PCF depth", IDirect3DDevice9_SetDepthStencilSurface(dev,NULL));
     IDirect3DSurface9_Release(depth);
@@ -262,6 +267,10 @@ static BOOL pcf_read(unsigned col)
         // 1/8 rounds to 4096/32767. Bracket that value so that reading
         // either D15S1 word as a plain D16 changes one of the two rows.
         float z = pcf_float ? pcf_depths[row < 4 ? 1 + (row & 1) : row - 4] : reference[row];
+        if (pcf_32) {
+            static const unsigned threshold[] = {2,0,1,3,2,3,0,1};
+            z = col < 2 ? pcf_depths[threshold[row]] : threshold[row]*0x1p-32f;
+        }
         if (pcf_24f) {
             static const unsigned threshold[] = {2,1,2,1,0,3,2,1};
             z = z24f_read[col/2][threshold[row]];
@@ -384,6 +393,10 @@ static unsigned pcf_grid_rgb(unsigned x, unsigned y)
     if (pcf_24f) {
         static const unsigned light[] = {255,64,128,191};
         c = row < 4 ? (z >= 2 - (row & 1) ? 255 : 0) : light[row-4];
+    }
+    if (pcf_32) {
+        static const unsigned pass32[] = {2,0,1,3}, light32[] = {128,64,255,191};
+        c = row < 4 ? (z >= pass32[row] ? 255 : 0) : light32[row-4];
     }
     if (pcf_float) c = row < 4 ? (z >= 1 + (row & 1) ? 255 : 0) : (255*(8-row)+2)/4;
     if (pcf_packed && col < 2 && (row == 4 || row == 5)) c = row == 4 ? 255 : 191;
