@@ -853,6 +853,16 @@ with TemporaryDirectory() as folder:
                 else:
                     assert calls == count
     base_log = "RS8 ends=24 draws=48 batches=24 metal=96 direct=0 replays=0 replayed=0 refused=0\n"
+    depth = "RS8 ends=42 draws=60 batches=36 metal=120 direct=0 replays=0 replayed=0 refused=0\n"
+    for stream in (depth.replace("ends=42", "ends=41"), depth.replace("draws=60", "draws=59"),
+                   depth.replace("metal=120", "metal=118"), depth.replace("refused=0", "refused=1"), depth):
+        (path / "log").write_text(stream)
+        try:
+            app["check_raster"](path, 0, "metal", d3d9=True, d32f=True)
+        except SystemExit as error:
+            assert stream != depth and "Incomplete" in str(error)
+        else:
+            assert stream == depth
     counts = "RS8 YUV yuy2=27 uyvy=27 linear=24\n"
     for stream in (base_log, base_log + counts * 2, base_log + counts.replace("27", "26", 1),
                    base_log + counts.replace("uyvy=27", "uyvy=28"), base_log + counts.replace("24", "23"),
