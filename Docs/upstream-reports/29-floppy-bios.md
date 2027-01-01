@@ -33,6 +33,7 @@ for the interface modes.
 
 ## DOS cross-check
 
+Run [N98 /R](../en/dos.md) from a standard 8 × 1,024-byte 2HD boot disk.
 On FreeDOS(98) 20220123, the first repeated READ ID test previously
 returned success with CX=0301h and DX=0001h on a request for cylinder
 zero. The corrected version stayed on cylinder zero in all 36 tested

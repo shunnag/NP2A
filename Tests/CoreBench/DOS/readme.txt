@@ -1,4 +1,4 @@
-N98 4   PC-9800 DOS 検証プログラム
+N98 5   PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -23,6 +23,14 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
       DA は起動装置、B+C+HS はセクタ長、シリンダ数、ヘッド数、
       1 トラックのセクタ数を 4、4、2、2 桁で並べたものです。
       FD 起動では HDD skip と出ます。/W とは独立しています。
+  /R  1 トラック 8 セクタ、1 セクタ 1024 バイトの標準 2HD で起動し、
+      同じ FD を入れたまま実行してください。読み取り専用です。
+      先頭の面の ID を 17 回読み、面ごとのデータと両面を一度に
+      読んだ結果を比較します。照合 (VERIFY) でメモリが変化しない
+      こと、片面の末尾を 1 バイト超すと失敗することも調べます。
+      HD+CHRN は照合後の ST0 のヘッドビットと次の ID を表します。
+      標準は 0000010103、END は 30。固定ディスクでは FDD skip。
+      ID 異常は AH、CX、DX を表示します。/W は別に書き込みます。
   /G  640 x 400 ドットの標準プレーン画面に切り替えます。画面外の
       青プレーン 8 バイトで GDC を検査します。画面モードと一部の
       描画設定は元に戻りません。テキスト DOS から実行してください。
@@ -52,6 +60,10 @@ checks the file sequentially, seeks and reads again, then removes it.
 /D checks a fixed boot disk via INT 1Bh (extended SENSE, absolute
 and relative READ, VERIFY and one out-of-range VERIFY). It never
 writes. FD boot skips this check. END gives AH on the expected error.
+/R reads the boot 2HD floppy (8 x 1024 bytes per track). Leave it
+inserted. Checks 17 IDs, single vs multi-track reads, VERIFY and
+a transfer one byte past the track. Expect HD+CHRN=0000010103 with
+END=30. Fixed disks skip /R. Only /W creates a file.
 /G changes video mode to planar 640 x 400 and tests off-screen VRAM.
 /L adds a partial line and a chained dot. /C adds EGC mode and plane
 checks for a PC-9821 with 16 colours and 09A0h readback. Both include /G.

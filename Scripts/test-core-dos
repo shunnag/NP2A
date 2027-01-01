@@ -217,8 +217,8 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
     disk = clone(directory, source, bus)
     hdi = bus != "fd"
     args = "/W" if collision else "/W /G /X /L" + (" /P /C" if cpu == "ia32" else "")
-    if hdi and not collision:
-        args += " /D"
+    if not collision:
+        args += " /D" if hdi else " /R"
     if readonly is not None:
         args = readonly
     offset, length, marker, expected_entry, fat0, tables = install(
@@ -250,6 +250,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         raise SystemExit(f"Unexpected change to the temporary DOS file on {bus}")
     drive = "A0" if bus == "scsi" else "80"
     disk_line = f"HDD DA={drive} B+C+HS=02000EB50811 R+V=OK END=78" if hdi else "HDD skip"
+    floppy_line = "FDD skip" if hdi else "FDD DA=90 ID+MT+V=OK HD+CHRN=0000010103 END=30"
     if short:
         if (r.returncode != 1 or "HDD failed step+AH=06D0" not in r.stdout or
                 "N98:FAIL" not in r.stdout or "N98:BAD" not in r.stdout or
@@ -266,6 +267,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
               and ("N98:BEGIN" in r.stdout) != invalid and "FILE " not in r.stdout)
         if not invalid:
             ok &= (disk_line in r.stdout) == ("D" in args.upper())
+            ok &= (floppy_line in r.stdout) == ("R" in args.upper())
             ok &= ("CHG gate=06" in r.stdout) == ("C" in args.upper() and not unsupported)
             for label, flags in [("387 rem=", "P"), ("FPU round+add=", "FP"),
                                  ("WDAT R/X/C/S=", "GXLC"), ("DDA dots=", "L"),
@@ -281,7 +283,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
         return
     expected = [
-        "N98:BEGIN  PC-98 DOS 4 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "N98:BEGIN  PC-98 DOS 5 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
         "ALU product=FFFEA070 DAA+DAS=3458 PUSH SP delta=" + ("0002" if cpu == "v30" else "0000"),
         "SEEK 16 cross-tag + EOF=OK",
         "FILE 64KiB write+close+read+compare=OK",
@@ -292,8 +294,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         "DDA dots=030000F00008 next=" + ("7F29" if clock == "5" else "7ED9") + "00100020 restart=FFFF0000",
         "N98:OK", "N98:DONE",
     ]
-    if hdi:
-        expected.append(disk_line)
+    expected.append(disk_line if hdi else floppy_line)
     if cpu == "ia32":
         expected.extend(["CHG gate=06 TDW=C35AB1B10303F0F0 RMW=425AC35A431AC2DA",
                          "FPU round+add=000200036001",
@@ -320,8 +321,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
     needed = {"CPU", "RAM", "FILE", "SEEK", "SYNC", "SCAN", "WDAT"}
     if cpu == "ia32":
         needed.add("FPU")
-    if hdi:
-        needed.add("HDD")
+    needed.add("HDD" if hdi else "FDD")
     if not needed.issubset(ticks) or not all(ticks.values()):
         raise SystemExit(f"Missing ARTIC measurement\n{r.stdout}")
     print(r.stdout.splitlines()[0], *(f"{key}={val}" for key, val in ticks.items()),
@@ -474,11 +474,13 @@ def main():
             for cpu in ("ia32", "i286", "v30"):
                 with tempfile.TemporaryDirectory(dir=tmp) as folder:
                     run(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8, program, readonly="/d")
+                with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                    run(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8, program, readonly="/r")
                 if bus != "fd":
                     with tempfile.TemporaryDirectory(dir=tmp) as folder:
                         run(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8, program,
                             readonly="/D", short=True)
-            print(f"{bus}: /D preserved each image" + (" and detected each truncated copy" if bus != "fd" else ""))
+            print(f"{bus}: /D and /R preserved each image" + (" and detected each truncated copy" if bus != "fd" else ""))
         # A bad option must prevent even a preceding /W from creating a
         # file. Exercise the historical /F independently of the new /P.
         bus = next(iter(media))

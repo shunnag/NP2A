@@ -19,6 +19,7 @@ N98 > RUN01.TXT
 | `/P` | **Requires a working 387 or later x87**. Includes `/F`, then checks remainders, extraction and scaling, negative packed decimal and directed rounding of pi. |
 | `/W` | Requires DOS 3 or later and at least 64 KiB free. Creates a new `N98TEST.TMP` in the current directory, writes in 8 KiB blocks, closes, reopens and checks every byte. It reopens again for 16 seeks and a short read at EOF before deleting the file. An existing name fails the test. An interruption can leave the temporary file behind. |
 | `/D` | Boot from a fixed disk supporting extended SENSE (AH=84h) and relative addressing. Reads the first sector two ways and issues VERIFY for the first, last and first invalid positions. No writes. Floppy boot reports `HDD skip`. |
+| `/R` | **Boot from a standard 2HD with eight 1,024-byte sectors per track.** Leave it inserted. Reads 17 IDs, compares separate and multi-track reads and checks VERIFY. No writes. Fixed-disk boot reports `FDD skip`. |
 | `/G` | Uses BIOS INT 18h to select planar 640×400. Tests eight off-screen bytes of the blue plane and restores their contents, the cursor address and mask on normal completion. **Video mode and some drawing settings persist.** |
 | `/X` | Includes `/G` and tests the μPD72020 write mask. Use only on compatible hardware. Leaves the mask open and normal addressing enabled. |
 | `/L` | Includes `/G`. Draws a partial line, adds a dot without repositioning and replaces a pending command. Saves and restores the last 768 bytes of the blue plane. |
@@ -40,6 +41,7 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | 387 BCD | Add 1 to −123456789012345678 to get `80123456789012345677`. The low word of pi is `C234` rounded down and `C235` rounded up. |
 | SEEK | Check data around 16 boundaries using the tag in each 128-byte chunk. A final read must return only the last 16 bytes and preserve the following byte. |
 | HDD | `DA` identifies the boot unit. Read `B+C+HS` as 4, 4, 2 and 2 digits for bytes per sector, cylinders, heads and sectors per track. `END` gives the actual AH for the out-of-range command. |
+| FDD | Read `HD+CHRN` as five bytes after VERIFY. The ST0 head bit comes first, then the next cylinder, head, sector and size code. `END` is AH from requesting one byte past the track with MT off. |
 | SYNC | BIOS byte 054Dh bit 2, changed status bits and the combined time `high` in vertical sync over eight periods of total time `t`. The duty cycle is `high / t`. |
 | SCAN | H and V count asserted status bits 6 and 5 over 32,768 samples. The first four digits are port 60h and the last four are A0h. Samples are sequential and depend on start phase and polling rate. |
 | FIFO / WDAT | Low three CSRR status bits `0101`, masks `00083CC3`. Replace, complement, clear and set give `BDDB99998118BDDB`. A separate timer covers 16,384 masked words. |
@@ -49,6 +51,10 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | CHG | The four mode reads give `gate=06`. In blue, red, green and intensity order the TDW words are `C35AB1B10303F0F0` and the RMW words are `425AC35A431AC2DA`. |
 
 N98 4 adds [fixed-disk BIOS checks](../upstream-reports/26-fixed-disk.md) with `/D`. The buffers start at physical 4 KiB boundaries. The program compares the two reads and checks that VERIFY leaves memory alone. A sample line is `HDD DA=80 B+C+HS=02000EB50811 R+V=OK END=78`. Real boards may return different error codes. The out-of-range test checks carry.
+
+N98 5 adds [floppy BIOS checks](../upstream-reports/29-floppy-bios.md) with `/R`. It reads the last sector on side zero and the first on side one of cylinder zero, then compares the two with a 2,048-byte multi-track read. VERIFY ends on side zero and must leave memory unchanged. A typical line is `FDD DA=90 ID+MT+V=OK HD+CHRN=0000010103 END=30`. The test accepts any rotational order. On error it prints AH, CX and DX for READ ID or the step number and AH for later commands.
+
+The same `/R` run on 36 configurations before and after [1c3335e5](https://github.com/shunnag/NP2A/commit/1c3335e591570ad8feed32b7a67a1ac5f4bca5ee) caught a jump to the next cylinder every time before the fix. All 36 passed afterwards. All 72 kept the same whole-disk SHA-256. Physical PC-98 testing is pending.
 
 On failure, the first byte of `step+AH` identifies the step. 01 is geometry, 02 and 03 are absolute and relative reads, 04 compares the data and 05 through 07 check the first, last and invalid positions including the buffer guard. The second byte is AH.
 
