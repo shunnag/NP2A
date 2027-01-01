@@ -187,6 +187,18 @@ static void test_depth_textures9(void)
         assert(!pixel_images8(&f));
         f.zHandle = 0;
         assert(pixel_images8(&f) && f.extended && f.layers == 1 && f.pixel.maps[0]);
+        // A disabled fixed stage can retain the shadow view while the
+        // surface is a depth target. Sampling it again must still fail
+        // until the target changes. Check both packet selection paths.
+        f.packet.style.stage.color = 1;
+        assert(texture_ok(&f) && !f.extended && !f.layers && !f.pixel.maps[0]);
+        assert(!rs8_active(&f.packet.image) && f.tex == 19);
+        f.zHandle = f.tex;
+        assert(texture_ok(&f) && !f.extended && !f.layers);
+        f.packet.style.stage.color = 2;
+        assert(!texture_ok(&f));
+        f.zHandle = 0;
+        assert(texture_ok(&f) && f.extended && f.layers == 1 && f.pixel.maps[0]);
         forget8(&f, f.tex, FB_SIZE+64);
         assert(f.shadow_count == 1 && tex->levels == 1);
         if (format == RS8_SHADOW16) assert(replace8(&f, f.tex) == tex);

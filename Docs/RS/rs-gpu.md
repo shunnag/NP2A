@@ -8,13 +8,14 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.52 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.52 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.172 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.176 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で DDI 9 版 0.8.156、16 ビット表示で 0.8.157 以降を使います。
+DDI 9 版 0.8.176 は、[固定機能の先頭の段を無効にしたとき](windows2000-dx9.md#固定機能の先頭の段を無効にしたとき)、結び付けたままの画像や不要な座標変換を参照しません。
 DDI 9 版 0.8.172 と対応する Mac 版では、32 ビット表示中に [R5G6B5 の画面外描画先で MSAA](windows2000-dx9.md#r5g6b5-の画面外描画先で-msaa-を使う) を使えます。
 DDI 9 版 0.8.171 と対応する Mac 版では、32 ビット表示のまま [R5G6B5 の画面外描画先](windows2000-dx9.md#r5g6b5-と-d24x8-の組み合わせ)と D24X8 の深度テクスチャを使えます。
 DDI 9 版 0.8.169 は、[符号付きの 8 形式](windows2000-dx9.md#符号付きテクスチャの自動ミップマップ)で 2D 画像とキューブの縮小画像を自動生成できます。
