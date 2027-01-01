@@ -1,0 +1,183 @@
+Subject: ia32: compute exact FPREM and FPREM1 steps on extended significands
+Upstream-Status: candidate for NP2kai; compare Neko Project 21/W rev108 beta 8 partial reduction
+
+What: Divide unsigned significands one bit at a time and retain Q2..Q0.
+Use truncation or nearest-even as selected by the opcode. For exponent
+gaps of 64 or more, reduce by 32..63 bits and signal another step via C2.
+Keep signed zero, invalid operand handling and exact denormal results.
+
+Why: A rounded quotient cannot reliably recover the low bits. Adding
+0.5 and taking the floor selects the wrong side of even ties. The
+intermediate division also sets PE on an exact remainder.
+
+Check: Load extended operands with both signs. Include half-way cases,
+long reductions, denormals, infinity and zero. Compare each step and
+condition code against integer ratios independently of the PC/RC fields.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -470,6 +470,25 @@
+ 	return true;
+ }
+ 
++/* Normalize a nonzero finite operand. The exponent stays biased, but
++ * can become negative for an extended denormal. */
++static INLINE int FPU_NormalizeFinite(sw_extFloat80_t *x) {
++	int exp = x->signExp & 0x7fff;
++	if (!exp) exp = 1;
++	while (!(x->signif >> 63)) {
++		x->signif <<= 1;
++		--exp;
++	}
++	return exp;
++}
++
++static INLINE sw_extFloat80_t FPU_Indefinite(void) {
++	sw_extFloat80_t value = { 0 };
++	value.signExp = 0xffff;
++	value.signif = UINT64_C(0xc000000000000000);
++	return value;
++}
++
+ static UINT16 FPU_GetTag(void)
+ {
+ 	UINT i;
+@@ -723,47 +742,97 @@
+ static INLINE void FPU_FDIVR_EA(UINT op1) {
+ 	FPU_FDIVR(op1, 8);
+ }
+-static void FPU_FPREM(void) {
+-	sw_extFloat80_t val, div;
+-	SINT64 qint;
+-
+-	FPU_SoftFloatBegin();
+-	val = FPU_STAT.reg[FPU_STAT_TOP].d;
+-	div = FPU_STAT.reg[FPU_ST(1)].d;
+-	qint = floatx80_to_int64_round_to_zero(floatx80_div(val, div)); // int(被除数 / 除数) = 商
+-
+-	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_sub(val, floatx80_mul(int64_to_floatx80(qint), div)); // 被除数 - 商 x 除数 = 剰余
+-	FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG);
+-	if(qint & 4) FPU_STATUSWORD |= FP_C0_FLAG; // 商のbit2
+-	if(qint & 2) FPU_STATUSWORD |= FP_C3_FLAG; // 商のbit1
+-	if(qint & 1) FPU_STATUSWORD |= FP_C1_FLAG; // 商のbit0
+-	// C2クリアで完了扱い
+-	FPU_SoftFloatEnd();
+-}
+-
+-static void FPU_FPREM1(void) {
+-	sw_extFloat80_t val, div, q;
+-	SINT64 qint;
+-	uint_fast8_t oldrnd = softfloat_roundingMode;
+-
+-	// IEEE 754 剰余　商を最も近い整数値とする。余りが負値になることが有り得る
+-
+-	FPU_SoftFloatBegin();
+-	val = FPU_STAT.reg[FPU_STAT_TOP].d;
+-	div = FPU_STAT.reg[FPU_ST(1)].d;
+-	q = floatx80_add(floatx80_div(val, div), c_double_to_floatx80(0.5)); // floor(値 + 0.5)で四捨五入 厳密には負値の境界で違うが微々たる差として気にしないことにする。
+-	softfloat_roundingMode = softfloat_round_min;
+-	qint = floatx80_to_int64(q); // 四捨五入(被除数 / 除数) = 最も整数に近い商
+-
+-	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_sub(val, floatx80_mul(int64_to_floatx80(qint), div)); // 被除数 - 商 x 除数 = 剰余
+-	FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG);
+-	if(qint & 4) FPU_STATUSWORD |= FP_C0_FLAG; // 商のbit2
+-	if(qint & 2) FPU_STATUSWORD |= FP_C3_FLAG; // 商のbit1
+-	if(qint & 1) FPU_STATUSWORD |= FP_C1_FLAG; // 商のbit0
+-	// C2クリアで完了扱い
+-	softfloat_roundingMode = oldrnd;
+-	FPU_SoftFloatEnd();
+-}
++/* Work on integer significands. Dividing then rounding a host number
++ * loses quotient bits and raises PE even when the remainder is exact. */
++static void FPU_Remainder(bool nearest) {
++	const UINT st = FPU_STAT_TOP, other = FPU_ST(1);
++	const FPU_Class lhs = FPU_Classify(st), rhs = FPU_Classify(other);
++	sw_extFloat80_t x = FPU_STAT.reg[st].d, y = FPU_STAT.reg[other].d;
++	UINT16 cc = 0;
++	if (lhs == FPU_Empty || rhs == FPU_Empty ||
++	    lhs == FPU_Unsupported || rhs == FPU_Unsupported) {
++		const UINT16 stack = lhs == FPU_Empty || rhs == FPU_Empty ? FP_SF_FLAG : 0;
++		if (FPU_OperandFault(FP_IE_FLAG | stack)) return;
++		x = FPU_Indefinite();
++	} else if (lhs == FPU_NaN || rhs == FPU_NaN) {
++		/* Use SoftFloat only for its normal NaN propagation rules. */
++		FPU_SoftFloatBegin();
++		x = extF80_add(x, y);
++		if ((softfloat_exceptionFlags & softfloat_flag_invalid) &&
++		    FPU_OperandFault(FP_IE_FLAG)) return;
++	} else if (lhs == FPU_Infinity || rhs == FPU_Zero) {
++		if (FPU_OperandFault(FP_IE_FLAG)) return;
++		x = FPU_Indefinite();
++	} else {
++		if ((lhs == FPU_Denormal || rhs == FPU_Denormal) &&
++		    FPU_OperandFault(FP_DE_FLAG)) return;
++		if (lhs != FPU_Zero && rhs != FPU_Infinity) {
++			const int ex = FPU_NormalizeFinite(&x);
++			const int ey = FPU_NormalizeFinite(&y);
++			const int diff = ex - ey;
++			int exp = ex;
++			UINT16 sign = x.signExp & 0x8000;
++			UINT64 rem = x.signif;
++			UINT q = 0;
++			if (diff >= 0) {
++				/* A partial step removes 32..63 quotient bits, leaving
++				 * a multiple of 32 for later steps (including Q2..Q0). */
++				const int bits = diff < 64 ? diff : 32 + (diff & 31);
++				exp -= bits;
++				if (rem >= y.signif) {
++					rem -= y.signif;
++					q = 1;
++				}
++				for (int i = 0; i < bits; ++i) {
++					/* Compare 2*rem without a 65-bit temporary. Only
++					 * the low three bits of the unsigned quotient matter. */
++					const UINT64 gap = y.signif - rem;
++					q = (q << 1) | (rem >= gap);
++					rem = rem >= gap ? rem - gap : rem + rem;
++				}
++				if (diff >= 64) {
++					cc = FP_C2_FLAG;
++				} else if (nearest && (rem > y.signif - rem ||
++				           (rem == y.signif - rem && (q & 1)))) {
++					rem = y.signif - rem;
++					++q;
++					sign ^= 0x8000;
++				}
++			} else if (nearest && diff == -1 && rem > y.signif) {
++				/* 1/2 < |x/y| < 1. An exact half selects quotient zero. */
++				rem = y.signif - (rem - y.signif);
++				q = 1;
++				sign ^= 0x8000;
++			}
++			if (diff < 64) {
++				if (q & 4) cc |= FP_C0_FLAG;
++				if (q & 2) cc |= FP_C3_FLAG;
++				if (q & 1) cc |= FP_C1_FLAG;
++			}
++			if (!rem) {
++				exp = 0;
++			} else {
++				while (!(rem >> 63) && exp > 1) {
++					rem <<= 1;
++					--exp;
++				}
++				if (exp <= 0) {
++					/* Exact result on the extended subnormal grid. */
++					rem = exp <= -63 ? 0 : rem >> (1 - exp);
++					exp = 0;
++				} else if (!(rem >> 63)) exp = 0;
++			}
++			x.signif = rem;
++			x.signExp = sign | (UINT16)exp;
++		}
++	}
++	FPU_STAT.reg[st].d = x;
++	FPU_STAT.tag[st] = TAG_Valid;
++	FPU_STATUSWORD = (FPU_STATUSWORD & ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG)) | cc;
++}
++
++static void FPU_FPREM(void) { FPU_Remainder(false); }
++static void FPU_FPREM1(void) { FPU_Remainder(true); }
+ 
+ // 数学関数
+ static void FPU_FSIN(void) {

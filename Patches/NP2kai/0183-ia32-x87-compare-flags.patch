@@ -1,0 +1,205 @@
+Subject: ia32: distinguish ordered and quiet x87 comparisons and clear stale flags
+Upstream-Status: candidate for NP2kai and Neko Project 21/W rev108 beta 8
+
+What: Use the operand classes from the previous patch to distinguish
+quiet NaNs from signaling or unsupported values. Suppress pop and
+comparison result on an unmasked operand fault. Set ZF/PF/CF or the
+x87 condition codes as appropriate and clear both copies of OF on
+FCOMI and FUCOMI, along with SF and AF.
+
+Why: A quiet NaN could take the greater-than branch. Stale integer
+flags also made signed branches depend on unrelated earlier work.
+
+Check: Compare finite, zero, infinity, NaN, unsupported, empty and
+denormal operands. Read back PUSHF and FNSTSW after ten opcodes,
+including single and double pops and unmasked operand exceptions.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -461,6 +461,15 @@
+ 	return floatx80_is_inf(x) ? FPU_Infinity : FPU_NaN;
+ }
+ 
++/* Invalid, stack and denormal operand exceptions precede writeback.
++ * Return true when the instruction must leave its operands in place. */
++static INLINE bool FPU_OperandFault(UINT16 flags) {
++	FPU_STATUSWORD |= flags;
++	if (!(flags & ~FPU_CTRLWORD & 0x3f)) return false;
++	FPU_STATUSWORD |= FP_B_FLAG | FP_ES_FLAG;
++	return true;
++}
++
+ static UINT16 FPU_GetTag(void)
+ {
+ 	UINT i;
+@@ -830,44 +839,55 @@
+ }
+ 
+ // 比較
+-static void FPU_FCOM(UINT st, UINT other) {
+-	FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C2_FLAG | FP_C3_FLAG);
+-	if (((FPU_STAT.tag[st] != TAG_Valid) && (FPU_STAT.tag[st] != TAG_Zero)) ||
+-		((FPU_STAT.tag[other] != TAG_Valid) && (FPU_STAT.tag[other] != TAG_Zero)) ||
+-		(floatx80_is_nan(FPU_STAT.reg[st].d) || floatx80_is_nan(FPU_STAT.reg[other].d))) {
+-		FPU_STATUSWORD |= FP_C3_FLAG|FP_C2_FLAG|FP_C0_FLAG;
+-	}
+-	else if (floatx80_eq(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d)) {
+-		FPU_STATUSWORD |= FP_C3_FLAG;
+-	}
+-	else if (floatx80_lt(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d)) {
+-		FPU_STATUSWORD |= FP_C0_FLAG;
+-	}
+-}
+-static void FPU_FCOMI(UINT st, UINT other) {
+-	CPU_FLAGL &= ~(Z_FLAG|P_FLAG|C_FLAG);
+-	if (((FPU_STAT.tag[st] != TAG_Valid) && (FPU_STAT.tag[st] != TAG_Zero)) ||
+-		((FPU_STAT.tag[other] != TAG_Valid) && (FPU_STAT.tag[other] != TAG_Zero)) ||
+-		(floatx80_is_nan(FPU_STAT.reg[st].d) || floatx80_is_nan(FPU_STAT.reg[other].d))) {
+-		CPU_FLAGL |= Z_FLAG|P_FLAG|C_FLAG;
+-	}
+-	else if (floatx80_eq(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d)) {
+-		CPU_FLAGL |= Z_FLAG;
+-	}
+-	else if (floatx80_lt(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d)) {
+-		CPU_FLAGL |= C_FLAG;
+-	}
+-}
+-static void FPU_FUCOM(UINT st, UINT other) {
+-	// 例外絡みの挙動が違うがほぼ同じとしてスルー
+-	FPU_FCOM(st, other);
+-}
+-static void FPU_FUCOMI(UINT st, UINT other) {
+-	// 例外絡みの挙動が違うがほぼ同じとしてスルー
+-	FPU_FCOMI(st, other);
+-}
+-static INLINE void FPU_FCOM_EA(UINT op1) {
+-	FPU_FCOM(op1, 8);
++static INLINE bool FPU_Compare(UINT st, UINT other, bool quiet, bool integer) {
++	const FPU_Class left = FPU_Classify(st);
++	const FPU_Class right = FPU_Classify(other);
++	sw_extFloat80_t x = FPU_STAT.reg[st].d;
++	sw_extFloat80_t y = FPU_STAT.reg[other].d;
++	FPU_STATUSWORD &= ~FP_C1_FLAG;
++	if (integer) {
++		CPU_FLAG &= ~(O_FLAG | S_FLAG | A_FLAG);
++		CPU_OV = 0;
++	}
++	UINT16 cc = FP_C0_FLAG | FP_C2_FLAG | FP_C3_FLAG;
++	if (left == FPU_Empty || right == FPU_Empty) {
++		if (FPU_OperandFault(FP_IE_FLAG | FP_SF_FLAG)) return false;
++	} else if (left == FPU_Unsupported || right == FPU_Unsupported) {
++		if (FPU_OperandFault(FP_IE_FLAG)) return false;
++	} else if (left == FPU_NaN || right == FPU_NaN) {
++		/* FUCOM tolerates quiet NaNs only. Bit 62 is the quiet bit. */
++		if ((!quiet || (left == FPU_NaN && !(x.signif & (UINT64_C(1) << 62))) ||
++		     (right == FPU_NaN && !(y.signif & (UINT64_C(1) << 62)))) &&
++		    FPU_OperandFault(FP_IE_FLAG)) return false;
++	} else {
++		if (left == FPU_Denormal || right == FPU_Denormal) {
++			if (FPU_OperandFault(FP_DE_FLAG)) return false;
++			if (left == FPU_Denormal && (x.signif >> 63)) x.signExp |= 1;
++			if (right == FPU_Denormal && (y.signif >> 63)) y.signExp |= 1;
++		}
++		cc = floatx80_eq(x, y) ? FP_C3_FLAG : floatx80_lt(x, y) ? FP_C0_FLAG : 0;
++	}
++	if (integer)
++		CPU_FLAGL = (CPU_FLAGL & ~(Z_FLAG | P_FLAG | C_FLAG)) | (cc >> 8);
++	else
++		FPU_STATUSWORD = (FPU_STATUSWORD & ~(FP_C3_FLAG | FP_C2_FLAG | FP_C0_FLAG)) | cc;
++	return true;
++}
++
++static INLINE bool FPU_FCOM(UINT st, UINT other) {
++	return FPU_Compare(st, other, false, false);
++}
++static INLINE bool FPU_FUCOM(UINT st, UINT other) {
++	return FPU_Compare(st, other, true, false);
++}
++static INLINE bool FPU_FCOMI(UINT st, UINT other) {
++	return FPU_Compare(st, other, false, true);
++}
++static INLINE bool FPU_FUCOMI(UINT st, UINT other) {
++	return FPU_Compare(st, other, true, true);
++}
++static INLINE bool FPU_FCOM_EA(UINT op1) {
++	return FPU_FCOM(op1, 8);
+ }
+ static void FPU_FTST(void) {
+ 	FPU_STAT.reg[8].d = c_double_to_floatx80(0.0);
+@@ -1246,7 +1266,7 @@
+ 			break;
+ 		case 3:	/* FCOMP (単精度実数) */
+ 			TRACEOUT(("FCOMP EA"));
+-			FPU_FCOM_EA(FPU_STAT_TOP);
++			if (!FPU_FCOM_EA(FPU_STAT_TOP)) return;
+ 			FPU_pop();
+ 			break;
+ 		case 4:	/* FSUB (単精度実数) */
+@@ -1313,7 +1333,7 @@
+ 		case 3:	/* FCOMP */
+ 			TRACEOUT(("FCOMP"));
+ 			FPU_STATUSWORD &= ~FP_C1_FLAG;
+-			FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub));
++			if (!FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub))) return;
+ 			FPU_pop();
+ 			break;
+ 		case 4:	/* FSUB */
+@@ -1669,7 +1689,7 @@
+ 			switch (sub) {
+ 			case 1: /* FUCOMPP */
+ 				TRACEOUT(("FUCOMPP"));
+-				FPU_FUCOM(FPU_STAT_TOP,FPU_ST(1));
++				if (!FPU_FUCOM(FPU_STAT_TOP,FPU_ST(1))) return;
+ 				FPU_pop();
+ 				FPU_pop();
+ 				break;
+@@ -1854,7 +1874,7 @@
+ 			break;
+ 		case 3: /* FCOMP */
+ 			TRACEOUT(("ESC4: FCOMP"));
+-			FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub));	
++			if (!FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub))) return;
+ 			FPU_pop();
+ 			break;
+ 		case 4:	/* FSUBR */
+@@ -1934,7 +1954,7 @@
+ 			break;
+ 		case 5:	/* FUCOMP */
+ 			TRACEOUT(("FUCOMP"));
+-			FPU_FUCOM(FPU_STAT_TOP,FPU_ST(sub));
++			if (!FPU_FUCOM(FPU_STAT_TOP,FPU_ST(sub))) return;
+ 			FPU_pop();
+ 			break;
+ 
+@@ -2017,14 +2037,14 @@
+ 			break;
+ 		case 2:	/* FCOMP5 */
+ 			TRACEOUT(("FCOMP5"));
+-			FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub));
++			if (!FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub))) return;
+ 			break;
+ 		case 3: /* FCOMPP */
+ 			TRACEOUT(("FCOMPP"));
+ 			if(sub != 1) {
+ 				return;
+ 			}
+-			FPU_FCOM(FPU_STAT_TOP,FPU_ST(1));
++			if (!FPU_FCOM(FPU_STAT_TOP,FPU_ST(1))) return;
+ 			FPU_pop(); // 下コードと合わせて2回pop
+ 			break;			
+ 		case 4:	/* FSUBRP */
+@@ -2116,12 +2136,12 @@
+ 			break;
+ 		case 5: /* FUCOMIP */
+ 			TRACEOUT(("ESC7: FUCOMIP"));
+-			FPU_FUCOMI(FPU_STAT_TOP,FPU_ST(sub));	
++			if (!FPU_FUCOMI(FPU_STAT_TOP,FPU_ST(sub))) return;
+ 			FPU_pop();
+ 			break;
+ 		case 6: /* FCOMIP */
+ 			TRACEOUT(("ESC7: FCOMIP"));
+-			FPU_FCOMI(FPU_STAT_TOP,FPU_ST(sub));	
++			if (!FPU_FCOMI(FPU_STAT_TOP,FPU_ST(sub))) return;
+ 			FPU_pop();
+ 			break;
+ 		default:

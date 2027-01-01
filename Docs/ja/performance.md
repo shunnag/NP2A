@@ -191,6 +191,7 @@ swift test --sanitize thread --filter RendererTests
 Scripts/test-core-clocks
 Scripts/test-core-pcmp
 Scripts/test-core-x87
+Scripts/test-core-x87-ops
 Scripts/benchmark-core --repeat 0 --stress 12800
 Scripts/benchmark-core --baseline-through 47 --repeat 0 --stress 12800 --video-waits --rate 96000
 Scripts/benchmark-core --core v30 --case mixed --case irq --repeat 3
@@ -208,6 +209,7 @@ Scripts/benchmark-core --asan --video-waits --multiplier 16 --rate 96000 --stres
 - `sep.S` は Neko Processor II で保護モードと仮想8086モードから SYSENTER で入り、SYSEXIT でユーザーモードに戻ります。セレクターが無効な場合の一般保護例外と、SEP のない CPU での無効命令例外も確認します。
 - `Scripts/test-core-pcmp` はSSE4.2の文字列比較を検査します。Rosettaがある場合は `--rosetta` でx86_64版も実行できます。
 - `Scripts/test-core-x87` はASanとUBSanを有効にし、3種類の精度と4種類の丸め方でゼロの正規化、演算、比較、型変換と例外フラグを検査します。`--rosetta` で、Apple Siliconの平方根命令を使わないx86_64版もUBSanで検査できます。MPFRとの比較は別に実行してください。
+- `Scripts/test-core-x87-ops` はゲスト命令を実行し、定数の下位ビット、整数・BCD 変換、比較、部分剰余と環境保存を照合します。[再現例](../upstream-reports/22-x87-instructions.md)
 - `--repeat 0` は一致の検査だけを実行します。手動CIでは `--stress 12800` を併用します。`--asan` は両方をAddressSanitizer付きでビルドし、計時を省きます。
 - `--core` と `--case` は複数回指定できます。`pc9821` はIA-32、`pc9801` は80286、`v30` はV30です。`pm-` は保護モード、`pg-` はページング有効です。`--stress 0` で内部関数の無作為試験を省けます。
 - `--show-samples` を付けると、中央値の右に各回の所要時間（ミリ秒）が `基準版/高速化版` の順で表示されます。SDL3版でも利用できます。

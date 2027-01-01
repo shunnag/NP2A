@@ -1,0 +1,111 @@
+Subject: ia32: preserve signed BCD zero and check the rounded 18-digit limit
+Upstream-Status: candidate for NP2kai and Neko Project 21/W; rev108 beta 8 already follows the rounding mode
+
+What: Keep the separate sign bit on FBLD. Round FBSTP according to
+the guest control word, check the rounded magnitude and write the
+Intel packed indefinite on masked invalid operations.
+
+Why: Forcing round-down corrupts fractional conversions, val = -val
+overflows at INT64_MIN and a nineteenth digit silently disappears.
+Unmasked invalid operations must leave the operand and TOP intact.
+
+Check: Include both zeros, the values adjacent to 10^18, invalid and
+unsupported encodings, C1, sticky exceptions and four RC directions.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -305,15 +305,12 @@
+ 		tmp = ((in >> 4) & 0xf) * 10 + (in & 0xf);
+ 		val = val * 100 + tmp;
+ 	}
+ 
+ 	// 9byte目は符号のみ意味がある
+-	if (bcdbuf.b[9] & 0x80) {
+-		val = -val;
+-	}
+-
+ 	FPU_STAT.reg[reg].d = int64_to_floatx80(val);
++	if (bcdbuf.b[9] & 0x80) FPU_STAT.reg[reg].d.signExp |= 0x8000;
+ }
+ 
+ static INLINE void FPU_FLD_F32_EA(UINT32 addr) {
+ 	FPU_FLD_F32(addr, 8);
+ }
+@@ -401,40 +398,37 @@
+ 	FPU_StoreStatus(flags);
+ }
+ 
+ static void FPU_FBST(UINT32 addr)
+ {
+-	SINT64 val;
+ 	REG80 bcdbuf = { 0 };
+-	UINT i;
+-
+-	uint_fast8_t oldrnd = softfloat_roundingMode;
+-	softfloat_roundingMode = softfloat_round_min;
+-
+-	FPU_SoftFloatBegin();
+-	val = floatx80_to_int64(FPU_STAT.reg[FPU_STAT_TOP].d);
+-
+-	// 9byte目は符号のみ意味がある
+-	if (val < 0)
+-	{
+-		bcdbuf.b[9] = 0x80;
+-		val = -val;
+-	}
+-
+-	// 0〜8byte目の処理 BCD
+-	for (i = 0; i < 9; i++) {
+-		bcdbuf.b[i] = (UINT8)(val % 10);
+-		val /= 10;
+-		bcdbuf.b[i] |= (UINT8)(val % 10) << 4;
+-		val /= 10;
+-	}
+-
+-	// 80bitまとめて書き込み
++	UINT16 flags;
++	const SINT64 value = FPU_RoundInteger(8, false, &flags);
++	/* Check all eighteen digits after rounding. Avoid negating INT64_MIN. */
++	if (value <= -INT64_C(1000000000000000000) ||
++	    value >=  INT64_C(1000000000000000000))
++		flags = (flags & FP_SF_FLAG) | FP_IE_FLAG;
++	if (flags & FP_IE_FLAG) {
++		if (!(FPU_CTRLWORD & FP_IE_FLAG)) {
++			FPU_StoreStatus(flags);
++			return;
++		}
++		bcdbuf.b[9] = bcdbuf.b[8] = 0xff;
++		bcdbuf.b[7] = 0xc0;
++	} else {
++		/* Zero retains the sign of the source, even if rounded to zero. */
++		bcdbuf.b[9] = (FPU_STAT.reg[FPU_STAT_TOP].d.signExp >> 8) & 0x80;
++		UINT64 mag = value < 0 ? 0 - (UINT64)value : (UINT64)value;
++		for (UINT i = 0; i < 9; ++i) {
++			const UINT pair = (UINT)(mag % 100);
++			bcdbuf.b[i] = (UINT8)((pair / 10) * 16 + (pair % 10));
++			mag /= 100;
++		}
++	}
+ 	fpu_memorywrite_f(addr, &bcdbuf);
+-
+-	softfloat_roundingMode = oldrnd;
+-	FPU_SoftFloatEnd();
++	FPU_pop();
++	FPU_StoreStatus(flags);
+ }
+ 
+ 
+ /*
+  * FPU interface
+@@ -2172,11 +2166,10 @@
+ 			break;
+ 
+ 		case 6:	/* FBSTP (BCD) */
+ 			TRACEOUT(("FBSTP packed BCD"));
+ 			FPU_FBST(madr);
+-			FPU_pop();
+ 			break;
+ 
+ 		case 7:	/* FISTP (QWORD) */
+ 			TRACEOUT(("FISTP SINT64"));
+ 			FPU_StoreInteger(madr, 8, false, true);

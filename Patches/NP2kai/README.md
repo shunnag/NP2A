@@ -152,6 +152,12 @@
 | [0176](0176-i286-ascii-adjust.patch) · [解説](0176-i286-ascii-adjust.md) | バグ修正 | AAM と AAD の基数と演算フラグを CPU ごとに修正 | Apply the observed 286 and V30 radix and flag rules to AAM and AAD |
 | [0177](0177-v30-arithmetic-flags.patch) · [解説](0177-v30-arithmetic-flags.md) | バグ修正 | V30 の乗除算で実測と一致するフラグを作り、除算例外でも保存 | Reproduce the native V30 multiplier and divider status bits |
 | [0178](0178-tms3631-signed-level.patch) · [解説](0178-tms3631-signed-level.md) | バグ修正 | 起動時の TMS3631 音量表を負の値でも安全に初期化 | Initialize negative TMS3631 mix levels without signed left shifts |
+| [0179](0179-ia32-x87-constant-loads.patch) · [解説](0179-ia32-x87-constant-loads.md) | バグ修正 | 円周率と対数定数を x87 の指定どおりに読み込み | Load pi and logarithmic constants with the x87 rounding direction |
+| [0180](0180-ia32-x87-integer-stores.patch) · [解説](0180-ia32-x87-integer-stores.md) | バグ修正 | FISTTP の負数の切り捨てと整数変換後の状態を修正 | Truncate FISTTP toward zero and retain integer conversion status |
+| [0181](0181-ia32-x87-packed-bcd.patch) · [解説](0181-ia32-x87-packed-bcd.md) | バグ修正 | BCD の負のゼロと 18 桁の範囲を正しく処理 | Keep signed zero and enforce the 18-digit limit on packed BCD stores |
+| [0182](0182-ia32-x87-value-classes.patch) · [解説](0182-ia32-x87-value-classes.md) | バグ修正 | FXAM と環境保存で現在の数値から種類を判定 | Classify extended values for FXAM and saved physical register tags |
+| [0183](0183-ia32-x87-compare-flags.patch) · [解説](0183-ia32-x87-compare-flags.md) | バグ修正 | 非数の比較と FCOMI 後の分岐フラグを修正 | Distinguish unordered x87 comparisons and clear stale integer flags |
+| [0184](0184-ia32-x87-partial-remainder.patch) · [解説](0184-ia32-x87-partial-remainder.md) | バグ修正 | FPREM と FPREM1 の剰余、商の下位ビットと完了状態を修正 | Compute partial remainders and quotient bits without an intermediate rounded divide |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

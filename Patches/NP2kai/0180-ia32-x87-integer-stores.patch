@@ -1,0 +1,163 @@
+Subject: ia32: truncate FISTTP toward zero and retain x87 integer store status
+Upstream-Status: candidate for NP2kai; compare Neko Project 21/W rev108 beta 8 FISTTP, keep status and fault checks
+
+What: Select the explicit SoftFloat round-to-zero helper for FISTTP.
+Keep the guest direction for FIST and FISTP. Report a magnitude carry
+in C1 even after a pop. Suppress writes and pops for unmasked invalid
+operands, including empty registers and unsupported encodings.
+
+Why: Rounding -1.5 down stores -2 rather than -1. Temporarily changing
+the global mode also leaks it if a memory fault interrupts the store.
+
+Check: Exercise 16, 32 and 64 bits with both signs, half-integers,
+limits, masked and unmasked invalid inputs, and read back FNSTSW.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -346,20 +346,58 @@
+ }
+ 
+-static INLINE void FPU_FST_I16(UINT32 addr) {
++static void FPU_pop(void);
++
++/* Return the status delta separately. A page fault on a store must not
++ * pop the stack or leave the next instruction in a different RC mode. */
++static INLINE SINT64 FPU_RoundInteger(UINT bytes, bool truncate, UINT16 *flags) {
++	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
++	const UINT exp = x.signExp & 0x7fff;
++	if (FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty || exp == 0x7fff ||
++	    (exp && !(x.signif >> 63))) {
++		*flags = FP_IE_FLAG;
++		if (FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty) *flags |= FP_SF_FLAG;
++		if (bytes == 2) return -32768;
++		if (bytes == 4) return -2147483647 - 1;
++		return -INT64_C(9223372036854775807) - 1;
++	}
+ 	FPU_SoftFloatBegin();
+-	fpu_memorywrite_w(addr, (UINT16)floatx80_to_int16_np2(FPU_STAT.reg[FPU_STAT_TOP].d));
+-	FPU_SoftFloatEnd();
+-}
+-
+-static INLINE void FPU_FST_I32(UINT32 addr) {
+-	FPU_SoftFloatBegin();
+-	fpu_memorywrite_d(addr, (UINT32)floatx80_to_int32_np2(FPU_STAT.reg[FPU_STAT_TOP].d));
+-	FPU_SoftFloatEnd();
+-}
+-
+-static INLINE void FPU_FST_I64(UINT32 addr) {
+-	FPU_SoftFloatBegin();
+-	fpu_memorywrite_q(addr, (UINT64)floatx80_to_int64_np2(FPU_STAT.reg[FPU_STAT_TOP].d));
+-	FPU_SoftFloatEnd();
++	SINT64 result;
++	if (bytes == 2)
++		result = truncate ? floatx80_to_int16_round_to_zero(x) : floatx80_to_int16_np2(x);
++	else if (bytes == 4)
++		result = truncate ? floatx80_to_int32_round_to_zero(x) : floatx80_to_int32_np2(x);
++	else
++		result = truncate ? floatx80_to_int64_round_to_zero(x) : floatx80_to_int64_np2(x);
++	*flags = 0;
++	if (softfloat_exceptionFlags & softfloat_flag_invalid) {
++		*flags = FP_IE_FLAG;
++	} else if (softfloat_exceptionFlags & softfloat_flag_inexact) {
++		*flags = FP_PE_FLAG;
++		/* C1 records a carry in the magnitude, also for negative inputs.
++		 * An exact integer has no fraction once exp reaches bias + 63. */
++		const UINT64 mag = result < 0 ? 0 - (UINT64)result : (UINT64)result;
++		if (exp < 0x3fff ? mag != 0 :
++		    exp < 0x403e && mag > (x.signif >> (0x403e - exp)))
++			*flags |= FP_C1_FLAG;
++	}
++	return result;
++}
++
++static INLINE void FPU_StoreStatus(UINT16 flags) {
++	FPU_STATUSWORD = (FPU_STATUSWORD & ~FP_C1_FLAG) | flags;
++	if (flags & ~FPU_CTRLWORD & 0x3f)
++		FPU_STATUSWORD |= FP_ES_FLAG | FP_B_FLAG;
++}
++
++static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool pop) {
++	UINT16 flags;
++	const SINT64 value = FPU_RoundInteger(bytes, truncate, &flags);
++	if (!(flags & ~FPU_CTRLWORD & FP_IE_FLAG)) {
++		if (bytes == 2) fpu_memorywrite_w(addr, (UINT16)value);
++		else if (bytes == 4) fpu_memorywrite_d(addr, (UINT32)value);
++		else fpu_memorywrite_q(addr, (UINT64)value);
++		if (pop) FPU_pop();
++	}
++	FPU_StoreStatus(flags);
+ }
+ 
+@@ -1768,23 +1806,15 @@
+ 			
+ 		case 1:	/* FISTTP (DWORD) */
+-			{
+-				uint_fast8_t oldrnd = softfloat_roundingMode;
+-				softfloat_roundingMode = softfloat_round_min;
+-				FPU_FST_I32(madr);
+-				softfloat_roundingMode = oldrnd;
+-			}
+-			FPU_pop();
++			FPU_StoreInteger(madr, 4, true, true);
+ 			break;
+ 			
+ 		case 2:	/* FIST (DWORD) */
+ 			TRACEOUT(("FIST"));
+-			FPU_FST_I32(madr);
+-			FPU_STATUSWORD &= ~FP_C1_FLAG;
++			FPU_StoreInteger(madr, 4, false, false);
+ 			break;
+ 			
+ 		case 3:	/* FISTP (DWORD) */
+ 			TRACEOUT(("FISTP"));
+-			FPU_FST_I32(madr);
+-			FPU_pop();
++			FPU_StoreInteger(madr, 4, false, true);
+ 			break;
+ 			
+@@ -1939,11 +1969,5 @@
+ 			break;
+ 		case 1:	/* FISTTP (QWORD) */
+-			{
+-				uint_fast8_t oldrnd = softfloat_roundingMode;
+-				softfloat_roundingMode = softfloat_round_min;
+-				FPU_FST_I64(madr);
+-				softfloat_roundingMode = oldrnd;
+-			}
+-			FPU_pop();
++			FPU_StoreInteger(madr, 8, true, true);
+ 			break;
+ 		case 2:	/* FST (倍精度実数) */
+@@ -2125,21 +2149,13 @@
+ 			break;
+ 		case 1:	/* FISTTP (WORD) */
+-			{
+-				uint_fast8_t oldrnd = softfloat_roundingMode;
+-				softfloat_roundingMode = softfloat_round_min;
+-				FPU_FST_I16(madr);
+-				softfloat_roundingMode = oldrnd;
+-			}
+-			FPU_pop();
++			FPU_StoreInteger(madr, 2, true, true);
+ 			break;
+ 		case 2:	/* FIST (WORD) */
+ 			TRACEOUT(("FIST SINT16"));
+-			FPU_FST_I16(madr);
+-			FPU_STATUSWORD &= ~FP_C1_FLAG;
++			FPU_StoreInteger(madr, 2, false, false);
+ 			break;
+ 		case 3:	/* FISTP (WORD) */
+ 			TRACEOUT(("FISTP SINT16"));
+-			FPU_FST_I16(madr);
+-			FPU_pop();
++			FPU_StoreInteger(madr, 2, false, true);
+ 			break;
+ 
+@@ -2164,6 +2180,5 @@
+ 		case 7:	/* FISTP (QWORD) */
+ 			TRACEOUT(("FISTP SINT64"));
+-			FPU_FST_I64(madr);
+-			FPU_pop();
++			FPU_StoreInteger(madr, 8, false, true);
+ 			break;
+ 

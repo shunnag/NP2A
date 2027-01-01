@@ -41,6 +41,34 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0154](0154-i286-visible-flags.patch) | rev108β8 | 80286 の予約ビットを AH とスタックで照合。V30 の専用処理を保つ | `i286c/i286c.mcr` `i286c/v30patch.c` | `test-core-devices` |
 | [0155](0155-v30-visible-flags.patch) | rev108β8 | 0154 に追加。V30 の AH とスタックの値を実機記録と照合。β8 では共通の SAHF と LAHF も確認 | `i286c/i286c.mcr` `i286c/i286c_mn.c` | `test-core-devices` |
 | [0156](0156-i286-word-pairs.patch) | rev108β8 | BOUND、LES、LDS の符号判定と境界処理を確認。接頭辞と割り込みの変更にも注意 | `i286c/i286c_ea.c` `i286c/i286c.mcr` | `test-core-devices` |
+| [0157](0157-gdc-cursor-fifo.patch) | rev108β8 | CSRR の応答長、FIFO の空きと描画マスクの読み戻し | `io/gdc.h` `io/gdc_cmd.tbl` | `test-core-devices` |
+| [0158](0158-gdc-write-data.patch) | rev108β8 | WDAT の消去、バイト選択と後続の書き込み方向 | `io/gdc_cmd.tbl` `io/gdc_pset.c` | `test-core-devices` |
+| [0159](0159-gdc-read-data.patch) | rev108β8 | RDAT の有効長、途中の取り消しと保存後の続き | `io/gdc.h` `io/gdc_cmd.tbl` | `test-core-devices` |
+| [0160](0160-gdc-72020-wmask.patch) | rev108β8 | μPD72020 を選んだときだけ有効な WMASK、PN、WG とリセット | `io/gdc.h` `io/gdc_cmd.tbl` | `test-core-devices` |
+| [0161](0161-gdc-drawing-clock.patch) | rev108β8 | 描画中を示す時間。高速設定で最大長の WDAT を検査 | `io/gdc.c` `pccore.c` | `test-core-devices` |
+| [0162](0162-artic-rollover.patch) | rev108β8 | ARTIC の 307.2 kHz とクロック一周前後の端数 | `io/artic.h` | `test-core-devices` |
+| [0163](0163-gdc-vsync-pulse.patch) | rev108β8 | 垂直同期の幅と IRQ2。前後の余白中の VRAM 待ちも確認 | `io/pic.c` `io/gdc.h` | `test-core-devices` |
+| [0164](0164-gdc-blanking-clock.patch) | rev108β8 | 水平帰線のビット 6、2.5/5 MHz、μPD72020 の VH | `io/gdc.h` `io/gdc_sub.c` | `test-core-devices` |
+| [0165](0165-boot-keyboard-event.patch) | rev108β8 | SCSI 起動時に Tab の押下と未押下を区別。0142 と垂直同期を併せて確認 | `io/serial.c` `io/pic.c` | `test-core-devices` |
+| [0166](0166-i286-string-limits.patch) | rev108β8 | 80286 の REP 途中の例外で最初の接頭辞と残り回数を照合 | `i286c/i286c.h` `i286c/cpumem.c` | `test-core-vectors` |
+| [0167](0167-i286-mov-immediate.patch) | rev108β8 | C6、C7 の ModR/M による汎用レジスタ選択 | `i286c/i286c.mcr` `i286c/v30patch.c` | `test-core-vectors` |
+| [0168](0168-i286-word-operands.patch) | rev108β8 | 80286 のワード読み書きで FFFFh の例外と書き込み抑止 | `i286c/i286c_ea.c` `i286c/cpumem.c` | `test-core-vectors` |
+| [0169](0169-i286-reserved-modrm.patch) | rev108β8 | MOV、LEA と POP で不正な指定を検出する順序 | `i286c/i286c_ea.c` `i286c/i286c.c` | `test-core-vectors` |
+| [0170](0170-i286-long-immediates.patch) | rev108β8 | 80286 の 10 バイト制限。即値、変位と接頭辞の合計 | `i286c/i286c.c` `i286c/i286c_ea.c` | `test-core-vectors` |
+| [0171](0171-v30-pop-memory.patch) | rev108β8 | V30 の POP と 8F のレジスタ選択、SP の順序 | `i286c/v30patch.c` | `test-core-vectors` |
+| [0172](0172-i286-group3-word-limits.patch) | rev108β8 | F7 のワード境界例外が除算例外に先立つこと | `i286c/i286c_ea.c` `i286c/i286c_mn.c` | `test-core-vectors` |
+| [0173](0173-i286-wide-arithmetic.patch) | rev108β8 | 符号付き最小値と −1、V30 と 80286 で異なる商の範囲 | `i286c/i286c.mcr` | `test-core-vectors` |
+| [0174](0174-i286-product-flags.patch) | rev108β8 | 積の上位と即値付き乗算の FLAGS を実機記録と照合 | `i286c/i286c.mcr` | `test-core-vectors` |
+| [0175](0175-i286-divide-restart.patch) | rev108β8 | 80286 の除算の中間フラグと例外時の復帰位置 | `i286c/i286c.c` `i286c/i286c.mcr` | `test-core-vectors` |
+| [0176](0176-i286-ascii-adjust.patch) | rev108β8 | AAM と AAD の基数と状態語を CPU 別に検査 | `i286c/i286c_f6.c` | `test-core-vectors` |
+| [0177](0177-v30-arithmetic-flags.patch) | rev108β8 | V30 の乗除算で例外発生時も含めた PSW を比較 | `i286c/i286c.mcr` | `test-core-vectors` |
+| [0178](0178-tms3631-signed-level.patch) | rev108β8 | TMS3631 の 16 種のマスクと全音量。負の値に対する整数演算も確認 | `sound/tms3631.h` `sound/tms3631g.c` | `test-core-devices` |
+| [0179](0179-ia32-x87-constant-loads.patch) | rev108β8 | 定数の丸め 4 方向。β8 は表で選択。仮数の下位と PE を比較 | `i386c/ia32/cpu.h` | `test-core-x87-ops` |
+| [0180](0180-ia32-x87-integer-stores.patch) | rev108β8 | FISTTP の丸め方向は β8 と一致。C1、例外と書き込み後の設定を確認 | `i386c/ia32/instructions/fpu/softfloat3/extF80_to_i64.c` | `test-core-x87-ops` |
+| [0181](0181-ia32-x87-packed-bcd.patch) | rev108β8 | β8 も制御語を使用。負のゼロと 18 桁を超えたときの例外と書き込みを確認 | `i386c/ia32/instructions/fpu/fpumem.h` | `test-core-x87-ops` |
+| [0182](0182-ia32-x87-value-classes.patch) | rev108β8 | FXAM の非正規化数は β8 にもあり。非対応形式と保存タグを確認 | `i386c/ia32/cpu.h` | `test-core-x87-ops` |
+| [0183](0183-ia32-x87-compare-flags.patch) | rev108β8 | 静かな非数とシグナリング非数、例外時の TOP、FCOMI 後の OF と SF を比較 | `i386c/ia32/cpu.h` | `test-core-x87-ops` |
+| [0184](0184-ia32-x87-partial-remainder.patch) | rev108β8 | β8 も部分剰余に対応。商の偶数丸め、64 ビットの境界、PE と C2 を確認 | `i386c/ia32/instructions/fpu/softfloat3/extF80_rem.c` | `test-core-x87-ops` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -61,6 +89,8 @@ Kai がマクロだけを変更した場合も、割り込みで積む値まで�
 β8 は V30 の SAHF と LAHF を共通の命令表から呼び出し、Kai は専用の関数を使います。
 Kai が 0154 相当を取り込んだときは、残る V30 の処理を新しい実装に合わせて見直します。
 
+0179～0184 は [x87 の再現例](../../Docs/upstream-reports/22-x87-instructions.md)で照合します。β8 の丸めと部分剰余には重なる処理があります。Kai が別の方法で実装したときも、結果の下位ビット、状態語、例外時の書き込みとスタックを比較します。
+
 ### 新しい NP21/W が出たら
 
 配布物の中にあるソース ZIP を版ごとに別の名前で保存し、次のように比較します。
@@ -74,7 +104,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 15 件中 12 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 44 件中 32 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -93,6 +123,7 @@ Scripts/review-np21w --simulate 0025 0153 0154 0155
 Scripts/review-np21w --simulate 0151
 Scripts/review-np21w --simulate 0156
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156
+Scripts/review-np21w --simulate 0179 0180 0181 0182 0183 0184
 ```
 
 0156 を先に当てると、0047 が 83h と同じ変数宣言を持つ 81h に誤って適用されました。

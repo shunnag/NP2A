@@ -1,0 +1,66 @@
+Subject: ia32: load x87 constants at extended precision in the guest rounding mode
+Upstream-Status: candidate for NP2kai; Neko Project 21/W rev108 beta 8 already has directed constants
+
+What: Select between adjacent 64-bit significands from the guest
+control word. Use the exact exponent and leave PE and C1 clear on
+a successful load. The PC precision setting does not apply.
+
+Why: A binary64 C literal irreversibly loses the bottom eleven bits
+and cannot select the lower neighbor on a downward load of pi.
+
+Check: Run D9 E8 through EE in the guest at all twelve PC/RC settings.
+Compare FSTP m80real and FNSTSW against 96-digit decimal calculations.
+See Intel SDM Vol. 2, FLD1/FLDL2T/FLDL2E/FLDPI/FLDLG2/FLDLN2/FLDZ.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -90,10 +90,4 @@
+ #define FPU_WORKCLOCK	6
+ 
+-#define PI		3.1415926535897932384626433832795
+-#define L2E		1.4426950408889634073599246810019
+-#define L2T		3.3219280948873623478703194294894
+-#define LN2		0.6931471805599453094172321214582
+-#define LG2		0.3010299956639811952137388947245
+-
+ static INLINE void FPU_SetCW(UINT16 cword)
+ {
+@@ -603,23 +597,28 @@
+ 	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(1.0);
+ }
++/* Each positive constant lies between two adjacent extended values.
++ * Select the upper neighbor for RC=up, or for RC=nearest when the
++ * constant lies in the upper half. This ignores PC and raises no PE. */
++static INLINE void FPU_LoadConstant(UINT16 exp, UINT64 lower, bool nearestUp) {
++	FPU_prepush();
++	const UINT rc = (FPU_CTRLWORD >> 10) & 3;
++	FPU_STAT.reg[FPU_STAT_TOP].d.signExp = exp;
++	FPU_STAT.reg[FPU_STAT_TOP].d.signif = lower +
++		(rc == ROUND_Up || (rc == ROUND_Nearest && nearestUp));
++}
+ static void FPU_FLDL2T(void) {
+-	FPU_prepush();
+-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(L2T);
++	FPU_LoadConstant(0x4000, UINT64_C(0xd49a784bcd1b8afe), false);
+ }
+ static void FPU_FLDL2E(void) {
+-	FPU_prepush();
+-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(L2E);
++	FPU_LoadConstant(0x3fff, UINT64_C(0xb8aa3b295c17f0bb), true);
+ }
+ static void FPU_FLDPI(void) {
+-	FPU_prepush();
+-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(PI);
++	FPU_LoadConstant(0x4000, UINT64_C(0xc90fdaa22168c234), true);
+ }
+ static void FPU_FLDLG2(void) {
+-	FPU_prepush();
+-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(LG2);
++	FPU_LoadConstant(0x3ffd, UINT64_C(0x9a209a84fbcff798), true);
+ }
+ static void FPU_FLDLN2(void) {
+-	FPU_prepush();
+-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(LN2);
++	FPU_LoadConstant(0x3ffe, UINT64_C(0xb17217f7d1cf79ab), true);
+ }
+ static void FPU_FLDZ(void) {

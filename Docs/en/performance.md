@@ -191,6 +191,7 @@ On a Mac with the submodules checked out, run the following commands from the re
 Scripts/test-core-clocks
 Scripts/test-core-pcmp
 Scripts/test-core-x87
+Scripts/test-core-x87-ops
 Scripts/benchmark-core --repeat 0 --stress 12800
 Scripts/benchmark-core --baseline-through 47 --repeat 0 --stress 12800 --video-waits --rate 96000
 Scripts/benchmark-core --core v30 --case mixed --case irq --repeat 3
@@ -208,6 +209,7 @@ Scripts/benchmark-core --asan --video-waits --multiplier 16 --rate 96000 --stres
 - `sep.S` enters the kernel with SYSENTER from protected and virtual 8086 modes on Neko Processor II, then returns with SYSEXIT. It checks #GP for null selectors and #UD on a preset without SEP.
 - `Scripts/test-core-pcmp` checks SSE4.2 string comparisons. Add `--rosetta` to run the x86_64 tests as well on a Mac with Rosetta.
 - `Scripts/test-core-x87` checks zero normalization, arithmetic, comparisons, conversions and exception flags with ASan and UBSan at three precisions and in all four rounding modes. Use `--rosetta` to also test the x86_64 build with UBSan, without the Apple silicon square root estimate. Run the optional MPFR check separately.
+- `Scripts/test-core-x87-ops` runs decoded guest instructions and checks extended constants, integer and BCD conversions, comparisons, partial remainders and environment saves. [Examples](../upstream-reports/22-x87-instructions.md)
 - `--repeat 0` runs only the consistency checks. Manual CI combines this with `--stress 12800`. `--asan` builds both versions with AddressSanitizer and skips timing.
 - Repeat `--core` and `--case` to select multiple targets or tests. `pc9821` runs IA-32, `pc9801` runs the 80286 and `v30` runs the V30. The `pm-` cases use protected mode, and `pg-` also enables paging. Use `--stress 0` to skip the randomised internal tests.
 - `--show-samples` appends each pair of elapsed times in milliseconds in `before/after` order. The SDL3 comparison supports the same option.

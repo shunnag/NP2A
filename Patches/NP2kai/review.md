@@ -169,6 +169,12 @@ Scripts/patch-upstream --check
 | [0175](0175-i286-divide-restart.patch) | — | [除算の再開位置](../../Docs/upstream-reports/21-i286-multiply-divide.md)。境界と整数範囲には 0172・0173 を併用。4 形式の 20,000 件で FLAGS をマスクせず、オペランド違反も含めて比較。 |
 | [0176](0176-i286-ascii-adjust.patch) | — | [ASCII 調整](../../Docs/upstream-reports/21-i286-multiply-divide.md)。商と余りが異なる場合の ZF、AAD の基数と桁上がりを比較。 |
 | [0177](0177-v30-arithmetic-flags.patch) | 0173 0174 | [V30 の乗除算](../../Docs/upstream-reports/21-i286-multiply-divide.md)。符号なし乗算の状態維持と、除算の 2 種類の例外フラグを確認。 |
+| [0179](0179-ia32-x87-constant-loads.patch) | — | Scripts/test-core-x87-ops で 7 定数の全 84 件を十進計算と照合。 |
+| [0180](0180-ia32-x87-integer-stores.patch) | — | Scripts/test-core-x87-ops で負の半整数、範囲外、変換後の C1 と例外を確認。 |
+| [0181](0181-ia32-x87-packed-bcd.patch) | 0180 | Scripts/test-core-x87-ops で FBLD、FBSTP と 10 の 18 乗前後を照合。 |
+| [0182](0182-ia32-x87-value-classes.patch) | — | Scripts/test-core-x87-ops で符号付きゼロ、非数、非対応形式、空き状態、環境保存を照合。 |
+| [0183](0183-ia32-x87-compare-flags.patch) | 0182 | 0182 の分類を利用。Scripts/test-core-x87-ops で FCOM、FUCOM と整数フラグ版を比較。 |
+| [0184](0184-ia32-x87-partial-remainder.patch) | 0182 0183 | 0182・0183 の分類と例外処理を利用。Scripts/test-core-x87-ops で部分剰余と継続フラグを確認。 |
 
 ## IA-32のタスク・割り込み・例外
 

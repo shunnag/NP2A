@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""Compare decoded guest x87 instructions against independent numerical answers.
+Requires Xcode and Python 3.9+. No network access, ROMs or guest disk needed.
+Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from decimal import Decimal, localcontext
+from fractions import Fraction
+from collections import Counter
+from pathlib import Path
+import random
+import runpy
+import struct
+import subprocess
+import tempfile
+
+
+def pow2(n):
+    return Fraction(1 << n) if n >= 0 else Fraction(1, 1 << -n)
+
+
+def round_rc(x, rc):
+    """Nearest even, down, up or toward zero. Work entirely in rationals."""
+    n, d = x.as_integer_ratio()
+    return (round(x), n // d, -(-n // d), int(x))[rc]
+
+
+def encode(sig, exp):
+    return struct.pack("<QH", sig, exp)
+
+
+def extended(x, rc=0, negzero=False):
+    value = Fraction(x)
+    mag = abs(value)
+    sign = 0x8000 if value < 0 or (not value and negzero) else 0
+    if not mag:
+        return encode(0, sign)
+    exp = mag.numerator.bit_length() - mag.denominator.bit_length()
+    if mag < pow2(exp):
+        exp -= 1
+    exp = max(exp, -16382)
+    sig = abs(round_rc(value * pow2(63 - exp), rc))
+    if sig == 1 << 64:
+        exp += 1
+        sig >>= 1
+    assert exp < 16384
+    return encode(sig, sign | (exp + 16383 if sig >= 1 << 63 else 0))
+
+
+def constants():
+    # Evaluate the analytic constants with plenty of guard digits. Machin's
+    # formula for pi avoids using a binary64 approximation in the oracle.
+    def atan(z):
+        x = Decimal(1) / z
+        return sum((-1)**k * x**(2*k+1) / (2*k+1) for k in range(80))
+    with localcontext() as ctx:
+        ctx.prec = 96
+        pi = 16*atan(5) - 4*atan(239)
+        two = Decimal(2)
+        return tuple(map(Fraction, [1, Decimal(10).ln()/two.ln(), 1/two.ln(),
+                                    pi, two.log10(), two.ln(), 0]))
+
+ZERO = extended(0)
+NEG_ZERO = extended(0, negzero=True)
+INF = encode(1 << 63, 0x7fff)
+QNAN = encode(0xc123456789abcdef, 0x7fff)
+SNAN = encode(0x8123456789abcdef, 0x7fff)
+UNSUPPORTED = encode(0x2222, 0x4000)
+INDEFINITE = encode(0xc000000000000000, 0xffff)
+INDEFINITE_BCD = bytes.fromhex("00 00 00 00 00 00 00 c0 ff ff")
+LOAD = "db 2e 1000 "  # FLD tbyte [10h]
+OTHER = "db 2e 2000 "
+STORE = "db 3e 4000 "
+STATUS = "dd 3e 7000 "  # FNSTSW [70h]
+FLAGS = "9c 8f 06 7200 "  # PUSHF, POP word [72h]
+CS = 0x4700  # C3 C2 C1 C0
+TOP = 0x3800
+
+
+class Cases:
+    """Batch short pieces of 16-bit guest code. Check all 128 data bytes."""
+    def __init__(self):
+        self.programs = bytearray()
+        self.rows = []
+
+    def add(self, group, desc, cw, code, x=b"", y=b"", result=b"", sw=0, *,
+            ignore=0, flags=None, writes=()):
+        program = bytes.fromhex("db e3 d9 2e 0000 " + code)
+        assert 0 < len(program) <= 192
+        data = bytearray((i*37+19) & 255 for i in range(128))
+        struct.pack_into("<H", data, 0, cw)
+        data[16:16+len(x)] = x
+        data[32:32+len(y)] = y
+        self.programs += bytes([len(program)]) + program.ljust(192, b"\xcc") + data
+        mask = bytearray(b"\xff" * 128)
+        data[64:64+len(result)] = result
+        struct.pack_into("<H", data, 112, sw)
+        struct.pack_into("<H", mask, 112, 0xffff ^ ignore)
+        if flags is not None:
+            struct.pack_into("<H", data, 114, flags)
+            struct.pack_into("<H", mask, 114, 0x8d5)
+        for addr, output in writes:
+            data[addr:addr+len(output)] = output
+        assert len(data) == 128
+        self.rows.append((group, f"{desc} CW={cw:04X}", data, mask))
+
+    def test(self, exe, folder, name):
+        out = subprocess.check_output([exe, folder], input=self.programs, timeout=120)
+        assert len(out) == 128 * len(self.rows)
+        totals, failed = Counter(), Counter()
+        for i, (group, desc, want, mask) in enumerate(self.rows):
+            totals[group] += 1
+            got = out[128*i:128*(i+1)]
+            if got != want and any((a^b)&m for a,b,m in zip(got,want,mask)):
+                if failed[group] < 2:
+                    diff = " ".join(f"{k:02x}h={a:02x}/{b:02x}" for k,(a,b,m)
+                                    in enumerate(zip(got,want,mask)) if (a^b)&m)
+                    print(f"{name} {group} #{i+1} {desc} got/expected {diff}")
+                failed[group] += 1
+        for g in totals:
+            print(f"{name} {g} {totals[g]-failed[g]}/{totals[g]}")
+        return not failed
+
+
+def constant_rows(cases):
+    for op, value in enumerate(constants(), 0xe8):
+        for pc in (0,2,3):
+            for rc in range(4):
+                cw = 0x7f | pc << 8 | rc << 10
+                cases.add("constants", f"D9 {op:02X}", cw,
+                          f"d9 {op:02x} " + STATUS + STORE,
+                          result=extended(value, rc), sw=7 << 11, ignore=0x4500)
+
+
+def bcd(n, negative=False):
+    digits = abs(n)
+    assert digits < 10**18
+    return bytes.fromhex(f"{digits:018d}")[::-1] + bytes([0x80 if n < 0 or negative else 0])
+
+
+def conversion_rows(cases):
+    for n in (0, 1, 7, 8, 42, 123456789012345678, 10**18-1):
+        for neg in (False, True):
+            cases.add("FBLD", f"{'-' if neg else '+'}{n}", 0x37f,
+                      "df 26 1000 " + STATUS + STORE, bcd(n, neg),
+                      result=extended(-n if neg else n, negzero=neg), sw=7 << 11, ignore=0x4500)
+    for rc in range(4):
+        cw = 0x37f | rc << 10
+        for neg in (False, True):
+            for den in (0, 1, 2, 3, 6, 10, 14, 31):
+                value = Fraction(-den if neg else den, 4)
+                r = round_rc(value, rc)
+                status = 0 if value == r else 0x20 | (0x200 if abs(r) > abs(value) else 0)
+                cases.add("FBSTP", str(value), cw, LOAD+"df 36 4000 "+STATUS,
+                          extended(value, negzero=neg), result=bcd(r,neg), sw=status, ignore=0x4500)
+            for n in (10**18-1, 10**18, 10**18+1, 1 << 63):
+                for f in (0, Fraction(-1,2), Fraction(1,2)):
+                    value = (-1 if neg else 1) * (n+f)
+                    if abs(value) >= 1<<63 and f:
+                        continue
+                    r = round_rc(value, rc)
+                    invalid = abs(r) >= 10**18
+                    status = 1 if invalid else 0 if r == value else 0x20 | (0x200 if abs(r)>abs(value) else 0)
+                    cases.add("BCD range", str(value), cw, LOAD+"df 36 4000 "+STATUS, extended(value),
+                              result=INDEFINITE_BCD if invalid else bcd(r), sw=status, ignore=0x4500)
+        for x in (INF, QNAN, SNAN, UNSUPPORTED):
+            cases.add("BCD invalid", x.hex(), cw, LOAD+"df 36 4000 "+STATUS,
+                      x, result=INDEFINITE_BCD, sw=1, ignore=0x4500)
+        for size, fistp, fisttp in [(2,"df 1e","df 0e"), (4,"db 1e","db 0e"), (8,"df 3e","dd 0e")]:
+            limit = 1 << (size*8-1)
+            for i in [-limit, -limit+1, -3,-2,-1,0,1,2,3,limit-1,limit]:
+                for h in (-1,0,1):
+                    x = Fraction(2*i+h,2)
+                    if abs(x) >= 1<<63 and h:
+                        continue
+                    for name, op, r in (("FISTP",fistp,round_rc(x,rc)),("FISTTP",fisttp,int(x))):
+                        if not -limit <= r < limit:
+                            status, r = 1, -limit
+                        else:
+                            status = 0 if r == x else 0x20 | (0x200 if abs(r)>abs(x) else 0)
+                        cases.add(name, f"{size*8} {x}", cw, LOAD+op+" 4000 "+STATUS,
+                                  extended(x), result=r.to_bytes(size,"little",signed=True),
+                                  sw=status, ignore=0x4500)
+
+
+def status_rows(cases):
+    # Read status immediately, before another arithmetic instruction.
+    for size, op in [(2,"df 1e"),(4,"db 1e"),(8,"df 3e"),(10,"df 36")]:
+        invalid = (1 << (size*8-1)).to_bytes(size,"little") if size < 10 else INDEFINITE_BCD
+        for value in (None, QNAN, SNAN, UNSUPPORTED, INF, extended(1 << 64)):
+            stack = 0x40 if value is None else 0
+            for unmask in (0,1):
+                cw = 0x37f ^ unmask
+                code = (LOAD if value is not None else "") + op+" 4000 "+STATUS+"db e2"
+                sw = 1 | stack
+                if unmask:
+                    sw |= 0x8080 | (0 if stack else 0x3800)
+                elif stack:
+                    sw |= 0x800
+                cases.add("invalid store", f"{size} {value}", cw, code,
+                          value or b"", result=b"" if unmask else invalid, sw=sw, ignore=0x4500)
+    for op in ("df 16", "db 16"):
+        size = 2 if op.startswith("df") else 4
+        for rc in range(4):
+            for n in (Fraction(3,2),Fraction(-3,2),Fraction(-1,2),Fraction(1,2)):
+                r = round_rc(n,rc)
+                sw = 0x3820 | (0x200 if abs(r)>abs(n) else 0)
+                cases.add("FIST", str(n), 0x37f | (rc << 10),
+                          LOAD+op+" 4000 "+STATUS+"db 3e 5000",
+                          extended(n), result=r.to_bytes(size,"little",signed=True), sw=sw,
+                          writes=[(80, extended(n))], ignore=0x4500)
+    for rc in range(4):
+        cw = 0x37f | rc << 10
+        for n in (Fraction(-3,2),Fraction(3,2)):
+            r = round_rc(n,rc)
+            sw = 0x20 | (0x200 if abs(r) > abs(n) else 0)
+            cases.add("RC preserved", str(n), cw,
+                      LOAD+"df 0e 4000 "+LOAD+"df 1e 4200 "+STATUS, extended(n),
+                      result=struct.pack("<hh", int(n), r), sw=sw, ignore=0x4500)
+            cases.add("sticky", str(n), cw,
+                      LOAD+"df 36 4000 d9 eb "+STATUS, extended(n), result=bcd(r),
+                      sw=0x3820, ignore=0x4500)
+
+
+def classification_rows(cases):
+    for value, cc in [(UNSUPPORTED,0), (QNAN,0x100), (SNAN,0x100),
+                      (extended(3),0x400), (INF,0x500), (ZERO,0x4000),
+                      (encode(1,0),0x4400), (encode((1<<63)-1,0),0x4400)]:
+        for sign in (0,1):
+            x = value[:-1] + bytes([value[9] | (sign<<7)])
+            cases.add("FXAM", x.hex(), 0x37f, LOAD+"d9 e5 "+STATUS, x,
+                      sw=0x3800 | cc | (sign<<9))
+    cases.add("FXAM", "empty", 0x37f, "d9 e5 "+STATUS, sw=0x4100, ignore=0x200)
+
+
+def compare_rows(cases):
+    for n, (op, pops) in enumerate([("d8 d1",0),("d8 d9",1),("de d9",2),
+                                    ("dd e1",0),("dd e9",1),("da e9",2),
+                                    ("db f1",0),("df f1",1),("db e9",0),("df e9",1)]):
+        integer = n >= 6
+        quiet = 3 <= n <= 5 or n >= 8
+        for x,y,cc,err in [
+                (extended(1),extended(2),0x100,0), (extended(-1),extended(-2),0,0),
+                (NEG_ZERO,ZERO,0x4000,0), (INF,INF,0x4000,0),
+                (INF,extended(2),0,0), (QNAN,INF,0x4500,int(not quiet)),
+                (extended(1),QNAN,0x4500,int(not quiet)), (SNAN,QNAN,0x4500,1),
+                (QNAN,SNAN,0x4500,1), (UNSUPPORTED,extended(1),0x4500,1),
+                (encode(1,0),ZERO,0,2), (ZERO,encode(1,0),0x100,2),
+                (None,None,0x4500,0x41)]:
+            for trap in ([False,True] if err else [False]):
+                cw = 0x37f ^ ((err & 3) if trap else 0)
+                code = (OTHER+LOAD if x else "")+op+" "+STATUS+FLAGS+"db e2"
+                flags = 0x8d5
+                if integer:
+                    # Start with all arithmetic flags set. Unmasked invalid
+                    # leaves ZF/PF/CF alone and clears SF/OF/AF.
+                    flags = 0x45 if trap else cc >> 8
+                sw = (err | (0x8080 if trap else 0) |
+                      ((6 if x else 0)+(0 if trap else pops)) % 8 << 11)
+                if not integer and not trap:
+                    sw |= cc
+                cases.add("compare" + (" int" if integer else ""), f"{op} {x} {y}", cw,
+                          code, x or b"", y or b"", sw=sw, flags=flags)
+
+
+def environment_rows(cases):
+    # A 14-byte real-mode environment has physical tags, a 20-bit FIP
+    # and an 11-bit opcode. The saved payload is in stack order.
+    entries = [(ZERO,1), (NEG_ZERO,1), (extended(3),0), (INF,2),
+               (QNAN,2), (SNAN,2), (encode(1,0),2), (UNSUPPORTED,2)]
+    for x, tag in entries:
+        for rc in range(4):
+            cw = 0x37f | (rc << 10)
+            words = (cw, 0x3800, 0x3fff | tag << 14, 6, 0x132e, 16, 0x2000)
+            code = LOAD+"d9 36 5000 d9 26 5000 "+STATUS+STORE
+            cases.add("environment", x.hex(), cw, code, x,
+                      result=x, sw=0x3800, writes=[(80,struct.pack("<7H",*words))])
+        # Eight identical inputs fill the stack. Reset by saving, then
+        # restore with no spare input bytes; read one payload after restore.
+        cw = 0x77f
+        words = (cw,0,tag*0x5555,34,0x132e,16,0x2000)
+        code = LOAD*8+"dd 36 1000 dd 3e 7800 dd 26 1000 "+STATUS+"db 3e 4000"
+        saved = bytearray(struct.pack("<7H",*words)+x*8)
+        saved[48:58] = x
+        cases.add("FNSAVE", x.hex(), cw, code, x, sw=0,
+                  writes=[(16,saved),(120,b"\x00\x00")])
+    # A nonzero register becomes zero through arithmetic, and vice versa.
+    for calc, tag, op in [("d9 e8 d8 e0",1,0x10e0), ("d9 ee d9 e8 de c1",0,0x16c1)]:
+        words = (0x37f,0x3800,0x3fff | tag << 14,4+len(bytes.fromhex(calc)),op,0,0)
+        cases.add("tag change", calc, 0x37f, calc+" d9 36 5000 "+STATUS,
+                  sw=0x3800, writes=[(80,struct.pack("<7H",*words))])
+
+    # Mix classes, rotate TOP and verify physical tags vs logical payload
+    # order. Preserve all 94 image bytes even after the final restore.
+    x,y = QNAN,extended(-42)
+    physical = [extended(1),x,ZERO,ZERO,y,x,y,ZERO]
+    ops = "d9 ee " + OTHER + LOAD + OTHER + "d9 ee d9 ee " + LOAD + "d9 e8 "
+    tags = sum(v << (2*i) for i,v in enumerate([0,2,1,1,0,2,0,1]))
+    for top in range(8):
+        rotate = ops+"d9 f7 "*top
+        ip = 4 + len(bytes.fromhex(rotate))
+        words = (0x37f,top << 11,tags,ip,0x11f7 if top else 0x11e8,16,0x2000)
+        saved = struct.pack("<7H",*words) + b"".join(physical[top:]+physical[:top])
+        code = rotate+"dd 36 1000 dd 26 1000 "+STATUS+"db 3e 7400"
+        cases.add("rotated tags", str(top), 0x37f, code, x,y,sw=top<<11,
+                  writes=[(16,saved),(116,physical[top])])
+
+
+def remainder_rows(cases):
+    def exponent(x):
+        e = x.numerator.bit_length() - x.denominator.bit_length()
+        return e - int(abs(x) < pow2(e))
+
+    def steps(x, y, nearest):
+        d = exponent(x)-exponent(y) if x else -1
+        count = 1
+        while d >= 64:
+            # For this implementation the incomplete step leaves a
+            # multiple of 32 quotient bits for subsequent reductions.
+            scale = 1 << ((d//32-1)*32)
+            x -= int(x/(y*scale)) * y * scale
+            yield count, x, 0x400
+            d = exponent(x)-exponent(y) if x else -1
+            count += 1
+        q = round(x/y) if nearest else int(x/y)
+        cc = ((abs(q)&4)<<6) | ((abs(q)&2)<<13) | ((abs(q)&1)<<9)
+        yield count, x-q*y, cc
+
+    for op, name in (("d9 f8 ","FPREM"),("d9 f5 ","FPREM1")):
+        for rc in range(4):
+            for pc in (0,2,3):
+                cw = 0x7f | (rc << 10) | (pc << 8)
+                for x, y in [(1,2),(3,2),(5,2),(7,2),(15,2),(17,2),(1,3),(2,3),(7,3),
+                             (21,3),(23,5),(0,1),((1<<64)-1,1),((1<<64)-1,3),
+                             ((1<<64)-1,(1<<63)+1), ((1<<63)+1,3), (2**68,5),
+                             (pow2(64),1),(pow2(101),3),(pow2(123),5),
+                             ((pow2(63)+1)*pow2(192),13), (pow2(392),3),
+                             (pow2(-16445)*3,pow2(-16445)*2),
+                             (pow2(-16382),pow2(-16445)*3),
+                             (pow2(-16382)*2,pow2(-16382)+pow2(-16445))]:
+                    for a, b in [(1,1),(-1,1),(1,-1),(-1,-1)]:
+                        u, v = Fraction(a*x),Fraction(b*y)
+                        denormal = any(z and abs(z) < pow2(-16382) for z in (u,v))
+                        for n, r, cc in steps(u,v,name=="FPREM1"):
+                            sw = 0x3000 | cc | (2 if denormal else 0)
+                            cases.add(name, f"{extended(u).hex()}/{extended(v).hex()} pass {n}", cw,
+                                      OTHER+LOAD+op*n+STATUS+STORE,
+                                      extended(u,negzero=a<0),extended(v),
+                                      result=extended(r,negzero=a<0), sw=sw)
+        for x, y, expected, status in [
+                (INF,extended(2),INDEFINITE,1), (extended(-2),ZERO,INDEFINITE,1),
+                (NEG_ZERO,INF,NEG_ZERO,0), (extended(2),INF,extended(2),0),
+                (QNAN,extended(1),QNAN,0), (extended(1),SNAN,QNAN,1),
+                (UNSUPPORTED,extended(1),INDEFINITE,1)]:
+            cases.add(name+" special", f"{x} {y}",0x37f,OTHER+LOAD+op+STATUS+STORE,x,y,
+                      result=expected,sw=0x3000|status,ignore=CS if status or x==QNAN else 0)
+
+    # Independent final-result oracle. Quotient low bits must not depend
+    # on where the implementation chooses to split a partial computation.
+    rng = random.Random(0x98f5)
+    for i in range(4096):
+        hi = 1 << 63
+        x = Fraction(hi | rng.getrandbits(63),hi)
+        y = Fraction(hi | rng.getrandbits(63),hi)
+        gap = rng.choice([-2,-1,0,1,2,31,32,62,63,64,65,95,96,127,189,255,511])
+        a = rng.randrange(-16000,15500)
+        x *= pow2(a+gap) * (-1 if i & 1 else 1)
+        y *= pow2(a) * (-1 if i & 2 else 1)
+        cw = rng.choice([0x7f,0x27f,0x37f]) | rng.randrange(4)<<10
+        for op, q in [("d9 f8 ",int(x/y)),("d9 f5 ",round(x/y))]:
+            count = sum(1 for _ in steps(x,y,op=="d9 f5 "))
+            cc = ((abs(q)&4)<<6) | ((abs(q)&2)<<13) | ((abs(q)&1)<<9)
+            cases.add("long significands", str(i), cw, OTHER+LOAD+op*count+STATUS+STORE,
+                      extended(x),extended(y),result=extended(x-q*y,negzero=x<0),sw=0x3000|cc)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--asan", action="store_true", help="also enable AddressSanitizer")
+    options = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
+    harness = root / "Tests/CoreBench/X87"
+    cases = Cases()
+    constant_rows(cases)
+    conversion_rows(cases)
+    status_rows(cases)
+    classification_rows(cases)
+    compare_rows(cases)
+    environment_rows(cases)
+    remainder_rows(cases)
+    ok = True
+    with tempfile.TemporaryDirectory(prefix="np2a-x87-ops-") as tmp:
+        for reference, name in [(False,"optimized"),(True,"reference")]:
+            machine = Path(tmp) / (name+"-machine")
+            machine.mkdir()
+            exe = bench["build"](Path(tmp)/name, reference, options.asan, harness)
+            ok &= cases.test(exe, machine, name)
+    if not ok:
+        raise SystemExit("x87 instruction mismatch")
+    print(f"x87: {len(cases.rows):,} guest programs passed in each build")
+
+
+if __name__ == "__main__":
+    main()

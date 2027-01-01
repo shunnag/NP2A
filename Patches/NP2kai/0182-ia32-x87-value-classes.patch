@@ -1,0 +1,89 @@
+Subject: ia32: classify live extended values for FXAM and saved tag words
+Upstream-Status: candidate for NP2kai; Neko Project 21/W rev108 beta 8 already separates denormals in FXAM
+
+What: Recognize both kinds of NaN, infinity, unsupported encodings,
+denormals, zero, normals and empty registers without arithmetic.
+Build the physical tag word from the current x87 data on environment
+stores. Keep the MMX view and compressed FXSAVE occupancy unchanged.
+
+Why: A zero produced by subtraction can still carry a valid tag and a
+quiet NaN was reported as a normal finite number. Restoring those tags
+changes the interpretation of live operands.
+
+Check: Test both signs of each class, empty ST(0), arithmetic results
+and the physical 2-bit fields written by FNSTENV.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -439,4 +439,27 @@
+ }
+ 
++/* Use the extended payload for nonempty registers. The internal tag
++ * is also used as an occupancy bit and is not updated on every ALU op.
++ * Values use the C3/C2/C0 encoding returned by FXAM. */
++enum FPU_Class {
++	FPU_Unsupported = 0,
++	FPU_NaN = FP_C0_FLAG,
++	FPU_Normal = FP_C2_FLAG,
++	FPU_Infinity = FP_C2_FLAG | FP_C0_FLAG,
++	FPU_Zero = FP_C3_FLAG,
++	FPU_Empty = FP_C3_FLAG | FP_C0_FLAG,
++	FPU_Denormal = FP_C3_FLAG | FP_C2_FLAG
++};
++
++static INLINE FPU_Class FPU_Classify(UINT reg) {
++	if (FPU_STAT.tag[reg] == TAG_Empty) return FPU_Empty;
++	const sw_extFloat80_t x = FPU_STAT.reg[reg].d;
++	const UINT exp = x.signExp & 0x7fff;
++	if (!exp) return x.signif ? FPU_Denormal : FPU_Zero;
++	if (!(x.signif >> 63)) return FPU_Unsupported;
++	if (exp != 0x7fff) return FPU_Normal;
++	return floatx80_is_inf(x) ? FPU_Infinity : FPU_NaN;
++}
++
+ static UINT16 FPU_GetTag(void)
+ {
+@@ -444,6 +467,13 @@
+ 
+ 	UINT16 tag = 0;
+-	for (i = 0; i < 8; i++)
+-		tag |= ((FPU_STAT.tag[i] & 3) << (2 * i));
++	for (i = 0; i < 8; i++) {
++		FP_TAG value = FPU_STAT.tag[i];
++		if (!FPU_STAT.mmxenable && value != TAG_Empty) {
++			const FPU_Class type = FPU_Classify(i);
++			value = type == FPU_Normal ? TAG_Valid :
++				type == FPU_Zero ? TAG_Zero : TAG_Weird;
++		}
++		tag |= (UINT16)(value << (2 * i));
++	}
+ 	return tag;
+ }
+@@ -898,25 +928,7 @@
+ static void FPU_FXAM(void) {
+ 	FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG);
+-	if (FPU_STAT.reg[FPU_STAT_TOP].d.signExp & 0x8000) {
++	if (FPU_STAT.reg[FPU_STAT_TOP].d.signExp & 0x8000)
+ 		FPU_STATUSWORD |= FP_C1_FLAG;
+-	}
+-
+-	if (FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty) {
+-		FPU_STATUSWORD |= FP_C3_FLAG;
+-		FPU_STATUSWORD |= FP_C0_FLAG;
+-	}
+-	else if (floatx80_is_nan(FPU_STAT.reg[FPU_STAT_TOP].d)) {
+-		FPU_STATUSWORD |= FP_C0_FLAG;
+-	}
+-	else if (floatx80_is_inf(FPU_STAT.reg[FPU_STAT_TOP].d)) {
+-		FPU_STATUSWORD |= FP_C2_FLAG;
+-		FPU_STATUSWORD |= FP_C0_FLAG;
+-	}
+-	else if (floatx80_eq(FPU_STAT.reg[FPU_STAT_TOP].d, c_double_to_floatx80(0.0))) {
+-		FPU_STATUSWORD |= FP_C3_FLAG;
+-	}
+-	else {
+-		FPU_STATUSWORD |= FP_C2_FLAG;
+-	}
++	FPU_STATUSWORD |= FPU_Classify(FPU_STAT_TOP);
+ }
+ 

@@ -125,6 +125,7 @@ jobs:
           Scripts/test-core-sse
           Scripts/test-core-pcmp
           Scripts/test-core-x87
+          Scripts/test-core-x87-ops
           Scripts/test-core-clocks
 
       - name: Compare the Release cores with and without optimisations

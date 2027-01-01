@@ -89,12 +89,6 @@
 
 #define FPU_WORKCLOCK	6
 
-#define PI		3.1415926535897932384626433832795
-#define L2E		1.4426950408889634073599246810019
-#define L2T		3.3219280948873623478703194294894
-#define LN2		0.6931471805599453094172321214582
-#define LG2		0.3010299956639811952137388947245
-
 static INLINE void FPU_SetCW(UINT16 cword)
 {
 	FPU_CTRLWORD = cword & 0x7FFF;
@@ -408,11 +402,8 @@ static void FPU_FBLD(UINT32 addr, UINT reg)
 	}
 
 	// 9byte目は符号のみ意味がある
-	if (bcdbuf.b[9] & 0x80) {
-		val = -val;
-	}
-
 	FPU_STAT.reg[reg].d = int64_to_floatx80(val);
+	if (bcdbuf.b[9] & 0x80) FPU_STAT.reg[reg].d.signExp |= 0x8000;
 }
 
 static INLINE void FPU_FLD_F32_EA(UINT32 addr) {
@@ -448,56 +439,91 @@ static void FPU_FST_F80(UINT32 addr) {
 	FPU_ST80(addr, FPU_STAT_TOP);
 }
 
-static INLINE void FPU_FST_I16(UINT32 addr) {
+static void FPU_pop(void);
+
+/* Return the status delta separately. A page fault on a store must not
+ * pop the stack or leave the next instruction in a different RC mode. */
+static INLINE SINT64 FPU_RoundInteger(UINT bytes, bool truncate, UINT16 *flags) {
+	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
+	const UINT exp = x.signExp & 0x7fff;
+	if (FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty || exp == 0x7fff ||
+	    (exp && !(x.signif >> 63))) {
+		*flags = FP_IE_FLAG;
+		if (FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty) *flags |= FP_SF_FLAG;
+		if (bytes == 2) return -32768;
+		if (bytes == 4) return -2147483647 - 1;
+		return -INT64_C(9223372036854775807) - 1;
+	}
 	FPU_SoftFloatBegin();
-	fpu_memorywrite_w(addr, (UINT16)floatx80_to_int16_np2(FPU_STAT.reg[FPU_STAT_TOP].d));
-	FPU_SoftFloatEnd();
+	SINT64 result;
+	if (bytes == 2)
+		result = truncate ? floatx80_to_int16_round_to_zero(x) : floatx80_to_int16_np2(x);
+	else if (bytes == 4)
+		result = truncate ? floatx80_to_int32_round_to_zero(x) : floatx80_to_int32_np2(x);
+	else
+		result = truncate ? floatx80_to_int64_round_to_zero(x) : floatx80_to_int64_np2(x);
+	*flags = 0;
+	if (softfloat_exceptionFlags & softfloat_flag_invalid) {
+		*flags = FP_IE_FLAG;
+	} else if (softfloat_exceptionFlags & softfloat_flag_inexact) {
+		*flags = FP_PE_FLAG;
+		/* C1 records a carry in the magnitude, also for negative inputs.
+		 * An exact integer has no fraction once exp reaches bias + 63. */
+		const UINT64 mag = result < 0 ? 0 - (UINT64)result : (UINT64)result;
+		if (exp < 0x3fff ? mag != 0 :
+		    exp < 0x403e && mag > (x.signif >> (0x403e - exp)))
+			*flags |= FP_C1_FLAG;
+	}
+	return result;
 }
 
-static INLINE void FPU_FST_I32(UINT32 addr) {
-	FPU_SoftFloatBegin();
-	fpu_memorywrite_d(addr, (UINT32)floatx80_to_int32_np2(FPU_STAT.reg[FPU_STAT_TOP].d));
-	FPU_SoftFloatEnd();
+static INLINE void FPU_StoreStatus(UINT16 flags) {
+	FPU_STATUSWORD = (FPU_STATUSWORD & ~FP_C1_FLAG) | flags;
+	if (flags & ~FPU_CTRLWORD & 0x3f)
+		FPU_STATUSWORD |= FP_ES_FLAG | FP_B_FLAG;
 }
 
-static INLINE void FPU_FST_I64(UINT32 addr) {
-	FPU_SoftFloatBegin();
-	fpu_memorywrite_q(addr, (UINT64)floatx80_to_int64_np2(FPU_STAT.reg[FPU_STAT_TOP].d));
-	FPU_SoftFloatEnd();
+static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool pop) {
+	UINT16 flags;
+	const SINT64 value = FPU_RoundInteger(bytes, truncate, &flags);
+	if (!(flags & ~FPU_CTRLWORD & FP_IE_FLAG)) {
+		if (bytes == 2) fpu_memorywrite_w(addr, (UINT16)value);
+		else if (bytes == 4) fpu_memorywrite_d(addr, (UINT32)value);
+		else fpu_memorywrite_q(addr, (UINT64)value);
+		if (pop) FPU_pop();
+	}
+	FPU_StoreStatus(flags);
 }
 
 static void FPU_FBST(UINT32 addr)
 {
-	SINT64 val;
 	REG80 bcdbuf = { 0 };
-	UINT i;
-
-	uint_fast8_t oldrnd = softfloat_roundingMode;
-	softfloat_roundingMode = softfloat_round_min;
-
-	FPU_SoftFloatBegin();
-	val = floatx80_to_int64(FPU_STAT.reg[FPU_STAT_TOP].d);
-
-	// 9byte目は符号のみ意味がある
-	if (val < 0)
-	{
-		bcdbuf.b[9] = 0x80;
-		val = -val;
+	UINT16 flags;
+	const SINT64 value = FPU_RoundInteger(8, false, &flags);
+	/* Check all eighteen digits after rounding. Avoid negating INT64_MIN. */
+	if (value <= -INT64_C(1000000000000000000) ||
+	    value >=  INT64_C(1000000000000000000))
+		flags = (flags & FP_SF_FLAG) | FP_IE_FLAG;
+	if (flags & FP_IE_FLAG) {
+		if (!(FPU_CTRLWORD & FP_IE_FLAG)) {
+			FPU_StoreStatus(flags);
+			return;
+		}
+		bcdbuf.b[9] = bcdbuf.b[8] = 0xff;
+		bcdbuf.b[7] = 0xc0;
+	} else {
+		/* Zero retains the sign of the source, even if rounded to zero. */
+		bcdbuf.b[9] = (FPU_STAT.reg[FPU_STAT_TOP].d.signExp >> 8) & 0x80;
+		UINT64 mag = value < 0 ? 0 - (UINT64)value : (UINT64)value;
+		for (UINT i = 0; i < 9; ++i) {
+			const UINT pair = (UINT)(mag % 100);
+			bcdbuf.b[i] = (UINT8)((pair / 10) * 16 + (pair % 10));
+			mag /= 100;
+		}
 	}
-
-	// 0〜8byte目の処理 BCD
-	for (i = 0; i < 9; i++) {
-		bcdbuf.b[i] = (UINT8)(val % 10);
-		val /= 10;
-		bcdbuf.b[i] |= (UINT8)(val % 10) << 4;
-		val /= 10;
-	}
-
-	// 80bitまとめて書き込み
 	fpu_memorywrite_f(addr, &bcdbuf);
-
-	softfloat_roundingMode = oldrnd;
-	FPU_SoftFloatEnd();
+	FPU_pop();
+	FPU_StoreStatus(flags);
 }
 
 
@@ -541,13 +567,71 @@ static void FPU_FLDCW(UINT32 addr)
 	FPU_SetCW(temp);
 }
 
+/* Use the extended payload for nonempty registers. The internal tag
+ * is also used as an occupancy bit and is not updated on every ALU op.
+ * Values use the C3/C2/C0 encoding returned by FXAM. */
+enum FPU_Class {
+	FPU_Unsupported = 0,
+	FPU_NaN = FP_C0_FLAG,
+	FPU_Normal = FP_C2_FLAG,
+	FPU_Infinity = FP_C2_FLAG | FP_C0_FLAG,
+	FPU_Zero = FP_C3_FLAG,
+	FPU_Empty = FP_C3_FLAG | FP_C0_FLAG,
+	FPU_Denormal = FP_C3_FLAG | FP_C2_FLAG
+};
+
+static INLINE FPU_Class FPU_Classify(UINT reg) {
+	if (FPU_STAT.tag[reg] == TAG_Empty) return FPU_Empty;
+	const sw_extFloat80_t x = FPU_STAT.reg[reg].d;
+	const UINT exp = x.signExp & 0x7fff;
+	if (!exp) return x.signif ? FPU_Denormal : FPU_Zero;
+	if (!(x.signif >> 63)) return FPU_Unsupported;
+	if (exp != 0x7fff) return FPU_Normal;
+	return floatx80_is_inf(x) ? FPU_Infinity : FPU_NaN;
+}
+
+/* Invalid, stack and denormal operand exceptions precede writeback.
+ * Return true when the instruction must leave its operands in place. */
+static INLINE bool FPU_OperandFault(UINT16 flags) {
+	FPU_STATUSWORD |= flags;
+	if (!(flags & ~FPU_CTRLWORD & 0x3f)) return false;
+	FPU_STATUSWORD |= FP_B_FLAG | FP_ES_FLAG;
+	return true;
+}
+
+/* Normalize a nonzero finite operand. The exponent stays biased, but
+ * can become negative for an extended denormal. */
+static INLINE int FPU_NormalizeFinite(sw_extFloat80_t *x) {
+	int exp = x->signExp & 0x7fff;
+	if (!exp) exp = 1;
+	while (!(x->signif >> 63)) {
+		x->signif <<= 1;
+		--exp;
+	}
+	return exp;
+}
+
+static INLINE sw_extFloat80_t FPU_Indefinite(void) {
+	sw_extFloat80_t value = { 0 };
+	value.signExp = 0xffff;
+	value.signif = UINT64_C(0xc000000000000000);
+	return value;
+}
+
 static UINT16 FPU_GetTag(void)
 {
 	UINT i;
 
 	UINT16 tag = 0;
-	for (i = 0; i < 8; i++)
-		tag |= ((FPU_STAT.tag[i] & 3) << (2 * i));
+	for (i = 0; i < 8; i++) {
+		FP_TAG value = FPU_STAT.tag[i];
+		if (!FPU_STAT.mmxenable && value != TAG_Empty) {
+			const FPU_Class type = FPU_Classify(i);
+			value = type == FPU_Normal ? TAG_Valid :
+				type == FPU_Zero ? TAG_Zero : TAG_Weird;
+		}
+		tag |= (UINT16)(value << (2 * i));
+	}
 	return tag;
 }
 /*
@@ -705,25 +789,30 @@ static void FPU_FLD1(void) {
 	FPU_prepush();
 	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(1.0);
 }
-static void FPU_FLDL2T(void) {
+/* Each positive constant lies between two adjacent extended values.
+ * Select the upper neighbor for RC=up, or for RC=nearest when the
+ * constant lies in the upper half. This ignores PC and raises no PE. */
+static INLINE void FPU_LoadConstant(UINT16 exp, UINT64 lower, bool nearestUp) {
 	FPU_prepush();
-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(L2T);
+	const UINT rc = (FPU_CTRLWORD >> 10) & 3;
+	FPU_STAT.reg[FPU_STAT_TOP].d.signExp = exp;
+	FPU_STAT.reg[FPU_STAT_TOP].d.signif = lower +
+		(rc == ROUND_Up || (rc == ROUND_Nearest && nearestUp));
+}
+static void FPU_FLDL2T(void) {
+	FPU_LoadConstant(0x4000, UINT64_C(0xd49a784bcd1b8afe), false);
 }
 static void FPU_FLDL2E(void) {
-	FPU_prepush();
-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(L2E);
+	FPU_LoadConstant(0x3fff, UINT64_C(0xb8aa3b295c17f0bb), true);
 }
 static void FPU_FLDPI(void) {
-	FPU_prepush();
-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(PI);
+	FPU_LoadConstant(0x4000, UINT64_C(0xc90fdaa22168c234), true);
 }
 static void FPU_FLDLG2(void) {
-	FPU_prepush();
-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(LG2);
+	FPU_LoadConstant(0x3ffd, UINT64_C(0x9a209a84fbcff798), true);
 }
 static void FPU_FLDLN2(void) {
-	FPU_prepush();
-	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(LN2);
+	FPU_LoadConstant(0x3ffe, UINT64_C(0xb17217f7d1cf79ab), true);
 }
 static void FPU_FLDZ(void) {
 	FPU_prepush();
@@ -804,47 +893,97 @@ static INLINE void FPU_FDIV_EA(UINT op1) {
 static INLINE void FPU_FDIVR_EA(UINT op1) {
 	FPU_FDIVR(op1, 8);
 }
-static void FPU_FPREM(void) {
-	sw_extFloat80_t val, div;
-	SINT64 qint;
-
-	FPU_SoftFloatBegin();
-	val = FPU_STAT.reg[FPU_STAT_TOP].d;
-	div = FPU_STAT.reg[FPU_ST(1)].d;
-	qint = floatx80_to_int64_round_to_zero(floatx80_div(val, div)); // int(被除数 / 除数) = 商
-
-	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_sub(val, floatx80_mul(int64_to_floatx80(qint), div)); // 被除数 - 商 x 除数 = 剰余
-	FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG);
-	if(qint & 4) FPU_STATUSWORD |= FP_C0_FLAG; // 商のbit2
-	if(qint & 2) FPU_STATUSWORD |= FP_C3_FLAG; // 商のbit1
-	if(qint & 1) FPU_STATUSWORD |= FP_C1_FLAG; // 商のbit0
-	// C2クリアで完了扱い
-	FPU_SoftFloatEnd();
+/* Work on integer significands. Dividing then rounding a host number
+ * loses quotient bits and raises PE even when the remainder is exact. */
+static void FPU_Remainder(bool nearest) {
+	const UINT st = FPU_STAT_TOP, other = FPU_ST(1);
+	const FPU_Class lhs = FPU_Classify(st), rhs = FPU_Classify(other);
+	sw_extFloat80_t x = FPU_STAT.reg[st].d, y = FPU_STAT.reg[other].d;
+	UINT16 cc = 0;
+	if (lhs == FPU_Empty || rhs == FPU_Empty ||
+	    lhs == FPU_Unsupported || rhs == FPU_Unsupported) {
+		const UINT16 stack = lhs == FPU_Empty || rhs == FPU_Empty ? FP_SF_FLAG : 0;
+		if (FPU_OperandFault(FP_IE_FLAG | stack)) return;
+		x = FPU_Indefinite();
+	} else if (lhs == FPU_NaN || rhs == FPU_NaN) {
+		/* Use SoftFloat only for its normal NaN propagation rules. */
+		FPU_SoftFloatBegin();
+		x = extF80_add(x, y);
+		if ((softfloat_exceptionFlags & softfloat_flag_invalid) &&
+		    FPU_OperandFault(FP_IE_FLAG)) return;
+	} else if (lhs == FPU_Infinity || rhs == FPU_Zero) {
+		if (FPU_OperandFault(FP_IE_FLAG)) return;
+		x = FPU_Indefinite();
+	} else {
+		if ((lhs == FPU_Denormal || rhs == FPU_Denormal) &&
+		    FPU_OperandFault(FP_DE_FLAG)) return;
+		if (lhs != FPU_Zero && rhs != FPU_Infinity) {
+			const int ex = FPU_NormalizeFinite(&x);
+			const int ey = FPU_NormalizeFinite(&y);
+			const int diff = ex - ey;
+			int exp = ex;
+			UINT16 sign = x.signExp & 0x8000;
+			UINT64 rem = x.signif;
+			UINT q = 0;
+			if (diff >= 0) {
+				/* A partial step removes 32..63 quotient bits, leaving
+				 * a multiple of 32 for later steps (including Q2..Q0). */
+				const int bits = diff < 64 ? diff : 32 + (diff & 31);
+				exp -= bits;
+				if (rem >= y.signif) {
+					rem -= y.signif;
+					q = 1;
+				}
+				for (int i = 0; i < bits; ++i) {
+					/* Compare 2*rem without a 65-bit temporary. Only
+					 * the low three bits of the unsigned quotient matter. */
+					const UINT64 gap = y.signif - rem;
+					q = (q << 1) | (rem >= gap);
+					rem = rem >= gap ? rem - gap : rem + rem;
+				}
+				if (diff >= 64) {
+					cc = FP_C2_FLAG;
+				} else if (nearest && (rem > y.signif - rem ||
+				           (rem == y.signif - rem && (q & 1)))) {
+					rem = y.signif - rem;
+					++q;
+					sign ^= 0x8000;
+				}
+			} else if (nearest && diff == -1 && rem > y.signif) {
+				/* 1/2 < |x/y| < 1. An exact half selects quotient zero. */
+				rem = y.signif - (rem - y.signif);
+				q = 1;
+				sign ^= 0x8000;
+			}
+			if (diff < 64) {
+				if (q & 4) cc |= FP_C0_FLAG;
+				if (q & 2) cc |= FP_C3_FLAG;
+				if (q & 1) cc |= FP_C1_FLAG;
+			}
+			if (!rem) {
+				exp = 0;
+			} else {
+				while (!(rem >> 63) && exp > 1) {
+					rem <<= 1;
+					--exp;
+				}
+				if (exp <= 0) {
+					/* Exact result on the extended subnormal grid. */
+					rem = exp <= -63 ? 0 : rem >> (1 - exp);
+					exp = 0;
+				} else if (!(rem >> 63)) exp = 0;
+			}
+			x.signif = rem;
+			x.signExp = sign | (UINT16)exp;
+		}
+	}
+	FPU_STAT.reg[st].d = x;
+	FPU_STAT.tag[st] = TAG_Valid;
+	FPU_STATUSWORD = (FPU_STATUSWORD & ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG)) | cc;
 }
 
-static void FPU_FPREM1(void) {
-	sw_extFloat80_t val, div, q;
-	SINT64 qint;
-	uint_fast8_t oldrnd = softfloat_roundingMode;
-
-	// IEEE 754 剰余　商を最も近い整数値とする。余りが負値になることが有り得る
-
-	FPU_SoftFloatBegin();
-	val = FPU_STAT.reg[FPU_STAT_TOP].d;
-	div = FPU_STAT.reg[FPU_ST(1)].d;
-	q = floatx80_add(floatx80_div(val, div), c_double_to_floatx80(0.5)); // floor(値 + 0.5)で四捨五入 厳密には負値の境界で違うが微々たる差として気にしないことにする。
-	softfloat_roundingMode = softfloat_round_min;
-	qint = floatx80_to_int64(q); // 四捨五入(被除数 / 除数) = 最も整数に近い商
-
-	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_sub(val, floatx80_mul(int64_to_floatx80(qint), div)); // 被除数 - 商 x 除数 = 剰余
-	FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG);
-	if(qint & 4) FPU_STATUSWORD |= FP_C0_FLAG; // 商のbit2
-	if(qint & 2) FPU_STATUSWORD |= FP_C3_FLAG; // 商のbit1
-	if(qint & 1) FPU_STATUSWORD |= FP_C1_FLAG; // 商のbit0
-	// C2クリアで完了扱い
-	softfloat_roundingMode = oldrnd;
-	FPU_SoftFloatEnd();
-}
+static void FPU_FPREM(void) { FPU_Remainder(false); }
+static void FPU_FPREM1(void) { FPU_Remainder(true); }
 
 // 数学関数
 static void FPU_FSIN(void) {
@@ -925,44 +1064,55 @@ static void FPU_FABS(void) {
 }
 
 // 比較
-static void FPU_FCOM(UINT st, UINT other) {
-	FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C2_FLAG | FP_C3_FLAG);
-	if (((FPU_STAT.tag[st] != TAG_Valid) && (FPU_STAT.tag[st] != TAG_Zero)) ||
-		((FPU_STAT.tag[other] != TAG_Valid) && (FPU_STAT.tag[other] != TAG_Zero)) ||
-		(floatx80_is_nan(FPU_STAT.reg[st].d) || floatx80_is_nan(FPU_STAT.reg[other].d))) {
-		FPU_STATUSWORD |= FP_C3_FLAG|FP_C2_FLAG|FP_C0_FLAG;
+static INLINE bool FPU_Compare(UINT st, UINT other, bool quiet, bool integer) {
+	const FPU_Class left = FPU_Classify(st);
+	const FPU_Class right = FPU_Classify(other);
+	sw_extFloat80_t x = FPU_STAT.reg[st].d;
+	sw_extFloat80_t y = FPU_STAT.reg[other].d;
+	FPU_STATUSWORD &= ~FP_C1_FLAG;
+	if (integer) {
+		CPU_FLAG &= ~(O_FLAG | S_FLAG | A_FLAG);
+		CPU_OV = 0;
 	}
-	else if (floatx80_eq(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d)) {
-		FPU_STATUSWORD |= FP_C3_FLAG;
+	UINT16 cc = FP_C0_FLAG | FP_C2_FLAG | FP_C3_FLAG;
+	if (left == FPU_Empty || right == FPU_Empty) {
+		if (FPU_OperandFault(FP_IE_FLAG | FP_SF_FLAG)) return false;
+	} else if (left == FPU_Unsupported || right == FPU_Unsupported) {
+		if (FPU_OperandFault(FP_IE_FLAG)) return false;
+	} else if (left == FPU_NaN || right == FPU_NaN) {
+		/* FUCOM tolerates quiet NaNs only. Bit 62 is the quiet bit. */
+		if ((!quiet || (left == FPU_NaN && !(x.signif & (UINT64_C(1) << 62))) ||
+		     (right == FPU_NaN && !(y.signif & (UINT64_C(1) << 62)))) &&
+		    FPU_OperandFault(FP_IE_FLAG)) return false;
+	} else {
+		if (left == FPU_Denormal || right == FPU_Denormal) {
+			if (FPU_OperandFault(FP_DE_FLAG)) return false;
+			if (left == FPU_Denormal && (x.signif >> 63)) x.signExp |= 1;
+			if (right == FPU_Denormal && (y.signif >> 63)) y.signExp |= 1;
+		}
+		cc = floatx80_eq(x, y) ? FP_C3_FLAG : floatx80_lt(x, y) ? FP_C0_FLAG : 0;
 	}
-	else if (floatx80_lt(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d)) {
-		FPU_STATUSWORD |= FP_C0_FLAG;
-	}
+	if (integer)
+		CPU_FLAGL = (CPU_FLAGL & ~(Z_FLAG | P_FLAG | C_FLAG)) | (cc >> 8);
+	else
+		FPU_STATUSWORD = (FPU_STATUSWORD & ~(FP_C3_FLAG | FP_C2_FLAG | FP_C0_FLAG)) | cc;
+	return true;
 }
-static void FPU_FCOMI(UINT st, UINT other) {
-	CPU_FLAGL &= ~(Z_FLAG|P_FLAG|C_FLAG);
-	if (((FPU_STAT.tag[st] != TAG_Valid) && (FPU_STAT.tag[st] != TAG_Zero)) ||
-		((FPU_STAT.tag[other] != TAG_Valid) && (FPU_STAT.tag[other] != TAG_Zero)) ||
-		(floatx80_is_nan(FPU_STAT.reg[st].d) || floatx80_is_nan(FPU_STAT.reg[other].d))) {
-		CPU_FLAGL |= Z_FLAG|P_FLAG|C_FLAG;
-	}
-	else if (floatx80_eq(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d)) {
-		CPU_FLAGL |= Z_FLAG;
-	}
-	else if (floatx80_lt(FPU_STAT.reg[st].d, FPU_STAT.reg[other].d)) {
-		CPU_FLAGL |= C_FLAG;
-	}
+
+static INLINE bool FPU_FCOM(UINT st, UINT other) {
+	return FPU_Compare(st, other, false, false);
 }
-static void FPU_FUCOM(UINT st, UINT other) {
-	// 例外絡みの挙動が違うがほぼ同じとしてスルー
-	FPU_FCOM(st, other);
+static INLINE bool FPU_FUCOM(UINT st, UINT other) {
+	return FPU_Compare(st, other, true, false);
 }
-static void FPU_FUCOMI(UINT st, UINT other) {
-	// 例外絡みの挙動が違うがほぼ同じとしてスルー
-	FPU_FCOMI(st, other);
+static INLINE bool FPU_FCOMI(UINT st, UINT other) {
+	return FPU_Compare(st, other, false, true);
 }
-static INLINE void FPU_FCOM_EA(UINT op1) {
-	FPU_FCOM(op1, 8);
+static INLINE bool FPU_FUCOMI(UINT st, UINT other) {
+	return FPU_Compare(st, other, true, true);
+}
+static INLINE bool FPU_FCOM_EA(UINT op1) {
+	return FPU_FCOM(op1, 8);
 }
 static void FPU_FTST(void) {
 	FPU_STAT.reg[8].d = c_double_to_floatx80(0.0);
@@ -1022,27 +1172,9 @@ static void FPU_FCMOVNU(UINT st, UINT other) {
 // 浮動小数点数操作
 static void FPU_FXAM(void) {
 	FPU_STATUSWORD &= ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG);
-	if (FPU_STAT.reg[FPU_STAT_TOP].d.signExp & 0x8000) {
+	if (FPU_STAT.reg[FPU_STAT_TOP].d.signExp & 0x8000)
 		FPU_STATUSWORD |= FP_C1_FLAG;
-	}
-
-	if (FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty) {
-		FPU_STATUSWORD |= FP_C3_FLAG;
-		FPU_STATUSWORD |= FP_C0_FLAG;
-	}
-	else if (floatx80_is_nan(FPU_STAT.reg[FPU_STAT_TOP].d)) {
-		FPU_STATUSWORD |= FP_C0_FLAG;
-	}
-	else if (floatx80_is_inf(FPU_STAT.reg[FPU_STAT_TOP].d)) {
-		FPU_STATUSWORD |= FP_C2_FLAG;
-		FPU_STATUSWORD |= FP_C0_FLAG;
-	}
-	else if (floatx80_eq(FPU_STAT.reg[FPU_STAT_TOP].d, c_double_to_floatx80(0.0))) {
-		FPU_STATUSWORD |= FP_C3_FLAG;
-	}
-	else {
-		FPU_STATUSWORD |= FP_C2_FLAG;
-	}
+	FPU_STATUSWORD |= FPU_Classify(FPU_STAT_TOP);
 }
 
 static void FPU_FXTRACT(void) {
@@ -1359,7 +1491,7 @@ static void EA_TREE(UINT op)
 			break;
 		case 3:	/* FCOMP (単精度実数) */
 			TRACEOUT(("FCOMP EA"));
-			FPU_FCOM_EA(FPU_STAT_TOP);
+			if (!FPU_FCOM_EA(FPU_STAT_TOP)) return;
 			FPU_pop();
 			break;
 		case 4:	/* FSUB (単精度実数) */
@@ -1426,7 +1558,7 @@ SF_ESC0(void)
 		case 3:	/* FCOMP */
 			TRACEOUT(("FCOMP"));
 			FPU_STATUSWORD &= ~FP_C1_FLAG;
-			FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub));
+			if (!FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub))) return;
 			FPU_pop();
 			break;
 		case 4:	/* FSUB */
@@ -1782,7 +1914,7 @@ SF_ESC2(void)
 			switch (sub) {
 			case 1: /* FUCOMPP */
 				TRACEOUT(("FUCOMPP"));
-				FPU_FUCOM(FPU_STAT_TOP,FPU_ST(1));
+				if (!FPU_FUCOM(FPU_STAT_TOP,FPU_ST(1))) return;
 				FPU_pop();
 				FPU_pop();
 				break;
@@ -1892,25 +2024,17 @@ SF_ESC3(void)
 			break;
 			
 		case 1:	/* FISTTP (DWORD) */
-			{
-				uint_fast8_t oldrnd = softfloat_roundingMode;
-				softfloat_roundingMode = softfloat_round_min;
-				FPU_FST_I32(madr);
-				softfloat_roundingMode = oldrnd;
-			}
-			FPU_pop();
+			FPU_StoreInteger(madr, 4, true, true);
 			break;
 			
 		case 2:	/* FIST (DWORD) */
 			TRACEOUT(("FIST"));
-			FPU_FST_I32(madr);
-			FPU_STATUSWORD &= ~FP_C1_FLAG;
+			FPU_StoreInteger(madr, 4, false, false);
 			break;
 			
 		case 3:	/* FISTP (DWORD) */
 			TRACEOUT(("FISTP"));
-			FPU_FST_I32(madr);
-			FPU_pop();
+			FPU_StoreInteger(madr, 4, false, true);
 			break;
 			
 		case 5:	/* FLD (拡張実数) */
@@ -1967,7 +2091,7 @@ SF_ESC4(void)
 			break;
 		case 3: /* FCOMP */
 			TRACEOUT(("ESC4: FCOMP"));
-			FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub));	
+			if (!FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub))) return;
 			FPU_pop();
 			break;
 		case 4:	/* FSUBR */
@@ -2047,7 +2171,7 @@ SF_ESC5(void)
 			break;
 		case 5:	/* FUCOMP */
 			TRACEOUT(("FUCOMP"));
-			FPU_FUCOM(FPU_STAT_TOP,FPU_ST(sub));
+			if (!FPU_FUCOM(FPU_STAT_TOP,FPU_ST(sub))) return;
 			FPU_pop();
 			break;
 
@@ -2063,13 +2187,7 @@ SF_ESC5(void)
 			FPU_FLD_F64(madr,FPU_STAT_TOP);
 			break;
 		case 1:	/* FISTTP (QWORD) */
-			{
-				uint_fast8_t oldrnd = softfloat_roundingMode;
-				softfloat_roundingMode = softfloat_round_min;
-				FPU_FST_I64(madr);
-				softfloat_roundingMode = oldrnd;
-			}
-			FPU_pop();
+			FPU_StoreInteger(madr, 8, true, true);
 			break;
 		case 2:	/* FST (倍精度実数) */
 			TRACEOUT(("FST double real"));
@@ -2130,14 +2248,14 @@ SF_ESC6(void)
 			break;
 		case 2:	/* FCOMP5 */
 			TRACEOUT(("FCOMP5"));
-			FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub));
+			if (!FPU_FCOM(FPU_STAT_TOP,FPU_ST(sub))) return;
 			break;
 		case 3: /* FCOMPP */
 			TRACEOUT(("FCOMPP"));
 			if(sub != 1) {
 				return;
 			}
-			FPU_FCOM(FPU_STAT_TOP,FPU_ST(1));
+			if (!FPU_FCOM(FPU_STAT_TOP,FPU_ST(1))) return;
 			FPU_pop(); // 下コードと合わせて2回pop
 			break;			
 		case 4:	/* FSUBRP */
@@ -2229,12 +2347,12 @@ SF_ESC7(void)
 			break;
 		case 5: /* FUCOMIP */
 			TRACEOUT(("ESC7: FUCOMIP"));
-			FPU_FUCOMI(FPU_STAT_TOP,FPU_ST(sub));	
+			if (!FPU_FUCOMI(FPU_STAT_TOP,FPU_ST(sub))) return;
 			FPU_pop();
 			break;
 		case 6: /* FCOMIP */
 			TRACEOUT(("ESC7: FCOMIP"));
-			FPU_FCOMI(FPU_STAT_TOP,FPU_ST(sub));	
+			if (!FPU_FCOMI(FPU_STAT_TOP,FPU_ST(sub))) return;
 			FPU_pop();
 			break;
 		default:
@@ -2249,23 +2367,15 @@ SF_ESC7(void)
 			FPU_FLD_I16(madr,FPU_STAT_TOP);
 			break;
 		case 1:	/* FISTTP (WORD) */
-			{
-				uint_fast8_t oldrnd = softfloat_roundingMode;
-				softfloat_roundingMode = softfloat_round_min;
-				FPU_FST_I16(madr);
-				softfloat_roundingMode = oldrnd;
-			}
-			FPU_pop();
+			FPU_StoreInteger(madr, 2, true, true);
 			break;
 		case 2:	/* FIST (WORD) */
 			TRACEOUT(("FIST SINT16"));
-			FPU_FST_I16(madr);
-			FPU_STATUSWORD &= ~FP_C1_FLAG;
+			FPU_StoreInteger(madr, 2, false, false);
 			break;
 		case 3:	/* FISTP (WORD) */
 			TRACEOUT(("FISTP SINT16"));
-			FPU_FST_I16(madr);
-			FPU_pop();
+			FPU_StoreInteger(madr, 2, false, true);
 			break;
 
 		case 4:	/* FBLD (BCD) */
@@ -2283,13 +2393,11 @@ SF_ESC7(void)
 		case 6:	/* FBSTP (BCD) */
 			TRACEOUT(("FBSTP packed BCD"));
 			FPU_FBST(madr);
-			FPU_pop();
 			break;
 
 		case 7:	/* FISTP (QWORD) */
 			TRACEOUT(("FISTP SINT64"));
-			FPU_FST_I64(madr);
-			FPU_pop();
+			FPU_StoreInteger(madr, 8, false, true);
 			break;
 
 		default:
