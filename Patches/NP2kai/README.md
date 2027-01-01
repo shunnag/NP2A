@@ -158,6 +158,10 @@
 | [0182](0182-ia32-x87-value-classes.patch) · [解説](0182-ia32-x87-value-classes.md) | バグ修正 | FXAM と環境保存で現在の数値から種類を判定 | Classify extended values for FXAM and saved physical register tags |
 | [0183](0183-ia32-x87-compare-flags.patch) · [解説](0183-ia32-x87-compare-flags.md) | バグ修正 | 非数の比較と FCOMI 後の分岐フラグを修正 | Distinguish unordered x87 comparisons and clear stale integer flags |
 | [0184](0184-ia32-x87-partial-remainder.patch) · [解説](0184-ia32-x87-partial-remainder.md) | バグ修正 | FPREM と FPREM1 の剰余、商の下位ビットと完了状態を修正 | Compute partial remainders and quotient bits without an intermediate rounded divide |
+| [0185](0185-ia32-x87-scale-exponent.patch) · [解説](0185-ia32-x87-scale-exponent.md) | バグ修正 | FSCALE で指数の整数部分を使い、拡張精度を維持 | Use the integral scale and retain the extended exponent range in FSCALE |
+| [0186](0186-ia32-x87-extract-exponent.patch) · [解説](0186-ia32-x87-extract-exponent.md) | バグ修正 | FXTRACT で非正規化数や符号付きゼロを正しく分離 | Split subnormal and exceptional FXTRACT operands into both stack results |
+| [0187](0187-ia32-x87-real-stores.patch) · [解説](0187-ia32-x87-real-stores.md) | バグ修正 | FST と FSTP で丸め状態を反映し、例外時の書き込みを抑止 | Report rounding on x87 real stores and preserve faulting operands |
+| [0188](0188-ia32-x87-store-rounding.patch) · [解説](0188-ia32-x87-store-rounding.md) | 高速化 | x87 の実数・整数保存時に丸めと状態語を同時に計算 | Compute rounding and status together on common x87 stores |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
@@ -166,6 +170,10 @@
 [コアの比較試験](../../Docs/ja/performance.md)で基準版から外す高速化パッチは `NNNN-perf-what.patch` と命名します。`Scripts/benchmark-core` はファイル名で対象を選びます。0011 の V30 修正と 0025 のシングルステップ修正は両方の版に入ります。
 
 [0028](0028-fmgen-quiet.patch) も高速化ですが、オプション音源の fmgen 用です。コアの比較では残し、[音源の比較](../../Scripts/benchmark-sound)では基準版から外します。
+
+[0188](0188-ia32-x87-store-rounding.md) は 0180・0187 の保存処理を 0106 有効時だけ短縮します。基準版では通常の変換を使います。単体で書き出す高速化パッチには含めません。
+
+0188 needs 0180 and 0187 and runs only with 0106 enabled. The reference build uses the ordinary conversion. The standalone export omits 0188.
 
 ## 上流に適用する / Standalone patch
 

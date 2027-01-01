@@ -10,6 +10,9 @@ bytes at offsets 10-11 in I386STAT even on identical executions. The
 same routine loads FRSTOR and FXRSTOR. Guest formats, cycle counts, and
 memory access order stay unchanged.
 
+Check: End the store hunk at FPU_ST80 so a later Kai real-store
+implementation can already be present. See 0187 for the overlap.
+
 --- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
 +++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
 @@ -257,13 +257,15 @@
@@ -29,7 +32,7 @@ memory access order stay unchanged.
  	FPU_STAT.reg[reg].d = c_float_to_floatx80(fpu_memoryread_f32(addr));
  }
  
-@@ -327,13 +329,15 @@
+@@ -327,9 +329,11 @@
  	FPU_FLD_I16(addr, 8);
  }
  
@@ -40,10 +43,6 @@ memory access order stay unchanged.
 +	REG80 value = { 0 };
 +	memcpy(value.b, FPU_STAT.reg[reg].b, sizeof(value.b));
 +	fpu_memorywrite_f(addr, &value);
- }
- 
- static void FPU_FST_F32(UINT32 addr) {
- 	fpu_memorywrite_f32(addr, floatx80_to_c_float(FPU_STAT.reg[FPU_STAT_TOP].d));
  }
  
 --- a/i386c/ia32/segments.c

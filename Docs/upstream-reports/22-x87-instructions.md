@@ -41,6 +41,41 @@ the signed BCD zeros and 18-digit overflow, both copies of OF, and the
 remainder of (2⁶⁴−1) divided by 3. An intermediate signed 64-bit quotient
 also cannot cover the full range of completed divisions.
 
+## Scaling and stores
+
+[0185](../../Patches/NP2kai/0185-ia32-x87-scale-exponent.patch) handles
+[FSCALE](https://www.felixcloutier.com/x86/fscale) by truncating the scale
+toward zero and changing the extended exponent directly. Set ST(0) = 1,
+ST(1) = 1.5. The result must be 2. With a scale of 1024 it remains finite.
+Check the significand as well, including PC=24. The exponent adjustment
+for an unmasked range exception on the register stack is 24,576.
+See the [Intel SDM, volume 1, chapter 8](https://cdrdv2-public.intel.com/874240/325462-090-sdm-vol-1-2abcd-3abcd-4.pdf#page=236).
+
+[0186](../../Patches/NP2kai/0186-ia32-x87-extract-exponent.patch) normalizes
+the operand of [FXTRACT](https://www.felixcloutier.com/x86/fxtract).
+For the least positive extended subnormal, expect +1 above −16445
+and DE set with exceptions masked. For −0, expect −0 above −infinity
+and ZE set. A separate sequence uses FSCALE and FSTP ST(1) after FXTRACT
+to recover the source, checking all ten bytes.
+
+[0187](../../Patches/NP2kai/0187-ia32-x87-real-stores.patch) preserves
+the rounded result and status for [FST and FSTP](https://www.felixcloutier.com/x86/fst:fstp).
+Storing 1 + 2⁻²⁴ in single precision at nearest-even gives 1 and PE.
+Rounding upward gives 1 + 2⁻²³, PE and C1. Unmasking precision still
+stores the rounded value. Unmasking invalid, overflow or underflow
+suppresses a faulting store and keeps TOP unchanged. Test the least
+subnormal in the destination format with and without UM set, too.
+Raw 80-bit payloads round-trip unchanged, including signaling NaNs.
+
+NP21/W rev108β8 also handles fractional scaling and signed zero on
+extraction. Check the extremes, stack exceptions, and the destination
+bytes after a suppressed store separately. These are source comparisons,
+without running the NP21/W binary.
+
+## Optional fast stores in NP2A
+
+[0188](../../Patches/NP2kai/0188-ia32-x87-store-rounding.patch) uses the retained and discarded bits once to compute the value, PE and C1. Only normalized values with headroom for the carry qualify. The general converter handles the rest. Apply this after 0180 and 0187 for use with 0106. The preceding fixes work independently of this optimisation.
+
 ## Reproducing
 
 ```sh
@@ -52,7 +87,8 @@ The [runner](../../Scripts/test-core-x87-ops) builds temporary cores with
 and without the performance patches. The independent oracles use 96 decimal
 digits for constants and exact integer ratios for the finite arithmetic.
 The tests include all eight TOP rotations in a 94-byte save/restore and
-8,192 long-significand remainder checks. Each program checks its stores
+8,192 long-significand remainder checks. Another 6,522 cases cover the
+store conversion boundaries, for 24,464 programs per build. Each checks its stores
 and the surrounding bytes. Hardware timing, delivery of a
 pending exception to an OS, and undocumented differences between
 coprocessor models are outside this test.

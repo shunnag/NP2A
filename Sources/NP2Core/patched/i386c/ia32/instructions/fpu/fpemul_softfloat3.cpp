@@ -427,18 +427,6 @@ static void FPU_ST80(UINT32 addr, UINT reg)
 	fpu_memorywrite_f(addr, &value);
 }
 
-static void FPU_FST_F32(UINT32 addr) {
-	fpu_memorywrite_f32(addr, floatx80_to_c_float(FPU_STAT.reg[FPU_STAT_TOP].d));
-}
-
-static void FPU_FST_F64(UINT32 addr) {
-	fpu_memorywrite_f64(addr, floatx80_to_c_double(FPU_STAT.reg[FPU_STAT_TOP].d));
-}
-
-static void FPU_FST_F80(UINT32 addr) {
-	FPU_ST80(addr, FPU_STAT_TOP);
-}
-
 static void FPU_pop(void);
 
 /* Return the status delta separately. A page fault on a store must not
@@ -483,7 +471,125 @@ static INLINE void FPU_StoreStatus(UINT16 flags) {
 		FPU_STATUSWORD |= FP_ES_FLAG | FP_B_FLAG;
 }
 
-static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool pop) {
+/* Report C1 only when rounding increases the magnitude. For an
+ * inexact finite result compare the stored magnitude with truncation
+ * at the same destination width, including gradual underflow. */
+static INLINE bool FPU_RealCarry(sw_extFloat80_t x, UINT64 bits, bool wide) {
+	const int places = wide ? 52 : 23;
+	const int bias = wide ? 1023 : 127;
+	const UINT64 infinity = (UINT64)(bias * 2 + 1) << places;
+	bits &= wide ? UINT64_C(0x7fffffffffffffff) : UINT64_C(0x7fffffff);
+	if (bits >= infinity) return bits == infinity;
+	const int exp = (int)(x.signExp & 0x7fff) - 0x3fff + bias;
+	if (exp > bias * 2) return false;
+	const int shift = 63 - places + (exp < 1 ? 1 - exp : 0);
+	const UINT64 chopped = (exp > 0 ? (UINT64)(exp - 1) << places : 0) +
+		(shift < 64 ? x.signif >> shift : 0);
+	return bits > chopped;
+}
+
+static void FPU_StoreRealGeneral(UINT32 addr, UINT bytes, bool pop) {
+	const bool empty = FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty;
+	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
+	const UINT exp = x.signExp & 0x7fff;
+	const bool wide = bytes == 8;
+	UINT16 flags = empty ? FP_IE_FLAG | FP_SF_FLAG : 0;
+	UINT64 bits = 0;
+	if (bytes != 10) {
+		if (empty || (exp && !(x.signif >> 63))) {
+			flags |= FP_IE_FLAG;
+			bits = wide ? UINT64_C(0xfff8000000000000) : UINT64_C(0xffc00000);
+		} else {
+			FPU_SoftFloatBegin();
+			if (wide) {
+				const double d = floatx80_to_c_double(x);
+				memcpy(&bits, &d, sizeof(d));
+			} else {
+				const float f = floatx80_to_c_float(x);
+				UINT32 word;
+				memcpy(&word, &f, sizeof(f));
+				bits = word;
+			}
+			const UINT raised = softfloat_exceptionFlags;
+			if (raised & softfloat_flag_invalid) flags |= FP_IE_FLAG;
+			if (raised & softfloat_flag_overflow) flags |= FP_OE_FLAG;
+			/* An unmasked tiny store traps even on an exact denormal. */
+			if ((raised & softfloat_flag_underflow) ||
+			    (!(FPU_CTRLWORD & FP_UE_FLAG) && x.signif &&
+			     exp < (UINT)(0x4000 - (wide ? 1023 : 127))))
+				flags |= FP_UE_FLAG;
+			if (raised & softfloat_flag_inexact) {
+				flags |= FP_PE_FLAG;
+				if (FPU_RealCarry(x, bits, wide)) flags |= FP_C1_FLAG;
+			}
+		}
+	}
+	if (flags & ~FPU_CTRLWORD & (FP_IE_FLAG | FP_OE_FLAG | FP_UE_FLAG)) {
+		/* A suppressed store reports no precision loss or carry. */
+		FPU_StoreStatus(flags & ~(FP_PE_FLAG | FP_C1_FLAG));
+		return;
+	}
+	if (bytes == 4) fpu_memorywrite_d(addr, (UINT32)bits);
+	else if (bytes == 8) fpu_memorywrite_q(addr, bits);
+	else if (empty) {
+		REG80 value = { 0 };
+		value.b[9] = value.b[8] = 0xff;
+		value.b[7] = 0xc0;
+		fpu_memorywrite_f(addr, &value);
+	} else {
+		/* Extended stores transfer all ten bytes, including SNaNs. */
+		FPU_ST80(addr, FPU_STAT_TOP);
+	}
+	if (pop) FPU_pop();
+	FPU_StoreStatus(flags);
+}
+
+#ifdef NP2A_USE_X87_MATH
+/* The top bit of tail represents half a unit in chopped. Keep PE and
+ * C1 local so a memory fault still leaves the original status and TOP. */
+static INLINE bool FPU_StoreCarry(UINT64 chopped, UINT64 tail, bool negative, UINT rc) {
+	if (rc == ROUND_Nearest) {
+		const UINT64 half = UINT64_C(1) << 63;
+		return tail > half || (tail == half && (chopped & 1));
+	}
+	return tail && rc == (negative ? ROUND_Down : ROUND_Up);
+}
+
+static INLINE void FPU_StoreRounded(UINT64 tail, bool carry, bool pop) {
+	if (pop) FPU_pop();
+	FPU_StoreStatus((tail ? FP_PE_FLAG : 0) | (carry ? FP_C1_FLAG : 0));
+}
+#endif
+
+static INLINE void FPU_StoreReal(UINT32 addr, UINT bytes, bool pop) {
+#ifdef NP2A_USE_X87_MATH
+	if (bytes != 10) {
+		const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
+		const bool wide = bytes == 8;
+		const unsigned biased = (x.signExp & 0x7fff) - (wide ? 0x3c01 : 0x3f81);
+		if (biased < (wide ? 0x7fd : 0xfd) && (x.signif >> 63) &&
+		    FPU_STAT.tag[FPU_STAT_TOP] != TAG_Empty) {
+			/* A finite result away from overflow and underflow needs
+			 * only PE and the carry. Keep both local until the write. */
+			const UINT places = wide ? 52 : 23;
+			const UINT rc = (FPU_CTRLWORD >> 10) & 3;
+			const UINT64 chopped = x.signif >> (63 - places);
+			const UINT64 tail = x.signif << (1 + places);
+			const bool negative = (x.signExp >> 15) != 0;
+			const bool carry = FPU_StoreCarry(chopped, tail, negative, rc);
+			const UINT64 result = ((UINT64)negative << (wide ? 63 : 31)) |
+				(((UINT64)biased << places) + chopped + carry);
+			if (wide) fpu_memorywrite_q(addr, result);
+			else fpu_memorywrite_d(addr, (UINT32)result);
+			FPU_StoreRounded(tail, carry, pop);
+			return;
+		}
+	}
+#endif
+	FPU_StoreRealGeneral(addr, bytes, pop);
+}
+
+static void FPU_StoreIntegerGeneral(UINT32 addr, UINT bytes, bool truncate, bool pop) {
 	UINT16 flags;
 	const SINT64 value = FPU_RoundInteger(bytes, truncate, &flags);
 	if (!(flags & ~FPU_CTRLWORD & FP_IE_FLAG)) {
@@ -493,6 +599,28 @@ static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool
 		if (pop) FPU_pop();
 	}
 	FPU_StoreStatus(flags);
+}
+
+static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool pop) {
+#ifdef NP2A_USE_X87_MATH
+	/* Leave space for a sign bit and a possible rounding carry. */
+	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
+	const UINT exp = (x.signExp & 0x7fff) - 0x3fff;
+	if (exp < 8 * bytes - 2 && (x.signif >> 63) && FPU_STAT.tag[FPU_STAT_TOP] != TAG_Empty) {
+		const UINT64 chopped = x.signif >> (63 - exp);
+		const UINT64 tail = x.signif << (1 + exp);
+		const bool negative = (x.signExp >> 15) != 0;
+		const UINT rc = truncate ? ROUND_Chop : (FPU_CTRLWORD >> 10) & 3;
+		const bool carry = FPU_StoreCarry(chopped, tail, negative, rc);
+		const UINT64 value = negative ? 0 - (chopped + carry) : chopped + carry;
+		if (bytes == 2) fpu_memorywrite_w(addr, (UINT16)value);
+		else if (bytes == 4) fpu_memorywrite_d(addr, (UINT32)value);
+		else fpu_memorywrite_q(addr, value);
+		FPU_StoreRounded(tail, carry, pop);
+		return;
+	}
+#endif
+	FPU_StoreIntegerGeneral(addr, bytes, truncate, pop);
 }
 
 static void FPU_FBST(UINT32 addr)
@@ -615,6 +743,13 @@ static INLINE sw_extFloat80_t FPU_Indefinite(void) {
 	sw_extFloat80_t value = { 0 };
 	value.signExp = 0xffff;
 	value.signif = UINT64_C(0xc000000000000000);
+	return value;
+}
+
+static INLINE sw_extFloat80_t FPU_SignedInfinity(UINT16 sign) {
+	sw_extFloat80_t value = { 0 };
+	value.signExp = (sign & 0x8000) | 0x7fff;
+	value.signif = UINT64_C(1) << 63;
 	return value;
 }
 
@@ -1053,8 +1188,130 @@ static void FPU_FYL2XP1(void) {
 	FPU_STAT.reg[FPU_ST(1)].d = floatx80_mul(FPU_STAT.reg[FPU_ST(1)].d, c_double_to_floatx80(log(floatx80_to_c_double(FPU_STAT.reg[FPU_STAT_TOP].d) + 1.0) / log(2.0)));
 	FPU_pop();
 }
+/* Scale an extended significand directly. PC does not affect FSCALE.
+ * Only a shift into the denormal range can discard significand bits. */
+static void FPU_ScaleExponent(sw_extFloat80_t *x, int exponent) {
+	const UINT16 sign = x->signExp & 0x8000;
+	const UINT rc = (FPU_CTRLWORD >> 10) & 3;
+	const bool away = rc == (sign ? ROUND_Down : ROUND_Up);
+	if (exponent >= 0x7fff) {
+		if (!(FPU_CTRLWORD & FP_OE_FLAG)) {
+			FPU_STATUSWORD |= FP_OE_FLAG | FP_ES_FLAG | FP_B_FLAG;
+			exponent -= 24576;
+			if (exponent >= 0x7fff) {
+				*x = FPU_SignedInfinity(sign);
+				return;
+			}
+		} else {
+			FPU_STATUSWORD |= FP_OE_FLAG | FP_PE_FLAG;
+			if (!(FPU_CTRLWORD & FP_PE_FLAG)) FPU_STATUSWORD |= FP_B_FLAG | FP_ES_FLAG;
+			if (rc == ROUND_Nearest || away) {
+				FPU_STATUSWORD |= FP_C1_FLAG;
+				*x = FPU_SignedInfinity(sign);
+				return;
+			}
+			x->signif = UINT64_MAX;
+			exponent = 0x7ffe;
+		}
+	} else if (exponent <= 0) {
+		if (!(FPU_CTRLWORD & FP_UE_FLAG)) {
+			FPU_STATUSWORD |= FP_UE_FLAG | FP_ES_FLAG | FP_B_FLAG;
+			exponent += 24576;
+			if (exponent <= 0) {
+				x->signif = 0;
+				exponent = 0;
+			}
+		} else {
+			const UINT shift = (UINT)(1 - exponent);
+			const UINT64 sig = x->signif;
+			UINT64 kept = shift < 64 ? sig >> shift : 0;
+			const bool half = shift <= 64 && ((sig >> (shift - 1)) & 1);
+			const bool tail = shift > 64 || (sig & ((UINT64_C(1) << (shift - 1)) - 1));
+			if (half || tail) {
+				FPU_STATUSWORD |= FP_UE_FLAG | FP_PE_FLAG;
+				if (!(FPU_CTRLWORD & FP_PE_FLAG)) FPU_STATUSWORD |= FP_B_FLAG | FP_ES_FLAG;
+				if (away || (rc == ROUND_Nearest && half && (tail || (kept & 1)))) {
+					FPU_STATUSWORD |= FP_C1_FLAG;
+					++kept;
+				}
+			}
+			x->signif = kept;
+			exponent = (int)(kept >> 63);
+		}
+	}
+	x->signExp = sign | (UINT16)exponent;
+}
+
+static void FPU_FXTRACT(void) {
+	const UINT st = FPU_STAT_TOP;
+	const FPU_Class type = FPU_Classify(st);
+	const bool full = FPU_STAT.tag[(st + 7) & 7] != TAG_Empty;
+	sw_extFloat80_t frac = FPU_STAT.reg[st].d, exp;
+	if (full || type == FPU_Empty || type == FPU_Unsupported) {
+		const UINT16 stack = full || type == FPU_Empty ? FP_SF_FLAG : 0;
+		if (full) FPU_STATUSWORD |= FP_C1_FLAG;
+		if (FPU_OperandFault(FP_IE_FLAG | stack)) return;
+		frac = exp = FPU_Indefinite();
+	} else if (type == FPU_NaN) {
+		if (!(frac.signif & (UINT64_C(1) << 62)) && FPU_OperandFault(FP_IE_FLAG)) return;
+		frac.signif |= UINT64_C(1) << 62;
+		exp = frac;
+	} else if (type == FPU_Infinity) {
+		exp = FPU_SignedInfinity(0);
+	} else if (type == FPU_Zero) {
+		/* Retain the sign of zero in the significand. */
+		if (FPU_OperandFault(FP_ZE_FLAG)) return;
+		exp = FPU_SignedInfinity(0x8000);
+	} else {
+		if (type == FPU_Denormal && FPU_OperandFault(FP_DE_FLAG)) return;
+		exp = int32_to_floatx80(FPU_NormalizeFinite(&frac) - 0x3fff);
+		frac.signExp = (frac.signExp & 0x8000) | 0x3fff;
+	}
+	FPU_STAT.reg[st].d = exp;
+	FPU_STAT.tag[st] = TAG_Valid;
+	FPU_push(frac);
+	if (full) FPU_STATUSWORD |= FP_C1_FLAG;
+}
+
 static void FPU_FSCALE(void) {
-	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_mul(FPU_STAT.reg[FPU_STAT_TOP].d, c_double_to_floatx80(pow(2.0, floatx80_to_c_double(FPU_STAT.reg[FPU_ST(1)].d))));
+	const UINT st = FPU_STAT_TOP, other = FPU_ST(1);
+	const FPU_Class lhs = FPU_Classify(st), rhs = FPU_Classify(other);
+	sw_extFloat80_t x = FPU_STAT.reg[st].d;
+	const sw_extFloat80_t y = FPU_STAT.reg[other].d;
+	if (lhs == FPU_Empty || rhs == FPU_Empty ||
+	    lhs == FPU_Unsupported || rhs == FPU_Unsupported) {
+		const UINT16 stack = lhs == FPU_Empty || rhs == FPU_Empty ? FP_SF_FLAG : 0;
+		if (FPU_OperandFault(FP_IE_FLAG | stack)) return;
+		x = FPU_Indefinite();
+	} else if (lhs == FPU_NaN || rhs == FPU_NaN) {
+		FPU_SoftFloatBegin();
+		x = extF80_add(x, y);
+		if ((softfloat_exceptionFlags & softfloat_flag_invalid) &&
+		    FPU_OperandFault(FP_IE_FLAG)) return;
+	} else {
+		if ((lhs == FPU_Denormal || rhs == FPU_Denormal) &&
+		    FPU_OperandFault(FP_DE_FLAG)) return;
+		const bool negative = (y.signExp & 0x8000) != 0;
+		if (rhs == FPU_Infinity) {
+			if (lhs == (negative ? FPU_Infinity : FPU_Zero)) {
+				if (FPU_OperandFault(FP_IE_FLAG)) return;
+				x = FPU_Indefinite();
+			} else if (negative) {
+				x.signif = 0;
+				x.signExp &= 0x8000;
+			} else x = FPU_SignedInfinity(x.signExp);
+		} else if (lhs != FPU_Infinity && lhs != FPU_Zero) {
+			const int exp = FPU_NormalizeFinite(&x);
+			const int power = (int)(y.signExp & 0x7fff) - 0x3fff;
+			/* Truncate toward zero. A magnitude of at least 65536
+			 * exceeds even a wrapped extended exponent by a wide margin. */
+			const int n = power < 0 ? 0 : power >= 16 ? 65536 :
+				(int)(y.signif >> (63 - power));
+			FPU_ScaleExponent(&x, negative ? exp - n : exp + n);
+		}
+	}
+	FPU_STAT.reg[st].d = x;
+	FPU_STAT.tag[st] = TAG_Valid;
 }
 static void FPU_FCHS(void) {
 	FPU_STAT.reg[FPU_STAT_TOP].b[9] ^= 0x80;
@@ -1177,16 +1434,6 @@ static void FPU_FXAM(void) {
 	FPU_STATUSWORD |= FPU_Classify(FPU_STAT_TOP);
 }
 
-static void FPU_FXTRACT(void) {
-	SINT32 expval;
-	sw_extFloat80_t fracval;
-
-	fracval = FPU_STAT.reg[FPU_STAT_TOP].d;
-	expval = (SINT32)((UINT16)fracval.signExp & 0x7FFF) - 0x3FFF; // 指数部分を抽出、バイアス分を引く
-	fracval.signExp = (SINT16)(((UINT16)fracval.signExp & 0x8000) | 0x3FFF); // 符号は残し、指数部分を0x3FFF（バイアス分=0）にして仮数だけにする
-	FPU_STAT.reg[FPU_STAT_TOP].d = int64_to_floatx80(expval); // 指数の書き込み
-	FPU_push(fracval); // 仮数のpush
-}
 
 // 環境ロード・ストア
 static void FPU_FSTENV(UINT32 addr)
@@ -1835,14 +2082,12 @@ SF_ESC1(void)
 
 		case 2:	/* FST (単精度実数) */
 			TRACEOUT(("FST float"));
-			FPU_FST_F32(madr);
-			FPU_STATUSWORD &= ~FP_C1_FLAG;
+			FPU_StoreReal(madr, 4, false);
 			break;
 
 		case 3:	/* FSTP (単精度実数) */
 			TRACEOUT(("FSTP float"));
-			FPU_FST_F32(madr);
-			FPU_pop();
+			FPU_StoreReal(madr, 4, true);
 			break;
 
 		case 4:	/* FLDENV */
@@ -2045,8 +2290,7 @@ SF_ESC3(void)
 			
 		case 7:	/* FSTP (拡張実数) */
 			TRACEOUT(("FSTP 80 Bits Real"));
-			FPU_FST_F80(madr);
-			FPU_pop();
+			FPU_StoreReal(madr, 10, true);
 			break;
 
 		default:
@@ -2191,13 +2435,11 @@ SF_ESC5(void)
 			break;
 		case 2:	/* FST (倍精度実数) */
 			TRACEOUT(("FST double real"));
-			FPU_FST_F64(madr);
-			FPU_STATUSWORD &= ~FP_C1_FLAG;
+			FPU_StoreReal(madr, 8, false);
 			break;
 		case 3:	/* FSTP (倍精度実数) */
 			TRACEOUT(("FSTP double real"));
-			FPU_FST_F64(madr);
-			FPU_pop();
+			FPU_StoreReal(madr, 8, true);
 			break;
 		case 4:	/* FRSTOR */
 			TRACEOUT(("FRSTOR"));

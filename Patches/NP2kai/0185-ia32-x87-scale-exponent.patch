@@ -1,0 +1,136 @@
+Subject: ia32: truncate the FSCALE exponent and keep all extended significand bits
+Upstream-Status: candidate for NP2kai; Neko Project 21/W rev108 beta 8 also handles fractional scales
+
+What: Shift the biased exponent by the integer part of ST(1). Handle
+signed zeros, exceptional inputs, directed subnormal rounding and the
+24576 adjustment for unmasked register overflow or underflow. Never
+change the control word or the scale operand.
+
+Why: Computing pow(2, 1.5) scales 1 by sqrt(8) instead of 2. A binary64
+factor also becomes infinite at an ordinary extended exponent of 1024.
+
+Check: Use positive and negative half-integers, all rounding modes and
+precisions, scales beyond binary64, exact and inexact subnormals, and
+masked and unmasked range errors. Compare both operands and status.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -485,8 +485,15 @@
+ static INLINE sw_extFloat80_t FPU_Indefinite(void) {
+ 	sw_extFloat80_t value = { 0 };
+ 	value.signExp = 0xffff;
+ 	value.signif = UINT64_C(0xc000000000000000);
++	return value;
++}
++
++static INLINE sw_extFloat80_t FPU_SignedInfinity(UINT16 sign) {
++	sw_extFloat80_t value = { 0 };
++	value.signExp = (sign & 0x8000) | 0x7fff;
++	value.signif = UINT64_C(1) << 63;
+ 	return value;
+ }
+ 
+ static UINT16 FPU_GetTag(void)
+@@ -896,10 +903,101 @@
+ static void FPU_FYL2XP1(void) {
+ 	FPU_STAT.reg[FPU_ST(1)].d = floatx80_mul(FPU_STAT.reg[FPU_ST(1)].d, c_double_to_floatx80(log(floatx80_to_c_double(FPU_STAT.reg[FPU_STAT_TOP].d) + 1.0) / log(2.0)));
+ 	FPU_pop();
+ }
++/* Scale an extended significand directly. PC does not affect FSCALE.
++ * Only a shift into the denormal range can discard significand bits. */
++static void FPU_ScaleExponent(sw_extFloat80_t *x, int exponent) {
++	const UINT16 sign = x->signExp & 0x8000;
++	const UINT rc = (FPU_CTRLWORD >> 10) & 3;
++	const bool away = rc == (sign ? ROUND_Down : ROUND_Up);
++	if (exponent >= 0x7fff) {
++		if (!(FPU_CTRLWORD & FP_OE_FLAG)) {
++			FPU_STATUSWORD |= FP_OE_FLAG | FP_ES_FLAG | FP_B_FLAG;
++			exponent -= 24576;
++			if (exponent >= 0x7fff) {
++				*x = FPU_SignedInfinity(sign);
++				return;
++			}
++		} else {
++			FPU_STATUSWORD |= FP_OE_FLAG | FP_PE_FLAG;
++			if (!(FPU_CTRLWORD & FP_PE_FLAG)) FPU_STATUSWORD |= FP_B_FLAG | FP_ES_FLAG;
++			if (rc == ROUND_Nearest || away) {
++				FPU_STATUSWORD |= FP_C1_FLAG;
++				*x = FPU_SignedInfinity(sign);
++				return;
++			}
++			x->signif = UINT64_MAX;
++			exponent = 0x7ffe;
++		}
++	} else if (exponent <= 0) {
++		if (!(FPU_CTRLWORD & FP_UE_FLAG)) {
++			FPU_STATUSWORD |= FP_UE_FLAG | FP_ES_FLAG | FP_B_FLAG;
++			exponent += 24576;
++			if (exponent <= 0) {
++				x->signif = 0;
++				exponent = 0;
++			}
++		} else {
++			const UINT shift = (UINT)(1 - exponent);
++			const UINT64 sig = x->signif;
++			UINT64 kept = shift < 64 ? sig >> shift : 0;
++			const bool half = shift <= 64 && ((sig >> (shift - 1)) & 1);
++			const bool tail = shift > 64 || (sig & ((UINT64_C(1) << (shift - 1)) - 1));
++			if (half || tail) {
++				FPU_STATUSWORD |= FP_UE_FLAG | FP_PE_FLAG;
++				if (!(FPU_CTRLWORD & FP_PE_FLAG)) FPU_STATUSWORD |= FP_B_FLAG | FP_ES_FLAG;
++				if (away || (rc == ROUND_Nearest && half && (tail || (kept & 1)))) {
++					FPU_STATUSWORD |= FP_C1_FLAG;
++					++kept;
++				}
++			}
++			x->signif = kept;
++			exponent = (int)(kept >> 63);
++		}
++	}
++	x->signExp = sign | (UINT16)exponent;
++}
++
+ static void FPU_FSCALE(void) {
+-	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_mul(FPU_STAT.reg[FPU_STAT_TOP].d, c_double_to_floatx80(pow(2.0, floatx80_to_c_double(FPU_STAT.reg[FPU_ST(1)].d))));
++	const UINT st = FPU_STAT_TOP, other = FPU_ST(1);
++	const FPU_Class lhs = FPU_Classify(st), rhs = FPU_Classify(other);
++	sw_extFloat80_t x = FPU_STAT.reg[st].d;
++	const sw_extFloat80_t y = FPU_STAT.reg[other].d;
++	if (lhs == FPU_Empty || rhs == FPU_Empty ||
++	    lhs == FPU_Unsupported || rhs == FPU_Unsupported) {
++		const UINT16 stack = lhs == FPU_Empty || rhs == FPU_Empty ? FP_SF_FLAG : 0;
++		if (FPU_OperandFault(FP_IE_FLAG | stack)) return;
++		x = FPU_Indefinite();
++	} else if (lhs == FPU_NaN || rhs == FPU_NaN) {
++		FPU_SoftFloatBegin();
++		x = extF80_add(x, y);
++		if ((softfloat_exceptionFlags & softfloat_flag_invalid) &&
++		    FPU_OperandFault(FP_IE_FLAG)) return;
++	} else {
++		if ((lhs == FPU_Denormal || rhs == FPU_Denormal) &&
++		    FPU_OperandFault(FP_DE_FLAG)) return;
++		const bool negative = (y.signExp & 0x8000) != 0;
++		if (rhs == FPU_Infinity) {
++			if (lhs == (negative ? FPU_Infinity : FPU_Zero)) {
++				if (FPU_OperandFault(FP_IE_FLAG)) return;
++				x = FPU_Indefinite();
++			} else if (negative) {
++				x.signif = 0;
++				x.signExp &= 0x8000;
++			} else x = FPU_SignedInfinity(x.signExp);
++		} else if (lhs != FPU_Infinity && lhs != FPU_Zero) {
++			const int exp = FPU_NormalizeFinite(&x);
++			const int power = (int)(y.signExp & 0x7fff) - 0x3fff;
++			/* Truncate toward zero. A magnitude of at least 65536
++			 * exceeds even a wrapped extended exponent by a wide margin. */
++			const int n = power < 0 ? 0 : power >= 16 ? 65536 :
++				(int)(y.signif >> (63 - power));
++			FPU_ScaleExponent(&x, negative ? exp - n : exp + n);
++		}
++	}
++	FPU_STAT.reg[st].d = x;
++	FPU_STAT.tag[st] = TAG_Valid;
+ }
+ static void FPU_FCHS(void) {
+ 	FPU_STAT.reg[FPU_STAT_TOP].b[9] ^= 0x80;
+ }

@@ -1,0 +1,104 @@
+Subject: ia32: reuse discarded bits for normal x87 stores in NP2A
+Upstream-Status: local, optional after 0180 and 0187 with 0106 enabled
+
+What: Produce the rounded magnitude and both PE and C1 from the same
+retained and discarded bits. Restrict the short path to normals that
+cannot overflow or underflow after rounding, and integers with an
+extra bit to spare. Leave all other cases to the scalar path.
+
+Why: Rechecking precision and carry after a separate conversion makes
+common single, double and integer stores more expensive. A fault must
+still leave TOP and the status word unchanged.
+
+Check: Run test-core-x87-ops in both builds with all rounding modes,
+signs, ties, exponent boundaries and unmasked precision. Compare the
+same guest instructions and cycles in x87-mem and x87-orbit.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -395,5 +395,5 @@
+ }
+ 
+-static INLINE void FPU_StoreReal(UINT32 addr, UINT bytes, bool pop) {
++static void FPU_StoreRealGeneral(UINT32 addr, UINT bytes, bool pop) {
+ 	const bool empty = FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty;
+ 	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
+@@ -451,5 +451,50 @@
+ }
+ 
+-static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool pop) {
++#ifdef NP2A_USE_X87_MATH
++/* The top bit of tail represents half a unit in chopped. Keep PE and
++ * C1 local so a memory fault still leaves the original status and TOP. */
++static INLINE bool FPU_StoreCarry(UINT64 chopped, UINT64 tail, bool negative, UINT rc) {
++	if (rc == ROUND_Nearest) {
++		const UINT64 half = UINT64_C(1) << 63;
++		return tail > half || (tail == half && (chopped & 1));
++	}
++	return tail && rc == (negative ? ROUND_Down : ROUND_Up);
++}
++
++static INLINE void FPU_StoreRounded(UINT64 tail, bool carry, bool pop) {
++	if (pop) FPU_pop();
++	FPU_StoreStatus((tail ? FP_PE_FLAG : 0) | (carry ? FP_C1_FLAG : 0));
++}
++#endif
++
++static INLINE void FPU_StoreReal(UINT32 addr, UINT bytes, bool pop) {
++#ifdef NP2A_USE_X87_MATH
++	if (bytes != 10) {
++		const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
++		const bool wide = bytes == 8;
++		const unsigned biased = (x.signExp & 0x7fff) - (wide ? 0x3c01 : 0x3f81);
++		if (biased < (wide ? 0x7fd : 0xfd) && (x.signif >> 63) &&
++		    FPU_STAT.tag[FPU_STAT_TOP] != TAG_Empty) {
++			/* A finite result away from overflow and underflow needs
++			 * only PE and the carry. Keep both local until the write. */
++			const UINT places = wide ? 52 : 23;
++			const UINT rc = (FPU_CTRLWORD >> 10) & 3;
++			const UINT64 chopped = x.signif >> (63 - places);
++			const UINT64 tail = x.signif << (1 + places);
++			const bool negative = (x.signExp >> 15) != 0;
++			const bool carry = FPU_StoreCarry(chopped, tail, negative, rc);
++			const UINT64 result = ((UINT64)negative << (wide ? 63 : 31)) |
++				(((UINT64)biased << places) + chopped + carry);
++			if (wide) fpu_memorywrite_q(addr, result);
++			else fpu_memorywrite_d(addr, (UINT32)result);
++			FPU_StoreRounded(tail, carry, pop);
++			return;
++		}
++	}
++#endif
++	FPU_StoreRealGeneral(addr, bytes, pop);
++}
++
++static void FPU_StoreIntegerGeneral(UINT32 addr, UINT bytes, bool truncate, bool pop) {
+ 	UINT16 flags;
+ 	const SINT64 value = FPU_RoundInteger(bytes, truncate, &flags);
+@@ -461,4 +506,26 @@
+ 	}
+ 	FPU_StoreStatus(flags);
++}
++
++static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool pop) {
++#ifdef NP2A_USE_X87_MATH
++	/* Leave space for a sign bit and a possible rounding carry. */
++	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
++	const UINT exp = (x.signExp & 0x7fff) - 0x3fff;
++	if (exp < 8 * bytes - 2 && (x.signif >> 63) && FPU_STAT.tag[FPU_STAT_TOP] != TAG_Empty) {
++		const UINT64 chopped = x.signif >> (63 - exp);
++		const UINT64 tail = x.signif << (1 + exp);
++		const bool negative = (x.signExp >> 15) != 0;
++		const UINT rc = truncate ? ROUND_Chop : (FPU_CTRLWORD >> 10) & 3;
++		const bool carry = FPU_StoreCarry(chopped, tail, negative, rc);
++		const UINT64 value = negative ? 0 - (chopped + carry) : chopped + carry;
++		if (bytes == 2) fpu_memorywrite_w(addr, (UINT16)value);
++		else if (bytes == 4) fpu_memorywrite_d(addr, (UINT32)value);
++		else fpu_memorywrite_q(addr, value);
++		FPU_StoreRounded(tail, carry, pop);
++		return;
++	}
++#endif
++	FPU_StoreIntegerGeneral(addr, bytes, truncate, pop);
+ }
+ 

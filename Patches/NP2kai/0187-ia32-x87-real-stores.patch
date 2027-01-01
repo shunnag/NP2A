@@ -1,0 +1,140 @@
+Subject: ia32: report x87 real conversion flags and suppress faulting stores
+Upstream-Status: candidate for NP2kai and Neko Project 21/W rev108 beta 8
+
+What: Convert before writing a short or long real. Publish the rounding
+carry and sticky flags after the write. For unmasked invalid, overflow
+or underflow preserve the operand, TOP and destination. An unmasked
+precision exception still commits the rounded value. Preserve raw
+extended payloads while handling empty ST(0) explicitly.
+
+Why: Discarding conversion flags breaks programs testing for loss of
+precision. A value that should trigger the handler must not replace
+the old destination or disappear from the stack.
+
+Check: Read back FNSTSW after FST and FSTP with both signs and all RC
+and PC settings. Include exact and inexact subnormals, exceptional
+values, empty operands and a sentinel around the destination.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -335,14 +335,2 @@
+ 
+-static void FPU_FST_F32(UINT32 addr) {
+-	fpu_memorywrite_f32(addr, floatx80_to_c_float(FPU_STAT.reg[FPU_STAT_TOP].d));
+-}
+-
+-static void FPU_FST_F64(UINT32 addr) {
+-	fpu_memorywrite_f64(addr, floatx80_to_c_double(FPU_STAT.reg[FPU_STAT_TOP].d));
+-}
+-
+-static void FPU_FST_F80(UINT32 addr) {
+-	FPU_ST80(addr, FPU_STAT_TOP);
+-}
+-
+ static void FPU_pop(void);
+@@ -389,2 +377,75 @@
+ 		FPU_STATUSWORD |= FP_ES_FLAG | FP_B_FLAG;
++}
++
++/* Report C1 only when rounding increases the magnitude. For an
++ * inexact finite result compare the stored magnitude with truncation
++ * at the same destination width, including gradual underflow. */
++static INLINE bool FPU_RealCarry(sw_extFloat80_t x, UINT64 bits, bool wide) {
++	const int places = wide ? 52 : 23;
++	const int bias = wide ? 1023 : 127;
++	const UINT64 infinity = (UINT64)(bias * 2 + 1) << places;
++	bits &= wide ? UINT64_C(0x7fffffffffffffff) : UINT64_C(0x7fffffff);
++	if (bits >= infinity) return bits == infinity;
++	const int exp = (int)(x.signExp & 0x7fff) - 0x3fff + bias;
++	if (exp > bias * 2) return false;
++	const int shift = 63 - places + (exp < 1 ? 1 - exp : 0);
++	const UINT64 chopped = (exp > 0 ? (UINT64)(exp - 1) << places : 0) +
++		(shift < 64 ? x.signif >> shift : 0);
++	return bits > chopped;
++}
++
++static INLINE void FPU_StoreReal(UINT32 addr, UINT bytes, bool pop) {
++	const bool empty = FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty;
++	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
++	const UINT exp = x.signExp & 0x7fff;
++	const bool wide = bytes == 8;
++	UINT16 flags = empty ? FP_IE_FLAG | FP_SF_FLAG : 0;
++	UINT64 bits = 0;
++	if (bytes != 10) {
++		if (empty || (exp && !(x.signif >> 63))) {
++			flags |= FP_IE_FLAG;
++			bits = wide ? UINT64_C(0xfff8000000000000) : UINT64_C(0xffc00000);
++		} else {
++			FPU_SoftFloatBegin();
++			if (wide) {
++				const double d = floatx80_to_c_double(x);
++				memcpy(&bits, &d, sizeof(d));
++			} else {
++				const float f = floatx80_to_c_float(x);
++				UINT32 word;
++				memcpy(&word, &f, sizeof(f));
++				bits = word;
++			}
++			const UINT raised = softfloat_exceptionFlags;
++			if (raised & softfloat_flag_invalid) flags |= FP_IE_FLAG;
++			if (raised & softfloat_flag_overflow) flags |= FP_OE_FLAG;
++			/* An unmasked tiny store traps even on an exact denormal. */
++			if ((raised & softfloat_flag_underflow) ||
++			    (!(FPU_CTRLWORD & FP_UE_FLAG) && x.signif &&
++			     exp < (UINT)(0x4000 - (wide ? 1023 : 127))))
++				flags |= FP_UE_FLAG;
++			if (raised & softfloat_flag_inexact) {
++				flags |= FP_PE_FLAG;
++				if (FPU_RealCarry(x, bits, wide)) flags |= FP_C1_FLAG;
++			}
++		}
++	}
++	if (flags & ~FPU_CTRLWORD & (FP_IE_FLAG | FP_OE_FLAG | FP_UE_FLAG)) {
++		/* A suppressed store reports no precision loss or carry. */
++		FPU_StoreStatus(flags & ~(FP_PE_FLAG | FP_C1_FLAG));
++		return;
++	}
++	if (bytes == 4) fpu_memorywrite_d(addr, (UINT32)bits);
++	else if (bytes == 8) fpu_memorywrite_q(addr, bits);
++	else if (empty) {
++		REG80 value = { 0 };
++		value.b[9] = value.b[8] = 0xff;
++		value.b[7] = 0xc0;
++		fpu_memorywrite_f(addr, &value);
++	} else {
++		/* Extended stores transfer all ten bytes, including SNaNs. */
++		FPU_ST80(addr, FPU_STAT_TOP);
++	}
++	if (pop) FPU_pop();
++	FPU_StoreStatus(flags);
+ }
+@@ -1618,4 +1679,3 @@
+ 			TRACEOUT(("FST float"));
+-			FPU_FST_F32(madr);
+-			FPU_STATUSWORD &= ~FP_C1_FLAG;
++			FPU_StoreReal(madr, 4, false);
+ 			break;
+@@ -1624,4 +1684,3 @@
+ 			TRACEOUT(("FSTP float"));
+-			FPU_FST_F32(madr);
+-			FPU_pop();
++			FPU_StoreReal(madr, 4, true);
+ 			break;
+@@ -1828,4 +1887,3 @@
+ 			TRACEOUT(("FSTP 80 Bits Real"));
+-			FPU_FST_F80(madr);
+-			FPU_pop();
++			FPU_StoreReal(madr, 10, true);
+ 			break;
+@@ -1974,4 +2032,3 @@
+ 			TRACEOUT(("FST double real"));
+-			FPU_FST_F64(madr);
+-			FPU_STATUSWORD &= ~FP_C1_FLAG;
++			FPU_StoreReal(madr, 8, false);
+ 			break;
+@@ -1979,4 +2036,3 @@
+ 			TRACEOUT(("FSTP double real"));
+-			FPU_FST_F64(madr);
+-			FPU_pop();
++			FPU_StoreReal(madr, 8, true);
+ 			break;

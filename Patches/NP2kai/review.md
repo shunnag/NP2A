@@ -175,6 +175,10 @@ Scripts/patch-upstream --check
 | [0182](0182-ia32-x87-value-classes.patch) | — | Scripts/test-core-x87-ops で符号付きゼロ、非数、非対応形式、空き状態、環境保存を照合。 |
 | [0183](0183-ia32-x87-compare-flags.patch) | 0182 | 0182 の分類を利用。Scripts/test-core-x87-ops で FCOM、FUCOM と整数フラグ版を比較。 |
 | [0184](0184-ia32-x87-partial-remainder.patch) | 0182 0183 | 0182・0183 の分類と例外処理を利用。Scripts/test-core-x87-ops で部分剰余と継続フラグを確認。 |
+| [0185](0185-ia32-x87-scale-exponent.patch) | 0182 0183 0184 | 0182～0184 の分類と正規化を利用。Scripts/test-core-x87-ops で指数、丸め方向と例外を照合。 |
+| [0186](0186-ia32-x87-extract-exponent.patch) | 0182 0183 0184 0185 | 0182～0185 の分類、正規化と無限大の生成を利用。Scripts/test-core-x87-ops で往復を照合。 |
+| [0187](0187-ia32-x87-real-stores.patch) | 0180 | 0180 の状態処理を利用。Scripts/test-core-x87-ops で FST、FSTP の全 3 幅と例外を照合。 |
+| [0188](0188-ia32-x87-store-rounding.patch) | 0180 0187 | 0106 有効時の追加最適化。Scripts/test-core-x87-ops と benchmark-core の x87-mem、x87-orbit で比較。 |
 
 ## IA-32のタスク・割り込み・例外
 

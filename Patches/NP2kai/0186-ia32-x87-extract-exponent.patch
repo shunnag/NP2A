@@ -1,0 +1,72 @@
+Subject: ia32: normalize FXTRACT subnormals and split exceptional operands
+Upstream-Status: candidate for NP2kai; compare Neko Project 21/W rev108 beta 8 signed zero handling
+
+What: Return the unbiased exponent and signed normalized significand.
+Preserve the sign of zero with a masked divide by zero and return
+positive infinity for the exponent of either infinity. Check stack
+capacity and unmasked exceptions before touching either destination.
+
+Why: Subtracting the bias from an exponent field of zero cannot
+recover the logarithm of an extended subnormal. Replacing the same
+field with the bias creates an unsupported encoding for zero.
+
+Check: Verify both outputs, TOP and exceptions, then round-trip values
+through FXTRACT, FSCALE and FSTP ST(1), down to the least subnormal.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -958,6 +958,37 @@
+ 	x->signExp = sign | (UINT16)exponent;
+ }
+ 
++static void FPU_FXTRACT(void) {
++	const UINT st = FPU_STAT_TOP;
++	const FPU_Class type = FPU_Classify(st);
++	const bool full = FPU_STAT.tag[(st + 7) & 7] != TAG_Empty;
++	sw_extFloat80_t frac = FPU_STAT.reg[st].d, exp;
++	if (full || type == FPU_Empty || type == FPU_Unsupported) {
++		const UINT16 stack = full || type == FPU_Empty ? FP_SF_FLAG : 0;
++		if (full) FPU_STATUSWORD |= FP_C1_FLAG;
++		if (FPU_OperandFault(FP_IE_FLAG | stack)) return;
++		frac = exp = FPU_Indefinite();
++	} else if (type == FPU_NaN) {
++		if (!(frac.signif & (UINT64_C(1) << 62)) && FPU_OperandFault(FP_IE_FLAG)) return;
++		frac.signif |= UINT64_C(1) << 62;
++		exp = frac;
++	} else if (type == FPU_Infinity) {
++		exp = FPU_SignedInfinity(0);
++	} else if (type == FPU_Zero) {
++		/* Retain the sign of zero in the significand. */
++		if (FPU_OperandFault(FP_ZE_FLAG)) return;
++		exp = FPU_SignedInfinity(0x8000);
++	} else {
++		if (type == FPU_Denormal && FPU_OperandFault(FP_DE_FLAG)) return;
++		exp = int32_to_floatx80(FPU_NormalizeFinite(&frac) - 0x3fff);
++		frac.signExp = (frac.signExp & 0x8000) | 0x3fff;
++	}
++	FPU_STAT.reg[st].d = exp;
++	FPU_STAT.tag[st] = TAG_Valid;
++	FPU_push(frac);
++	if (full) FPU_STATUSWORD |= FP_C1_FLAG;
++}
++
+ static void FPU_FSCALE(void) {
+ 	const UINT st = FPU_STAT_TOP, other = FPU_ST(1);
+ 	const FPU_Class lhs = FPU_Classify(st), rhs = FPU_Classify(other);
+@@ -1119,16 +1150,6 @@
+ 	FPU_STATUSWORD |= FPU_Classify(FPU_STAT_TOP);
+ }
+ 
+-static void FPU_FXTRACT(void) {
+-	SINT32 expval;
+-	sw_extFloat80_t fracval;
+-
+-	fracval = FPU_STAT.reg[FPU_STAT_TOP].d;
+-	expval = (SINT32)((UINT16)fracval.signExp & 0x7FFF) - 0x3FFF; // 指数部分を抽出、バイアス分を引く
+-	fracval.signExp = (SINT16)(((UINT16)fracval.signExp & 0x8000) | 0x3FFF); // 符号は残し、指数部分を0x3FFF（バイアス分=0）にして仮数だけにする
+-	FPU_STAT.reg[FPU_STAT_TOP].d = int64_to_floatx80(expval); // 指数の書き込み
+-	FPU_push(fracval); // 仮数のpush
+-}
+ 
+ // 環境ロード・ストア
+ static void FPU_FSTENV(UINT32 addr)

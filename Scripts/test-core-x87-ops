@@ -374,6 +374,193 @@ def remainder_rows(cases):
                       extended(x),extended(y),result=extended(x-q*y,negzero=x<0),sw=0x3000|cc)
 
 
+def scale_rows(cases):
+    def both(group, desc, cw, x, y, out, sw, ignored=0x4500):
+        cases.add(group, desc, cw, OTHER+LOAD+"d9 fd "+STATUS+"db e2 "+STORE+"db 3e 5000",
+                  x,y,result=out,sw=0x3000|sw,ignore=ignored,writes=[(80,y)])
+
+    negative_infinity = encode(1 << 63,0xffff)
+    for rc in range(4):
+        for pc in (0,2,3):
+            cw = 0x7f | pc << 8 | rc << 10
+            for sign in (1,-1):
+                # Last-bit payload. The signed integer part of the scale
+                # applies regardless of rounding direction or precision.
+                x = sign*(1+pow2(-63))
+                for y in (Fraction(3,2), Fraction(-3,2),Fraction(1,2),Fraction(-1,2),
+                          0,1,-1,1024,-1075,4096,-4096,16383,-16382):
+                    both("FSCALE",str(y),cw,extended(x),extended(y),
+                         extended(x*pow2(int(y))),0)
+                for y in (16384,65536,pow2(16000)):
+                    inf = rc==0 or rc==(2 if sign>0 else 1)
+                    val = encode((1<<63) if inf else (1<<64)-1,
+                                 (0x7fff if inf else 0x7ffe) | (0x8000 if sign<0 else 0))
+                    both("scale overflow",extended(y).hex(),cw,extended(x),extended(y),
+                         val,0x28 | (0x200 if inf else 0))
+                for n in (0,1,3,7):
+                    for y in (-16383,-16444,-16445,-16446,-16447,-65536):
+                        value = sign*(1+n*pow2(-63))
+                        raw = value*pow2(y+16445)
+                        r = round_rc(raw,rc)
+                        status = 0 if r==raw else 0x30 | (0x200 if abs(r)>abs(raw) else 0)
+                        both("scale underflow",str(y),cw,extended(value),extended(y),
+                             extended(r*pow2(-16445),negzero=sign<0),status)
+    for x,y,r,err in [(NEG_ZERO,INF,INDEFINITE,1),(negative_infinity,negative_infinity,INDEFINITE,1),
+                      (INF,extended(-1),INF,0), (NEG_ZERO,extended(4),NEG_ZERO,0),
+                      (NEG_ZERO,negative_infinity,NEG_ZERO,0), (extended(-1),INF,negative_infinity,0),
+                      (extended(-1),negative_infinity,NEG_ZERO,0), (QNAN,ZERO,QNAN,0),
+                      (extended(4),SNAN,QNAN,1), (UNSUPPORTED,ZERO,INDEFINITE,1),
+                      (encode(1,0),extended(16445),extended(1),2),
+                      (extended(1),encode(1,0),extended(1),2)]:
+        both("scale special",x.hex(),0x37f,x,y,r,err)
+        if err:
+            both("scale trap",x.hex(),0x37f^err,x,y,x,0x8080|err)
+    for y in (16384,-16383,20000,-21000):
+        delta = -24576 if y > 0 else 24576
+        fault = 8 if y > 0 else 16
+        both("scale trap",str(y),0x37f^fault,extended(-1),extended(y),
+             extended(-pow2(y+delta)),0x8080|fault)
+    for x, frac, power, err in [
+            (ZERO,ZERO,negative_infinity,4),(NEG_ZERO,NEG_ZERO,negative_infinity,4),
+            (INF,INF,INF,0),(negative_infinity,negative_infinity,INF,0),
+            (SNAN,QNAN,QNAN,1),(QNAN,QNAN,QNAN,0),(UNSUPPORTED,INDEFINITE,INDEFINITE,1),
+            (extended(-6),extended(Fraction(-3,2)),extended(2),0),
+            (encode(1,0),extended(1),extended(-16445),2),
+            (encode(3,0x8000),extended(Fraction(-3,2)),extended(-16444),2),
+            (encode(1 << 63,0),extended(1),extended(-16382),2)]:
+        cases.add("FXTRACT",x.hex(),0x37f,LOAD+"d9 f4 "+STATUS+STORE+"db 3e 5000",x,
+                  result=frac,sw=0x3000|err,writes=[(80,power)],ignore=0x4500)
+        if err:
+            cases.add("extract trap",x.hex(),0x37f^err,LOAD+"d9 f4 "+STATUS+"db e2 "+STORE,
+                      x,result=x,sw=0xb880|err,ignore=0x4500)
+    for exp in (-16445,-16444,-16383,-16382,-1024,-1,0,1,1024,16383):
+        for sign in (-1,1):
+            for n in (0,1,7,255):
+                payload = extended(sign*pow2(exp)*(1+n*pow2(-63)))
+                err = 2 if exp < -16382 else 0
+                cases.add("extract and scale",payload.hex(),0x37f,
+                          LOAD+"d9 f4 d9 fd dd d9 "+STATUS+STORE,
+                          payload,result=payload,sw=0x3800|err,ignore=0x4500)
+
+    for full in (False,True):
+        for unmask in (False,True):
+            init = "d9 ee "*8 if full else ""
+            check = "db e2 "+STORE+"db 3e 5000" if not unmask else "db e2"
+            sw = 0x41 | (0x200 if full else 0) | (0x8080 if unmask else 0x3800)
+            cases.add("extract stack", f"full={full}",0x37e if unmask else 0x37f,
+                      init+"d9 f4 "+STATUS+check,
+                      result=b"" if unmask else INDEFINITE,
+                      sw=sw,writes=[] if unmask else [(80,INDEFINITE)],ignore=0x4500)
+
+
+def real_store_rows(cases):
+    for size, place, bias, op in [(4,23,127,"d9"),(8,52,1023,"dd")]:
+        emin = 1-bias
+        unit = pow2(emin-place)
+        inf = (2*bias+1)<<place
+        signbit = 1 << (size*8-1)
+        indefinite = signbit | inf | (1 << (place-1))
+
+        def check(group, x, bits, flags, cw, pop, unmask=0):
+            source = x or b""
+            stop = bool(unmask & flags & 0x19)
+            output = b"" if stop else bits.to_bytes(size,"little")
+            stack = (7 if x else 0) + int(pop and not stop)
+            if stop:
+                flags &= 0x5f  # keep SF on stack underflow, suppress PE/C1
+            sw = ((stack & 7) << 11) | flags | (0x8080 if unmask & flags else 0)
+            code = (LOAD if x else "") + op + (" 1e " if pop else " 16 ")+"4000 "+STATUS+"db e2 "
+            writes = []
+            if (stop or not pop) and x:
+                code += "db 3e 5000"
+                writes.append((80,x))
+            cases.add(group, f"{op} {pop} {source.hex()}", cw ^ unmask, code, source,
+                      result=output, sw=sw, ignore=0x4500, writes=writes)
+
+        for pop in (False,True):
+            for x, bits, err in [(ZERO,0,0),(NEG_ZERO,signbit,0),(INF,inf,0),
+                                 (UNSUPPORTED,indefinite,1),(None,indefinite,0x41)]:
+                check("special stores",x,bits,err,0x37f,pop)
+                if err:
+                    check("invalid real traps",x,bits,err,0x37f,pop,1)
+            for x, err in [(QNAN,0),(SNAN,1)]:
+                payload = (int.from_bytes(x[:8],"little") >> (63-place)) & ((1<<place)-1)
+                bits = inf | (1 << (place-1)) | payload
+                check("special stores",x,bits,err,0x37f,pop)
+                if err:
+                    check("invalid real traps",x,bits,err,0x37f,pop,1)
+            for sign in (1,-1):
+                neg = signbit if sign<0 else 0
+                for rc in range(4):
+                    for pc in (0,2,3):
+                        cw = 0x7f | (pc<<8) | (rc<<10)
+                        for k in (0,1,2,3,4,5,6,7,8):
+                            x = sign*(1+k*pow2(-place-2))
+                            mag = abs(round_rc(x*pow2(place),rc))
+                            bits = neg | ((bias-1)<<place) + mag
+                            err = 0 if k%4==0 else 0x20 | (0x200 if mag>abs(x)*pow2(place) else 0)
+                            check("real rounding",extended(x),bits,err,cw,pop)
+                            if err:
+                                check("precision trap",extended(x),bits,err,cw,pop,32)
+                        for k in (1,2,3,4,5,6,7,11,100):
+                            x = sign*Fraction(k,4)
+                            mag = abs(round_rc(x,rc))
+                            err = 0 if mag==abs(x) else 0x30 | (0x200 if mag>abs(x) else 0)
+                            check("tiny real",extended(x*unit),neg|mag,err,cw,pop)
+                            check("underflow trap",extended(x*unit),0,16,cw,pop,16)
+                        overflow = extended(sign*pow2(bias+1))
+                        to_inf = rc==0 or rc==(2 if sign>0 else 1)
+                        check("real overflow",overflow,neg | (inf if to_inf else inf-1),
+                              0x28 | (0x200 if to_inf else 0),cw,pop)
+                        check("overflow trap",overflow,0,8,cw,pop,8)
+    for x in (SNAN,QNAN,UNSUPPORTED,NEG_ZERO,encode(1,0)):
+        cases.add("raw store", x.hex(), 0x37f, LOAD+STORE+STATUS,x,result=x,sw=0,ignore=0x4500)
+    cases.add("raw store", "empty",0x37f,STORE+STATUS,result=INDEFINITE,sw=0x841,ignore=0x4500)
+    cases.add("raw store", "empty trap",0x37e,STORE+STATUS+"db e2",sw=0x80c1,ignore=0x4500)
+
+
+def store_boundary_rows(cases):
+    """Exercise both sides of the optimized exponent cutoffs and carries."""
+    rng = random.Random(0x87a0)
+
+    def store(label, op, sig, exp, sign, rc, pc, scaled, output, rounded):
+        data = encode(sig, (exp + 16383) | (0x8000 if sign < 0 else 0))
+        cw = 0x7f | rc << 10 | pc << 8
+        sw = 0 if scaled == rounded else 0x20 | (0x200 if abs(rounded) > abs(scaled) else 0)
+        cases.add(label, f"{op} {data.hex()}", cw, LOAD+op+" 4000 "+STATUS, data,
+                  result=output, sw=sw, ignore=0x4500)
+
+    for sign in (-1,1):
+        for rc in range(4):
+            for pc in (0,2,3):
+                for size, place, bias, op in [(4,23,127,"d9 1e"),(8,52,1023,"dd 1e")]:
+                    for exp in (1-bias,2-bias,-1,0,1,bias-2,bias-1,bias):
+                        half = 1 << (62-place)
+                        for sig in (1<<63, (1<<63)+half, (1<<64)-half-1,
+                                    (1<<64)-half, (1<<64)-1, (1<<63)+rng.getrandbits(63)):
+                            scaled = sign * sig * pow2(place-63)
+                            rounded = round_rc(scaled, rc)
+                            if exp == bias and abs(rounded) == 1 << (place+1):
+                                continue  # overflow is covered separately
+                            bits = ((exp+bias-1) << place) + abs(rounded)
+                            if sign < 0:
+                                bits |= 1 << (8*size-1)
+                            store("real edges", op, sig, exp, sign, rc, pc, scaled,
+                                  bits.to_bytes(size, "little"), rounded)
+                for size, op, trunc in [(2,"df 1e","df 0e"), (4,"db 1e","db 0e"),
+                                        (8,"df 3e","dd 0e")]:
+                    for exp in (-1,0,1,8*size-4,8*size-3,8*size-2):
+                        half = 1 << (62-exp)
+                        for sig in (1<<63, max(1<<63,(1<<64)-half-1), (1<<64)-half,
+                                    (1<<64)-1, (1<<63)+rng.getrandbits(63)):
+                            scaled = sign * sig * pow2(exp-63)
+                            for code, rounded in ((op,round_rc(scaled,rc)), (trunc,int(scaled))):
+                                if rounded == 1 << (8*size-1):
+                                    continue  # invalid is covered separately
+                                store("integer edges", code, sig, exp, sign, rc, pc, scaled,
+                                      rounded.to_bytes(size, "little", signed=True), rounded)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--asan", action="store_true", help="also enable AddressSanitizer")
@@ -389,6 +576,9 @@ def main():
     compare_rows(cases)
     environment_rows(cases)
     remainder_rows(cases)
+    scale_rows(cases)
+    real_store_rows(cases)
+    store_boundary_rows(cases)
     ok = True
     with tempfile.TemporaryDirectory(prefix="np2a-x87-ops-") as tmp:
         for reference, name in [(False,"optimized"),(True,"reference")]:
