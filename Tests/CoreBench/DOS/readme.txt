@@ -1,4 +1,4 @@
-N98 8   PC-9800 DOS 検証プログラム
+N98 9   PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -36,6 +36,14 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
       描画設定は元に戻りません。テキスト DOS から実行してください。
   /L  /G と、斜線の途中で止めて次の点を打つ試験をします。青の
       末尾 768 バイトを退避し、検査後に戻します。
+  /H  第 9 版から。/G と、GDC の縦送りを調べます。標準テキスト
+      DOS でチャージャを切って使います。青プレーン末尾 768 バイト
+      を戻して再読します。図形文字の拡大を解除し、描画設定は残ります。
+      DGD の各行は左が 0、右が 1。FIGD、GCHRD、WDAT では先頭から
+      0, 20, 40, 80 ワード先の順に 4 語を表示します。RDAT は読み出した
+      2 語です。2 語目が 4242, 2424, 1818 なら縦送りは順に 20, 40, 80。
+      @ に続く 6 桁は次のアドレス、4 桁はマスク。+ は観測位置以外で
+      変化した語数です。RDAT は入力全体を調べます。値は合否の対象外。
   /C  16 色、EGC と 09A0h の状態読み出しに対応する PC-9821 用。
       標準のテキスト DOS で、チャージャが停止し EGC が互換モードの
       ときだけ使用します。/G と、モード変更の禁止、プレーンの保護を
@@ -90,6 +98,12 @@ inserted. Checks 17 IDs, single vs multi-track reads, VERIFY and
 a transfer one byte past the track. Expect HD+CHRN=0000010103 with
 END=30. Fixed disks skip /R. Only /W creates a file.
 /G changes video mode to planar 640 x 400 and tests off-screen VRAM.
+/H adds four DGD pairs to /G. Start in text DOS with the charger off.
+Restores and rechecks 768 blue bytes. Resets zoom. Save all four lines.
+The left and right samples use DGD=0 and 1. Each shows the words at
+offsets 0, 20, 40 and 80 (two returned words for RDAT), then @address
+and mask, then +changed words outside the four offsets (all words for
+RDAT). Values are observations. No stride is required for N98:OK.
 /L adds a partial line and a chained dot. /C adds EGC mode and plane
 checks for a PC-9821 with 16 colours and 09A0h readback. Both include /G.
 Use /C only from standard text DOS with the charger off and EGC in

@@ -67,6 +67,11 @@ with_charger:
 	movb $1, OFF(do_charger)
 	movb $1, OFF(do_gdc)
 	jmp next
+1:	cmpb $'H', %al
+	jne 1f
+	movb $1, OFF(do_dgd)
+	movb $1, OFF(do_gdc)
+	jmp next
 1:	cmpb $'L', %al
 	jne 1f
 	movb $1, OFF(do_figures)
@@ -281,11 +286,12 @@ fpu_check:
 #include "floppy.inc"
 #include "video.inc"
 #include "figures.inc"
+#include "dgd.inc"
 #include "egc.inc"
 #include "bus.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 8  hex ARTIC ticks (307200 Hz)\r\n$"
-usage: .ascii "N98 [/F 287+] [/P 387+] [/G /L /C /E /B /X] [/D] [/R] [/W N98TEST.TMP]\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 9  hex ARTIC ticks (307200 Hz)\r\n$"
+usage: .ascii "N98 [/F 287+] [/P 387+] [/G /L /H /C /E /B /X] [/D] [/R] [/W N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"
 success: .ascii "N98:OK\r\n$"

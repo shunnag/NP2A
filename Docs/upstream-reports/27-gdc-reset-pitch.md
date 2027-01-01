@@ -52,6 +52,47 @@ The existing even-address alignment and choice of units per mode remain.
 [0212](../../Patches/NP2kai/0212-gdc-master-pitch-redraw.patch) is a
 separate one-entry fix for the master dirty table.
 
+## DGD and vertical steps
+
+[NEC, µPD7220A, pp. 3-17–18](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=116)
+places GD at bit 6 of FIGS P3, for graphics drawing in mixed mode.
+It does not specify a bitmap-only pitch reduction there. The [QX-10
+experiment](https://github.com/mamedev/mame/pull/12943) concerns WDAT
+in mixed mode. The [PC-98 Windows 3.0A clock report](https://github.com/86Box/86Box/issues/9348)
+led to the same contributor changing drawing pitch in both
+[86Box](https://github.com/86Box/86Box/pull/9353) and
+[MAME](https://github.com/mamedev/mame/pull/17094). These are software
+observations. NP2kai `5939e0c6` and NP21/W rev108β8 convert the drawing
+address using a fixed 40 words in `io/gdc_pset.c`. A 40-word step alone
+cannot demonstrate whether a controller halved an 80-word pitch.
+
+Use [N98 9 /H](../en/dos.md) with the charger off. The BIOS sets up
+640 × 400. The [probe](../../Tests/CoreBench/DOS/dgd.inc) leaves its
+pitch and sync parameters alone. Record the model, GDC clock,
+`SYNC 54D.2` and all four DGD lines. The samples use GD clear then set.
+Start at blue EAD 007F40h. Read each group as follows.
+
+* FIGD and GCHRD draw two pixels downwards. WDAT writes two words.
+  Sample the words at offsets 0, 20, 40 and 80.
+* RDAT returns two words. The input at those same offsets is
+  `8181 4242 2424 1818`. Each byte is invariant under bit reversal.
+* The next six digits after `@` are the cursor address and the last four
+  are MASK. The expected address for a step of 20, 40 or 80 words is
+  `007F68`, `007F90` or `007FE0`. The count after `+` covers changes
+  outside the four offsets, or the entire band for RDAT.
+
+A different stride is useful data. Only the host runner checks the
+model's predictions. No PC-98 hardware capture is available yet.
+
+With the built-in BIOS, NP2A (`1efb97e6`) steps
+40 words at 2.5 MHz and 80 at 5 MHz on both sides of all four pairs.
+A guest program run across the 108 DOS configurations confirmed this.
+For emulator-only negative controls, move each of the eight starting
+words by one in a separate build. Only that sample changes. Setting
+a stride of 30 or 128 instead of 20, 40 or 80 leaves one extra word
+in each drawing and write test. A forced restore mismatch and a
+short RDAT both return failure.
+
 ## Verification and porting
 
 Run `Scripts/test-core-devices`. See [controller.inc](../../Tests/CoreBench/Devices/controller.inc)
