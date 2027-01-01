@@ -456,7 +456,9 @@ static void check_samples8(ND2 *d)
     };
     memcpy(vm->pages[1] + 0x201, v, sizeof v);
     assert(issue8(d, &q, RS8_CLEAR | RS8_AA2) == ND2_INVALID);
+    assert(!nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4));
     d->gpu_capacity = 4;
+    assert(nd2_features8(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4), ND2_D24FS8_MS));
     assert(issue8(d, &q, RS8_CLEAR | RS8_AA9) == ND2_INVALID);
     assert(!nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_MULTISAMPLE9));
     d->gpu_capacity = 9;
@@ -572,6 +574,28 @@ static void check_samples8(ND2 *d)
         q.clear_stencil = 73;
         q.background = 0xff39ae76;
         unsigned clear = RS8_CLEAR | RS8_D24S8 | flags[pattern];
+        RS8Packet fp = q;
+        fp.cards |= RS8_FLOAT_DEPTH;
+        fp.clear = 3;
+        assert(issue8(d, &fp, clear) == ND2_INVALID);
+        fp.cards = 1 | RS8_D24FS8;
+        fp.clear = 7;
+        fp.clear_z = 0x3f800000;
+        assert(issue8(d, &fp, clear) == ND2_OK);
+        RS8OutputDS9 ds = {.output={.channels=31}, .depth={1,8,1,1,3,0xc7,255,255}};
+        memcpy(vm->pages[1], &ds, sizeof ds);
+        fp.output = 0x5000;
+        fp.vertices = 0x5201; // Replaces clear_stencil in the draw packet.
+        unsigned draw = RS8_DRAW | RS8_D24S8 | RS8_OUTPUT9 | flags[pattern];
+        assert(sample_draw8(d, fp, draw, 1u << (n-1)) == ND2_OK);
+        assert(samples_request(d, XPDM_STORE, m) == ND2_OK);
+        for (unsigned k = 0; k < n; ++k) {
+            uint32_t *mem = n < 9 || k < 3 ? d->pixels : (uint32_t *)d->banks9->data[k/3 - 1];
+            unsigned j = n < 9 ? k : k % 3;
+            unsigned i = (m.target.depth + j * 360) / 4;
+            assert(mem[i] == (k == n-1 ? 0xd00000c7u : 0xf0000049u));
+            assert(mem[i+7+7*9] == 0xf0000049u);
+        }
         assert(issue8(d, &q, clear) == ND2_OK);
         assert(samples_request(d, XPDM_STORE, m) == ND2_OK);
         for (unsigned k = 0; k < n; ++k) {

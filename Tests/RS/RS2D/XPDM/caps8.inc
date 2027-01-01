@@ -17,6 +17,7 @@ static BOOL sample_format8(DWORD format)
     if (format == 21) return primary->ddi9 && primary->argb;
     if (format == 79) return primary->d24x4s4;
     if (format == 73) return primary->d15s1;
+    if (format == D24FS8_9) return primary->d24fs8_ms;
 #endif
     return format == 22 || format == 23 || format == 70 ||
            ((format == 75 || format == 77) && primary->d24s8);

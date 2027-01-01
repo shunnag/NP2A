@@ -382,6 +382,7 @@ static BOOL mode(IDirect3D9 *api)
     pp.EnableAutoDepthStencil = TRUE;
     if ((d32f || no_d32f) && !check_d32f_format(api, pp.BackBufferFormat)) return FALSE;
     if ((d24fs8 || no_d24fs8) && !check_d24fs8_format(api, pp.BackBufferFormat)) return FALSE;
+    if (zcopy_24f && !check_ms24f(api, pp.BackBufferFormat)) return FALSE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
     if (pcf_float || no_pcf_float || pcf_24f || no_pcf_24f) {
         HRESULT support = IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
@@ -927,8 +928,8 @@ static BOOL run(IDirect3D9 *api)
 #endif
     }
     if (zcopy_test) {
-        unsigned ms = zcopy_nine ? 60 : zcopy_s1 ? 12 : 48;
-        unsigned pairs = zcopy_nine || zcopy_s1 ? 1 : 5;
+        unsigned ms = zcopy_24f ? 36 : zcopy_nine ? 60 : zcopy_s1 ? 12 : 48;
+        unsigned pairs = zcopy_24f || zcopy_nine || zcopy_s1 ? 1 : 5;
         // Each pair reads both directions. D16_LOCKABLE also reads the Z surface.
         unsigned full = 4 * (640*480 + 800*600 + 1024*768) * (pairs == 1 ? 1 : 6);
         if (frames != pairs * 12 || samples != full + ms * 64 * 64)
@@ -1172,9 +1173,11 @@ void start(void)
         }
         zcopy_s1 = !lstrcmpiA(p+1, "/zcopy1") || !lstrcmpiA(p+1, "/zcopy1sw");
         zcopy_nine = !lstrcmpiA(p+1, "/zcopy9") || !lstrcmpiA(p+1, "/zcopy9sw");
-        if (zcopy_s1 || zcopy_nine || !lstrcmpiA(p+1, "/zcopy") || !lstrcmpiA(p+1, "/zcopysw")) {
+        zcopy_24f = !lstrcmpiA(p+1, "/zcopy24f") || !lstrcmpiA(p+1, "/zcopy24fsw");
+        if (zcopy_s1 || zcopy_nine || zcopy_24f || !lstrcmpiA(p+1, "/zcopy") || !lstrcmpiA(p+1, "/zcopysw")) {
             zcopy_test = TRUE;
-            software = !lstrcmpiA(p+1, "/zcopysw") || !lstrcmpiA(p+1, "/zcopy1sw") || !lstrcmpiA(p+1, "/zcopy9sw");
+            software = !lstrcmpiA(p+1, "/zcopysw") || !lstrcmpiA(p+1, "/zcopy1sw") ||
+                       !lstrcmpiA(p+1, "/zcopy9sw") || !lstrcmpiA(p+1, "/zcopy24fsw");
         }
         if (!lstrcmpiA(p+1, "/texcopy") || !lstrcmpiA(p+1, "/texcopysw")) {
             texcopy_test = TRUE;
@@ -1231,6 +1234,10 @@ void start(void)
             d32f = !no_d32f;
             lockz = no_d32f;
             software = !lstrcmpiA(p+1, "/d32fsw") || !lstrcmpiA(p+1, "/nod32fsw");
+        }
+        if (!lstrcmpiA(p+1, "/noaa24f") || !lstrcmpiA(p+1, "/noaa24fsw")) {
+            d24fs8 = no_aa24f = TRUE;
+            software = !lstrcmpiA(p+1, "/noaa24fsw");
         }
         if (!lstrcmpiA(p+1, "/d24fs8") || !lstrcmpiA(p+1, "/d24fs8sw") ||
             !lstrcmpiA(p+1, "/nod24fs8") || !lstrcmpiA(p+1, "/nod24fs8sw")) {
@@ -1392,8 +1399,8 @@ void start(void)
         "Texture, dynamic and cube mips, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");
     else if (zcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u MS copies, %u matching pixels\r\n"
-        "%s, %s T&L, 5 resets", frames, zcopy_nine ? 60u : zcopy_s1 ? 12u : 48u, samples,
-        zcopy_nine ? "9x D16, D15S1, D24X8, D24S8, D24X4S4" :
+        "%s, %s T&L, 5 resets", frames, zcopy_24f ? 36u : zcopy_nine ? 60u : zcopy_s1 ? 12u : 48u, samples,
+        zcopy_24f ? "2x/4x/9x D24FS8" : zcopy_nine ? "9x D16, D15S1, D24X8, D24S8, D24X4S4" :
         zcopy_s1 ? "D15S1" : "D16 lock, D16, D24X8, D24S8, D24X4S4",
         software ? "software" : "hardware");
     else if (resolve_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u offscreen resolves, %u matching pixels\r\n"

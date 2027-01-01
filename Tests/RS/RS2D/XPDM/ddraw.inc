@@ -301,7 +301,8 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
             unsigned n = xpdm_sample_count(type);
             if (!display->multisample || !n ||
 #ifdef RS_XPDM_DDI9
-                (z && (float_depth9(&g->ddpfSurface) || float_stencil9(&g->ddpfSurface))) ||
+                (z && (float_depth9(&g->ddpfSurface) ||
+                       (!display->d24fs8_ms && float_stencil9(&g->ddpfSurface)))) ||
                 (n == 9 && !display->samples9) ||
 #endif
                 (!z && !(p->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))) {
@@ -903,6 +904,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->multisample = nd2_features2(more, ND2_MULTISAMPLE);
 #ifdef RS_XPDM_DDI9
     p->samples9 = p->ddi9 && p->multisample && nd2_features6(features6, ND2_MULTISAMPLE9);
+    p->d24fs8_ms = p->d24fs8 && p->multisample &&
+                   nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_D24FS8_MS);
 #endif
     p->address_modes = nd2_features(features, ND2_ADDRESS_MODES);
     p->glide_depth = nd2_features(features, ND2_GLIDE_DEPTH);

@@ -1,15 +1,28 @@
 /* Copy whole, non-discardable depth surfaces outside BeginScene.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-static BOOL zcopy_test, zcopy_s1, zcopy_nine;
+static BOOL zcopy_test, zcopy_s1, zcopy_nine, zcopy_24f;
+
+static BOOL check_ms24f(IDirect3D9 *api, D3DFORMAT color)
+{
+    if (!check_d24fs8_format(api, color)) return FALSE;
+    const unsigned counts[] = {2, 4, 9};
+    for (unsigned i = 0; i < 3; ++i) {
+        DWORD levels = 0;
+        TRY("D24FS8 samples", IDirect3D9_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL,
+            D3DFMT_D24FS8, FALSE, counts[i], &levels));
+        if (!levels) return fail("No D24FS8 sample quality");
+    }
+    return TRUE;
+}
 
 static DWORD zcopy_mask(D3DFORMAT fmt)
 {
-    return fmt == D3DFMT_D15S1 ? 1 : fmt == D3DFMT_D24X4S4 ? 15 : fmt == D3DFMT_D24S8 ? 255 : 0;
+    return fmt == D3DFMT_D15S1 ? 1 : fmt == D3DFMT_D24X4S4 ? 15 : (fmt == D3DFMT_D24S8 || fmt == D3DFMT_D24FS8) ? 255 : 0;
 }
 
 static DWORD zcopy_reference(unsigned sample, DWORD mask, unsigned band, BOOL reverse)
 {
-    if (!zcopy_nine) return mask == 1 ? sample & 1 : (0x21 + 0x32 * sample) & mask;
+    if (!zcopy_nine && !zcopy_24f) return mask == 1 ? sample & 1 : (0x21 + 0x32 * sample) & mask;
     // Encode sample + 1 in four horizontal bands on S1. A single
     // alternating bit cannot tell sample eight from sample zero.
     DWORD value = mask == 1 ? (sample + 1) >> band : 0x21 + 0x31 * sample;
@@ -108,6 +121,7 @@ static BOOL zcopy_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst, D3DFORMAT
 static float zcopy_depth(unsigned i, BOOL reverse)
 {
     // Exact binary fractions, including both sides of the bank boundaries.
+    if (zcopy_24f) return .125f + (i + 10*reverse)*0x1p-23f;
     if (zcopy_nine) return (2*i + 1 + reverse) * (1.0f/32);
     return .125f + .25f*i;
 }
@@ -159,7 +173,10 @@ static BOOL zcopy_ms_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst,
         }
         COPY_RS(MULTISAMPLEMASK, 1u << i);
         COPY_RS(STENCILREF, zcopy_reference(i, mask, band, reverse));
-        if (!aa_draw(0, 0, zcopy_depth(i, reverse), 0xff0000ff, FALSE)) return FALSE;
+        // Three float ulps above a 20e4 value round back to that value
+        // in D24FS8, but not in D24S8. Read with the exact value below.
+        float z = zcopy_depth(i, reverse) + (zcopy_24f ? 3*0x1p-26f : 0);
+        if (!aa_draw(0, 0, z, 0xff0000ff, FALSE)) return FALSE;
     }
     TRY("End sample writes", IDirect3DDevice9_EndScene(dev));
     COPY_RS(SCISSORTESTENABLE, FALSE);
@@ -184,10 +201,10 @@ static BOOL zcopy_ms_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst,
         COPY_RS(STENCILREF, ref);
         float z = zcopy_depth(i, reverse);
         if (!aa_draw(0, 0, z, 0xffff0000, FALSE)) return FALSE;
-        if (zcopy_nine) {
+        if (zcopy_nine || zcopy_24f) {
             // A disabled comparison would otherwise look like a correct copy.
             // Neither a wrong Z nor a wrong stencil reference may replace red.
-            if (!aa_draw(0, 0, z + 1.0f/32, 0xff00ff00, FALSE)) return FALSE;
+            if (!aa_draw(0, 0, z + (zcopy_24f ? 0x1p-23f : 1.0f/32), 0xff00ff00, FALSE)) return FALSE;
             if (masked) {
                 COPY_RS(STENCILREF, ref ^ mask);
                 if (!aa_draw(0, 0, z, 0xffffffff, FALSE)) return FALSE;
@@ -236,7 +253,7 @@ static BOOL zcopy_pair(IDirect3DSurface9 *original, D3DFORMAT fmt, D3DMULTISAMPL
     if (SUCCEEDED(hr)) hr = IDirect3DDevice9_CreateDepthStencilSurface(dev, w, h, fmt, count, 0, FALSE, &b, NULL);
     BOOL ok = SUCCEEDED(hr) && (count ? zcopy_ms_pass(a, b, fmt, count, FALSE) :
                                zcopy_pass(a, b, fmt, FALSE) && zcopy_pass(b, a, fmt, TRUE));
-    if (ok && count == D3DMULTISAMPLE_9_SAMPLES) {
+    if (ok && (count == D3DMULTISAMPLE_9_SAMPLES || (zcopy_24f && count))) {
         release_surfaces();
         ok = zcopy_ms_pass(b, a, fmt, count, TRUE);
     }
@@ -255,7 +272,13 @@ static BOOL zcopy_mode(void)
     IDirect3DSurface9 *original;
     TRY("Get original Z", IDirect3DDevice9_GetDepthStencilSurface(dev, &original));
     BOOL ok = TRUE;
-    for (unsigned i = 0; ok && i < sizeof formats / sizeof *formats; ++i) {
+    if (zcopy_24f) {
+        ok = zcopy_pair(original, D3DFMT_D24FS8, D3DMULTISAMPLE_2_SAMPLES) &&
+             zcopy_pair(original, D3DFMT_D24FS8, D3DMULTISAMPLE_4_SAMPLES) &&
+             zcopy_pair(original, D3DFMT_D24FS8, D3DMULTISAMPLE_9_SAMPLES) &&
+             zcopy_pair(original, D3DFMT_D24FS8, D3DMULTISAMPLE_NONE);
+    }
+    for (unsigned i = 0; !zcopy_24f && ok && i < sizeof formats / sizeof *formats; ++i) {
         if (zcopy_nine) {
             if (formats[i] != D3DFMT_D16_LOCKABLE)
                 ok = zcopy_pair(original, formats[i], D3DMULTISAMPLE_9_SAMPLES);

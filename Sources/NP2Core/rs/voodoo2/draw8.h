@@ -1296,8 +1296,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if ((q.op & RS8_H5_AA8) == RS8_H5_AA8) return ND2_INVALID;
     bool float_z = (q.cards & RS8_FLOAT_DEPTH) != 0;
     bool z20e4 = (q.cards & RS8_D24FS8) != 0;
-    if ((float_z && z20e4) || ((float_z || z20e4) &&
-        (super || !(q.op & RS8_D24S8) || (q.op & (RS8_AA | RS8_GLIDE_FOG))))) return ND2_INVALID;
+    // D32F_LOCKABLE is single-sample. D24FS8 uses the same independent
+    // 32-bit planes as D24S8, including the separate 9x sample mask.
+    if ((float_z && (z20e4 || (q.op & RS8_AA))) || ((float_z || z20e4) &&
+        (super || !(q.op & RS8_D24S8) || (q.op & RS8_GLIDE_FOG)))) return ND2_INVALID;
     q.cards &= ~(RS8_GLIDE_SS | RS8_GLIDE_EIGHT | RS8_FLOAT_DEPTH | RS8_D24FS8);
     unsigned mask9 = 0;
     if (q.op & RS8_AA9) {

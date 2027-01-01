@@ -1557,6 +1557,10 @@ static void fp_rectangles(void)
     assert(!nd2_features6(get(ND2_GPU_FEATURES6), ND2_VERTEX_CXV8U8));
     assert(get(ND2_GPU_FEATURES7) == 0 && !nd2_features7(0xffffffffu, ND2_DEPTH_TEXTURES));
     assert(!nd2_features7(ND2_FEATURE_TAG6 | ND2_DEPTH_TEXTURES, ND2_DEPTH_TEXTURES));
+    assert(!get(ND2_GPU_FEATURES8));
+    assert(!nd2_features8(0xffffffffu, ND2_D24FS8_MS));
+    assert(!nd2_features8(ND2_FEATURE_TAG7 | 0xffff, ND2_D24FS8_MS));
+    assert(!nd2_features8(ND2_FEATURE_TAG8, ND2_D24FS8_MS));
     device.gpu = calloc(1, ND2_GPU_BYTES);
     assert(device.gpu);
     static const unsigned f16[] = {0xb800,0x3e00,0x3a00,0x3400};

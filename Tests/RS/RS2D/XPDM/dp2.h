@@ -266,7 +266,7 @@ typedef struct {
     RS8Output9 output_state;
     BOOL d24s8;
 #ifdef RS_XPDM_STENCIL4
-    BOOL d24x4s4, d15s1, d32f, d24fs8;
+    BOOL d24x4s4, d15s1, d32f, d24fs8, d24fs8_ms;
 #endif
     DWORD packed_depth; // 0 for no Z or D16, otherwise the Z/S surface format.
     BOOL two_sided, two_sided_enabled;

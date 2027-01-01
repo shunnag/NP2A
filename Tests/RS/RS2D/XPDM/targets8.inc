@@ -368,7 +368,12 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
         z->width < color->width || z->height < color->height))) return FALSE;
     DWORD depth = z ? z->base : 0, pitch = z ? z->pitch : 0;
     if (z && z->sample_type != color->sample_type) return FALSE;
+#ifdef RS_XPDM_STENCIL4
+    if (z && z->sample_type && (z->depth == SURFACE_D32F || (z->depth == SURFACE_D24FS8 && !f->d24fs8_ms))) return FALSE;
+#else
+    // DDI 8 has no floating-point depth negotiation.
     if (z && z->sample_type && (z->depth == SURFACE_D32F || z->depth == SURFACE_D24FS8)) return FALSE;
+#endif
 #ifdef RS_XPDM_TALL_TARGETS
     if (z) {
         unsigned rows = color->sample_type ? YRES : target_rows9(f);

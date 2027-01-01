@@ -149,7 +149,7 @@ static BOOL check_d32f(void)
 // Exercise non-lockable 20e4 depth through ordinary colour draws.
 // The leftmost pair must compare equal at the midpoint, the next
 // column just above it must not. Every reset gets a fresh surface.
-static BOOL d24fs8, no_d24fs8;
+static BOOL d24fs8, no_d24fs8, no_aa24f;
 static unsigned d24fs8_pixels;
 
 static BOOL check_d24fs8_format(IDirect3D9 *api, D3DFORMAT color)
@@ -160,8 +160,12 @@ static BOOL check_d24fs8_format(IDirect3D9 *api, D3DFORMAT color)
     TRY("D24FS8 format", fmt);
     TRY("D24FS8 match", IDirect3D9_CheckDepthStencilMatch(api, 0, D3DDEVTYPE_HAL,
                            color, color, D3DFMT_D24FS8));
-    if (IDirect3D9_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, D3DFMT_D24FS8, FALSE,
-        D3DMULTISAMPLE_2_SAMPLES, NULL) != D3DERR_NOTAVAILABLE) return fail("D24FS8 MSAA");
+    if (no_aa24f) {
+        const unsigned counts[] = {2, 4, 9};
+        for (unsigned i = 0; i < 3; ++i)
+            if (IDirect3D9_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, D3DFMT_D24FS8,
+                    FALSE, counts[i], NULL) != D3DERR_NOTAVAILABLE) return fail("Unexpected D24FS8 MSAA");
+    }
     // Texture support is negotiated separately by /pcf24f and /nopcf24f.
     return TRUE;
 }
