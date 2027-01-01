@@ -11,6 +11,10 @@
 #define RS8_GLIDE_EIGHT (1u << 30)
 #define RS8_GLIDE_SS2 RS8_GLIDE_SS
 
+// Bit 31 of op selects a 16-bit Z/S surface, independent of cards.
+// The transfer layout is D16. Only the draw and clear distinguish it.
+#define RS8_D15S1 (1u << 31)
+
 enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,
     RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END, RS8_TARGET_PROBE = 24, RS8_POINT_PROBE,

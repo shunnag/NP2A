@@ -1,6 +1,16 @@
 /* Copy whole, non-discardable depth surfaces outside BeginScene.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-static BOOL zcopy_test;
+static BOOL zcopy_test, zcopy_s1;
+
+static DWORD zcopy_mask(D3DFORMAT fmt)
+{
+    return fmt == D3DFMT_D15S1 ? 1 : fmt == D3DFMT_D24X4S4 ? 15 : fmt == D3DFMT_D24S8 ? 255 : 0;
+}
+
+static DWORD zcopy_reference(unsigned sample, DWORD mask)
+{
+    return mask == 1 ? sample & 1 : (0x21 + 0x32 * sample) & mask;
+}
 
 static DWORD zcopy_ink(void)
 {
@@ -39,8 +49,8 @@ static BOOL zcopy_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst, D3DFORMAT
 {
     // Drain mode changes and hide the NT pointer before reading a flipped page.
     if (!pump(FALSE)) return fail("Cancelled");
-    BOOL masked = fmt == D3DFMT_D24S8 || fmt == D3DFMT_D24X4S4;
-    DWORD mask = fmt == D3DFMT_D24X4S4 ? 15 : 255;
+    DWORD mask = zcopy_mask(fmt);
+    BOOL masked = mask != 0;
     DWORD clear = D3DCLEAR_ZBUFFER | (masked ? D3DCLEAR_STENCIL : 0);
     D3DRECT nearHalf = {reverse ? width/2 : 0, 0, reverse ? width : width/2, height};
     D3DRECT top = {0, 0, width, height/2};
@@ -91,7 +101,7 @@ static BOOL zcopy_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst, D3DFORMAT
     return TRUE;
 }
 
-// Each sample has a distinct Z and (when available) stencil value.
+// Each sample has a distinct Z. S1 alternates, S4 and S8 use distinct values.
 // Draw one stripe with each mask after copying. Exactly one sample
 // per pixel must change from blue to red, even on the last plane.
 static BOOL zcopy_ms_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst,
@@ -99,8 +109,8 @@ static BOOL zcopy_ms_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst,
 {
     if (!pump(FALSE)) return fail("Cancelled");
     D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
-    BOOL masked = fmt == D3DFMT_D24S8 || fmt == D3DFMT_D24X4S4;
-    DWORD mask = fmt == D3DFMT_D24X4S4 ? 15 : 255;
+    DWORD mask = zcopy_mask(fmt);
+    BOOL masked = mask != 0;
     DWORD clear = D3DCLEAR_ZBUFFER | (masked ? D3DCLEAR_STENCIL : 0);
     TRY("Multisample target", IDirect3DDevice9_CreateRenderTarget(dev, 64, 64, color, count, 0, FALSE, &target, NULL));
     TRY("Resolve target", IDirect3DDevice9_CreateRenderTarget(dev, 64, 64, color, D3DMULTISAMPLE_NONE,
@@ -130,7 +140,7 @@ static BOOL zcopy_ms_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst,
     TRY("Begin sample writes", IDirect3DDevice9_BeginScene(dev));
     for (unsigned i = 0; i < count; ++i) {
         COPY_RS(MULTISAMPLEMASK, 1u << i);
-        COPY_RS(STENCILREF, (0x21 + 0x32*i) & mask);
+        COPY_RS(STENCILREF, zcopy_reference(i, mask));
         if (!aa_draw(0, 0, .125f + .25f*i, 0xff0000ff, FALSE)) return FALSE;
     }
     TRY("End sample writes", IDirect3DDevice9_EndScene(dev));
@@ -147,7 +157,7 @@ static BOOL zcopy_ms_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst,
         RECT strip = {64*i/count, 0, 64*(i+1)/count, 64};
         TRY("Scissor", IDirect3DDevice9_SetScissorRect(dev, &strip));
         COPY_RS(MULTISAMPLEMASK, 1u << i);
-        COPY_RS(STENCILREF, (0x21 + 0x32*i) & mask);
+        COPY_RS(STENCILREF, zcopy_reference(i, mask));
         if (!aa_draw(0, 0, .125f + .25f*i, 0xffff0000, FALSE)) return FALSE;
     }
     TRY("End sample reads", IDirect3DDevice9_EndScene(dev));
@@ -203,11 +213,12 @@ static BOOL zcopy_pair(IDirect3DSurface9 *original, D3DFORMAT fmt, D3DMULTISAMPL
 static BOOL zcopy_mode(void)
 {
     const D3DFORMAT formats[] = {D3DFMT_D16_LOCKABLE, D3DFMT_D16, D3DFMT_D24X8,
-                                 D3DFMT_D24S8, D3DFMT_D24X4S4};
+                                 D3DFMT_D24S8, D3DFMT_D24X4S4, D3DFMT_D15S1};
     IDirect3DSurface9 *original;
     TRY("Get original Z", IDirect3DDevice9_GetDepthStencilSurface(dev, &original));
     BOOL ok = TRUE;
     for (unsigned i = 0; ok && i < sizeof formats / sizeof *formats; ++i) {
+        if ((formats[i] == D3DFMT_D15S1) != zcopy_s1) continue;
         if (formats[i] != D3DFMT_D16_LOCKABLE)
             ok = zcopy_pair(original, formats[i], D3DMULTISAMPLE_2_SAMPLES) &&
                  zcopy_pair(original, formats[i], D3DMULTISAMPLE_4_SAMPLES);

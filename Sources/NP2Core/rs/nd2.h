@@ -153,7 +153,8 @@ static inline bool nd2_features6(uint32_t value, uint32_t bits)
 }
 
 enum { ND2_FEATURE_TAG7 = 0x52370000, ND2_DEPTH_TEXTURES = 1, ND2_TEXT_ADVANCE = 2,
-       ND2_DD_SOURCE_KEY = 4, ND2_OVAL_ROWS = 8, ND2_BOX_STROKE = 16, ND2_GLIDE_RAW32 = 32 };
+       ND2_DD_SOURCE_KEY = 4, ND2_OVAL_ROWS = 8, ND2_BOX_STROKE = 16, ND2_GLIDE_RAW32 = 32,
+       ND2_D15S1 = 64 };
 
 // RS-GPU only. Keep NPDISP's direct glyph flag in bit zero so that a
 // decoder without the extension rejects the request before painting.

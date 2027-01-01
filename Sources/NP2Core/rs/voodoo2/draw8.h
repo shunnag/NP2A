@@ -643,6 +643,7 @@ static void rs8_clear(RS8Target *r)
     uint32_t wide = q->background & ~rs8_opaque_mask(q->style.blend);
     float depth;
     memcpy(&depth, &q->clear_z, 4);
+    bool narrow = rs8_is_s1(r->depth);
     uint16_t z = (uint16_t)rs8_z(depth);
     unsigned mask = (q->clear & 2 ? 0xffffff00u : 0) | (q->clear & 4 ? 255u : 0);
     unsigned rgba = ~0u;
@@ -656,7 +657,7 @@ static void rs8_clear(RS8Target *r)
     // per-card counters and alternating scan lines belong to the V2 path.
     if (r->perf) nd2_count_pixels(r->perf, 0, 0, 0, 0, (q->right - q->left) * (q->bottom - q->top));
     const RS8View *v = r->view;
-    if (!r->chip && !q->left && q->right == v->stride) {
+    if (!narrow && !r->chip && !q->left && q->right == v->stride) {
         unsigned at = q->top * v->stride, n = (q->bottom - q->top) * v->stride;
         if (color) {
             if (v->xrgb) {
@@ -675,6 +676,8 @@ static void rs8_clear(RS8Target *r)
         }
         return;
     }
+    unsigned bits15 = (q->clear & 2 ? 0xfffeu : 0) | (q->clear & 4 ? 1u : 0);
+    unsigned fill15 = narrow ? (rs8_z15(depth) << 1) | (q->clear_stencil & 1) : 0;
     for (unsigned y = q->top; y < q->bottom; ++y) {
         unsigned i = y & (q->cards - 1);
         RS8View *s = r->view + i;
@@ -690,7 +693,10 @@ static void rs8_clear(RS8Target *r)
                 v2_count(r->chip + i, V2_PIX_OUT, q->right - q->left);
             }
         }
-        if (s->d24s8 && mask)
+        if (narrow && bits15) {
+            for (unsigned x = q->left; x < q->right; ++x)
+                aux[x] = (uint16_t)((aux[x] & ~bits15) | (fill15 & bits15));
+        } else if (s->d24s8 && mask)
             rs8_clear_words(s->d24s8 + row + q->left, q->right - q->left, mask, fill);
         else if (q->clear & 2) for (unsigned x = q->left; x < q->right; ++x) aux[x] = z;
     }
@@ -889,12 +895,13 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     bool bump2 = !ps && rs8_bump(next->stage.color) &&
                  rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
     bool packed = r->depth.d24s8 != 0;
+    bool narrow = rs8_is_s1(ds);
     bool far_plane = rs8_far_plane(r, v);
     float za = far_plane ? v[0].far_z : v[0].z;
     float zb = far_plane ? v[1].far_z : v[1].z;
     float zc = far_plane ? v[2].far_z : v[2].z;
     float dz = rs8_float(r->output.bias) - (float)(int32_t)s->bias *
-               (packed ? 1.f / 16777215.f : 1.f / 65535.f);
+               (narrow ? 1.f / 32767.f : packed ? 1.f / 16777215.f : 1.f / 65535.f);
     if (r->output.slope)
         dz += rs8_float(r->output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
                 v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, inverse * RS8_UNIT_AREA);
@@ -945,6 +952,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             }
             bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
             unsigned z = aux_alpha ? 0 :
+                         narrow ? rs8_plane15(value, dz, far_plane) :
                          packed && far_plane ? rs8_far24_plane(za, zb, zc, w0, w1, w2, dz) :
                          s->z <= 1 ? rs8_plane_depth(value, dz, far_plane, packed) :
                          packed ? rs8_glide_depth24(plane, s->z, s->bias) :
@@ -1045,7 +1053,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     continue;
                 }
                 if (s->z && ps->program.writes_depth) {
-                    z = packed ? rs8_z24(depth) : rs8_z(depth);
+                    z = narrow ? rs8_z15(depth) : packed ? rs8_z24(depth) : rs8_z(depth);
                     if (!packed && !rs8_compare(s->compare_z, z, aux[x])) {
                         ++fail;
                         continue;
@@ -1124,10 +1132,11 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                                              v2_aux_alpha(s->bias, a, old_alpha));
                 }
             } else if (packed) {
-                uint32_t *dst = view->d24s8 + row + x;
+                unsigned old = narrow ? aux[x] : view->d24s8[row + x];
                 unsigned ref_z = rs8_depth_ref(z, s->z, s->bias);
-                RS8DepthResult result = rs8_test_ds_ref(ds, *dst, z, ref_z, s->z ? s->compare_z : 0, s->write_z);
-                *dst = result.value;
+                RS8DepthResult result = rs8_test_ds_ref(ds, old, z, ref_z, s->z ? s->compare_z : 0, s->write_z);
+                if (narrow) aux[x] = (uint16_t)result.value;
+                else view->d24s8[row + x] = result.value;
                 if (!result.passed) {
                     if (r->perf && !result.stencil_passed) ++masked;
                     else ++fail;
@@ -1290,7 +1299,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel_fog = (q.op & RS8_TABLE_FOG) != 0;
     bool output = (q.op & RS8_OUTPUT) != 0;
     bool extended = (q.op & RS8_OUTPUT9) != 0;
-    bool packed = (q.op & RS8_D24S8) != 0;
+    bool narrow = (q.op & RS8_D15S1) != 0;
+    bool packed = narrow || (q.op & RS8_D24S8);
+    if (narrow && (super || (q.op & RS8_D24S8))) return ND2_INVALID;
     bool alpha = (q.op & RS8_ARGB) != 0;
     bool srgb = (q.op & RS8_SRGB_WRITE) != 0;
     bool planes = (q.op & RS8_USER_CLIP) != 0;
@@ -1303,7 +1314,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     r.clip_tl = (q.op & RS8_CLIP_TL) != 0;
     q.op &= ~(RS8_AA | RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_GLIDE_FOG | RS8_TABLE_FOG |
               RS8_OUTPUT | RS8_OUTPUT9 | RS8_CLIP_TL |
-              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT |
+              RS8_D24S8 | RS8_D15S1 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT |
               RS8_FLOAT_TARGETS);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
@@ -1370,7 +1381,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     // An H5 draw uses OUTPUT9 for stencil and independent alpha.
     // Restrict the wider plane to one ARGB target. Only H5 shading
     // has independent per-sample inputs for the Glide Z/W and fog paths.
-    bool glide_rgba = alpha && extended && !multi && !srgb && !planes && (!r.aa || super) &&
+    bool glide_rgba = alpha && extended && !narrow && !multi && !srgb && !planes && (!r.aa || super) &&
                       q.version == RS8_VERSION_XRGB && (q.fvf & 14) == 4 &&
                       (q.op == RS8_DRAW || q.op == RS8_PS_DRAW || q.op == RS8_PS14_DRAW);
     if (drawing && q.style.z > 1 &&
@@ -1398,6 +1409,11 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (packed) {
             if (!rs8_ds_valid(state9.clip.state.depth)) return ND2_INVALID;
             r.depth = state9.clip.state.depth;
+            if (narrow) {
+                if ((r.depth.write_mask | r.depth.read_mask | r.depth.reference) > 1)
+                    return ND2_INVALID;
+                r.depth.write_mask |= RS8_STENCIL1;
+            }
         }
         if (planes) {
             r.planes = &state9.clip.planes;
@@ -1427,7 +1443,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if (alpha) q.style.blend |= RS8_DEST_ALPHA;
     if (srgb) q.style.blend |= RS8_POST_SRGB;
     if (multi) {
-        if (!rs8_multiple(&attachments, d, &q, &state9.targets, packed, fp ? state9.formats : NULL) ||
+        if ((narrow && !state9.targets.z) ||
+            !rs8_multiple(&attachments, d, &q, &state9.targets, packed && !narrow, fp ? state9.formats : NULL) ||
             !!attachments.mask != extra || (alpha && !attachments.first.format && q.version != RS8_VERSION_XRGB))
             return ND2_INVALID;
         r.multiple = &attachments;
@@ -1538,6 +1555,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #endif
         return ND2_OK;
     case RS8_CLEAR:
+        if (narrow) {
+            if (q.clear > 7 || ((q.clear & 4) && q.clear_stencil > 1)) return ND2_INVALID;
+            r.depth.write_mask = RS8_STENCIL1;
+        }
         if (q.clear > 7 && (!alpha || srgb || (samples && !super) || multi || fp ||
             q.clear != rs8_glide_clear(q.clear & 7, q.clear >> 4, q.clear >> 8))) return ND2_INVALID;
         if (!(q.clear & 7) || (!packed && (q.clear & 4)) || ((q.clear & 4) && q.clear_stencil > 255) ||

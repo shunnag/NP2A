@@ -5,9 +5,10 @@
 #pragma once
 static BOOL sample_test, aa_windowed, aa_argb, aa_textures, aa_d24x8;
 #if DIRECT3D_VERSION >= 0x0900 || defined(RS8_DDI9)
-static BOOL aa_s4, aa_nine, aa_legacy9;
+static BOOL aa_nine, aa_legacy9;
+static unsigned aa_stencil;
 #else
-enum { aa_s4 = 0, aa_nine = 0, aa_legacy9 = 0 };
+enum { aa_stencil = 0, aa_nine = 0, aa_legacy9 = 0 };
 #endif
 static unsigned aa_frames, aa_count, aa_x, aa_y;
 static ZSurface *aa_front;
@@ -214,9 +215,10 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
     BOOL fixed = type == 1;
     D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
     if (aa_argb) color = D3DFMT_A8R8G8B8;
-    D3DFORMAT test_depth = aa_s4 ? D3DFMT_D24X4S4 : D3DFMT_D24X8;
-    D3DFORMAT depth = (aa_d24x8 || aa_s4) ? test_depth : packed ? D3DFMT_D24S8 : D3DFMT_D16;
-    if ((aa_d24x8 || aa_s4) && !check_d24_format(api, color, test_depth)) return FALSE;
+    D3DFORMAT test_depth = aa_stencil == 1 ? D3DFMT_D15S1 :
+                           aa_stencil ? D3DFMT_D24X4S4 : D3DFMT_D24X8;
+    D3DFORMAT depth = (aa_d24x8 || aa_stencil) ? test_depth : packed ? D3DFMT_D24S8 : D3DFMT_D16;
+    if ((aa_d24x8 || aa_stencil) && !check_packed_format(api, color, test_depth)) return FALSE;
     if (!aa_caps(api, color, type) || !aa_caps(api, depth, type)) return FALSE;
     D3DPRESENT_PARAMETERS p = {.BackBufferWidth=width,.BackBufferHeight=height,.BackBufferFormat=color,
         .BackBufferCount=chain_test ? (aa_count == 2 ? 2 : 3) : 1,.MultiSampleType=type,.SwapEffect=D3DSWAPEFFECT_DISCARD,.hDeviceWindow=window,
@@ -231,7 +233,7 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
     if (fixed) p.MultiSampleQuality = aa_count == 4;
 #endif
     if (!aa_open(api, &p) || (aa_textures && !aa_open_textures())) return FALSE;
-    if ((aa_d24x8 || aa_s4) && !check_d24_surface(test_depth, type)) return FALSE;
+    if ((aa_d24x8 || aa_stencil) && !check_packed_surface(test_depth, type)) return FALSE;
     AA_STATE(ZENABLE,TRUE);
     AA_STATE(ZFUNC,D3DCMP_LESS);
     AA_STATE(ZWRITEENABLE,TRUE);
@@ -242,21 +244,21 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
         if (aa_windowed && !aa_read(fixed, pass, TRUE)) return FALSE;
         // At 9x test the highest bit alone, then its complement.
         DWORD mask = pass ? (1u << (aa_count-1)) - 1 : aa_nine ? 256 : 1;
-        AA_CALL(Clear, 0, NULL, (aa_s4 || depth == D3DFMT_D24S8) ? 7 : 3,
-                aa_argb ? 0x100000ff : 0xff0000ff, 1.f, aa_s4 ? 15 : 0);
+        AA_CALL(Clear, 0, NULL, (aa_stencil || depth == D3DFMT_D24S8) ? 7 : 3,
+                aa_argb ? 0x100000ff : 0xff0000ff, 1.f, aa_stencil);
         TRY("AA scene", dev->lpVtbl->BeginScene(dev));
         AA_STATE(MULTISAMPLEANTIALIAS,TRUE);
         AA_STATE(MULTISAMPLEMASK,~0u);
         if (!aa_draw(32,32,.25f,~0u,TRUE)) return FALSE;
         if (!fixed) AA_STATE(MULTISAMPLEMASK,mask);
-        if (aa_s4) {
-            // Only the red samples wrap from 15 to 0.
+        if (aa_stencil) {
+            // Only the red samples wrap from the stencil maximum to 0.
             AA_STATE(STENCILENABLE,TRUE);
             AA_STATE(STENCILFUNC,D3DCMP_ALWAYS);
             AA_STATE(STENCILPASS,D3DSTENCILOP_INCR);
         }
         if (!aa_draw(96,32,.25f,aa_argb ? 0xe6ff0000 : 0xffff0000,FALSE)) return FALSE;
-        if (aa_s4) AA_STATE(STENCILENABLE,FALSE);
+        if (aa_stencil) AA_STATE(STENCILENABLE,FALSE);
         AA_STATE(MULTISAMPLEMASK,~0u);
         AA_STATE(MULTISAMPLEANTIALIAS,FALSE);
         if (!aa_draw(32,96,.25f,~0u,TRUE)) return FALSE;
@@ -266,7 +268,7 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
         TRY("Resume AA", dev->lpVtbl->BeginScene(dev));
         AA_STATE(MULTISAMPLEANTIALIAS,TRUE);
         if (!aa_draw(96,32,.5f,aa_argb ? 0x4600ff00 : 0xff00ff00,FALSE)) return FALSE;
-        if (aa_s4) {
+        if (aa_stencil) {
             // Select the red and green samples independently by depth.
             // A shared stencil value, lost sample or 8-bit increment
             // leaves a magenta mark in the resolved red/green tile.
@@ -276,7 +278,7 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
             AA_STATE(STENCILFUNC,D3DCMP_NOTEQUAL);
             AA_STATE(STENCILREF,0);
             if (!aa_draw(96,32,.25f,0xffff00ff,FALSE)) return FALSE;
-            AA_STATE(STENCILREF,15);
+            AA_STATE(STENCILREF,aa_stencil);
             if (!aa_draw(96,32,.5f,0xffff00ff,FALSE)) return FALSE;
             AA_STATE(STENCILENABLE,FALSE);
             AA_STATE(ZFUNC,D3DCMP_LESS);
@@ -336,7 +338,7 @@ static BOOL aa_run(ZApi *api)
         }
         D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
         if (chain_test && !(ok = chain_mode(api, 1 + i/2))) break;
-        BOOL packed = !aa_s4 && !aa_d24x8 && bits == 32 && SUCCEEDED(api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
+        BOOL packed = !aa_stencil && !aa_d24x8 && bits == 32 && SUCCEEDED(api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
                             color, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8));
         if (aa_nine) {
             aa_count = 9;
@@ -389,7 +391,8 @@ static void aa_message(char *message, unsigned version, BOOL ok)
     else if (ok) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "2x and 4x, coverage, %s, sample mask, flip%s",
-                      version, aa_frames, samples, aa_s4 ? "D24X4S4" : aa_d24x8 ? "D24X8" : "depth",
+                      version, aa_frames, samples, aa_stencil == 1 ? "D15S1" :
+                      aa_stencil ? "D24X4S4" : aa_d24x8 ? "D24X8" : "depth",
                       aa_frames == 28 ? ", NONMASKABLE" : "");
     else wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %ux, %u frames, %u pixels\r\n"
                    "(%u, %u) expected %06x, got %06x", operation, hr, width, height, bits,

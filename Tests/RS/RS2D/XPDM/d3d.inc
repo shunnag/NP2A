@@ -32,7 +32,8 @@ static BOOL device_time9(DWORD type, unsigned long long *out)
 // All callers have checked depth_format before registering the surface.
 static DWORD depth_surface8(const DDPIXELFORMAT *format)
 {
-    if (format->dwZBufferBitDepth == 16) return SURFACE_D16;
+    if (format->dwZBufferBitDepth == 16)
+        return format->dwFlags & DDPF_STENCILBUFFER ? SURFACE_D15S1 : SURFACE_D16;
 #ifdef RS_XPDM_DDI9
     if (format->dwStencilBitDepth == 4) return SURFACE_D24X4S4;
 #endif
@@ -460,13 +461,14 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->independent_bits = primary->independent_bits;
         owner->d24s8 = primary->d24s8;
         owner->d24x4s4 = primary->d24x4s4;
+        owner->d15s1 = primary->d15s1;
         owner->two_sided = primary->two_sided;
         owner->srgb = primary->srgb;
         owner->argb = primary->argb;
         owner->alpha_target = window_argb9(adapter, d->lpDDS);
         owner->alpha_blend = primary->alpha_blend;
-        owner->packed_depth = zg && zg->ddpfSurface.dwZBufferBitDepth == 32 ?
-                              depth_surface8(&zg->ddpfSurface) : 0;
+        DWORD zs_format = zg ? depth_surface8(&zg->ddpfSurface) : 0;
+        owner->packed_depth = zs_format == SURFACE_D16 ? 0 : zs_format;
 #endif
 #endif
         owner->target.rgb565 = rgb565;
@@ -676,7 +678,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                 // for this handle. The ordinary colour path rejects Z.
                 Surface8 *z = surface8(owner, handle);
                 RS8Image map = {0};
-                if (z && z->depth && z->depth != SURFACE_D24X4S4 && !z->sample_type && primary->depth_textures &&
+                if (z && z->depth && z->depth <= SURFACE_D24X8 && !z->sample_type && primary->depth_textures &&
                     z->base == g->fpVidMem && !(cube_flags8(s) & (DDSCAPS2_CUBEMAP | DDSCAPS2_VOLUME))) {
                     map.width = z->width;
                     map.height = z->height;

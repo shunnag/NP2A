@@ -401,7 +401,7 @@ static BOOL depth_copy9(Frame *f, const Surface8 *dst, const BYTE *p)
         a.left || a.top || a.right != src->width || a.bottom != src->height ||
         b.left || b.top || b.right != dst->width || b.bottom != dst->height) return FALSE;
     unsigned n = src->sample_type ? xpdm_sample_count(src->sample_type) : 1;
-    unsigned step = src->depth == SURFACE_D16 ? 2 : 4;
+    unsigned step = depth_bytes8(src->depth);
     unsigned rows = n == 1 ? target_rows9(f) : YRES;
     unsigned planes = xpdm_sample_planes(n);
     if (!n || !depth_span9(src, n, step, rows) || !depth_span9(dst, n, step, rows) ||

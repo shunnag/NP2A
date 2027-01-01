@@ -1,7 +1,9 @@
 // Read the stencil and depth results through ordinary comparisons.
-// Neither D24S8 nor D24X4S4 is lockable in Direct3D 9.
+// None of the tested stencil surfaces is lockable in Direct3D 9.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #define DS(name, value) TRY(#name, IDirect3DDevice9_SetRenderState(dev, D3DRS_##name, value))
+
+static unsigned stencil_mask(void) { return stencil1 ? 1 : stencil4 ? 15 : 255; }
 
 static D3DRECT stencil_rect(unsigned left, unsigned right)
 {
@@ -16,9 +18,9 @@ static BOOL stencil_ops(void)
     static const BYTE result[] = {0x3c, 0, 0x6d, 255, 0, 0xc3, 0, 255};
     D3DRECT high[] = {stencil_rect(48, 64), stencil_rect(96, 112)};
     D3DRECT low[] = {stencil_rect(64, 80), stencil_rect(112, 128)};
-    // Start at 15 on S4. Clearing with 255 and comparing against 255
-    // would pass if an implementation silently used an S8 surface.
-    unsigned mask = stencil4 ? 15 : 255;
+    // Clear with the actual maximum to distinguish arithmetic at
+    // one and four bits from a write mask on an eight-bit surface.
+    unsigned mask = stencil_mask();
     TRY("Clear high", IDirect3DDevice9_Clear(dev, 2, high, D3DCLEAR_STENCIL, 0, 0, mask));
     TRY("Clear low", IDirect3DDevice9_Clear(dev, 2, low, D3DCLEAR_STENCIL, 0, 0, 0));
     DS(ZENABLE, D3DZB_FALSE);
@@ -31,7 +33,7 @@ static BOOL stencil_ops(void)
     DS(STENCILFUNC, D3DCMP_EQUAL);
     DS(COLORWRITEENABLE, 15);
     for (unsigned i = 0; i < 8; ++i) {
-        DS(STENCILREF, result[i] & (stencil4 ? 15 : 255));
+        DS(STENCILREF, result[i] & stencil_mask());
         if (!output_band(16*i, 16*i+16, 0xff00ff00, .75f)) return FALSE;
     }
     return TRUE;
@@ -39,8 +41,9 @@ static BOOL stencil_ops(void)
 
 static BOOL stencil_depth(void)
 {
-    // The first two depths are equal in D16, 16 units apart in D24.
-    static const float z[] = {.25f - 1.f/1048576, .25f, .5f, .125f};
+    // The first two depths coincide at D15 but differ at D16. The S4
+    // and S8 probes distinguish D24 from D16 as before.
+    const float z[] = {.25f - (stencil1 ? 1.f/131072 : 1.f/1048576), .25f, .5f, .125f};
     static const BYTE result[] = {0x7c, 0x3d, 0x3d, 0xcd};
     if (!output_band(0, SIDE, 0, .25f)) return FALSE;
     DS(STENCILFUNC, D3DCMP_EQUAL);
@@ -65,7 +68,7 @@ static BOOL stencil_depth(void)
     DS(STENCILMASK, 0xffffffff);
     DS(STENCILWRITEMASK, 0);
     for (unsigned i = 0; i < 4; ++i) {
-        DS(STENCILREF, result[i] & (stencil4 ? 15 : 255));
+        DS(STENCILREF, stencil1 && !i ? 1 : result[i] & stencil_mask());
         if (!output_band(32*i, 32*i+32, 0xffffff00, i ? .25f : z[0])) return FALSE;
     }
     return TRUE;
@@ -93,9 +96,9 @@ static BOOL stencil_switch(void)
     DS(STENCILPASS, D3DSTENCILOP_KEEP);
     DS(ZFUNC, D3DCMP_EQUAL);
     DS(COLORWRITEENABLE, 15);
-    DS(STENCILREF, stencil4 ? 5 : 0xc5);
+    DS(STENCILREF, 0xc5 & stencil_mask());
     if (!output_band(0, 32, 0xff00ffff, .25f)) return FALSE;
-    DS(STENCILREF, stencil4 ? 4 : 0x54);
+    DS(STENCILREF, 0x54 & stencil_mask());
     return output_band(32, 64, 0xff00ffff, .25f) && output_band(64, 128, 0xff00ffff, .5f);
 }
 
@@ -134,7 +137,7 @@ static BOOL stencil_sides(void)
     DS(ZFUNC, D3DCMP_EQUAL);
     DS(COLORWRITEENABLE, 15);
     for (unsigned i = 0; i < 4; ++i) {
-        DS(STENCILREF, result[i] & (stencil4 ? 15 : 255));
+        DS(STENCILREF, result[i] & stencil_mask());
         // Both stencil failure and Z failure leave the clear depth.
         if (!output_band(32*i, 32*i+32, side_colors[i], i >= 2 ? .75f : .5f)) return FALSE;
     }

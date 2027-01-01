@@ -115,16 +115,17 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
 {
     if (!key) return FALSE;
     Surface8 *p = surface8(f, key);
-    DWORD last_depth = SURFACE_D24X8;
+    BOOL supported = depth <= SURFACE_D24X8;
 #ifdef RS_XPDM_STENCIL4
-    if (f->d24x4s4) last_depth = SURFACE_D24X4S4;
+    if (depth == SURFACE_D24X4S4) supported = f->d24x4s4;
+    if (depth == SURFACE_D15S1) supported = f->d15s1;
 #endif
 #ifdef RS_XPDM_TALL_TARGETS
     unsigned rows = target_rows9(f);
 #endif
     if (fp ? !f->fp_targets || depth || !xpdm_float_rows(base, pitch, width, height, target_bytes9(f, fp), rows) :
-        depth ? (depth > last_depth || (depth != SURFACE_D16 && !f->d24s8) ||
-                 !heap_rows_valid(base, width, height, pitch, depth == SURFACE_D16 ? 2 : 4, rows)) :
+        depth ? (!supported || (depth != SURFACE_D16 && !f->d24s8) ||
+                 !heap_rows_valid(base, width, height, pitch, depth_bytes8(depth), rows)) :
                 !targets_rows_valid(base, width, height, pitch, 0, 0, f->target.rgb565, rows)) {
         release_surface8(f, key, 0);
         return FALSE;
@@ -294,7 +295,7 @@ static DWORD target_version8(const Frame *f)
     if (f->glide_rgba) return glide_version9(f, f->target.base, f->packed_depth);
 #endif
     if (f->glide_front) return XPDM_VERSION_FRONT565;
-    return f->packed_depth ? XPDM_VERSION_D24S8 : XPDM_VERSION;
+    return depth_op8(f->packed_depth) == RS8_D24S8 ? XPDM_VERSION_D24S8 : XPDM_VERSION;
 }
 
 // DirectDraw may have filled, blitted or locked the back buffer since
@@ -373,7 +374,8 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
 #endif
     Samples8 s = {color->sample_type, color->sample_base, color->sample_type && z ? z->height : 0};
     DWORD packed = z && z->depth != SURFACE_D16 ? z->depth : 0;
-    if (packed && (!f->d24s8 || !heap_rows_valid(depth, z->width, z->height, pitch, 4, target_rows9(f))))
+    if (packed && (!f->d24s8 ||
+                   !heap_rows_valid(depth, z->width, z->height, pitch, depth_bytes8(packed), target_rows9(f))))
         return FALSE;
     if (!valid_target9(f, color, depth, pitch)) return FALSE;
     if (r->base == color->base && r->pitch == color->pitch && r->depth == depth && r->zPitch == pitch &&
@@ -387,7 +389,7 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, target_format9(f, f->fp_target),
                     r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
     if (f->dirty && !exchange_target8(f, &t, f->sampling, FALSE)) return FALSE;
-    t = (XpdmTarget){packed ? XPDM_VERSION_D24S8 : XPDM_VERSION, sizeof t, XPDM_BIND,
+    t = (XpdmTarget){depth_op8(packed) == RS8_D24S8 ? XPDM_VERSION_D24S8 : XPDM_VERSION, sizeof t, XPDM_BIND,
                      target_format9(f, color->fp), color->base, color->pitch,
                      depth, pitch, color->width, color->height};
 #ifdef RS_XPDM_GLIDE_8888

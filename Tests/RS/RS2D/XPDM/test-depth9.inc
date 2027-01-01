@@ -45,6 +45,32 @@ static void check_stencil_math(void)
         assert(rs8_z((float)i / 65535.f) == i);
     }
     assert(rs8_z(1.f) == 65535);
+    assert(!rs8_z15(NAN) && !rs8_z15(-INFINITY) && rs8_z15(INFINITY) == 32767);
+    for (unsigned i = 0; i < 32767; ++i) {
+        float mid = (float)((i + .5) / 32767.);
+        float values[] = {nextafterf(mid, 0.f), mid, nextafterf(mid, 1.f)};
+        for (unsigned j = 0; j < 3; ++j) {
+            float z = values[j];
+            assert(rs8_z15(z) == (unsigned)((double)z * 32767 + .5));
+            assert(rs8_plane15(z, 0.f, true) == (unsigned)((1. - z) * 32767 + .5));
+        }
+        assert(rs8_z15((float)i / 32767.f) == i);
+    }
+    // Exercise every possible D15S1 word. Stencil failure changes only
+    // S. Z failure preserves all 15 depth bits, even with writes enabled.
+    for (unsigned old = 0; old <= 65535; ++old) {
+        unsigned i = old & 1, ref = (old >> 1) & 1;
+        unsigned next[] = {i, 0, ref, 1, 0, 1-i, 1-i, 1-i};
+        for (unsigned op = 1; op <= 8; ++op) for (unsigned path = 0; path < 3; ++path) {
+            RS8Depth9 ds = {1, path ? 8u : 1u, op, op, op, ref, 1, RS8_STENCIL1 | 1};
+            RS8DepthResult out = rs8_test_ds(ds, old, 0x1234, path == 1 ? 1 : 8, 1);
+            assert(out.value == ((path == 2 ? 0x2468u : old & ~1u) | next[op-1]));
+            assert(out.stencil_passed == !!path && out.passed == (path == 2));
+        }
+        RS8Depth9 ds = {1, 3, 1, 1, 6, i, 1, RS8_STENCIL1};
+        RS8DepthResult out = rs8_test_ds(ds, old, old >> 1, 3, 1);
+        assert(out.passed && out.value == old);
+    }
     // Include nonzero X bits. The operation sees a nibble even for
     // a one-bit write. Test stencil fail, depth fail and pass separately.
     for (unsigned i = 0; i < 256; ++i) {
@@ -397,8 +423,83 @@ static void check_glide_prefog(ND2 *d)
     assert(issue8(d, &q, op) == ND2_INVALID);
 }
 
+static void check_d15s1(ND2 *d)
+{
+    Machine *m = d->context;
+    typedef struct { float x, y, z, rw; unsigned color; } Vertex;
+    const Vertex v[] = {{0,0,.25f,1,0xffff0000}, {8,0,.25f,1,0xffff0000},
+                        {0,8,.25f,1,0xffff0000}, {8,8,.25f,1,0xffff0000}};
+    unsigned clear = RS8_CLEAR | RS8_D15S1, draw = RS8_DRAW | RS8_D15S1 | RS8_OUTPUT9;
+    for (unsigned wide = 0; wide < 2; ++wide) {
+        d->state.active = wide ? ND2_XRGB : ND2_RGB565;
+        d->state.mode = 2;
+        d->scan_base = 0;
+        uint16_t *z = d->gpu + ND2_GPU_WORDS;
+        RS8Packet q = {.size=sizeof q, .version=wide ? RS8_VERSION_XRGB : RS8_VERSION,
+                       .cards=1, .width=8, .height=8, .clear=7, .right=8, .bottom=8,
+                       .clear_z=0x3f800000, .clear_stencil=1, .background=0xff00ff00};
+        assert(issue8(d, &q, clear) == ND2_OK && z[0] == 0xffff);
+        q.clear_stencil = 2;
+        assert(issue8(d, &q, clear) == ND2_INVALID);
+        q.left = q.top = 2;
+        q.right = q.bottom = 6;
+        q.clear = 2;
+        q.clear_z = 0x3f000000;
+        assert(issue8(d, &q, clear | RS8_D24S8) == ND2_INVALID);
+        assert(issue8(d, &q, clear) == ND2_OK && z[2*1024+2] == 0x8001);
+        q.clear = 4;
+        q.clear_stencil = 0;
+        assert(issue8(d, &q, clear) == ND2_OK && z[2*1024+2] == 0x8000);
+        XpdmTarget t = {XPDM_VERSION, sizeof t, 0, wide ? XPDM_XRGB : XPDM_565,
+                        XPDM_HEAP, 40, XPDM_BYTES - 8*20, 20, 8, 8};
+        uint16_t *ram = (uint16_t *)d->pixels + t.depth/2;
+        memset(ram, 0xdb, 8*20);
+        assert(target_request(d, XPDM_STORE, t) == ND2_OK);
+        memset(d->gpu, 0, ND2_GPU_BYTES);
+        assert(target_request(d, XPDM_BIND, t) == ND2_OK);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+            unsigned at = y*1024 + x;
+            bool center = x >= 2 && y >= 2 && x < 6 && y < 6;
+            assert(z[at] == (center ? 0x8000 : 0xffff));
+            assert(ram[y*10+x] == z[at] && ram[y*10+8] == 0xdbdb && ram[y*10+9] == 0xdbdb);
+        }
+        q.fvf = 0x44;
+        q.vertices = 0x5201;
+        q.bytes = sizeof v;
+        q.stride = sizeof *v;
+        q.primitive = RS8_STRIP;
+        q.count = 2;
+        q.style = (RS8Style){.z=1,.write_z=1,.compare_z=2,.shade=2,.cull=1};
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        q.output = 0x5000;
+        RS8OutputDS9 ds = {.output = {.channels = 31}, .depth = {1, 3, 1, 1, 4, 0, 1, 1}};
+        for (unsigned k = 0; k < 4; ++k) {
+            RS8OutputDS9 bad = ds;
+            if (k == 0) bad.depth.reference = 2;
+            if (k == 1) bad.depth.read_mask = 2;
+            if (k == 2) bad.depth.write_mask = 2;
+            if (k == 3) bad.depth = rs8_stencil4(ds.depth);
+            memcpy(m->pages[1], &bad, sizeof bad);
+            assert(issue8(d, &q, draw) == ND2_INVALID && z[0] == 0xffff);
+        }
+        memcpy(m->pages[1], &ds, sizeof ds);
+        assert(issue8(d, &q, draw | RS8_D24S8) == ND2_INVALID);
+        assert(issue8(d, &q, draw ^ RS8_OUTPUT9) == ND2_INVALID);
+        assert(issue8(d, &q, draw | RS8_COUNT_SAMPLES) == ND2_OK);
+        assert(nd2_read(d, ND2_CONTROL + 0x34, 4) == 16);
+        assert(z[0] == 0xffff && z[2*1024+2] == 0x4001);
+        ds.depth = (RS8Depth9){.d24s8 = 1};
+        memcpy(m->pages[1], &ds, sizeof ds);
+        assert(issue8(d, &q, draw | RS8_COUNT_SAMPLES) == ND2_OK);
+        assert(nd2_read(d, ND2_CONTROL + 0x34, 4) == 48);
+        assert(z[0] == 0x4001 && z[2*1024+2] == 0x4001);
+    }
+    puts("RS-GPU D15S1: all 65536 words, partial clears, masked writes, queries and transfers OK");
+}
+
 static void check_d24s8(ND2 *d)
 {
+    check_d15s1(d);
     check_stencil_math();
     check_glide_depth24(d);
     check_glide_prefog(d);

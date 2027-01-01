@@ -18,6 +18,14 @@ static inline unsigned rs8_stencil_op(unsigned op, unsigned old, unsigned ref, u
 // Glide reports Z failures independently of stencil rejection.
 typedef struct { unsigned value, passed, stencil_passed; } RS8DepthResult;
 
+// Tag the validated per-draw copy only. A one-bit write mask on D24S8
+// still has eight-bit arithmetic, even with stencil testing disabled.
+enum { RS8_STENCIL1 = 0x53310000u };
+static inline unsigned rs8_is_s1(RS8Depth9 s)
+{
+    return (s.write_mask & ~1u) == RS8_STENCIL1;
+}
+
 static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
 {
     if (back && s.d24s8 > 1) {
@@ -37,19 +45,21 @@ static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
 static inline RS8DepthResult rs8_test_ds_ref(RS8Depth9 s, unsigned old, unsigned z, unsigned ref_z,
                                              unsigned compare_z, unsigned write_z)
 {
-    unsigned mask = old & 255u;
+    unsigned narrow = rs8_is_s1(s);
+    unsigned shift = narrow ? 1u : 8u;
+    unsigned mask = old & (narrow ? 1u : 255u);
     unsigned st = !s.func || DS_COMPARE(s.func, s.reference & s.read_mask, mask & s.read_mask);
-    unsigned pass = st && (!compare_z || DS_COMPARE(compare_z, ref_z, old >> 8));
+    unsigned pass = st && (!compare_z || DS_COMPARE(compare_z, ref_z, old >> shift));
     if (s.func) {
         unsigned op = !st ? s.fail : !pass ? s.zfail : s.pass;
         // The validated D24X4S4 mask carries a format tag above the
         // low byte. Keep X out of arithmetic, including DECRSAT at zero.
-        unsigned limit = s.write_mask > 255u ? 15u : 255u;
+        unsigned limit = narrow ? 1u : s.write_mask > 255u ? 15u : 255u;
         unsigned next = rs8_stencil_op(op, mask & limit, s.reference, limit);
         mask ^= (mask ^ next) & (s.write_mask & limit);
     }
-    unsigned depth = pass && compare_z && write_z ? z : old >> 8;
-    RS8DepthResult result = {(depth << 8) | mask, pass, st};
+    unsigned depth = pass && compare_z && write_z ? z : old >> shift;
+    RS8DepthResult result = {(depth << shift) | mask, pass, st};
     return result;
 }
 

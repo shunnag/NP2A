@@ -180,19 +180,22 @@ static inline unsigned rs8_depth_ref(unsigned depth, unsigned mode, unsigned lev
     return (mode & 7) >= 3 ? level : depth;
 }
 
-static inline unsigned rs8_z(float z)
+static inline unsigned rs8_z_unorm16(float z, unsigned levels)
 {
     if (!(z > 0.f)) return 0;
-    if (z >= 1.f) return 65535;
-    // Round z*65535 once. Multiplication by 65535 can move a value
-    // just below a half code onto the tie. Split z*65536 instead.
-    float scaled = z * 65536.f;
+    if (z >= 1.f) return levels - 1;
+    // Round z*(2^n - 1) once. A float multiply can move a value
+    // just below a half code onto the tie. Split z*2^n instead.
+    float scaled = z * (float)levels;
     unsigned whole = (unsigned)scaled;
     float fraction = scaled - (float)whole;
     // Compare fraction - z with +/-0.5 without rounding a small z
     // away. The lower threshold matters only when z is above 0.5.
     return whole + (fraction - .5f >= z) - (fraction + .5f < z);
 }
+
+static inline unsigned rs8_z(float z) { return rs8_z_unorm16(z, 65536u); }
+static inline unsigned rs8_z15(float z) { return rs8_z_unorm16(z, 32768u); }
 
 static inline unsigned rs8_z24(float z)
 {
@@ -256,9 +259,17 @@ static inline unsigned rs8_far24_plane(float a, float b, float c, float u, float
     return rs8_far24_edges(c, a-c, b-c, u, v, bias);
 }
 
-// In D16 a binary float below 0.5 cannot land exactly on a half
+// In D15 and D16 a binary float below 0.5 cannot land exactly on a half
 // code. At and above 0.5 the subtraction is exact in [0,1] and
 // preserves the upward tie. D24 also needs the low bits of bias.
+static inline unsigned rs8_plane15(float value, float bias, unsigned far_plane)
+{
+    DS_PRECISE
+    if (!far_plane) return rs8_z15(value + bias);
+    float distance = value - bias;
+    return distance < .5f ? 32767u - rs8_z15(distance) : rs8_z15(1.f - distance);
+}
+
 static inline unsigned rs8_plane_depth(float value, float bias, unsigned far_plane, unsigned packed)
 {
     DS_PRECISE

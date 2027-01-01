@@ -36,6 +36,9 @@ static DWORD APIENTRY rs_map(PDD_MAPMEMORYDATA q)
 static BOOL depth_format(const DDPIXELFORMAT *p)
 {
 #ifdef RS_XPDM_DDI9
+    if (primary && primary->d15s1 && p->dwSize == sizeof(*p) &&
+        p->dwFlags == (DDPF_ZBUFFER | DDPF_STENCILBUFFER) && p->dwZBufferBitDepth == 16)
+        return p->dwZBitMask == 0xfffe && p->dwStencilBitDepth == 1 && p->dwStencilBitMask == 1;
     if (primary && primary->d24s8 && p->dwSize == sizeof(*p) &&
         p->dwZBufferBitDepth == 32 && p->dwZBitMask == 0xffffff00u) {
         // NT5 puts depth in the high 24 bits. D24X8 has no
@@ -788,6 +791,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD features = p->output9 ? p->registers[ND2_GPU_FEATURES / 4] : 0;
     p->d24s8 = nd2_features(features, ND2_D24S8);
     p->d24x4s4 = p->d24s8 && nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_D24X4S4);
+    p->d15s1 = p->d24s8 && nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_D15S1);
     p->user_clip = nd2_features(features, ND2_USER_CLIP);
     DWORD more = p->ddi9 ? p->registers[ND2_GPU_FEATURES2 / 4] : 0;
     p->vs2x = p->vs20 && nd2_features2(more, ND2_VS2X);

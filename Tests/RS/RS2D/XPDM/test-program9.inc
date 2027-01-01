@@ -1603,6 +1603,14 @@ static void test_ps9(void)
     assert(PS9(0x10034, 4, 0, 1));
     RS8Depth9 four = {0x76421, 5, 2, 3, 4, 7, 15, RS8_STENCIL4};
     assert(!memcmp(&four, &f.packed_output.depth, sizeof four));
+    f.d15s1 = TRUE;
+    f.packed_depth = SURFACE_D15S1;
+    assert(PS9(0x2a, 4, 0, 0, 0x123) && f.packet.clear_stencil == 1);
+    assert((f.packet.op & (RS8_D24S8 | RS8_D15S1)) == RS8_D15S1);
+    assert(PS9(0x10034, 4, 0, 1));
+    assert((f.packet.op & (RS8_D24S8 | RS8_D15S1)) == RS8_D15S1);
+    RS8Depth9 one = {0x76421, 5, 2, 3, 4, 1, 1, 0};
+    assert(!memcmp(&one, &f.packed_output.depth, sizeof one));
     f.packed_depth = SURFACE_D24S8;
     assert(PS9(0x10034, 4, 0, 1) && !memcmp(&ds, &f.packed_output.depth, sizeof ds));
 #endif
@@ -2365,7 +2373,23 @@ static void test_targets9(void)
         assert(binds == old + (mask != 7) && last_bind_version == XPDM_VERSION_D24S8);
         assert(f.packet.clear == mask && (!(mask & 4) || f.packet.clear_stencil == 11));
     }
+    assert(!keep_surface8(&f, 36, 4*FB_SIZE, 2048, 1024, 768, SURFACE_D15S1));
+    f.d15s1 = TRUE;
+    assert(!keep_surface8(&f, 36, 4*FB_SIZE, 2044, 1024, 768, SURFACE_D15S1));
+    assert(keep_surface8(&f, 36, 4*FB_SIZE, 2048, 1024, 768, SURFACE_D15S1));
+    assert(RT9(0x10056, 36) && resolve_target9(&f) && f.packed_depth == SURFACE_D15S1);
+    assert(last_store_version == XPDM_VERSION_D24S8 && last_bind_version == XPDM_VERSION);
+    for (DWORD mask = 1; mask <= 7; ++mask) {
+        f.dirty = FALSE;
+        f.reload_target = TRUE;
+        DWORD old = binds;
+        assert(RT9(0x2a, mask, 0, 0, 0xab) && f.dirty && !f.reload_target);
+        assert(binds == old + (mask != 7) && last_bind_version == XPDM_VERSION);
+        assert(f.packet.clear == mask && (!(mask & 4) || f.packet.clear_stencil == 1));
+    }
     assert(RT9(0x10056, 33) && resolve_target9(&f) && f.packed_depth == SURFACE_D24S8);
+    assert(last_store_version == XPDM_VERSION && last_bind_version == XPDM_VERSION_D24S8);
+    assert(RT9(0x2a, 4, 0, 0, 0xab) && f.packet.clear_stencil == 0xab);
 #endif
     // Two handles with identical storage must retain distinct stencil rules.
     assert(keep_surface8(&f, 35, 3*FB_SIZE, 4096, 1024, 768, SURFACE_D24X8));

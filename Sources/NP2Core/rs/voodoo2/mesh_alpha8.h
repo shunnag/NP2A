@@ -415,8 +415,9 @@
             if (farZ) d = float3(a.depth.y, b.depth.y, c.depth.y);
             float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
             float dz = depthOffset(m);
-            depth = farZ && m.depth.d24s8 ? rs8_far24_plane(d.x, d.y, d.z, w.x, w.y, w.z, dz)
-                                         : rs8_plane_depth(plane, dz, farZ, m.depth.d24s8);
+            depth = rs8_is_s1(m.depth) ? rs8_plane15(plane, dz, farZ) :
+                    farZ && m.depth.d24s8 ? rs8_far24_plane(d.x, d.y, d.z, w.x, w.y, w.z, dz) :
+                    rs8_plane_depth(plane, dz, farZ, m.depth.d24s8);
         }
         return true;
     }
@@ -581,9 +582,10 @@
         // With stencil off, a failed depth test cannot modify either
         // word. Discard the fragment: writing back the fetched pair on
         // this early exit can zero both words on M4 Max. Keep the test
-        // here for D16. depthRejection only compares packed D24S8.
+        // here for D16. Account for the stencil bits on packed planes.
+        uint depthShift = rs8_is_s1(m.depth) ? 1u : m.depth.d24s8 ? 8u : 0u;
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
-            !compare(m.s.compareZ, z, m.depth.d24s8 ? pixel.value.y >> 8 : pixel.value.y)) {
+            !compare(m.s.compareZ, z, pixel.value.y >> depthShift)) {
             discard_fragment();
             return pixel;
         }

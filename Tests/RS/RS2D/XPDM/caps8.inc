@@ -16,6 +16,7 @@ static BOOL sample_format8(DWORD format)
 #ifdef RS_XPDM_DDI9
     if (format == 21) return primary->ddi9 && primary->argb;
     if (format == 79) return primary->d24x4s4;
+    if (format == 73) return primary->d15s1;
 #endif
     return format == 22 || format == 23 || format == 70 ||
            ((format == 75 || format == 77) && primary->d24s8);
@@ -71,6 +72,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     unsigned video = formats_offered;
     if (enumerate && packed_rgb9()) formats_offered += 2;
     unsigned d24x4s4 = primary && primary->d24x4s4 ? ++formats_offered : 0;
+    unsigned d15s1 = primary && primary->d15s1 ? ++formats_offered : 0;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -390,8 +392,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format == d24x4s4) {
-            f.dwFourCC = 79; // D3DFMT_D24X4S4
+        if (format == d24x4s4 || format == d15s1) {
+            f.dwFourCC = format == d15s1 ? 73 : 79; // D3DFMT_D15S1 or D3DFMT_D24X4S4
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
         } else if (format > video) {
             f.dwFourCC = args[4] == video ? RGBG_9 : GRGB_9;
@@ -498,7 +500,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
 #ifdef RS_XPDM_GPU
 #ifdef RS_XPDM_DDI9
         // The NT5 runtime derives D16 from the D16_LOCKABLE entry.
-        // Keep D24X4S4, cube faces and vertex samplers out of this set.
+        // Keep D15S1, D24X4S4, cube faces and vertex samplers out of this set.
         if (args[5] >= 0x900 && primary && primary->depth_textures &&
             (f.dwFourCC == 70 || f.dwFourCC == 75 || f.dwFourCC == 77))
             f.dwOperations |= D3DFORMAT_OP_TEXTURE;

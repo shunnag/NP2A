@@ -385,10 +385,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     MSL8(
     template<class M> inline float depthOffset(M &m) {
         return as_type<float>(m.output.bias) - float(as_type<int>(m.s.bias)) *
-               (m.depth.d24s8 ? 1.f/16777215 : 1.f/65535);
+               (rs8_is_s1(m.depth) ? 1.f/32767 : m.depth.d24s8 ? 1.f/16777215 : 1.f/65535);
     }
     template<class M> inline uint encodeDepth(M &m, float z) {
-        return m.depth.d24s8 ? rs8_z24(z) : rs8_z(z);
+        return rs8_is_s1(m.depth) ? rs8_z15(z) : m.depth.d24s8 ? rs8_z24(z) : rs8_z(z);
     }
     template<class M> inline uint depthRejection(M &m, uint z, thread uint &depth, bool back, uint features) {
         if (m.depth.d24s8) {
@@ -546,7 +546,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float plane = farZ
                 ? rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z)
                 : rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
-            z = farZ && m.depth.d24s8 ?
+            z = rs8_is_s1(m.depth) ? rs8_plane15(plane, dz, farZ) :
+                farZ && m.depth.d24s8 ?
                 rs8_far24_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z, dz) :
                 s.z <= 1 ? rs8_plane_depth(plane, dz, farZ, m.depth.d24s8) :
                 m.depth.d24s8 ? rs8_glide_depth24(plane, s.z, s.bias) : rs8_glide_depth(plane, s.z, s.bias);

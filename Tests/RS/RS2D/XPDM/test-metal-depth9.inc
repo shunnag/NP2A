@@ -193,19 +193,21 @@ static void metal_d16_equal(bool compute, bool replay)
     free(d.pixels);
 }
 
-static void metal_depth9(bool wide, bool compute, bool replay, bool glide, bool nibble)
+static void metal_depth9(bool wide, bool compute, bool replay, bool glide, unsigned bits)
 {
     unsigned saved = state, before = submissions, draws = rendered;
     state = 37;
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = malloc(ND2_GPU_BYTES)};
     assert(d.pixels && d.gpu && !rs8_pending());
-    RS8Packet q = {.op = RS8_DRAW | RS8_D24S8, .version = wide ? RS8_VERSION_XRGB : RS8_VERSION,
+    RS8Packet q = {.op = RS8_DRAW | (bits == 1 ? RS8_D15S1 : RS8_D24S8),
+                   .version = wide ? RS8_VERSION_XRGB : RS8_VERSION,
                    .size = sizeof q, .width = 131, .height = 97, .cards = 1, .count = 2};
     RS8Target gpu, cpu;
     assert(rs8_target(&gpu, NULL, 1, &d, &q));
     memset(d.gpu, 0xac, ND2_GPU_BYTES);
     for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x)
-        gpu.view[0].d24s8[y*ND2_GPU_PITCH+x] = (random_word() & ~255u) | ((x + y*131) & 255);
+        if (bits == 1) gpu.view[0].depth[y*ND2_GPU_PITCH+x] = (uint16_t)random_word();
+        else gpu.view[0].d24s8[y*ND2_GPU_PITCH+x] = (random_word() & ~255u) | ((x + y*131) & 255);
     uint16_t *original = d.gpu;
     d.gpu = malloc(ND2_GPU_BYTES);
     assert(d.gpu && rs8_target(&cpu, NULL, 1, &d, &q));
@@ -242,8 +244,14 @@ static void metal_depth9(bool wide, bool compute, bool replay, bool glide, bool 
             if ((q.style.z & 1) == 0)
                 for (unsigned k = 0; k < 6; ++k) v[k].z *= 0x1p-24f;
         }
-        if (nibble) cpu.depth = gpu.depth = rs8_stencil4(cpu.depth);
+        if (bits == 4) cpu.depth = gpu.depth = rs8_stencil4(cpu.depth);
         if (i == 31) cpu.depth = gpu.depth = (RS8Depth9){.d24s8=1};
+        if (bits == 1) {
+            cpu.depth.reference &= 1;
+            cpu.depth.read_mask = !!(i & 2);
+            cpu.depth.write_mask = RS8_STENCIL1 | !!(i & 4);
+            gpu.depth = cpu.depth;
+        }
         rs8_triangle(&cpu, v);
         rs8_triangle(&cpu, v+3);
         assert(rs8_enqueue(&gpu, v));

@@ -612,7 +612,7 @@ static BOOL mode(IDirect3D8 *api)
     pp.Windowed = FALSE;
     pp.EnableAutoDepthStencil = TRUE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
-    if (depth24 && !check_d24_format(api, pp.BackBufferFormat, D3DFMT_D24X8)) return FALSE;
+    if (depth24 && !check_packed_format(api, pp.BackBufferFormat, D3DFMT_D24X8)) return FALSE;
     pp.AutoDepthStencilFormat = depth24 ? D3DFMT_D24X8 : lockz ? D3DFMT_D16_LOCKABLE :
                                 D3DFMT_D16;
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
@@ -904,8 +904,14 @@ void start(void)
         software = !lstrcmpiA(name, "swaa9") || !lstrcmpiA(name, "swaa9legacy");
     }
     if (!lstrcmpiA(name, "aas4") || !lstrcmpiA(name, "swaas4")) {
-        aa_s4 = sample_test = TRUE;
+        aa_stencil = 15;
+        sample_test = TRUE;
         software = !lstrcmpiA(name, "swaas4");
+    }
+    if (!lstrcmpiA(name, "aas1") || !lstrcmpiA(name, "swaas1")) {
+        aa_stencil = 1;
+        sample_test = TRUE;
+        software = !lstrcmpiA(name, "swaas1");
     }
 #endif
     BOOL ok = api && (query ? describe8(api) : test(api));

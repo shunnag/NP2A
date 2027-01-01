@@ -1021,10 +1021,15 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         // Mask a copy. Switching targets must recover the full S8 state.
         if (f->stencil && f->packed_depth == SURFACE_D24X4S4)
             f->packed_output.depth = rs8_stencil4(f->packed_output.depth);
+        if (f->packed_depth == SURFACE_D15S1) {
+            f->packed_output.depth.reference &= 1;
+            f->packed_output.depth.read_mask &= 1;
+            f->packed_output.depth.write_mask &= 1;
+        }
 #endif
         q->output = address8(&f->packed_output);
         op |= RS8_OUTPUT9;
-        if (f->packed_depth) op |= RS8_D24S8;
+        op |= depth_op8(f->packed_depth);
         if (user) {
             f->planes.mask = f->clip_mask;
             op |= RS8_USER_CLIP;
@@ -1449,7 +1454,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             if (f->srgb_write && !f->target.rgb565 && !f->fp_target && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
             if ((q->clear & 4) && !stencil_bits8(f->packed_depth)) return FALSE;
             if (f->packed_depth) {
-                clear_op |= RS8_D24S8;
+                clear_op |= depth_op8(f->packed_depth);
                 // Initialise the padding with Z. A new MSAA layout requires
                 // every stored bit of the packed plane to be defined.
                 if (f->packed_depth == SURFACE_D24X8 && (q->clear & 2)) q->clear |= 4;

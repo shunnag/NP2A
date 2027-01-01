@@ -669,19 +669,20 @@ for sw in (False, True):
 
 with TemporaryDirectory() as folder:
     path = Path(folder)
-    for renderer in ("metal", "cpu"):
-        for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
-            gpu = renderer == "metal"
-            faces = 696 + df
-            (path / "log").write_text(f"RS8 ends={66+de} draws={348+dd} batches={348 if gpu else 0} "
-                                      f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
-                                      "replays=0 replayed=0 refused=0\n")
-            try:
-                app["check_raster"](path, 0, renderer, d3d9=True, zcopy=True)
-            except SystemExit as error:
-                assert (de or dd or df) and "Incomplete" in str(error)
-            else:
-                assert not (de or dd or df)
+    for mode, ends, draws in (("zcopy", 66, 348), ("zcopy1", 12, 84)):
+        for renderer in ("metal", "cpu"):
+            for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
+                gpu = renderer == "metal"
+                faces = 2 * draws + df
+                (path / "log").write_text(f"RS8 ends={ends+de} draws={draws+dd} batches={draws if gpu else 0} "
+                                          f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
+                                          "replays=0 replayed=0 refused=0\n")
+                try:
+                    app["check_raster"](path, 0, renderer, d3d9=True, **{mode: True})
+                except SystemExit as error:
+                    assert (de or dd or df) and "Incomplete" in str(error)
+                else:
+                    assert not (de or dd or df)
     for renderer in ("metal", "cpu"):
         for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
             gpu = renderer == "metal"
@@ -783,7 +784,7 @@ with TemporaryDirectory() as folder:
                 try:
                     app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, chain=frames > 48,
                                          resolve=draws in (148, 154, 162), centroid=draws == 162,
-                                         aatex=draws in (432, 500), aas4=draws in (168, 192), aa9=frames in (12, 15),
+                                         aatex=draws in (432, 500), aa_stencil=draws in (168, 192), aa9=frames in (12, 15),
                                          resolve_alpha=draws in (154, 162), aawin=frames < 10, aargb=frames == 0)
                 except SystemExit:
                     assert (n, calls, delta, refused) != (frames, draws, 0, 0)
@@ -2360,13 +2361,15 @@ with TemporaryDirectory() as folder:
     sides = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-twoside"])
     assert sides.rsdx9_mode == "twoside" and not sides.rsdx9_sw
     assert not sides.rsdx9_address
-    s4 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
-                         "--rsdx9-d24x4s4", "--rsdx9-sw"])
-    assert s4.rsdx9_mode == "d24x4s4" and s4.rsdx9_sw
-    assert s4.rsdx9_twoside and s4.rsdx9_stencil and s4.rsdx9_ddi9 and not s4.rsdx9_address
-    zcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
-                            "--rsdx9-zcopy", "--rsdx9-sw"])
-    assert zcopy.rsdx9_mode == "zcopy" and zcopy.rsdx9_sw and not zcopy.rsdx9_aa
+    for name in ("d24x4s4", "d15s1", "nod15s1"):
+        st = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                             "--rsdx9-" + name, "--rsdx9-sw"])
+        assert st.rsdx9_mode == name and st.rsdx9_sw
+        assert st.rsdx9_twoside and st.rsdx9_stencil and st.rsdx9_ddi9 and not st.rsdx9_address
+    for mode in ("zcopy", "zcopy1"):
+        zcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                                "--rsdx9-" + mode, "--rsdx9-sw"])
+        assert zcopy.rsdx9_mode == mode and zcopy.rsdx9_sw and not zcopy.rsdx9_aa
     texcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                               "--rsdx9-texcopy", "--rsdx9-sw"])
     assert texcopy.rsdx9_mode == "texcopy" and texcopy.rsdx9_sw and not texcopy.rsdx9_aa
@@ -2517,9 +2520,10 @@ with TemporaryDirectory() as folder:
         aax = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aax8", opt + "sw"])
         assert getattr(aax, f"rsdx{version}_mode") == "aax8" and getattr(aax, f"rsdx{version}_sw")
         assert version == 8 or aax.rsdx9_aa
-        aas = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aas4", opt + "sw"])
-        assert getattr(aas, f"rsdx{version}_mode") == "aas4" and getattr(aas, f"rsdx{version}_sw")
-        assert version == 8 or aas.rsdx9_aa
+        for name in ("aas4", "aas1"):
+            aas = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + name, opt + "sw"])
+            assert getattr(aas, f"rsdx{version}_mode") == name and getattr(aas, f"rsdx{version}_sw")
+            assert version == 8 or aas.rsdx9_aa
         nine = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aa9", opt + "sw"])
         assert getattr(nine, f"rsdx{version}_mode") == "aa9" and getattr(nine, f"rsdx{version}_sw")
         assert version == 8 or nine.rsdx9_aa
@@ -2918,6 +2922,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-yuv"], b"--rsdx9-yuv requires"),
         (["--rsdx9-viewport"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy"], b"--rsdx9-zcopy requires"),
+        (["--rsdx9-zcopy1"], b"--rsdx9-zcopy1 requires"),
         (["--rsdx9-texcopy"], b"--rsdx9-texcopy requires"),
         (["--rsdx9-timestamp"], b"--rsdx9-timestamp requires"),
         (["--rsdx9-square"], b"--rsdx9-square requires"),
@@ -2947,6 +2952,9 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-d24x4s4"], b"--rsdx9-d24x4s4 requires"),
+        (["--rsdx9-d15s1"], b"--rsdx9-d15s1 requires"),
+        (["--rsdx9-nod15s1"], b"--rsdx9-nod15s1 requires"),
+        (["--rsdx9-aas1"], b"--rsdx9-aas1 requires"),
         (["--rsdx9-d24x8"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-palette"], b"--rsdx9-palette requires"),
         (["--rsdx9-texblend"], b"--rsdx9-texblend requires"),
@@ -3060,6 +3068,9 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fog", "--rsdx9-lockz"], b"--rsdx9-fog requires"),
         (["--rsdx9-d24x4s4", "--rsdx9-twoside"], b"--rsdx9-d24x4s4 requires"),
         (["--rsdx9-d24x4s4", "--rsdx9-d24x8"], b"--rsdx9-d24x8 requires"),
+        (["--rsdx9-d24x4s4", "--rsdx9-d15s1"], b"--rsdx9-d15s1 requires"),
+        (["--rsdx9-d15s1", "--rsdx9-nod15s1"], b"--rsdx9-nod15s1 requires"),
+        (["--rsdx9-d15s1", "--rsdx9-twoside"], b"--rsdx9-d15s1 requires"),
         (["--rsdx9-d24x8", "--rsdx9-lockz"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-palette", "--rsdx9-d24x8"], b"--rsdx9-palette requires"),
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
@@ -3072,6 +3083,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-yuv", "--rsdx9-p8"], b"--rsdx9-yuv requires"),
         (["--rsdx9-viewport", "--rsdx9-sprite"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy", "--rsdx9-lockz"], b"--rsdx9-zcopy requires"),
+        (["--rsdx9-zcopy1", "--rsdx9-zcopy"], b"--rsdx9-zcopy1 requires"),
         (["--rsdx9-texcopy", "--rsdx9-zcopy"], b"--rsdx9-texcopy requires"),
         (["--rsdx9-rtmip", "--rsdx9-texcopy"], b"--rsdx9-rtmip requires"),
         (["--rsdx9-bumpmip", "--rsdx9-sprite"], b"--rsdx9-bumpmip requires"),
@@ -3101,6 +3113,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-aa9", "--rsdx9-aas4"], b"--rsdx9-aas4 requires"),
         (["--rsdx9-aas4", "--rsdx9-aa"], b"--rsdx9-aas4 requires"),
         (["--rsdx9-aas4", "--rsdx9-d24x4s4"], b"--rsdx9-aas4 requires"),
+        (["--rsdx9-aas1", "--rsdx9-d15s1"], b"--rsdx9-aas1 requires"),
+        (["--rsdx9-aas1", "--rsdx9-aas4"], b"--rsdx9-aas1 requires"),
         (["--rsdx9-aas4", "--rsdx9-aax8"], b"--rsdx9-aas4 requires"),
         (["--rsdx9-aax8", "--rsdx9-aa"], b"--rsdx9-aax8 requires"),
         (["--rsdx9-aax8", "--rsdx9-resolve"], b"--rsdx9-resolve requires"),

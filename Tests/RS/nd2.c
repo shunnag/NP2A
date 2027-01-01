@@ -1603,7 +1603,8 @@ static void fp_rectangles(void)
     // A16B16G16R16. Test the native words, including their low bits.
     assert(nd2_features6(get(ND2_GPU_FEATURES6), ND2_UNORM_TARGETS));
     assert(nd2_features6(get(ND2_GPU_FEATURES6), ND2_VERTEX_CXV8U8));
-    assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_DEPTH_TEXTURES));
+    assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_DEPTH_TEXTURES | ND2_D15S1));
+    assert(!nd2_features7(ND2_FEATURE_TAG7 | 63, ND2_D15S1));
     for (unsigned f = 28; f <= 31; ++f) {
         unsigned n = f == 31 ? 8 : 4;
         const uint32_t mixed[4][2] = {

@@ -126,11 +126,28 @@ typedef struct {
 #ifdef RS_XPDM_GPU
 #include "nd2_rect.h"
 enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
-enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3, SURFACE_D24X4S4 = 4 };
+enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3, SURFACE_D24X4S4 = 4, SURFACE_D15S1 = 5 };
+// The stencil format determines draw semantics. The transfer width
+// selects the existing 16- or 32-bit backing store independently.
+static inline unsigned depth_bytes8(DWORD depth)
+{
+#ifdef RS_XPDM_STENCIL4
+    if (depth == SURFACE_D15S1) return 2;
+#endif
+    return depth == SURFACE_D16 ? 2 : 4;
+}
+static inline DWORD depth_op8(DWORD depth)
+{
+#ifdef RS_XPDM_STENCIL4
+    if (depth == SURFACE_D15S1) return RS8_D15S1;
+#endif
+    return depth ? RS8_D24S8 : 0;
+}
 static inline DWORD stencil_bits8(DWORD depth)
 {
 #ifdef RS_XPDM_STENCIL4
     if (depth == SURFACE_D24X4S4) return 15;
+    if (depth == SURFACE_D15S1) return 1;
 #endif
     return depth == SURFACE_D24S8 ? 255 : 0;
 }
@@ -234,9 +251,9 @@ typedef struct {
     RS8Output9 output_state;
     BOOL d24s8;
 #ifdef RS_XPDM_STENCIL4
-    BOOL d24x4s4;
+    BOOL d24x4s4, d15s1;
 #endif
-    DWORD packed_depth; // 0 for no Z or D16, otherwise the 32-bit surface format.
+    DWORD packed_depth; // 0 for no Z or D16, otherwise the Z/S surface format.
     BOOL two_sided, two_sided_enabled;
     BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_combine, glide_fog, glide_dither, glide_alpha, table_fog;
     unsigned fog_mode, w_fog;
