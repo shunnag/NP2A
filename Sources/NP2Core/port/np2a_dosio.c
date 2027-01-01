@@ -122,23 +122,52 @@ FILEH file_create(const OEMCHAR *path)
 	return fopen(path, "wb+");
 }
 
+#if defined(NP2A_RS)
+#include "../rs/file_timing.h"
+#include "../rs/boost.h"
+
+_Thread_local RSFileTimes *rs_file_times;
+
+static inline void file_end(uint64_t start, uint64_t *total)
+{
+	int error = errno;
+	*total += rs_boost_time() - start;
+	errno = error;
+}
+#define TIMED_FILE_START() RSFileTimes *times = rs_file_times; \
+                           uint64_t start = times ? rs_boost_time() : 0
+#define TIMED_FILE_END(field) do { if (times) file_end(start, &times->field); } while (0)
+#else
+#define TIMED_FILE_START() ((void)0)
+#define TIMED_FILE_END(field) ((void)0)
+#endif
+
 FILEPOS file_seek(FILEH handle, FILEPOS pointer, int method)
 {
-	if (fseeko(handle, (off_t)pointer, method) != 0) {
-		return -1;
-	}
-	return (FILEPOS)ftello(handle);
+	TIMED_FILE_START();
+	FILEPOS pos = fseeko(handle, (off_t)pointer, method) == 0 ? (FILEPOS)ftello(handle) : (FILEPOS)-1;
+	TIMED_FILE_END(seek);
+	return pos;
 }
 
 UINT file_read(FILEH handle, void *data, UINT length)
 {
-	return (UINT)fread(data, 1, length, handle);
+	TIMED_FILE_START();
+	UINT n = (UINT)fread(data, 1, length, handle);
+	TIMED_FILE_END(read);
+	return n;
 }
 
 UINT file_write(FILEH handle, const void *data, UINT length)
 {
-	return (UINT)fwrite(data, 1, length, handle);
+	TIMED_FILE_START();
+	UINT n = (UINT)fwrite(data, 1, length, handle);
+	TIMED_FILE_END(write);
+	return n;
 }
+
+#undef TIMED_FILE_START
+#undef TIMED_FILE_END
 
 short file_close(FILEH handle)
 {

@@ -1,0 +1,8 @@
+LIBRARY portcls.sys
+EXPORTS
+    PcInitializeAdapterDriver@12
+    PcAddAdapterDevice@20
+    PcNewServiceGroup@8
+    PcNewPort@8
+    PcRegisterPhysicalConnection@20
+    PcRegisterSubdevice@12

@@ -1,0 +1,28 @@
+Subject: ia32: clear the local RS TLB in bulk when no translations survive
+Upstream-Status: port-specific
+
+What: Keep the diagnostic, write-permission and fetch-cache operations
+on every CR3 reload. If 0065 cannot retain any global entries, use the
+same all-zero representation as tlb_init on the current CPU only.
+
+Why: The 128-entry instruction and data caches in 0079 otherwise inspect
+256 individual valid tags at every address space change. With active
+PGE, retain the existing per-entry test for global 4 KiB and 4 MiB pages.
+
+--- a/i386c/ia32/paging.c
++++ b/i386c/ia32/paging.c
+@@ -1784,8 +1784,14 @@
+ #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+ 	codefetch_cache_invalidate();
+ #endif
+ 
++#if defined(NP2A_RS)
++	if (!retain) {
++		memset(tlb, 0, sizeof(tlb));
++		return;
++	}
++#endif
+ 	for (n = 0; n < NTLB; n++) {
+ 		for (i = 0; i < NENTRY ; i++) {
+ 			ep = &tlb[n].entry[i];
+ #if defined(NP2A_RS)

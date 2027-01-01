@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Verify a PCI upgrade on a disposable copy of a shut-down PC-98 Windows
+2000 SP4 Xe10 HDI. Requires automatic logon and ServicePackFiles/nec98.
+Only --output keeps a new local HDI. The source is never mounted.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import os
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LAB = ROOT / "Tests/RS/PCI"
+VD = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+B = VD["B"]
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+
+
+def replace(text, old, new):
+    if text.count(old) != 1:
+        raise SystemExit("Review temporary PCI probe at " + old)
+    return text.replace(old, new)
+
+
+def build_host(project, asan=False, boards=None):
+    manifest = B["prepare_project"](project, False, rs=True)
+    core = project / "Sources/NP2Core"
+
+    def edit(name, process):
+        path = core / name
+        if project not in path.resolve().parents:
+            raise SystemExit(f"Never edit sources outside the test copy: {path}")
+        path.write_text(process(path.read_text()))
+
+    leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
+    edit("rs/extended.c", lambda s: replace(s, leaf, leaf + """
+    if (leaf == 0x52535630u && CPU_EBX == 0x32504349u &&
+        CPU_STAT_PM && CPU_STAT_CPL == 3 && !CPU_STAT_VM86) {
+        extern void pci_guest_report(unsigned, unsigned);
+        pci_guest_report(sub, CPU_EDX);
+        CPU_EAX = 0x52535631u;
+        CPU_WORKCLOCK(12);
+        return;
+    }"""))
+    (project / "Bench").mkdir()
+    if boards:
+        boards(project, edit)
+    trial = (LAB / "main.c").read_text()
+    if boards:
+        trial = "#define RS_V2_LAB 1\n" + trial
+    (project / "Bench/main.c").write_text(trial)
+    return B["compile_bench"](project, manifest, asan)
+
+
+def build_guest(tmp, llvm, prepare=False, extra=None):
+    tools = llvm / "bin"
+    lib = llvm / "i686-w64-mingw32/lib"
+    obj = tmp / "guest.obj"
+    exe = tmp / "RSPCI.EXE"
+    flags = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
+             "-Oz", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+             "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
+             "-DNTDDI_VERSION=0x05000000"]
+    objects = []
+    files = extra(tmp, llvm, flags, objects) if extra else {}
+    subprocess.run([*flags,
+                    "-c", LAB / ("prepare.c" if prepare else "guest.c"), "-o", obj], check=True)
+    subprocess.run([tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+                    "/osversion:5.00", "/timestamp:0", "/release", "/subsystem:windows,5.00",
+                    "/entry:start", "/out:" + str(exe), obj, *objects, lib / "libkernel32.a",
+                    lib / "libsetupapi.a", lib / "libcfgmgr32.a", lib / "libadvapi32.a",
+                    lib / "libuser32.a", *([lib / "libnewdev.a", lib / "libgdi32.a"] if extra else [])], check=True)
+    disk = tmp / "PCI.HDM"
+    disk.write_bytes(MEDIA["floppy"]({exe.name: exe.read_bytes(), **files}))
+    return disk
+
+
+def machine(tmp, pci=True):
+    tmp.mkdir(mode=0o700)
+    settings = VD["SETTINGS"].replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
+    if pci:
+        settings = settings.replace("USE98PCI=false", "USE98PCI=true")
+    (tmp / "np2a.ini").write_text(settings + "SNDboard=04\nrs_apic=true\nSYSIOMSK=ff00\n")
+    return tmp
+
+
+def windows(binary, tmp, llvm, image, count=0, prepare=True, extra=None, output=None, query=None,
+            glide=0, directx=False, rs3d=False):
+    if glide not in (0, 2, 3) or (glide and not extra):
+        raise ValueError("the triangle producer requires the disposable drawing test")
+    if rs3d and (not query or not directx or count not in (1, 2)):
+        raise ValueError("RS3D needs its DirectX guest probe and one or two boards")
+    if query and extra:
+        raise ValueError("Driver candidate queries and driver installs are separate tests")
+    if output and (count or extra or query or not prepare):
+        raise ValueError("Only a clean PCI migration may produce a new disk")
+    disk = build_guest(tmp, llvm, extra=query or extra)
+    vm = machine(tmp / "vm")
+    copy = vm / "system.hdi"
+    original = VD["digest"](image)
+    try:
+        source = image
+        if prepare:
+            old = machine(tmp / "without-pci", pci=False)
+            helper = build_guest(old, llvm, prepare=True)
+            source = old / "system.hdi"
+            VD["duplicate_hdi"](image, source)
+            print("Starting with PCI off, installing this guest's own NEC98 PCI service", flush=True)
+            subprocess.run([binary, old, "prepare", helper, source], cwd=tmp, timeout=1200, check=True)
+        # Windows has completed shutdown. Verify boot on a second throwaway
+        # disk. Never export a disk with an interrupted boot or test driver.
+        VD["duplicate_hdi"](source, copy)
+        print("Testing a separate boot with PCI on", flush=True)
+        mode = (f"rs{count}" if rs3d else f"glide{glide}" if glide else "draw" if extra else f"dx{count}" if directx
+                else f"match{count}" if query else str(count))
+        subprocess.run([binary, vm, mode, disk, copy],
+                       cwd=tmp, timeout=1200, check=True)
+    finally:
+        if VD["digest"](image) != original:
+            raise SystemExit("Source HDI changed during the PCI test")
+        print("Source HDI unchanged", flush=True)
+    if output:
+        VD["publish_hdi"](source, output)
+        print(f"PCI-ready copy: {output}", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--hdi", type=Path, required=True, help="original PCI-off Xe10 SP4 HDI")
+    p.add_argument("--llvm-mingw", type=Path, required=True, help="LLVM-MinGW distribution root")
+    p.add_argument("--output", type=Path, help="optional NEW .hdi, for use with --pci")
+    args = p.parse_args()
+    if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
+        p.error("Supply a shut-down .hdi")
+    if args.output and (args.output.suffix.lower() != ".hdi" or os.path.lexists(args.output)
+                        or not args.output.parent.is_dir()):
+        p.error("--output requires an unused .hdi name in an existing local directory")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="rs-pci-") as directory:
+        tmp = Path(directory).resolve()
+        windows(build_host(tmp / "host"), tmp, args.llvm_mingw.resolve(), args.hdi.resolve(),
+                output=args.output)
+
+
+if __name__ == "__main__":
+    main()

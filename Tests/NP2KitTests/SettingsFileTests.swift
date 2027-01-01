@@ -182,6 +182,13 @@ extension BootTests {
             #expect(SettingsFile.plan(other, current: sharing, for: .pc9801).sharedFolder == ["hdrvroot", "hdrv_acc"])
             let more = [SettingsFile.Entry("hdrvroot", "/Users/me/PC98"), SettingsFile.Entry("hdrv_acc", "7")]
             #expect(SettingsFile.plan(more, current: sharing, for: .pc9821).sharedFolder == ["hdrv_acc"])
+            if CoreCatalog(.pc9821).has("usehdrvn") {
+                let nt = [SettingsFile.Entry("hdrvroot", "/Users/me/PC98"), SettingsFile.Entry("usehdrvn", "1")]
+                let plan = SettingsFile.plan(nt, current: sharing, for: .pc9821)
+                #expect(plan.settings.isEmpty && plan.paths.isEmpty)
+                #expect(plan.sharedFolder == ["usehdrvn"])
+                #expect(SettingsFile.plan(nt, current: sharing, for: .pc9801).absent == ["usehdrvn"])
+            }
         }
 
         /// Export writes every setting np2a.ini holds except the hidden ones,

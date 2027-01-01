@@ -157,7 +157,9 @@ import Testing
 
     @MainActor
     @Test(arguments: CoreKind.allCases) func externalROMDefaults(kind: CoreKind) {
-        var settings = CoreCatalog(kind).defaults
+        let catalog = CoreCatalog(kind)
+        let raw = catalog.defaults
+        var settings = catalog.appDefaults
         let preferences = AppPreferences(store: MemoryPreferenceStore())
         let on = ["FONT_ROM", "SND_ROM", "GPIB_ROM", "SCSI_ROM"] + (kind == .pc9821 ? ["PCI_ROM"] : [])
         let off = kind == .pc9821 ? ["USE_BIOS", "IDE_BIOS"] : ["USE_BIOS"]
@@ -165,6 +167,7 @@ import Testing
         for key in on + off {
             #expect(pane.restoredKeys(in: kind).contains(key))
             #expect(pane.resetKeys.contains(key))
+            #expect(raw[bool: key] == on.contains(key))
             #expect(settings[bool: key] == on.contains(key))
             settings[bool: key] = !on.contains(key)
         }
@@ -175,7 +178,7 @@ import Testing
         #expect(settings == edited)
         #expect(pane.restoreTakesEffectAtReset(settings, scope: .machine))
         pane.restoreDefaults(&settings, preferences, scope: .machine)
-        #expect(settings == CoreCatalog(kind).defaults)
+        #expect(settings == catalog.appDefaults)
     }
 
     /// On Drives the only shared option is remounting floppies. The
@@ -186,7 +189,7 @@ import Testing
         let preferences = AppPreferences(store: MemoryPreferenceStore())
         preferences.machineMode = kind
         preferences.remountFloppies.toggle()
-        let defaults = CoreCatalog(kind).defaults
+        let defaults = CoreCatalog(kind).appDefaults
         var settings = defaults
         switch kind {
         case .pc9801: settings[bool: "USE144FD"].toggle()
@@ -213,7 +216,7 @@ import Testing
         let preferences = AppPreferences(store: MemoryPreferenceStore())
         preferences.machineMode = kind
         let unused = catalog.keys.filter { catalog.availability(of: $0) == .unused }
-        var saved = catalog.defaults
+        var saved = catalog.appDefaults
         for key in unused {
             let original = try #require(saved[value: key], "\(key)")
             let replacement: String = try #require(SettingValue.alternative(to: original, for: key, kind: kind), "\(key)")

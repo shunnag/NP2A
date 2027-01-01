@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Test the RS application-local Glide adapter. No game or vendor SDK is required.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/Glide"
+LAB = ROOT / "Tests/RS/Voodoo2/Glide"
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", type=Path, help="also cross-build twice and validate the Win32 disk")
+    p.add_argument("--sanitize", action="store_true", help="use ASan and UBSan for the native tests")
+    p.add_argument("--mesa", type=Path, help="also test the pinned MesaFX .tar.gz and its Win32 disk")
+    args = p.parse_args()
+    if args.mesa and not args.llvm_mingw:
+        p.error("--mesa requires --llvm-mingw")
+    with tempfile.TemporaryDirectory(prefix="rs-glide-tests-") as tmp:
+        work = Path(tmp)
+        flags = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] if args.sanitize else []
+        for name in ("layout", "big", "buffer3", "fxt1", "dxt", "video", "file3df", "file3df3", "texmem", "multibase", "vertex3", "clip", "combine", "h5", "h5combine", "env_combine", "texuma", "s3tc", "ycbcr", "lfb", "pending", "settings3"):
+            subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            *flags, "-I", SOURCE, "-I", ROOT / "Sources/NP2Core/rs",
+                            LAB / (name + ".c"), "-o", work / name], check=True)
+            subprocess.run([work / name], check=True)
+        if args.llvm_mingw:
+            llvm = args.llvm_mingw.resolve()
+            build = runpy.run_path(str(ROOT / "Scripts/build-rs-glide"))
+            copies = []
+            for name in ("a", "b"):
+                target = work / name
+                target.mkdir()
+                files = build["build"](target, llvm)
+                image = build["MEDIA"]["floppy"](files)
+                if build["MEDIA"]["read_disk"](image) != files:
+                    raise SystemExit("Glide test disk changed during FAT12 round trip")
+                copies.append(image)
+            if copies[0] != copies[1]:
+                raise SystemExit("Non-reproducible Win32 Glide disk")
+            print("Glide: Win32 exports, imports, reproducible HDM and FAT12 round trip OK")
+            if args.mesa:
+                fx = runpy.run_path(str(ROOT / "Scripts/build-rs-mesafx"))
+                wrong = work / "other.tar.gz"
+                wrong.write_bytes(b"unexpected")
+                try:
+                    fx["extract"](wrong, work / "rejected")
+                except SystemExit as exc:
+                    if fx["REVISION"] not in str(exc) or (work / "rejected").exists():
+                        raise
+                else:
+                    raise SystemExit("Accepted a different MesaFX source")
+                copies, pairs = [], []
+                for label in ("fx", "second directory"):
+                    target = work / label
+                    target.mkdir()
+                    wgl = target / "WGL"
+                    files = fx["build"](target, llvm, args.mesa, wgl_tests=wgl)
+                    pair = {p.relative_to(wgl).as_posix(): p.read_bytes() for p in wgl.rglob("*") if p.is_file()}
+                    if (set(pair) != {"SYSTEM/RSWGL.EXE", "MESA/RSWGL.EXE", "MESA/GLIDE3X.DLL", "MESA/OPENGL32.DLL",
+                                     "MESA/NOTICE.TXT", "MESA/MESA.HTM", "MESA/RUN.CMD"} or
+                            pair["SYSTEM/RSWGL.EXE"] != pair["MESA/RSWGL.EXE"] or
+                            pair["MESA/GLIDE3X.DLL"] != files["GLIDE3X.DLL"] or
+                            pair["MESA/MESA.HTM"] != files["MESA.HTM"] or
+                            b"setlocal\r\n" not in pair["MESA/RUN.CMD"] or
+                            b"set MESA_GLX_FX=w\r\nRSWGL.EXE %*\r\n" not in pair["MESA/RUN.CMD"]):
+                        raise SystemExit("Unexpected WGL test pair")
+                    pairs.append(pair)
+                    image = fx["MEDIA"]["floppy"](files)
+                    if (set(files) != {"RSGL.EXE", "GLIDE3X.DLL", "MESA.CAB", "NOTICE.TXT", "MESA.HTM"} or
+                            fx["MEDIA"]["read_disk"](image) != files):
+                        raise SystemExit("Unexpected MesaFX test media")
+                    copies.append(image)
+                if copies[0] != copies[1]:
+                    raise SystemExit("Non-reproducible MesaFX disk")
+                if pairs[0] != pairs[1]:
+                    raise SystemExit("Non-reproducible WGL application test")
+                print("MesaFX: source check, reproducible WGL pair, MSZIP and FAT12 round trip OK")
+
+
+if __name__ == "__main__":
+    main()

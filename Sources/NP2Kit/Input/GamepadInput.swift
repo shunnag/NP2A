@@ -103,8 +103,6 @@ public final class GamepadInput {
     private var observers: [any NSObjectProtocol] = []
     private weak var attachedPad: GCExtendedGamepad?
     private let keyboard: KeyboardController
-    // The first sample connects the joystick even with all buttons up.
-    private var lastButtons: JoystickButtons?
 
     public init(mode: GamepadMode = .joystick, keyboard: KeyboardController? = nil) {
         self.mode = mode
@@ -183,6 +181,14 @@ public final class GamepadInput {
         update(gamepad)
     }
 
+    // NPJOY supplies continuous axes. Keep the digital threshold and
+    // rapid-fire mapping specific to the PC-98 sound board and key modes.
+    nonisolated static func axis(_ position: Float, minus: Bool, plus: Bool) -> UInt16 {
+        if minus != plus { return minus ? 0 : .max }
+        guard position.isFinite else { return 0x8000 }
+        return UInt16(((min(1, max(-1, position)) + 1) * 32767.5).rounded())
+    }
+
     private func update(_ pad: GCExtendedGamepad) {
         let stick = pad.leftThumbstick
         let dpad = usesDPad
@@ -198,10 +204,13 @@ public final class GamepadInput {
         case .off:
             break
         case .joystick:
-            if buttons != lastButtons {
-                EmulatorCore.setJoystick(connected: true, buttons: buttons)
-                lastButtons = buttons
-            }
+            let x = Self.axis(stick.xAxis.value, minus: dpad && pad.dpad.left.isPressed,
+                              plus: dpad && pad.dpad.right.isPressed)
+            let y = Self.axis(-stick.yAxis.value, minus: dpad && pad.dpad.up.isPressed,
+                              plus: dpad && pad.dpad.down.isPressed)
+            let face: UInt8 = (pad.buttonA.isPressed ? 1 : 0) | (pad.buttonB.isPressed ? 2 : 0)
+                | (pad.buttonX.isPressed ? 4 : 0) | (pad.buttonY.isPressed ? 8 : 0)
+            EmulatorCore.sampleJoystick(buttons: buttons, x: x, y: y, face: face)
         case .keys:
             keyboard.setGamepadKeys(Self.keys(for: buttons))
         }
@@ -209,9 +218,6 @@ public final class GamepadInput {
 
     private func reset() {
         keyboard.setGamepadKeys([])
-        if lastButtons != nil {
-            lastButtons = nil
-            EmulatorCore.setJoystick(connected: false, buttons: [])
-        }
+        EmulatorCore.setJoystick(connected: false, buttons: [])
     }
 }

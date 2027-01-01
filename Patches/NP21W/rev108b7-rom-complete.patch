@@ -1,0 +1,83 @@
+Subject: [PATCH] rom: keep short BIOS reads out of guest memory
+
+Checking the byte count after a direct read leaves part of a short
+dump visible behind the fallback or on a disabled device. Commit a
+complete read only. Keep the existing filename order, the built-in
+IDE bytes and support for larger dumps.
+
+Applies to rev108 beta 7 and 8. Test with test-rom.py.
+
+--- a/bios/bios.c
++++ b/bios/bios.c
+@@ -474,7 +474,14 @@
+ 	if(np2cfg.usebios){
+ 		fh = file_open_rb(path);
+ 		if (fh != FILEH_INVALID) {
+-			biosrom = (file_read(fh, mem + 0x0e8000, 0x18000) == 0x18000);
++			UINT8 *image = (UINT8 *)_MALLOC(0x18000, "bios.rom");
++			if (image != NULL) {
++				biosrom = (file_read(fh, image, 0x18000) == 0x18000);
++				if (biosrom) {
++					CopyMemory(mem + 0x0e8000, image, 0x18000);
++				}
++				_MFREE(image);
++			}
+ 			file_close(fh);
+ 		}
+ 	}
+--- a/cbus/ideio.c
++++ b/cbus/ideio.c
+@@ -1960,7 +1960,9 @@
+ 			}
+ 			if (fh != FILEH_INVALID) {
+ 				// IDE BIOS
+-				if (file_read(fh, mem + biosaddr, 0x2000) == 0x2000) {
++				UINT8 *image = (UINT8 *)_MALLOC(0x2000, "ide.rom");
++				if (image && file_read(fh, image, 0x2000) == 0x2000) {
++					CopyMemory(mem + biosaddr, image, 0x2000);
+ 					ideio.bios = IDETC_BIOS;
+ 					TRACEOUT(("load ide.rom"));
+ 					_tcscpy(ideio.biosname, tmpbiosname);
+@@ -1968,6 +1970,9 @@
+ 				}else{
+ 					CopyMemory(mem + biosaddr, idebios, sizeof(idebios));
+ 					TRACEOUT(("use simulate ide.rom"));
++				}
++				if (image) {
++					_MFREE(image);
+ 				}
+ 				file_close(fh);
+ 			}else{
+--- a/sound/soundrom.c
++++ b/sound/soundrom.c
+@@ -236,7 +236,7 @@
+ 	OEMCHAR romname[24];
+ 	OEMCHAR path[MAX_PATH];
+ 	FILEH fh;
+-	UINT rsize;
++	UINT8 *image;
+ 
+ 	file_cpyname(romname, file_sound, NELEMENTS(romname));
+ 	if (name) {
+@@ -248,11 +248,17 @@
+ 	if (fh == FILEH_INVALID) {
+ 		goto lsr_err;
+ 	}
+-	rsize = file_read(fh, mem + address, 0x4000);
++	image = (UINT8 *)_MALLOC(0x4000, "sound.rom");
++	if (!image || file_read(fh, image, 0x4000) != 0x4000) {
++		file_close(fh);
++		if (image) {
++			_MFREE(image);
++		}
++		goto lsr_err;
++	}
++	CopyMemory(mem + address, image, 0x4000);
++	_MFREE(image);
+ 	file_close(fh);
+-	if (rsize != 0x4000) {
+-		goto lsr_err;
+-	}
+ 	file_cpyname(soundrom.name, romname, NELEMENTS(soundrom.name));
+ 	soundrom.address = address;
+ 	if (address == 0xd0000) {

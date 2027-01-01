@@ -637,6 +637,12 @@ void iocore_bind(void)
 	iocore_cbbind(bindfn, NELEMENTS(bindfn));
 }
 
+#if defined(NP2A_RS)
+UINT rs_io_bus_clocks(void) {
+	return iocore.busclock;
+}
+#endif
+
 void IOOUTCALL iocore_out8(UINT port, REG8 dat) {
 
 	IOFUNC	iof;

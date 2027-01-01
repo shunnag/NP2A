@@ -1,0 +1,229 @@
+/* Copy whole, non-discardable depth surfaces outside BeginScene.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static BOOL zcopy_test, zcopy_s1;
+
+static DWORD zcopy_mask(D3DFORMAT fmt)
+{
+    return fmt == D3DFMT_D15S1 ? 1 : fmt == D3DFMT_D24X4S4 ? 15 : fmt == D3DFMT_D24S8 ? 255 : 0;
+}
+
+static DWORD zcopy_reference(unsigned sample, DWORD mask)
+{
+    return mask == 1 ? sample & 1 : (0x21 + 0x32 * sample) & mask;
+}
+
+static DWORD zcopy_ink(void)
+{
+    return software ? 0xff00ff00 : 0xffff0000;
+}
+
+static BOOL zcopy_read(IDirect3DSurface9 *surface, BOOL locked, BOOL reverse, BOOL masked)
+{
+    D3DLOCKED_RECT r;
+    TRY("Lock copy result", IDirect3DSurface9_LockRect(surface, &r, NULL, D3DLOCK_READONLY));
+    unsigned bytes = locked ? 2 : bits / 8;
+    BOOL ok = r.pBits && r.Pitch >= (int)(width*bytes) && !(r.Pitch & (bytes-1)) &&
+              (unsigned)r.Pitch <= 0x7fffffff / height;
+    for (unsigned y = 0; ok && y < height; ++y) {
+        const BYTE *row = (const BYTE *)r.pBits + y*r.Pitch;
+        for (unsigned x = 0; x < width; ++x) {
+            BOOL farSide = reverse ? x < width/2 : x >= width/2;
+            BOOL lit = farSide && (!masked || y >= height/2);
+            expected = locked ? (farSide ? 49151 : 16384) : pack_pixel(lit ? (zcopy_ink() & 0xffffff) : 0x0000ff);
+            actual = bytes == 2 ? ((const WORD *)row)[x] : ((const DWORD *)row)[x] & 0xffffff;
+            if (actual != expected) {
+                bad_x = x;
+                bad_y = y;
+                ok = FALSE;
+                break;
+            }
+            ++samples;
+        }
+    }
+    TRY("Unlock copy result", IDirect3DSurface9_UnlockRect(surface));
+    return ok || fail(locked ? "Copied D16" : masked ? "Copied depth and stencil" : "Copied depth");
+}
+
+#define COPY_RS(name, v) TRY(#name, IDirect3DDevice9_SetRenderState(dev, D3DRS_##name, v))
+static BOOL zcopy_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst, D3DFORMAT fmt, BOOL reverse)
+{
+    // Drain mode changes and hide the NT pointer before reading a flipped page.
+    if (!pump(FALSE)) return fail("Cancelled");
+    DWORD mask = zcopy_mask(fmt);
+    BOOL masked = mask != 0;
+    DWORD clear = D3DCLEAR_ZBUFFER | (masked ? D3DCLEAR_STENCIL : 0);
+    D3DRECT nearHalf = {reverse ? width/2 : 0, 0, reverse ? width : width/2, height};
+    D3DRECT top = {0, 0, width, height/2};
+
+    TRY("Bind destination", IDirect3DDevice9_SetDepthStencilSurface(dev, dst));
+    TRY("Clear destination", IDirect3DDevice9_Clear(dev, 0, NULL, clear, 0, 0, 0));
+    TRY("Bind source", IDirect3DDevice9_SetDepthStencilSurface(dev, src));
+    TRY("Clear source", IDirect3DDevice9_Clear(dev, 0, NULL, clear | D3DCLEAR_TARGET, 0xff0000ff, .75f, 0xa5 & mask));
+    TRY("Near half", IDirect3DDevice9_Clear(dev, 1, &nearHalf, D3DCLEAR_ZBUFFER, 0, .25f, 0));
+    if (masked) TRY("Top stencil", IDirect3DDevice9_Clear(dev, 1, &top, D3DCLEAR_STENCIL, 0, 1, 0x3c & mask));
+    if (reverse) TRY("Rebind destination", IDirect3DDevice9_SetDepthStencilSurface(dev, dst));
+    TRY("StretchRect depth", IDirect3DDevice9_StretchRect(dev, src, NULL, dst, NULL, D3DTEXF_NONE));
+    if (!reverse) {
+        // The destination must not alias the source.
+        TRY("Overwrite source", IDirect3DDevice9_Clear(dev, 0, NULL, clear, 0, 0, 0));
+        TRY("Read destination", IDirect3DDevice9_SetDepthStencilSurface(dev, dst));
+    }
+    if (fmt == D3DFMT_D16_LOCKABLE && !zcopy_read(dst, TRUE, reverse, FALSE)) return FALSE;
+
+    COPY_RS(ZENABLE, D3DZB_TRUE);
+    COPY_RS(ZWRITEENABLE, FALSE);
+    COPY_RS(ZFUNC, D3DCMP_LESS);
+    COPY_RS(STENCILENABLE, masked);
+    if (masked) {
+        COPY_RS(STENCILFUNC, D3DCMP_EQUAL);
+        COPY_RS(STENCILMASK, mask);
+        COPY_RS(STENCILREF, 0xa5 & mask);
+    }
+    COPY_RS(CULLMODE, D3DCULL_NONE);
+    COPY_RS(LIGHTING, FALSE);
+    TRY("Copy vertices", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
+    const struct { float x, y, z, rw; DWORD color; } strip[] = {
+        {0,0,.5f,1,zcopy_ink()}, {width,0,.5f,1,zcopy_ink()},
+        {0,height,.5f,1,zcopy_ink()}, {width,height,.5f,1,zcopy_ink()}
+    };
+    TRY("Begin depth test", IDirect3DDevice9_BeginScene(dev));
+    HRESULT draw = IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, strip, sizeof *strip);
+    TRY("End depth test", IDirect3DDevice9_EndScene(dev));
+    TRY("Draw depth test", draw);
+    TRY("Back buffer", IDirect3DDevice9_GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back));
+    BOOL ok = zcopy_read(back, FALSE, reverse, masked);
+    IDirect3DSurface9_Release(back);
+    back = NULL;
+    if (!ok) return FALSE;
+    TRY("Present copy", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
+    ++frames;
+    Sleep(100);
+    return TRUE;
+}
+
+// Each sample has a distinct Z. S1 alternates, S4 and S8 use distinct values.
+// Draw one stripe with each mask after copying. Exactly one sample
+// per pixel must change from blue to red, even on the last plane.
+static BOOL zcopy_ms_pass(IDirect3DSurface9 *src, IDirect3DSurface9 *dst,
+                          D3DFORMAT fmt, unsigned count)
+{
+    if (!pump(FALSE)) return fail("Cancelled");
+    D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
+    DWORD mask = zcopy_mask(fmt);
+    BOOL masked = mask != 0;
+    DWORD clear = D3DCLEAR_ZBUFFER | (masked ? D3DCLEAR_STENCIL : 0);
+    TRY("Multisample target", IDirect3DDevice9_CreateRenderTarget(dev, 64, 64, color, count, 0, FALSE, &target, NULL));
+    TRY("Resolve target", IDirect3DDevice9_CreateRenderTarget(dev, 64, 64, color, D3DMULTISAMPLE_NONE,
+                                                             0, FALSE, &plain, NULL));
+    TRY("Readback", IDirect3DDevice9_CreateOffscreenPlainSurface(dev, 64, 64, color, D3DPOOL_SYSTEMMEM,
+                                                                 &readback, NULL));
+    TRY("Get back", IDirect3DDevice9_GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back));
+    TRY("Unbind Z", IDirect3DDevice9_SetDepthStencilSurface(dev, NULL));
+    TRY("Bind target", IDirect3DDevice9_SetRenderTarget(dev, 0, target));
+    TRY("Bind destination", IDirect3DDevice9_SetDepthStencilSurface(dev, dst));
+    TRY("Clear destination", IDirect3DDevice9_Clear(dev, 0, NULL, clear, 0, 0, 0));
+    TRY("Bind source", IDirect3DDevice9_SetDepthStencilSurface(dev, src));
+    TRY("Clear source", IDirect3DDevice9_Clear(dev, 0, NULL, clear | D3DCLEAR_TARGET, 0xff0000ff, 1, mask));
+    COPY_RS(ZENABLE, D3DZB_TRUE);
+    COPY_RS(ZWRITEENABLE, TRUE);
+    COPY_RS(ZFUNC, D3DCMP_ALWAYS);
+    COPY_RS(STENCILENABLE, masked);
+    COPY_RS(STENCILFUNC, D3DCMP_ALWAYS);
+    COPY_RS(STENCILPASS, D3DSTENCILOP_REPLACE);
+    COPY_RS(STENCILMASK, mask);
+    COPY_RS(STENCILWRITEMASK, mask);
+    COPY_RS(MULTISAMPLEANTIALIAS, TRUE);
+    COPY_RS(DITHERENABLE, FALSE);
+    COPY_RS(CULLMODE, D3DCULL_NONE);
+    COPY_RS(LIGHTING, FALSE);
+    TRY("Copy FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
+    TRY("Begin sample writes", IDirect3DDevice9_BeginScene(dev));
+    for (unsigned i = 0; i < count; ++i) {
+        COPY_RS(MULTISAMPLEMASK, 1u << i);
+        COPY_RS(STENCILREF, zcopy_reference(i, mask));
+        if (!aa_draw(0, 0, .125f + .25f*i, 0xff0000ff, FALSE)) return FALSE;
+    }
+    TRY("End sample writes", IDirect3DDevice9_EndScene(dev));
+    TRY("Copy samples", IDirect3DDevice9_StretchRect(dev, src, NULL, dst, NULL, D3DTEXF_NONE));
+    TRY("Overwrite samples", IDirect3DDevice9_Clear(dev, 0, NULL, clear, 0, 0, 0));
+    TRY("Test samples", IDirect3DDevice9_SetDepthStencilSurface(dev, dst));
+    COPY_RS(ZWRITEENABLE, FALSE);
+    COPY_RS(ZFUNC, D3DCMP_EQUAL);
+    COPY_RS(STENCILFUNC, D3DCMP_EQUAL);
+    COPY_RS(STENCILPASS, D3DSTENCILOP_KEEP);
+    COPY_RS(SCISSORTESTENABLE, TRUE);
+    TRY("Begin sample reads", IDirect3DDevice9_BeginScene(dev));
+    for (unsigned i = 0; i < count; ++i) {
+        RECT strip = {64*i/count, 0, 64*(i+1)/count, 64};
+        TRY("Scissor", IDirect3DDevice9_SetScissorRect(dev, &strip));
+        COPY_RS(MULTISAMPLEMASK, 1u << i);
+        COPY_RS(STENCILREF, zcopy_reference(i, mask));
+        if (!aa_draw(0, 0, .125f + .25f*i, 0xffff0000, FALSE)) return FALSE;
+    }
+    TRY("End sample reads", IDirect3DDevice9_EndScene(dev));
+    COPY_RS(SCISSORTESTENABLE, FALSE);
+    COPY_RS(MULTISAMPLEMASK, ~0u);
+    TRY("Detach samples", IDirect3DDevice9_SetDepthStencilSurface(dev, NULL));
+    TRY("Restore back", IDirect3DDevice9_SetRenderTarget(dev, 0, back));
+    IDirect3DSurface9_Release(back);
+    back = NULL;
+    TRY("Resolve samples", IDirect3DDevice9_StretchRect(dev, target, NULL, plain, NULL, D3DTEXF_NONE));
+    TRY("Copy resolved", IDirect3DDevice9_GetRenderTargetData(dev, plain, readback));
+    D3DLOCKED_RECT r;
+    TRY("Read samples", IDirect3DSurface9_LockRect(readback, &r, NULL, D3DLOCK_READONLY));
+    BOOL ok = r.pBits && r.Pitch >= (int)(64*bits/8) && !(r.Pitch & 3) && r.Pitch <= 0x7fffffff/64;
+    unsigned max = bits == 16 ? 31 : 255;
+    expected = ((max + count/2)/count << (bits == 16 ? 11 : 16)) | ((max*(count-1) + count/2)/count);
+    for (unsigned y = 0; ok && y < 64; ++y) {
+        const BYTE *row = (const BYTE *)r.pBits + y*r.Pitch;
+        for (unsigned x = 0; x < 64; ++x) {
+            actual = bits == 16 ? ((const WORD *)row)[x] : ((const DWORD *)row)[x] & 0xffffff;
+            if (actual != expected) {
+                bad_x = x;
+                bad_y = y;
+                ok = FALSE;
+                break;
+            }
+            ++samples;
+        }
+    }
+    TRY("Unlock samples", IDirect3DSurface9_UnlockRect(readback));
+    return ok || fail(count == 2 ? "Copied 2x samples" : "Copied 4x samples");
+}
+
+#undef COPY_RS
+
+static BOOL zcopy_pair(IDirect3DSurface9 *original, D3DFORMAT fmt, D3DMULTISAMPLE_TYPE count)
+{
+    IDirect3DSurface9 *a = NULL, *b = NULL;
+    unsigned w = count ? 64 : width, h = count ? 64 : height;
+    operation = "Create depth pair";
+    hr = IDirect3DDevice9_CreateDepthStencilSurface(dev, w, h, fmt, count, 0, FALSE, &a, NULL);
+    if (SUCCEEDED(hr)) hr = IDirect3DDevice9_CreateDepthStencilSurface(dev, w, h, fmt, count, 0, FALSE, &b, NULL);
+    BOOL ok = SUCCEEDED(hr) && (count ? zcopy_ms_pass(a, b, fmt, count) :
+                               zcopy_pass(a, b, fmt, FALSE) && zcopy_pass(b, a, fmt, TRUE));
+    HRESULT restore = IDirect3DDevice9_SetDepthStencilSurface(dev, original);
+    if (a) IDirect3DSurface9_Release(a);
+    if (b) IDirect3DSurface9_Release(b);
+    if (count) release_surfaces();
+    if (ok && FAILED(restore)) { operation = "Restore original Z"; hr = restore; ok = FALSE; }
+    return ok;
+}
+
+static BOOL zcopy_mode(void)
+{
+    const D3DFORMAT formats[] = {D3DFMT_D16_LOCKABLE, D3DFMT_D16, D3DFMT_D24X8,
+                                 D3DFMT_D24S8, D3DFMT_D24X4S4, D3DFMT_D15S1};
+    IDirect3DSurface9 *original;
+    TRY("Get original Z", IDirect3DDevice9_GetDepthStencilSurface(dev, &original));
+    BOOL ok = TRUE;
+    for (unsigned i = 0; ok && i < sizeof formats / sizeof *formats; ++i) {
+        if ((formats[i] == D3DFMT_D15S1) != zcopy_s1) continue;
+        if (formats[i] != D3DFMT_D16_LOCKABLE)
+            ok = zcopy_pair(original, formats[i], D3DMULTISAMPLE_2_SAMPLES) &&
+                 zcopy_pair(original, formats[i], D3DMULTISAMPLE_4_SAMPLES);
+        if (ok) ok = zcopy_pair(original, formats[i], D3DMULTISAMPLE_NONE);
+    }
+    IDirect3DSurface9_Release(original);
+    return ok;
+}

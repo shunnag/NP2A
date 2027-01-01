@@ -19,6 +19,9 @@
 #include <commng.h>
 
 #include <stdatomic.h>
+#if defined(NP2A_RS)
+#include <npjoy.h>
+#endif
 
 /* ---- port settings ------------------------------------------------------ */
 
@@ -61,14 +64,31 @@ BOOL taskmng_sleep(UINT32 tick)
    thread whenever the guest reads the joystick port. */
 #define NP2A_JOY_CONNECTED	0x80000000u
 
-static _Atomic uint32_t s_joystick;
+static _Atomic uint64_t s_joystick = UINT64_C(0x8000800000000000);
+
+#if defined(NP2A_RS)
+uint8_t rs_joy_sample(uint16_t *x, uint16_t *y)
+{
+	uint64_t sample = atomic_load_explicit(&s_joystick, memory_order_relaxed);
+	*x = (uint16_t)(sample >> 32);
+	*y = (uint16_t)(sample >> 48);
+	return (sample & NP2A_JOY_CONNECTED) ? (uint8_t)((sample >> 8) & 15u) : 0xff;
+}
+#endif
 
 void np2a_joystick_set(bool connected, uint32_t buttons)
 {
-	uint32_t v = buttons & 0xffu;
-	if (connected) {
-		v |= NP2A_JOY_CONNECTED;
-	}
+	int x = !!(buttons & NP2A_JOY_RIGHT) - !!(buttons & NP2A_JOY_LEFT);
+	int y = !!(buttons & NP2A_JOY_DOWN) - !!(buttons & NP2A_JOY_UP);
+	np2a_joystick_sample(connected, buttons, x < 0 ? 0 : x ? 65535 : 32768,
+		y < 0 ? 0 : y ? 65535 : 32768, (uint8_t)(buttons >> 4));
+}
+
+void np2a_joystick_sample(bool connected, uint32_t buttons, uint16_t x, uint16_t y, uint8_t face)
+{
+	uint64_t v = connected ? (uint64_t)y << 48 | (uint64_t)x << 32 |
+		NP2A_JOY_CONNECTED | (uint32_t)(face & 15u) << 8 | (buttons & 0xffu) :
+		UINT64_C(0x8000800000000000);
 	atomic_store_explicit(&s_joystick, v, memory_order_relaxed);
 }
 
@@ -76,7 +96,7 @@ void np2a_joystick_set(bool connected, uint32_t buttons)
    All bits set means no direction and no button. */
 REG8 joymng_getstat(void)
 {
-	uint32_t v = atomic_load_explicit(&s_joystick, memory_order_relaxed);
+	uint32_t v = (uint32_t)atomic_load_explicit(&s_joystick, memory_order_relaxed);
 	REG8 ret = 0xff;
 
 	if (!(v & NP2A_JOY_CONNECTED)) {
@@ -131,8 +151,73 @@ void joymng_sync(void)
 MOUSEMNG mousemng;
 static _Atomic bool s_mouse_position_used;
 
+#if defined(NP2A_RS)
+/* Emulation thread only. A PC-98 bus mouse has no wheel interrupt.
+   A tiny bus movement wakes the Windows class driver only after the
+   guest has identified itself. The filter replaces it with the same
+   absolute position. No timer or additional guest IRQ is needed. */
+static bool s_wheel_driver;
+static int s_pending_wheel;
+
+/* Leaving the screen cancels input, not the driver's registration.
+   A core reset or state load also resets the NP2 system port. */
+void mousemng_wheel_cancel(void)
+{
+	s_pending_wheel = 0;
+}
+
+void mousemng_wheel_reset(void)
+{
+	s_wheel_driver = false;
+	mousemng_wheel_cancel();
+}
+
+void mousemng_scroll(int steps)
+{
+	if (!mousemng.absolute || !s_wheel_driver) return;
+	long long sum = (long long)s_pending_wheel + steps;
+	s_pending_wheel = sum > 31 ? 31 : sum < -31 ? -31 : (int)sum;
+	if (!mousemng.x && !mousemng.y && s_pending_wheel) mousemng.x = 1;
+}
+
+BOOL mousemng_wheel_pending(void)
+{
+	return s_pending_wheel && s_wheel_driver && mousemng.absolute;
+}
+
+/* mw1: W, two 6+6+4 bit coordinates (low group first), detents + 64,
+   check group and NUL. Printable groups keep the system port's string
+   framing and leave its parameter register and every guest register alone. */
+void mousemng_wheel_reply(char *reply)
+{
+	int x, y;
+	/* RSMOUSE probes at driver startup, often in relative mode.
+	   The first absolute position can arrive together with a detent. */
+	s_wheel_driver = true;
+	if (!mousemng_getabspos(&x, &y)) {
+		reply[0] = 'R';
+		reply[1] = 0;
+		return;
+	}
+	reply[0] = 'W';
+	for (int i = 1; i <= 6; ++i) {
+		int v = i <= 3 ? x : y;
+		reply[i] = 32 + ((v >> (6 * ((i - 1) % 3))) & 63);
+	}
+	reply[7] = 64 + s_pending_wheel;
+	s_pending_wheel = 0;
+	unsigned check = 0;
+	for (int i = 1; i <= 7; ++i) check = check * 3 + reply[i];
+	reply[8] = 32 + (check & 63);
+	reply[9] = 0;
+}
+#endif
+
 void mousemng_initialize(void)
 {
+#if defined(NP2A_RS)
+	mousemng_wheel_reset();
+#endif
 	memset(&mousemng, 0, sizeof(mousemng));
 	atomic_store(&s_mouse_position_used, false);
 	mousemng.btn = uPD8255A_LEFTBIT | uPD8255A_RIGHTBIT;

@@ -13,7 +13,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A2A000000000000000000004 /* NP2A.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NP2A.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2A000000000000000000004 /* NP2A-RS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NP2A-RS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2A000000000000000000014 /* THIRD-PARTY-NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "THIRD-PARTY-NOTICES.md"; sourceTree = "<group>"; };
 		A2A000000000000000000015 /* Notices */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Notices; sourceTree = "<group>"; };
 		A2A000000000000000000019 /* App/Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App/Version.xcconfig; sourceTree = "<group>"; };
@@ -65,7 +65,7 @@
 		A2A000000000000000000002 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A2A000000000000000000004 /* NP2A.app */,
+				A2A000000000000000000004 /* NP2A-RS.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -102,7 +102,7 @@
 				A2A000000000000000000011 /* NP2Kit */,
 			);
 			productName = NP2A;
-			productReference = A2A000000000000000000004 /* NP2A.app */;
+			productReference = A2A000000000000000000004 /* NP2A-RS.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -235,14 +235,14 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/macOS/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = NP2A;
+				INFOPLIST_KEY_CFBundleDisplayName = "NP2A-RS";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 shunnag";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "NP2A-RS";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -264,14 +264,14 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = App/macOS/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = NP2A;
+				INFOPLIST_KEY_CFBundleDisplayName = "NP2A-RS";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 shunnag";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "NP2A-RS";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;

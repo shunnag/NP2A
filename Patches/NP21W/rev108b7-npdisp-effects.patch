@@ -1,0 +1,208 @@
+--- a/wab/npdisp2k/npdisp_w2k.cpp
++++ b/wab/npdisp2k/npdisp_w2k.cpp
+@@ -1056,6 +1056,7 @@
+ 		UINT32 flags = NPDISP_W2K_FLAG_PRESENT | NPDISP_W2K_FLAG_HOSTCALL | NPDISP_W2K_FLAG_HOST_MODEINFO |
+ 			NPDISP_W2K_FLAG_HOST_BITBLT | NPDISP_W2K_FLAG_HOST_OUTPUT | NPDISP_W2K_FLAG_HOST_TEXT |
+ 			NPDISP_W2K_FLAG_HOST_STRETCH | NPDISP_W2K_FLAG_HOST_PATTERN | NPDISP_W2K_FLAG_HOST_POINTER | NPDISP_W2K_FLAG_HOST_ALPHA_POINTER;
++		if (npdisp.bpp == 32) flags |= NPDISP_W2K_FLAG_HOST_LINE | NPDISP_W2K_FLAG_HOST_EFFECTS;
+ 		if (npdisp.acceleration >= NPDISP_ACCEL_DIRECTDRAW) flags |= NPDISP_W2K_FLAG_HOST_DDRAW;
+ #if defined(SUPPORT_NPDISP_D3D)
+ 		if (npdisp.acceleration >= NPDISP_ACCEL_DIRECT3D) {
+--- a/wab/npdisp2k/npdisp_w2k_gdi.cpp
++++ b/wab/npdisp2k/npdisp_w2k_gdi.cpp
+@@ -28,6 +28,12 @@
+ 	case NPDISP_W2K_GDI_TEXT_OUT:
+ 		status = npdisp_w2k_hostCallText(requestAddr, &request);
+ 		break;
++	case NPDISP_W2K_GDI_LINE_TO:
++	case NPDISP_W2K_GDI_GRADIENT_FILL:
++	case NPDISP_W2K_GDI_TRANSPARENT_BLT:
++	case NPDISP_W2K_GDI_ALPHA_BLEND:
++		status = npdisp_w2k_hostCallEffects(&request);
++		break;
+ 	case NPDISP_W2K_GDI_STRETCH_BLT:
+ 	case NPDISP_W2K_GDI_STRETCH_BLT_ROP:
+ 		status = npdisp_w2k_hostCallStretch(requestAddr, &request);
+--- a/wab/npdisp2k/npdisp_w2k_internal.h
++++ b/wab/npdisp2k/npdisp_w2k_internal.h
+@@ -34,6 +34,7 @@
+ UINT32 npdisp_w2k_hostCallOutput(UINT32 requestAddr);
+ UINT32 npdisp_w2k_hostCallGdi(UINT32 requestAddr);
+ UINT32 npdisp_w2k_hostCallText(UINT32 requestAddr, const NPDISP_W2K_HOSTCALL_GDI_REQUEST *request);
++UINT32 npdisp_w2k_hostCallEffects(const NPDISP_W2K_HOSTCALL_GDI_REQUEST *request);
+ UINT32 npdisp_w2k_hostCallStretch(UINT32 requestAddr, const NPDISP_W2K_HOSTCALL_GDI_REQUEST *request);
+ void npdisp_w2k_chargePixels(UINT64 pixels);
+ 
+--- a/wab/npdisp2k/npdisp_w2k_stretch.cpp
++++ b/wab/npdisp2k/npdisp_w2k_stretch.cpp
+@@ -409,4 +409,170 @@
+ 	return NPDISP_W2K_HOSTCALL_OK;
+ }
+ 
++// 32 bpp GDI effects for the Windows 2000 driver 0.3.
++// Copyright (c) 2026 shunnag. MIT licence.
++struct NPDISP_W2K_EFFECT_VERTEX {
++	SINT32 x, y;
++	UINT16 red, green, blue, alpha;
++};
++
++// Clip the parameter interval, not the endpoints. The last pixel is excluded.
++static bool npdisp_w2k_lineRange(SINT64 p, int step, SINT32 lo, SINT32 hi, SINT64 &first, SINT64 &end)
++{
++	if (!step) return p >= lo && p < hi;
++	SINT64 a = step > 0 ? lo - p : p - hi + 1;
++	SINT64 b = step > 0 ? hi - p : p - lo + 1;
++	if (first < a) first = a;
++	if (end > b) end = b;
++	return first < end;
++}
++
++static UINT32 npdisp_w2k_solidLine(const NPDISP_W2K_HOSTCALL_GDI_REQUEST *q, const NPDISP_W2K_RECT &clip)
++{
++	if (!q->arg[1] || q->value[4] != 0x0d0d || q->value[5] > 0xffffff) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++	SINT64 x = (SINT32)q->value[0], y = (SINT32)q->value[1];
++	SINT64 dx = (SINT32)q->value[2] - x, dy = (SINT32)q->value[3] - y;
++	if (dx && dy && dx != dy && dx != -dy) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++	int sx = (dx > 0) - (dx < 0), sy = (dy > 0) - (dy < 0);
++	SINT64 first = 0, end = dx ? sx * dx : sy * dy;
++	if (!end || !npdisp_w2k_lineRange(x, sx, clip.left, clip.right, first, end) ||
++		!npdisp_w2k_lineRange(y, sy, clip.top, clip.bottom, first, end)) return NPDISP_W2K_HOSTCALL_OK;
++	int x0 = (int)(x + first * sx), y0 = (int)(y + first * sy);
++	int x1 = (int)(x + (end - 1) * sx), y1 = (int)(y + (end - 1) * sy);
++	int px = x0, py = y0;
++	for (SINT64 i = first; i < end; ++i, px += sx, py += sy) {
++		UINT8 *p = (UINT8 *)npdispwin.pBits + py * npdispwin.stride + px * 4;
++		memcpy(p, &q->value[5], 4);
++	}
++	npdisp_setDirty(x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1,
++		(x0 > x1 ? x0 : x1) + 1, (y0 > y1 ? y0 : y1) + 1);
++	npdisp.updated = 1;
++	npdisp_w2k_chargePixels((UINT64)(end - first));
++	return NPDISP_W2K_HOSTCALL_OK;
++}
++
++struct NPDISP_W2K_RAMP {
++	SINT64 base, step;
++	void init(UINT16 a, UINT16 b, SINT64 length) {
++		base = (SINT64)a << 32;
++		SINT64 delta = ((SINT64)b << 32) - base;
++		// A descending gradient requires floor, not truncation to zero.
++		step = delta / length - (delta % length < 0);
++	}
++	UINT32 get(SINT64 i) const { return (UINT32)((base + step * i) >> 40); }
++};
++
++static UINT32 npdisp_w2k_blend32(UINT32 src, UINT32 dst, UINT32 opacity, bool perPixel)
++{
++	UINT32 inverse = 255 - (perPixel ? src >> 24 : opacity);
++	UINT32 result = 0;
++	for (int shift = 0; shift < 32; shift += 8) {
++		UINT32 a = (src >> shift) & 255, b = (dst >> shift) & 255;
++		UINT32 v = (a * opacity + b * inverse + 127) / 255;
++		result |= (v > 255 ? 255 : v) << shift;
++	}
++	return result;
++}
++
++UINT32 npdisp_w2k_hostCallEffects(const NPDISP_W2K_HOSTCALL_GDI_REQUEST *q)
++{
++	const UINT32 screen = NPDISP_W2K_GDI_DST_SCREEN | NPDISP_W2K_GDI_XLATE_TRIVIAL;
++	if (!q || !npdisp.w2kLfb || !npdisp.enabled || !npdispwin.pBits || npdisp.bpp != 32 ||
++		!npdisp.width || !npdisp.height || (UINT64)npdisp.width * 4 > npdispwin.stride ||
++		(UINT64)npdisp.height * npdispwin.stride > NPDISP_W2K_FB_PRIMARY_SIZE ||
++		q->dstOriginX || q->dstOriginY || q->srcOriginX || q->srcOriginY || !q->arg[0])
++		return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++	NPDISP_W2K_RECT clip = {0, 0, (SINT32)npdisp.width, (SINT32)npdisp.height};
++	if (q->clipType == NPDISP_W2K_CLIP_RECT) {
++		if (!npdisp_w2k_stretchIntersect(&clip, &clip, &q->clipBounds)) return NPDISP_W2K_HOSTCALL_OK;
++	} else if (q->clipType != NPDISP_W2K_CLIP_TRIVIAL) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++
++	if (q->operation == NPDISP_W2K_GDI_LINE_TO) {
++		if (q->surfaceFlags != screen) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		return npdisp_w2k_solidLine(q, clip);
++	}
++	if (q->operation == NPDISP_W2K_GDI_GRADIENT_FILL) {
++		if (q->surfaceFlags != screen || q->value[0] != 2 || q->value[1] != 1 || q->value[2] > 1)
++			return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		NPDISP_W2K_EFFECT_VERTEX vertices[2];
++		UINT32 pair[2];
++		if (!npdisp_w2k_guestRead(q->arg[2], vertices, sizeof(vertices)) ||
++			!npdisp_w2k_guestRead(q->arg[3], pair, sizeof(pair))) return NPDISP_W2K_HOSTCALL_BAD_REQUEST;
++		if (pair[0] > 1 || pair[1] > 1 || pair[0] == pair[1]) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		const NPDISP_W2K_EFFECT_VERTEX &a = vertices[pair[0]], &b = vertices[pair[1]];
++		NPDISP_W2K_RECT dst = {a.x, a.y, b.x, b.y};
++		bool vertical = q->value[2] != 0;
++		SINT64 length = vertical ? (SINT64)b.y - a.y : (SINT64)b.x - a.x;
++		if (a.x >= b.x || a.y >= b.y || length > 65535) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		if (!npdisp_w2k_stretchIntersect(&clip, &clip, &dst)) return NPDISP_W2K_HOSTCALL_OK;
++		NPDISP_W2K_RAMP r, g, blue;
++		r.init(a.red, b.red, length);
++		g.init(a.green, b.green, length);
++		blue.init(a.blue, b.blue, length);
++		UINT32 rowBytes = (clip.right - clip.left) * 4;
++		UINT8 *top = (UINT8 *)npdispwin.pBits + npdispwin.stride * clip.top + 4 * clip.left;
++		for (int y = clip.top; y < clip.bottom; ++y) {
++			UINT8 *p = top + (y - clip.top) * npdispwin.stride;
++			if (!vertical && y != clip.top) {
++				memcpy(p, top, rowBytes);
++				continue;
++			}
++			for (int x = clip.left; x < clip.right; ++x, p += 4) {
++				SINT64 i = vertical ? (SINT64)y - a.y : (SINT64)x - a.x;
++				UINT32 rgb = (r.get(i) << 16) | (g.get(i) << 8) | blue.get(i);
++				memcpy(p, &rgb, 4);
++			}
++		}
++	} else {
++		bool keyed = q->operation == NPDISP_W2K_GDI_TRANSPARENT_BLT;
++		if ((!keyed && q->operation != NPDISP_W2K_GDI_ALPHA_BLEND) || !q->arg[1] ||
++			(q->surfaceFlags != screen && q->surfaceFlags != (screen | NPDISP_W2K_GDI_SRC_SCREEN)))
++			return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		UINT32 opacity = 0;
++		bool perPixel = false;
++		if (keyed) {
++			if (q->value[0] > 0xffffff || q->value[1]) return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		} else {
++			UINT32 blend;
++			if (!npdisp_w2k_guestRead(q->arg[5], &blend, sizeof(blend))) return NPDISP_W2K_HOSTCALL_BAD_REQUEST;
++			opacity = (blend >> 16) & 255;
++			perPixel = (blend >> 24) == 1;
++			if ((blend & 65535) || (blend >> 24) > 1 || (perPixel && opacity != 255))
++				return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		}
++		NPDISP_W2K_RECT dst, src;
++		if (!npdisp_w2k_guestRead(q->arg[3], &dst, sizeof(dst)) ||
++			!npdisp_w2k_guestRead(q->arg[4], &src, sizeof(src))) return NPDISP_W2K_HOSTCALL_BAD_REQUEST;
++		SINT64 width = (SINT64)dst.right - dst.left, height = (SINT64)dst.bottom - dst.top;
++		if (width <= 0 || height <= 0 || width > npdisp.width || height > npdisp.height ||
++			width != (SINT64)src.right - src.left || height != (SINT64)src.bottom - src.top)
++			return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		if (!npdisp_w2k_stretchIntersect(&clip, &clip, &dst)) return NPDISP_W2K_HOSTCALL_OK;
++		std::vector<UINT8> source;
++		UINT32 stride;
++		if (!npdisp_w2k_stretchSnapshotSource(q, &src, 4, &source, &stride))
++			return NPDISP_W2K_HOSTCALL_UNSUPPORTED;
++		for (int y = clip.top; y < clip.bottom; ++y) {
++			UINT8 *p = (UINT8 *)npdispwin.pBits + y * npdispwin.stride + 4 * clip.left;
++			const UINT8 *s = &source[(y - dst.top) * stride + (clip.left - dst.left) * 4];
++			for (int x = clip.left; x < clip.right; ++x, p += 4, s += 4) {
++				UINT32 sample, pixel;
++				memcpy(&sample, s, 4);
++				if (keyed) {
++					pixel = sample & 0xffffff;
++					if (pixel == q->value[0]) continue;
++				} else {
++					memcpy(&pixel, p, 4);
++					pixel = npdisp_w2k_blend32(sample, pixel, opacity, perPixel);
++				}
++				memcpy(p, &pixel, 4);
++			}
++		}
++	}
++	npdisp_setDirty(clip.left, clip.top, clip.right, clip.bottom);
++	npdisp.updated = 1;
++	npdisp_w2k_chargePixels((UINT64)(clip.right - clip.left) * (clip.bottom - clip.top));
++	return NPDISP_W2K_HOSTCALL_OK;
++}
++
+ #endif

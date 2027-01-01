@@ -1,0 +1,70 @@
+Subject: ia32: handle byte and word reads within RS APIC registers
+Upstream-Status: port-specific
+
+What: Pass narrow reads within one APIC register to the same MMIO
+handler as a dword read. Cover both sets of physical memory readers.
+
+Why: The PC-9800 Windows 2000 loader and its MPS HAL both check the
+local APIC version with a byte read. Returning an unmapped byte hides
+the extra CPU from automatic detection and stops an explicit MPS boot.
+Restrict the change to the existing RS multiprocessor board. Do not turn
+partial writes into read-modify-write cycles on interrupt registers.
+
+--- a/i386c/cpumem.c
++++ b/i386c/cpumem.c
+@@ -27,6 +27,11 @@
+ #include	<cpucore.h>
+ #if defined(NP2A_RS)
+ #include <rs_mp.h>
++/* The caller checks that the access fits in the low dword of a 16-byte
++   slot. Sample once, even for the running timer register. */
++static inline UINT32 rs_mp_read_lane(UINT32 address) {
++	return rs_mp_read(address & ~3u) >> ((address & 3u) * 8);
++}
+ #endif
+ #include	<pccore.h>
+ #include	<io/iocore.h>
+@@ -908,6 +913,10 @@
+ #endif
+ 
+ static REG8 MEMCALL memp_read8_slow(UINT32 address) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
++		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
++#endif
+ 	if (hma_plain(address)) return mem[address];
+ #if defined(SUPPORT_WAB_GA1280A)
+ 	{
+@@ -1006,6 +1015,10 @@
+ }
+ 
+ static REG16 MEMCALL memp_read16_slow(UINT32 address) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
++		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
++#endif
+ 	REG16 ret;
+ 
+ 	if ((address + 1) & 0x7fff) {			// non 32kb boundary
+@@ -1832,6 +1845,10 @@
+ 
+ // ---- 通常メモリ読み込み関数
+ REG8 MEMCALL memp_read8(UINT32 address) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 3)
++		return (UINT8)rs_mp_read_lane(address & CPU_ADRSMASK);
++#endif
+ 	
+ #ifdef MEM_BDA_TRACEOUT
+ 	if(0x400 <= address && address < 0x600){
+@@ -1955,6 +1972,10 @@
+ }
+ 
+ REG16 MEMCALL memp_read16(UINT32 address) {
++#if defined(NP2A_RS)
++	if (rs_mp_count > 1 && rs_mp_mmio(address & CPU_ADRSMASK) && (address & 15) <= 2)
++		return (UINT16)rs_mp_read_lane(address & CPU_ADRSMASK);
++#endif
+ 
+ 	REG16	ret;
+ 	

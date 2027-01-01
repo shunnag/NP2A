@@ -13,6 +13,7 @@
 - **バグ修正** (Bug fix)　既存の機能で起きる誤動作や異常終了を直します。
 - **機能追加** (Feature)　新しい機器や操作に対応し、設定の選択肢を増やします。
 - **高速化** (Performance)　処理の結果を保ちながら、計算やメモリアクセスの負荷を減らします。
+- **検証** (Check)　実装の前提が崩れたときに、ビルドや試験で検出します。
 
 | Patch | 種別 / Type | 変更内容 | Change |
 | --- | --- | --- | --- |
@@ -62,53 +63,92 @@
 | [0045](0045-perf-i286-address.patch) · [解説](0045-perf-i286-address.md) | 高速化 | 80286・V30のメモリ操作で、24通りの実効アドレスを命令内で計算 | Compute the 24 effective address forms in the 80286 and V30 memory handlers |
 | [0046](0046-perf-ia32-dispatch.patch) · [解説](0046-perf-ia32-dispatch.md) | 高速化 | IA-32でx87などの命令の呼び出しを短縮し、レジスタと即値のTESTを直接処理 | Dispatch ordinary IA-32 handlers earlier and keep register-immediate TEST in the page loop |
 | [0047](0047-perf-i286-immediate.patch) · [解説](0047-perf-i286-immediate.md) | 高速化 | 80286・V30で上位メモリの命令取得を短縮し、83hのレジスタ指定と即値をまとめて読む | Shorten 80286 and V30 high-memory fetches and read the two operand bytes of register opcode 83h together |
+| [0048](0048-perf-rs-io-clock.patch) · [解説](0048-perf-rs-io-clock.md) | 高速化 | RSのGDC待ちループに実際のI/Oクロックを渡す | Query the bound bus cost for RS counted GDC polling loops |
+| [0049](0049-perf-rs-video.patch) · [解説](0049-perf-rs-video.md) | 高速化 | RSでVRAMアクセスの可否を副作用なしで調べ、実行時だけウェイトを加算 | Probe VRAM for RS and charge waits only on execution |
 | [0050](0050-ia32-simd-buffers.patch) · [解説](0050-ia32-simd-buffers.md) | バグ修正 | SIMDのメモリオペランドを型の異なるポインタで読み書きしないよう修正 | Transfer SIMD operands without pointer aliasing |
 | [0051](0051-ia32-mmx-tags.patch) · [解説](0051-ia32-mmx-tags.md) | バグ修正 | SSEのMMX形式でもx87のタグとTOPを更新 | Set x87 tags and TOP for MMX forms of SSE instructions |
 | [0052](0052-ia32-sse2-movemask.patch) · [解説](0052-ia32-sse2-movemask.md) | バグ修正 | SSE2のPMOVMSKBでXMMレジスタの全16バイトを参照 | Read the full XMM source for PMOVMSKB |
 | [0053](0053-ia32-wait.patch) · [解説](0053-ia32-wait.md) | バグ修正 | WAITを後続命令から独立させ、例外と割り込みの境界を復元 | Retire WAIT independently of the next instruction |
 | [0054](0054-ia32-address-size.patch) · [解説](0054-ia32-address-size.md) | バグ修正 | XLATとビット操作の最終アドレスを16ビットで折り返す | Wrap 16-bit addresses for XLAT and register-indexed bit operations |
 | [0055](0055-ia32-bounds-frame.patch) · [解説](0055-ia32-bounds-frame.md) | バグ修正 | BOUNDの符号付き比較とENTERの16ビットフレーム参照を修正 | Fix signed bounds and 16-bit stack frame chains |
+| [0056](0056-perf-rs-paged-hma.patch) · [解説](0056-perf-rs-paged-hma.md) | 高速化 | RSから取得済みの命令・データページを再利用 | Expose warm code and data mappings to RS |
+| [0057](0057-perf-rs-v86-dtlb.patch) · [解説](0057-perf-rs-v86-dtlb.md) | 高速化 | RSで仮想8086モードのデータページを照合 | Validate cached V86 data mappings for RS |
+| [0058](0058-rs-smp-bus.patch) · [解説](0058-rs-smp-bus.md) | 機能追加 | RSでローカルAPIC、I/O APIC、CPU切り替えをPC-98に接続 | Connect RS APICs and CPU switches to the PC-98 board |
+| [0059](0059-rs-mp-state.patch) · [解説](0059-rs-mp-state.md) | 機能追加 | RSで追加CPUと割り込みの状態を保存・復元 | Save and restore additional processors and interrupts |
 | [0060](0060-hrt-resume.patch) · [解説](0060-hrt-resume.md) | バグ修正 | 高分解能タイマーの次の発火時刻と分周位相を復元 | Preserve the high-resolution timer deadline and divider phases |
+| [0061](0061-rs-pse.patch) · [解説](0061-rs-pse.md) | 機能追加 | RSで4 MiBページの変換と無効化を実装 | Support 4 MiB pages on RS |
+| [0062](0062-rs-mp-borrow.patch) · [解説](0062-rs-mp-borrow.md) | 高速化 | RSの並列処理候補を各CPUの変換済みRAMページで事前検査 | Preflight each RS worker’s RAM mappings |
+| [0063](0063-rs-cmpxchg8b.patch) · [解説](0063-rs-cmpxchg8b.md) | バグ修正 | RSのCMPXCHG8Bで書き込み前に宛先全域を検査 | Check both pages of an RS compare-exchange before writing |
+| [0064](0064-rs-chain-tlb.patch) · [解説](0064-rs-chain-tlb.md) | 高速化 | RSの連結ブロックで特権、書き込み保護、データページを照合 | Check privilege and page permissions for linked RS code |
+| [0065](0065-rs-global-pages.patch) · [解説](0065-rs-global-pages.md) | 機能追加 | RSでCR3変更時にグローバルページを保持 | Retain global pages across CR3 changes on RS |
+| [0066](0066-rs-flat-banks.patch) · [解説](0066-rs-flat-banks.md) | 高速化 | RSでページング前の拡張RAMを、実装容量とMMIOの割り当てに照らして確認 | Validate unpaged extended memory against installed RAM and live MMIO banks |
 | [0067](0067-deterministic-ia32-registers.patch) · [解説](0067-deterministic-ia32-registers.md) | バグ修正 | x87の80ビット転送と実モードのセグメント記述子で保存される未使用領域を初期化 | Initialize spare bytes in x87 register transfers and real-mode descriptors. |
 | [0068](0068-perf-ia32-conventional-page.patch) · [解説](0068-perf-ia32-conventional-page.md) | 高速化 | テキストVRAM直前の通常RAMページを直接アクセスの対象に追加 | Allow the last whole RAM page up to 9FFFFh in the direct mapping |
+| [0069](0069-rs-physical-page-offset.patch) · [解説](0069-rs-physical-page-offset.md) | 検証 | RSがローカルAPICのIDを読む際に参照する物理ページ番号の配置を検査 | Verify the physical page field used by translated xAPIC ID reads |
 | [0070](0070-device-clock-products.patch) · [解説](0070-device-clock-products.md) | バグ修正 | シリアル・MIDI・TSC のクロック換算を64ビット化 | Widen clock products in serial, MIDI and TSC conversion |
 | [0071](0071-audio-clock-precision.patch) · [解説](0071-audio-clock-precision.md) | バグ修正 | 音声とBEEPのクロック比を丸めずに変換 | Preserve sample ratios and 16.16 speaker intervals |
 | [0072](0072-long-device-waits.patch) · [解説](0072-long-device-waits.md) | バグ修正 | 倍速動作時もディスク交換とFDCの待ち時間を維持 | Carry long device deadlines across board clock wraps |
 | [0073](0073-effective-multiplier.patch) · [解説](0073-effective-multiplier.md) | バグ修正 | クロック折り返しを防ぎ、ゲストによる倍率変更を補正 | Bound board Hz and retain the full multiplier across guest switches |
 | [0074](0074-mxcsr-task-switch.patch) · [解説](0074-mxcsr-task-switch.md) | バグ修正 | プロセス切り替え時のMXCSRの例外と復元 | Restore lazy SIMD ownership before MXCSR memory access |
+| [0075](0075-rs-tsc-window.patch) · [解説](0075-rs-tsc-window.md) | バグ修正 | RSの時刻読み出しに処理開始時の仮加算を伝達 | Carry the original event credit into RS timestamp reads |
 | [0077](0077-simd-fault.patch) · [解説](0077-simd-fault.md) | バグ修正 | SIMD浮動小数点例外（#XM）の再試行と割り込みフレーム | Deliver #XM without an error code at the faulting EIP. |
 | [0078](0078-perf-egc-fill.patch) · [解説](0078-perf-egc-fill.md) | 高速化 | IA-32のEGCでシフトが1ワードごとに初期状態に戻る連続書き込みをまとめる。通常のラッチと画面待ちを保持（NP2A_EGC_FILL） | Batch fixed-point EGC fills while preserving latches, dirty bits, masks and waits |
+| [0079](0079-rs-page-tags.patch) · [解説](0079-rs-page-tags.md) | 高速化 | RSのTLB容量と直接アクセス権の事前計算 | RS TLB capacity and direct access bits |
 | [0080](0080-ia32-ide-work-byte.patch) · [解説](0080-ia32-ide-work-byte.md) | バグ修正 | 物理0457hのIDE用バイト書き込み規則をTLBヒット時と別名マッピングでも維持 | Preserve the IDE byte rule on cached writes and aliases of physical page zero |
+| [0081](0081-rs-real-operands.patch) · [解説](0081-rs-real-operands.md) | バグ修正 | RSで実モードのデータ・スタック用セグメント上限を検査 | Respect cached real-mode operand limits in the RS CPU profile |
+| [0082](0082-rs-unreal-data-limits.patch) · [解説](0082-rs-unreal-data-limits.md) | バグ修正 | HimemX が設定した実モードの拡張メモリ用セグメント上限を RS で維持 | Preserve the cached real-mode data limit across selector loads for HimemX |
 | [0083](0083-ia32-sse42-text.patch) · [解説](0083-ia32-sse42-text.md) | バグ修正 | SSE4.2の4種類の文字列比較で有効長、最上位の位置、XMM0への出力、フラグを修正 | Compare packed strings with correct lengths, index, mask and flags |
 | [0084](0084-ia32-live-task-maps.patch) · [解説](0084-ia32-live-task-maps.md) | バグ修正 | タスクを切り替えずにI/O許可表の位置を変更した場合も、現在のTSSに従ってポートとV86割り込みを処理 | Read the current TSS offsets for port access and V86 interrupts |
 | [0085](0085-ia32-v86-word-gate.patch) · [解説](0085-ia32-v86-word-gate.md) | バグ修正 | 仮想8086モードから16ビット割り込みゲートを通るときの9ワードを保存 | Save the nine-word frame on virtual-8086 interrupts through a 16-bit gate |
 | [0086](0086-ia32-smsw-register.patch) · [解説](0086-ia32-smsw-register.md) | バグ修正 | 32ビットレジスタへのSMSWはCR0全体を返し、メモリには16ビットだけ書き込む | Return all of CR0 for SMSW r32 and retain word-sized memory writes |
 | [0087](0087-ia32-286-task-registers.patch) · [解説](0087-ia32-286-task-registers.md) | バグ修正 | 286形式のタスクを読み込む際の汎用レジスタ上位をFFFFhに統一 | Fill the high halves of the eight general registers on a 286 task load |
 | [0088](0088-ia32-enter-final-stack.patch) · [解説](0088-ia32-enter-final-stack.md) | バグ修正 | ENTERで確保後のスタック位置への書き込み権限を調べ、例外時にはフレームポインタを維持 | Probe the final stack pointer before committing the ENTER frame pointer |
+| [0089](0089-rs-386-address.patch) · [解説](0089-rs-386-address.md) | バグ修正 | Intel 80386のインデックスなしSIBで基底レジスタに倍率を適用 | Apply the base scale on no-index SIB addresses for the RS 80386 preset |
+| [0090](0090-rs-386-far-fields.patch) · [解説](0090-rs-386-far-fields.md) | バグ修正 | 80386の実モードで遠ポインタ後半のアドレス幅と割り込みベクタの参照順を保持 | Match 386 real-mode far-pointer field wrapping and interrupt vector read order |
 | [0091](0091-ia32-system-registers.patch) · [解説](0091-ia32-system-registers.md) | バグ修正 | CR・DRの世代別判定とDR4/5の別名、予約番号の不正命令例外 | Decode MOV CR and DR, respect CR4.DE and deliver #UD for reserved registers |
 | [0092](0092-ia32-test-registers.patch) · [解説](0092-ia32-test-registers.md) | 機能追加 | 80386・i486のテストレジスタを独立した診断用メモリに接続 | Isolated diagnostic registers for 386/486, invalid opcode on later models |
 | [0093](0093-ia32-media-operands.patch) · [解説](0093-ia32-media-operands.md) | バグ修正 | SSE4.1の転送幅・レジスタ重複・PTEST・MPSADBWの演算を修正 | Use sized SSE4.1 operands, read before widening, and compute both PTEST flags and all byte differences |
 | [0094](0094-ia32-palignr.patch) · [解説](0094-ia32-palignr.md) | バグ修正 | PALIGNRでMMX／XMMの元の値を連結し、指定バイト数だけ右シフト | Select a byte window from the original MMX or XMM operands and zero-pad large PALIGNR counts |
 | [0095](0095-ia32-single-step.patch) · [解説](0095-ia32-single-step.md) | バグ修正 | 命令開始時のTFでシングルステップを判定し、割り込み許可と繰り返し命令を区別 | Sample TF before dispatch and deliver one step per REP element |
+| [0096](0096-rs-ap-single-step.patch) · [解説](0096-rs-ap-single-step.md) | バグ修正 | 追加CPUでも同じ位置でシングルステップを処理 | Use the same debug step on each RS application processor |
+| [0097](0097-perf-rs-tlb-flush.patch) · [解説](0097-perf-rs-tlb-flush.md) | 高速化 | グローバルページを保持しないときだけ当該CPUのTLBを一括消去 | Clear just the current RS CPU's TLB in bulk when no global entries survive |
 | [0098](0098-ia32-halt.patch) · [解説](0098-ia32-halt.md) | バグ修正 | HLTの前置バイトとデバッグ例外を考慮し、割り込みまで停止状態を維持 | Keep halted CPUs asleep and resume after the complete HLT instruction |
 | [0099](0099-perf-ia32-rep-pages.patch) · [解説](0099-perf-ia32-rep-pages.md) | 高速化 | 連続している通常RAMに限って、REP転送を4 KiB境界の先までまとめる（NP2A_REP_PAGES） | Join pre-validated RAM pages during forward IA-32 MOVS and STOS |
 | [0100](0100-ia32-x87-zero.patch) · [解説](0100-ia32-x87-zero.md) | バグ修正 | SoftFloatでx87のゼロを正規化するときの64ビット幅シフトを回避 | Avoid shifts by 64 when normalizing a zero x87 significand |
+| [0101](0101-rs-x87-trig.patch) · [解説](0101-rs-x87-trig.md) | 高速化 | RSがデコード済みの三角関数命令からNP2kaiの計算を直接呼び出す | Share the x87 trigonometric helpers with the RS decoder |
+| [0102](0102-rs-apic-read.patch) · [解説](0102-rs-apic-read.md) | 機能追加 | RSでAPICレジスタをバイト・ワード単位で読み出せるようにする | Read individual bytes and words of RS APIC registers |
+| [0103](0103-rs-single-apic.patch) · [解説](0103-rs-single-apic.md) | 機能追加 | RSの1 CPU構成でも必要に応じてAPICを残す | Optionally keep the APIC board when running RS with one CPU |
 | [0104](0104-ia32-reset-tsc.patch) · [解説](0104-ia32-reset-tsc.md) | バグ修正 | CPUリセット直後のRDTSCが64ビット上限付近からゼロに戻るのを修正 | Preserve the prepaid slice when resetting the IA-32 TSC |
 | [0105](0105-ia32-x87-precision.patch) · [解説](0105-ia32-x87-precision.md) | バグ修正 | x87の四則演算と平方根で制御語が指定する仮数の精度を反映 | Honour x87 precision control for arithmetic and square root |
 | [0106](0106-perf-ia32-x87.patch) · [解説](0106-perf-ia32-x87.md) | 高速化 | x87の通常値を整数演算で処理し、除算と平方根は余りを検証（NP2A_X87_MATH） | Specialize common binary80 operations and verify division and square root by residual |
+| [0107](0107-rs-shutdown-reset.patch) · [解説](0107-rs-shutdown-reset.md) | バグ修正 | 0104によるTSC補正の後でRSの追加CPUをリセット | Notify the RS processor bus after restoring the current TSC credit |
 | [0108](0108-device-state.patch) · [解説](0108-device-state.md) | バグ修正 | Cirrusの未使用転送位置とPCIの関数アドレスを保存状態から除外 | Save valid Cirrus transfer offsets and rebind PCI handlers locally |
 | [0109](0109-absolute-mouse.patch) · [解説](0109-absolute-mouse.md) | 機能追加 | 非Windowsホストからもシームレスマウスの絶対座標を提供 | Allow other hosts to implement the NP21/W getmpos interface |
 | [0110](0110-cirrus-scanout.patch) · [解説](0110-cirrus-scanout.md) | 機能追加 | Cirrusの解像度・色深度・カーソルをホストの表示面に直接出力 | Optional native presentation of Cirrus graphics modes |
 | [0111](0111-perf-disabled-cirrus.patch) · [解説](0111-perf-disabled-cirrus.md) | 高速化 | 0022のHMA判定でCirrusが無効なときだけ残存するPCIアドレスを除外 | Ignore stale BARs in 0022’s HMA check when Cirrus is disabled |
+| [0112](0112-rs-npdisp2k.patch) · [解説](0112-rs-npdisp2k.md) | 機能追加 | RSでWindows 2000用NPDISPのメモリ領域と保存状態を接続 | Optional NPDISP Windows 2000 MMIO and state hooks on RS |
+| [0113](0113-rs-storage.patch) · [解説](0113-rs-storage.md) | 機能追加 | RSで追加SCSIディスク用のnpstorポートと保存状態を接続 | Optional synchronous NP21/W storage ports and state hooks on RS |
+| [0114](0114-rs-npclip.patch) · [解説](0114-rs-npclip.md) | 機能追加 | RSでWindows 2000用NPCLIPのポートを選択式で接続 | Opt-in NPCLIP text ports on RS, cleared on reset and state load |
+| [0115](0115-rs-npjoy.patch) · [解説](0115-rs-npjoy.md) | 機能追加 | RSでNPJOYの2軸・4ボタンの入力を選択式で接続 | Optional NP21/W virtual joystick ports using one latched sample |
+| [0116](0116-rs-hostdrive.patch) · [解説](0116-rs-hostdrive.md) | バグ修正 | Windows NT用の読み取り専用共有と一覧の長さを修正 | Explicit read-only NT folder and Win32 directory reply size |
 | [0117](0117-ide-init.patch) · [解説](0117-ide-init.md) | バグ修正 | IDE初期化時に未定義の引数を渡さない。NP21/W rev108β7と同じ修正 | Initialize the device pointer for the BIOS command 8300h |
 | [0118](0118-perf-cirrus-packed.patch) · [解説](0118-perf-cirrus-packed.md) | 高速化 | Cirrusの通常の画面メモリに限り16・32ビット書き込みのモード判定を共有 | Check the mode once for packed Cirrus word and dword stores |
+| [0119](0119-rs-xe10-copy.patch) · [解説](0119-rs-xe10-copy.md) | 高速化 | RSの転送ループで変換済みのRAMとXe10の画面メモリを確認 | Validate the live Xe10 window and both translations before an RS copy |
+| [0120](0120-rs-xe10-dtlb.patch) · [解説](0120-rs-xe10-dtlb.md) | 高速化 | Xe10転送時にデータTLBの同じ枠を使う2ページを再照合 | Check colliding RAM and Xe10 translations without replacing the final DTLB entry |
 | [0121](0121-pci-find.patch) · [解説](0121-pci-find.md) | バグ修正 | PCI BIOS B102hで指定された一致番号の機器を返し、同型の2枚目と検索終了を識別 | Respect SI and reject vendor FFFFh in Find PCI Device |
+| [0122](0122-rs-seamless-wheel.patch) · [解説](0122-rs-seamless-wheel.md) | 機能追加 | RSのシームレスマウスで絶対座標と縦ホイールを一度に取得 | Add the optional RS mw1 pointer query on the system port |
 | [0123](0123-pci-header.patch) · [解説](0123-pci-header.md) | バグ修正 | PCI Type 00h の割り込み線とピンを 3Ch・3Dh に置き、40h 以降の機器レジスタを保護 | Keep Type 00h IRQ fields at 3Ch–3Dh, outside chip registers |
+| [0124](0124-rs-wheel-latency.patch) · [解説](0124-rs-wheel-latency.md) | バグ修正 | RSのホイール通知用の1単位を次のマウス割り込みに間に合わせる | Deliver the RS wheel wake-up step at the next regular bus mouse sample |
+| [0125](0125-rs-nd2-movsd.patch) · [解説](0125-rs-nd2-movsd.md) | 高速化 | RSで権限を確認済みのページ間だけNPDISPの反復転送をまとめる | Batch NPDISP REP MOVSD within two warm pages on the RS bus owner |
+| [0126](0126-rs-voodoo2.patch) · [解説](0126-rs-voodoo2.md) | 機能追加 | RSのVoodoo2をリセット・PCIメモリ・垂直同期・状態保存に接続 | Connect optional Voodoo2 boards to RS reset, PCI MMIO, retrace and state handling |
 | [0127](0127-pci-function.patch) · [解説](0127-pci-function.md) | バグ修正 | 未実装のPCI機能への応答を止め、BIOS経由でも構成書き込みの保護と機器通知を有効化 | Decode PCI function zero once and route BIOS writes through the device mask and callback |
+| [0128](0128-rs-voodoo2-movsd.patch) · [解説](0128-rs-voodoo2-movsd.md) | 高速化 | RSのPCI書き込みをページ境界までまとめて転送 | Batch RS PCI uploads within one page |
 | [0129](0129-ia32-sse-alias.patch) · [解説](0129-ia32-sse-alias.md) | バグ修正 | UNPCKLPSとSHUFPDで同じXMMレジスタの上書き前の値を使う | Preserve source lanes when UNPCKLPS or SHUFPD names the same register twice |
 | [0130](0130-ia32-movss.patch) · [解説](0130-ia32-movss.md) | バグ修正 | MOVSSでメモリから読み込むときだけ上位96ビットを消去 | Preserve the upper 96 bits on register-to-register MOVSS |
 | [0131](0131-ia32-packed-shift.patch) · [解説](0131-ia32-packed-shift.md) | バグ修正 | SSE2シフトの入力を下位64ビットに限定し、PSRADの全4要素とMMX・SSE2の算術右シフトを修正 | Use the low qword for SSE2 shift counts and shift every arithmetic lane with a bounded count |
 | [0132](0132-ia32-pit-tsc.patch) · [解説](0132-ia32-pit-tsc.md) | バグ修正 | PITなどが実行中に割り込み期限を早めた後のRDTSCの逆行を防ぐ | Reconcile a shortened event deadline when reading the IA-32 timestamp counter |
+| [0133](0133-rs-user-map.patch) · [解説](0133-rs-user-map.md) | 高速化 | RSのデータTLBにあるユーザーモードの直接読み書き許可をページ番号で参照 | Index live RS user data TLB permissions by linear page |
+| [0134](0134-rs-cr4-pages.patch) · [解説](0134-rs-cr4-pages.md) | バグ修正 | RS-CPUで対応済みのPSEとPGEをCR4に設定したときの誤警告を修正 | Recognize the RS CPU's advertised PSE and PGE bits in CR4 diagnostics |
 | [0135](0135-wss-play-count.patch) · [解説](0135-wss-play-count.md) | バグ修正 | WSSのDMAとPIOで再生単位を揃え、割り込み出力を無効にしても完了を記録 | Count WSS playback units consistently and latch completion independently of the IRQ pin |
 | [0136](0136-wss-interpolate.patch) · [解説](0136-wss-interpolate.md) | バグ修正 | WSSで未転送の音を補間に使わず、高音量時の整数オーバーフローを防ぐ | Interpolate only queued WSS samples and widen the gain calculation |
 | [0137](0137-atapi-read-cd.patch) · [解説](0137-atapi-read-cd.md) | バグ修正 | READ CDとREAD CD MSFで形式別のデータ位置と長さを守り、要求を次のセクタに引き継ぐ。ISOのトラック終端と読み出し失敗の処理も修正 | Select CD fields per sector, preserve the packet across transfers and report missing media and invalid reads |
@@ -119,6 +159,7 @@
 | [0142](0142-scsi-boot-keys.patch) · [解説](0142-scsi-boot-keys.md) | バグ修正 | SCSI HDD だけで起動する場合にも Tab で自動起動を解除できるよう、NP21/W rev108β7 と同様にキー待ちを共通化 | Share the bounded boot menu key wait with SCSI |
 | [0143](0143-ia32-exec-break.patch) · [解説](0143-ia32-exec-break.md) | 機能追加 | IA-32 の命令ブレークポイントで実行前に停止し、RF による再開とタスク切り替え時のローカル指定解除に対応 | Fault on enabled instruction breakpoints, respect RF and clear local enables on a hardware task switch |
 | [0144](0144-hostdrv-dos3-create.patch) · [解説](0144-hostdrv-dos3-create.md) | バグ修正 | DOS 3 の共有フォルダで、ファイル作成に成功した直後の書き込みが拒否される問題を修正 | Preserve read/write access after a non-FCB DOS 3 CREATE on a writable share |
+| [0145](0145-rs-exec-break.patch) · [解説](0145-rs-exec-break.md) | バグ修正 | RS の 2 個目以降の CPU でも命令ブレークポイントを検査 | Check instruction breakpoints on secondary RS processors |
 | [0146](0146-gpib-reset-open.patch) · [解説](0146-gpib-reset-open.md) | バグ修正 | GP-IB 無効時は ROM を開かず、短い読み出しでも閉じてリセットごとのファイルリークを修正 | Check memory switch 4 before opening gpib.rom and close on a short read |
 | [0147](0147-optional-external-roms.patch) · [解説](0147-optional-external-roms.md) | 機能追加 | 音源・PCI・SCSI・フォントの別名を含め、機種別に実機 ROM の読み込みを選択。未使用ポートの挙動は維持 | Let a port gate all names in each ROM family at the loader without changing NP2CFG or state layout |
 | [0148](0148-memory-font.patch) · [解説](0148-memory-font.md) | バグ修正 | 生成した文字をメモリ上で既存の BMP 読み込み処理に渡し、古い font.tmp と機種間の干渉を回避 | Feed the existing partial-bank BMP loader from memory, retaining gaiji and JIS mapping |
@@ -137,6 +178,8 @@
 
 [0028](0028-fmgen-quiet.patch) も高速化ですが、オプション音源の fmgen 用です。コアの比較では残し、[音源の比較](../../Scripts/benchmark-sound)では基準版から外します。
 
+RS では、ファイル名に `-rs-` を含む変更もコアの基準版から外します。
+
 ## 上流に適用する / Standalone patch
 
 NP2AのIA-32版では以下の3件を有効にしています。他の移植先ではコンパイラのオプションで選択できます。0106の[演算ヘッダー](../../Sources/NP2Core/port/include/np2a_x87_math.h)は書き出したパッチに含まれます。0100や0105などの修正は別途適用できます。
@@ -150,6 +193,8 @@ NP2A enables these three optimisations for IA-32. Other ports can select them wi
 | 0106 | C++ | `-DNP2A_X87_MATH` | x87の演算 / SoftFloat3 with `__uint128_t` |
 
 NP2Aのルートで[書き出しスクリプト](../../Scripts/export-core-patch)を実行すると、高速化だけをまとめたパッチができます。パッチ先頭の `Base-commit` と同じ版の、変更のない別のNP2kai作業ツリーを指定してください。NP2A内の `Vendor/NP2kai` は変更しません。分割版の高速化パッチとの重複適用はできません。
+
+ファイル名に `-rs-` が入る差分はRS専用のため、この書き出しには入りません。
 
 From the NP2A root, [export](../../Scripts/export-core-patch) the optimisations as one patch. Replace the path below with a separate clean NP2kai checkout at the patch's `Base-commit`. Leave NP2A's submodule intact. Apply either the combined patch or the individual performance patches once.
 
@@ -261,6 +306,8 @@ The [patch index above](#パッチ一覧) lists changes to the pinned NP2kai sou
 Name optimisations excluded from the [core reference build](../../Docs/en/performance.md) `NNNN-perf-what.patch`. `Scripts/benchmark-core` selects patches by filename. Both builds include the V30 reset and repeated single-step fixes.
 
 [0028](0028-fmgen-quiet.patch) speeds up the optional fmgen engine. Both core builds keep it. [The sound benchmark](../../Scripts/benchmark-sound) omits it from its reference build.
+
+The RS branch also leaves all `-rs-` patches out of the core reference build and the standalone upstream export.
 
 1. Put port-specific features in the [port layer](../../Sources/NP2Core/port/). Use one patch per fix or optimisation. Target directly compiled sources. A header requires explicit checks of all includers and search paths in `Scripts/patch-upstream`. The only accepted changes in `sound/fmgen` are 0028 and 0032, accompanied by their [change notice](../../Notices/fmgen/NP2A.txt).
 2. Work on a scratch copy. Apply earlier patches touching the file first. Diff that baseline against your fix, preserving upstream line endings. Choose a `NNNN-what.patch` filename in application order and prepend the English header below.

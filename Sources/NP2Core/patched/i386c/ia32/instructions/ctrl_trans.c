@@ -26,6 +26,12 @@
 #include <compiler.h>
 #include <ia32/cpu.h>
 #include "ia32/ia32.mcr"
+#if defined(NP2A_RS)
+#include <rs_real.h>
+#define FAR_FIELD(addr) rs_far_field(addr)
+#else
+#define FAR_FIELD(addr) (addr)
+#endif
 #include "ia32/ctrlxfer.h"
 
 #include <i386c/ia32/instructions/ctrl_trans.h>
@@ -278,7 +284,7 @@ JMP16_Ep(UINT32 op)
 	if (op < 0xc0) {
 		madr = calc_ea_dst(op);
 		new_ip = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
-		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
+		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
 		if (!CPU_STAT_PM || CPU_STAT_VM86) {
 			/* Real mode or VM86 mode */
 			/* check new instrunction pointer with new code segment */
@@ -310,7 +316,7 @@ JMP32_Ep(UINT32 op)
 	if (op < 0xc0) {
 		madr = calc_ea_dst(op);
 		new_ip = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
-		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
+		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
 		if (!CPU_STAT_PM || CPU_STAT_VM86) {
 			/* Real mode or VM86 mode */
 			/* check new instrunction pointer with new code segment */
@@ -1143,7 +1149,7 @@ CALL16_Ep(UINT32 op)
 	if (op < 0xc0) {
 		madr = calc_ea_dst(op);
 		new_ip = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr);
-		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 2);
+		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 2));
 		if (!CPU_STAT_PM || CPU_STAT_VM86) {
 			/* Real mode or VM86 mode */
 			load_segreg(CPU_CS_INDEX, new_cs, &sreg, &sd, GP_EXCEPTION);
@@ -1186,7 +1192,7 @@ CALL32_Ep(UINT32 op)
 	if (op < 0xc0) {
 		madr = calc_ea_dst(op);
 		new_ip = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, madr);
-		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, madr + 4);
+		new_cs = cpu_vmemoryread_w(CPU_INST_SEGREG_INDEX, FAR_FIELD(madr + 4));
 		if (!CPU_STAT_PM || CPU_STAT_VM86) {
 			/* Real mode or VM86 mode */
 			load_segreg(CPU_CS_INDEX, new_cs, &sreg, &sd, GP_EXCEPTION);

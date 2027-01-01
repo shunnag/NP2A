@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Test PC-9821 clock ratios, dividers, timeouts and guest speed changes.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import itertools
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+BASES = (1996800, 2457600)
+MULTIPLIERS = (1, 8, 20, 87, 88, 96, 100, 204, 218, 219, 256, 320, 349, 350, 384,
+               407, 512, 768, 872, 873, 874, 1024, 1747, 1748, 2048)
+RATES = (11025, 22050, 44100, 48000, 88200, 96000)
+FIELDS = ("oscillator", "multiplier", "board", "rate", "speaker", "mixed", "MPU", "S-MPU",
+          "MIDI", "S-MIDI", "baud", "PC-9861K", "V FAST", "RDTSC", "1ms", "166ms", "1s",
+          "6s", "new multiplier", "rescaled timer")
+
+
+def check(exe, tmp, config):
+    (cpus, apic), base, multiple, rate = config
+    env = dict(os.environ, NP2A_TEST_CPU="RS-CPU (IA-32)", NP2A_TEST_CPUS=str(cpus), NP2A_RS_ENGINE="auto")
+    with tempfile.TemporaryDirectory(dir=tmp) as path:
+        (Path(path) / "np2a.ini").write_text(f"[NP2A]\nclk_base={base}\nrs_apic={str(apic).lower()}\n")
+        result = subprocess.check_output([exe, "pc9821", path, "-", "rates", "0", "1",
+                                          str(multiple), str(rate)], env=env, cwd=path, timeout=30)
+    a, b, c, d, hz, ticks, *other = map(int, result.split())
+    effective = min(multiple, 0xffffffff // base)
+    f = base * effective
+    expected = [base, effective, f, rate, (f // 1000) * rate * 65536 // f,
+                (rate // 100) * f // rate, f // 200, f // 200, f // 3125, f // 3125,
+                600, f // 60, f * 8 // 115200, 0 if apic or cpus > 1 else 0x400000,
+                f // 1000, f * 166 // 1000,
+                f, f * 6, 20, base * 20 * 6]
+    actual = [a, b, c, d, *other]
+    if len(actual) != len(FIELDS):
+        raise SystemExit(f"Unexpected clock probe output for {config}: {result!r}")
+    issues = [f"{key} {x} != {y}" for key, x, y in zip(FIELDS, actual, expected) if x != y]
+    if not ticks or hz * f != rate * ticks:
+        issues.append(f"mixer ratio {hz}/{ticks} != {rate}/{f}")
+    if issues:
+        raise SystemExit(f"{config}: " + ", ".join(issues))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, help="use an existing RS core-bench")
+    parser.add_argument("--quick", action="store_true", help="run a small smoke test")
+    parser.add_argument("--jobs", type=int, choices=range(1, 17), default=4, metavar="1..16")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-clocks-") as path:
+        tmp = Path(path)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](tmp / "bench", False, False, rs=True)
+        multiples = (8, 204, 407, 512, 1748) if args.quick else MULTIPLIERS
+        rates = (11025, 44100) if args.quick else RATES
+        boards = ((1, False), (1, True), (2, False))
+        configs = list(itertools.product(boards, BASES, multiples, rates))
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            for n, _ in enumerate(pool.map(lambda v: check(exe, tmp, v), configs), 1):
+                if n % (len(multiples) * len(rates)) == 0:
+                    (cpus, apic), base = configs[n-1][:2]
+                    board = "APIC" if apic or cpus > 1 else "PIC"
+                    print(f"{cpus} CPU {board}, {base} Hz: {len(multiples)} multipliers × "
+                          f"{len(rates)} rates OK", flush=True)
+        print(f"{len(configs)} resets, sample and speaker timing, MIDI, serial, RDTSC, "
+              "interleaved deadlines and guest speed changes OK")
+
+
+if __name__ == "__main__":
+    main()

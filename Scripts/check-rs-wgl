@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Verify the two consecutive window images from the Windows 2000 WGL probe."""
+# Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+import argparse
+from pathlib import Path
+import runpy
+
+
+def compare(rows, swap, mode="normal", *, texture_254=False):
+    # Screen data is top-down BGR. Check the complete interior, including
+    # panel boundaries and all four texels, independently of glReadPixels.
+    blue, red, green = b"\xff\0\0", b"\0\0\xff", b"\0\xff\0"
+    magenta, white = b"\xff\0\xff", b"\xff\xff\xff"
+    yellow, cyan = b"\0\xff\xff", b"\xff\xff\0"
+    # Our Windows 2000 GDI Generic 1.1 reference maps all four texels'
+    # full channels to 254. Require the complete pattern when requested.
+    # No tolerance is applied to geometry, untextured pixels or lines.
+    if texture_254:
+        magenta, yellow, cyan = (c.replace(b"\xff", b"\xfe") for c in (magenta, yellow, cyan))
+    tex_white = b"\xfe"*3 if texture_254 else white
+    left, right = (green, red) if swap else (red, green)
+    stack = list(rows)
+    if len(stack) != 768 or any(len(row) != 3072 for row in stack):
+        raise ValueError("Expected a 1024 by 768 BGR screen")
+    x0, base = (0, 768) if mode == "desktop" else (96, 576 if mode == "resize" and swap else 336)
+    pixels = [row[3*x0:3*(x0+320)] for row in stack[base-240:base]]
+    if mode == "desktop" or (mode == "resize" and swap):
+        # GL clears the entire resized buffer before setting the viewport contents.
+        top, limit = (0, 1024) if mode == "desktop" else (96, 736)
+        for y in (top + 8, base - 8):
+            if stack[y][3*(limit-20):3*(limit-4)] != bytes(48):
+                raise ValueError(f"Unexpected contents beyond the viewport in row {y}")
+    wrong = 0
+    first = None
+    for y in range(22, 218):
+        a, b = (magenta, tex_white) if y < 120 else (yellow, cyan)
+        centre = a*40 + b*40 if 80 <= y < 160 else blue*80
+        ref = blue*276
+        if 40 <= y < 200:
+            ref = blue*18 + left*80 + centre + right*80 + blue*18
+        row = pixels[y][3*22:3*298]
+        if row == ref:
+            continue
+        for x in range(0, len(ref), 3):
+            if row[x:x+3] != ref[x:x+3]:
+                wrong += 1
+                if first is None:
+                    first = x//3 + 22, y, row[x:x+3].hex(), ref[x:x+3].hex()
+
+    # Permit a one-pixel choice of side for lines on integer boundaries.
+    # Exclude the joint at each corner. Require exactly one white sample
+    # per perpendicular slice and the blue background on both sides.
+    def sample(x, y):
+        return pixels[y][x*3:x*3+3]
+    def line(column):
+        return column in ([blue, white, blue, blue], [blue, blue, white, blue])
+    horizontal = sum(line([sample(x, y) for y in range(k-2, k+2)])
+                     for k in (20, 220) for x in range(22, 298))
+    vertical = sum(line([sample(x, y) for x in range(k-2, k+2)])
+                   for k in (20, 300) for y in range(22, 218))
+    return wrong, first, horizontal, vertical
+
+
+def check(rows, swap, mode="normal", *, texture_254=False):
+    wrong, first, horizontal, vertical = compare(rows, swap, mode, texture_254=texture_254)
+    if wrong or horizontal != 552 or vertical != 392:
+        raise ValueError(f"Swap {swap + 1}, {wrong}/54096 wrong pixels, first (x, y, BGR, expected) {first}, "
+                         f"line samples {horizontal}/552 and {vertical}/392")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("first", type=Path, help="first swap, red on the left")
+    parser.add_argument("second", type=Path, help="second swap, green on the left")
+    parser.add_argument("--mode", choices=("normal", "resize", "desktop"), default="normal",
+                        help="matching RSWGL.EXE command line")
+    parser.add_argument("--texture-254", action="store_true",
+                        help="check the observed GDI Generic pattern of 254 on full texture channels")
+    args = parser.parse_args()
+    reader = runpy.run_path(str(Path(__file__).with_name("test-rs-app-win2000")))["screen_rows"]
+    for swap, path in enumerate((args.first, args.second)):
+        try:
+            check(reader(path, 1024, 768), swap, args.mode, texture_254=args.texture_254)
+        except ValueError as e:
+            parser.error(str(e))
+        print(f"Swap {swap + 1} verified 54,096 pixels and 944 line samples, "
+              f"texture peak {254 if args.texture_254 else 255}")
+
+
+if __name__ == "__main__":
+    main()

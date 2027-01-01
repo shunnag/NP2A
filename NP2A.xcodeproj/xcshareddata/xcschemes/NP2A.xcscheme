@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A2A000000000000000000005"
-               BuildableName = "NP2A.app"
+               BuildableName = "NP2A-RS.app"
                BlueprintName = "NP2A"
                ReferencedContainer = "container:NP2A.xcodeproj">
             </BuildableReference>
@@ -44,7 +44,7 @@
          <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A2A000000000000000000005"
-               BuildableName = "NP2A.app"
+               BuildableName = "NP2A-RS.app"
                BlueprintName = "NP2A"
                ReferencedContainer = "container:NP2A.xcodeproj">
             </BuildableReference>
@@ -61,7 +61,7 @@
          <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A2A000000000000000000005"
-               BuildableName = "NP2A.app"
+               BuildableName = "NP2A-RS.app"
                BlueprintName = "NP2A"
                ReferencedContainer = "container:NP2A.xcodeproj">
             </BuildableReference>
