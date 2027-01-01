@@ -5,6 +5,7 @@
 #include	<cpucore.h>
 #include	<pccore.h>
 #include	<io/iocore.h>
+#include	<io/gdc_sub.h>
 #include	<vram/vram.h>
 #include	<vram/scrndraw.h>
 #include	<vram/dispsync.h>
@@ -85,11 +86,7 @@ void VRAMCALL makegrphex(int page, int alldraw) {
 	int		i;
 	UINT	pages;
 
-	mg.pitch = gdc.s.para[GDC_PITCH];
-	if (!(gdc.clock & 0x80)) {
-		mg.pitch <<= 1;
-	}
-	mg.pitch &= 0xfe;
+	mg.pitch = GDC_SCAN_PITCH(gdc.s.para, !(gdc.clock & 0x80));
 	mg.liney = dsync.grph_vbp;
 
 	pages = (gdc.analog & 4) ? 3 : (page ? 2 : 1);

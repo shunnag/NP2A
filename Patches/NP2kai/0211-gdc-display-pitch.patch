@@ -1,0 +1,184 @@
+Subject: vram: keep the upper bits of the GDC pitch during scanout
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Align the scan stride without narrowing to eight bits.
+Include the 72020 PH bit on both controllers. Keep each path's
+existing choice of address units and wrap at the VRAM boundary.
+
+Why: A 128-word step in planar mode became zero bytes, causing
+the same row to repeat. A 72020 could also draw at a different
+address from the one that was displayed.
+
+Check: Place distinct rows at the expected and truncated addresses.
+Compare text in both widths, planar, attribute-coloured and packed
+pixels on both pages, with and without PH.
+
+--- a/io/gdc_sub.h
++++ b/io/gdc_sub.h
+@@ -30,6 +30,11 @@
+ #define GDC_PITCH_WORDS(p) ((UINT)(p)[GDC_PITCH] | \
+ 		((np2cfg.uPD72020 && ((p)[GDC_SYNC + 4] & 0x40)) ? 256U : 0U))
+ 
++/* Scale in full precision before aligning the display address.
++ * The caller selects the PC-98 address unit appropriate to the mode. */
++#define GDC_SCAN_PITCH(p, twice) \
++		((GDC_PITCH_WORDS(p) << ((twice) ? 1 : 0)) & ~1U)
++
+ #if !defined(MEMOPTIMIZE) || (MEMOPTIMIZE < 2)
+ extern const UINT8 gdcbitreverse[0x100];
+ #define	GDCPATREVERSE(d)		gdcbitreverse[(d) & 0xff]
+--- a/vram/makegrph.c
++++ b/vram/makegrph.c
+@@ -2,6 +2,7 @@
+ #include	<cpucore.h>
+ #include	<pccore.h>
+ #include	<io/iocore.h>
++#include	<io/gdc_sub.h>
+ #include	<vram/vram.h>
+ #include	<vram/scrndraw.h>
+ #include	<vram/dispsync.h>
+@@ -144,11 +145,7 @@
+ 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+ 	vad = LOW15(vad << 1);
+ 	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	pitch = gdc.s.para[GDC_PITCH];
+-	if (!(remain & (1 << 14))) {
+-		pitch <<= 1;
+-	}
+-	pitch &= 0xfe;
++	pitch = GDC_SCAN_PITCH(gdc.s.para, !(remain & (1 << 14)));
+ 	remain = LOW14(remain) >> 4;
+ 	mul = mg.lr;
+ 	while(1) {
+@@ -200,11 +197,7 @@
+ 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+ 	vad = LOW15(vad << 1);
+ 	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	pitch = gdc.s.para[GDC_PITCH];
+-	if (!(remain & (1 << 14))) {
+-		pitch <<= 1;
+-	}
+-	pitch &= 0xfe;
++	pitch = GDC_SCAN_PITCH(gdc.s.para, !(remain & (1 << 14)));
+ 	remain = LOW14(remain) >> 4;
+ 	mul = mg.lr;
+ 	while(1) {
+@@ -256,11 +249,7 @@
+ 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+ 	vad = LOW15(vad << 1);
+ 	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	pitch = gdc.s.para[GDC_PITCH];
+-	if (!(remain & (1 << 14))) {
+-		pitch <<= 1;
+-	}
+-	pitch &= 0xfe;
++	pitch = GDC_SCAN_PITCH(gdc.s.para, !(remain & (1 << 14)));
+ 	remain = LOW14(remain) >> 4;
+ 	mul = mg.lr;
+ 	while(1) {
+@@ -310,11 +299,7 @@
+ 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
+ 	vad = LOW15(vad << 1);
+ 	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
+-	pitch = gdc.s.para[GDC_PITCH];
+-	if (!(remain & (1 << 14))) {
+-		pitch <<= 1;
+-	}
+-	pitch &= 0xfe;
++	pitch = GDC_SCAN_PITCH(gdc.s.para, !(remain & (1 << 14)));
+ 	remain = LOW14(remain) >> 4;
+ 	mul = mg.lr;
+ 	while(1) {
+--- a/vram/makegrex.c
++++ b/vram/makegrex.c
+@@ -7,2 +7,3 @@
+ #include	<io/iocore.h>
++#include	<io/gdc_sub.h>
+ #include	<vram/vram.h>
+@@ -286,7 +287,3 @@
+ 
+-	mg.pitch = gdc.s.para[GDC_PITCH];
+-	if (!(gdc.clock & 0x80)) {
+-		mg.pitch <<= 1;
+-	}
+-	mg.pitch &= 0xfe;
++	mg.pitch = GDC_SCAN_PITCH(gdc.s.para, !(gdc.clock & 0x80));
+ 	mg.liney = dsync.grph_vbp;
+--- a/vram/maketext.c
++++ b/vram/maketext.c
+@@ -2,6 +2,7 @@
+ #include	<cpucore.h>
+ #include	<pccore.h>
+ #include	<io/iocore.h>
++#include	<io/gdc_sub.h>
+ #include	<vram/vram.h>
+ #include	<vram/scrndraw.h>
+ #include	<vram/dispsync.h>
+@@ -191,7 +192,7 @@
+ 		TEXT_SUR = 32 - TEXT_SUR;
+ 	}
+ 
+-	pitch = gdc.m.para[GDC_PITCH] & 0xfe;
++	pitch = GDC_SCAN_PITCH(gdc.m.para, 0);
+ 	csrw = LOADINTELWORD(gdc.m.para + GDC_CSRW);
+ 	esi = LOW12(LOADINTELWORD(gdc.m.para + GDC_SCROLL));
+ 	scroll = LOADINTELWORD(gdc.m.para + GDC_SCROLL + 2);
+@@ -504,7 +505,7 @@
+ 		TEXT_SUR = 32 - TEXT_SUR;
+ 	}
+ 
+-	pitch = gdc.m.para[GDC_PITCH] & 0xfe;
++	pitch = GDC_SCAN_PITCH(gdc.m.para, 0);
+ 	csrw = LOADINTELWORD(gdc.m.para + GDC_CSRW);
+ 	esi = LOW12(LOADINTELWORD(gdc.m.para + GDC_SCROLL));
+ 	scroll = LOADINTELWORD(gdc.m.para + GDC_SCROLL + 2);
+--- a/vram/maketgrp.c
++++ b/vram/maketgrp.c
+@@ -2,6 +2,7 @@
+ #include	<cpucore.h>
+ #include	<pccore.h>
+ #include	<io/iocore.h>
++#include	<io/gdc_sub.h>
+ #include	<vram/vram.h>
+ #include	<vram/scrndraw.h>
+ #include	<vram/dispsync.h>
+@@ -87,17 +88,13 @@
+ 		TEXT_SUR = 32 - TEXT_SUR;
+ 	}
+ 
+-	m_pitch = gdc.m.para[GDC_PITCH] & 0xfe;
++	m_pitch = GDC_SCAN_PITCH(gdc.m.para, 0);
+ 	esi = LOW12(LOADINTELWORD(gdc.m.para + GDC_SCROLL));
+ 	m_scr = LOADINTELWORD(gdc.m.para + GDC_SCROLL + 2);
+ 	m_scr = LOW14(m_scr) >> 4;
+ 	m_scrp = 0;
+ 
+-	s_pitch = gdc.s.para[GDC_PITCH];
+-	if (!(gdc.clock & 0x80)) {
+-		s_pitch <<= 1;
+-	}
+-	s_pitch &= 0xfe;
++	s_pitch = GDC_SCAN_PITCH(gdc.s.para, !(gdc.clock & 0x80));
+ 	ebp = LOADINTELWORD(gdc.s.para + GDC_SCROLL);
+ 	ebp = LOW15(ebp << 1);
+ 	s_scr = LOADINTELWORD(gdc.s.para + GDC_SCROLL + 2);
+@@ -345,17 +342,13 @@
+ 		TEXT_SUR = 32 - TEXT_SUR;
+ 	}
+ 
+-	m_pitch = gdc.m.para[GDC_PITCH] & 0xfe;
++	m_pitch = GDC_SCAN_PITCH(gdc.m.para, 0);
+ 	esi = LOW12(LOADINTELWORD(gdc.m.para + GDC_SCROLL));
+ 	m_scr = LOADINTELWORD(gdc.m.para + GDC_SCROLL + 2);
+ 	m_scr = LOW14(m_scr) >> 4;
+ 	m_scrp = 0;
+ 
+-	s_pitch = gdc.s.para[GDC_PITCH];
+-	if (!(gdc.clock & 0x80)) {
+-		s_pitch <<= 1;
+-	}
+-	s_pitch &= 0xfe;
++	s_pitch = GDC_SCAN_PITCH(gdc.s.para, !(gdc.clock & 0x80));
+ 	ebp = LOADINTELWORD(gdc.s.para + GDC_SCROLL);
+ 	ebp = LOW15(ebp << 1);
+ 	s_scr = LOADINTELWORD(gdc.s.para + GDC_SCROLL + 2);

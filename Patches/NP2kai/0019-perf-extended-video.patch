@@ -13,7 +13,7 @@ Keep the destination byte-addressed: np2_vram can be unaligned.
 
 --- a/vram/makegrex.c
 +++ b/vram/makegrex.c
-@@ -13,276 +13,77 @@
+@@ -13,274 +13,75 @@
  
  
  typedef struct {
@@ -342,10 +342,7 @@ Keep the destination byte-addressed: np2_vram can be unaligned.
 -	UINT32	mask;
 +	UINT	pages;
  
- 	mg.pitch = gdc.s.para[GDC_PITCH];
- 	if (!(gdc.clock & 0x80)) {
-@@ -291,31 +92,13 @@
- 	mg.pitch &= 0xfe;
+@@ -292,30 +93,12 @@
  	mg.liney = dsync.grph_vbp;
  
 -	if (gdc.analog & 4) {

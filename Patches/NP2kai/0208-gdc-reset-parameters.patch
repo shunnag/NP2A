@@ -1,0 +1,90 @@
+Subject: io/gdc: accept RESET ahead of the FIFO and receive sync parameters
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Clear the selected command and read queues and cancel any
+outstanding slave drawing wait on a slave reset. Keep previously
+programmed parameters until replaced. RESET1 accepts the eight
+optional sync bytes. Select RESET2/3 only on the 72020 path.
+
+Why: RESET could be lost behind queued bytes, ignored the optional
+parameters and left the display enabled. See NEC uPD7220/7220A
+User's Manual p. 4-28 and NEC Intelligent Peripheral Devices Data
+Book (1989) pp. 3-13, 3-14, 3-31. External resync pins are not modeled.
+
+Check: On either controller, interrupt a partial parameter list and
+a CURD read. Test RESET without parameters, with all eight and with
+START immediately after. Verify the other controller stays active.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -272,9 +272,6 @@
+ 		if (item->fifo[i] & 0xff00) {
+ 			item->cmd = data;
+ 			item->paracb = 0;
+-			if (data == CMD_RESET) {
+-				ZeroMemory(item->para + GDC_WMASK, 4);
+-			}
+ 			if (data == GDC_CMD_WMASK && id == GDCWORK_SLAVE && np2cfg.uPD72020) {
+ 				item->ptr = GDC_WMASK;
+ 				item->rcv = 3;
+@@ -489,6 +486,44 @@
+ }
+ 
+ 
++/* RESET is decoded ahead of the FIFO. Keep programmed parameters
++ * (except the 72020 extension) until the host supplies replacements.
++ * The optional eight bytes use the same register layout as SYNC. */
++static BOOL gdc_reset_command(int id, REG8 cmd) {
++
++	GDCDATA item;
++	UINT8 *dispflag;
++
++	if (cmd != CMD_RESET &&
++			(!np2cfg.uPD72020 || (cmd != 0x01 && cmd != 0x09))) {
++		return FALSE;
++	}
++	if (id == GDCWORK_MASTER) {
++		item = &gdc.m;
++		dispflag = &gdcs.textdisp;
++		gdc.m_drawing = 0;
++	} else {
++		item = &gdc.s;
++		dispflag = &gdcs.grphdisp;
++		gdc.s_drawing = 0;
++		nevent_reset(NEVENT_GDCSLAVE);
++		nevent_waitreset(NEVENT_GDCSLAVE);
++	}
++	item->cnt = 0;
++	item->cmd = (UINT8)cmd;
++	item->paracb = 0;
++	item->ptr = GDC_SYNC;
++	item->rcv = 8;
++	item->snd = 0;
++	ZeroMemory(item->para + GDC_WMASK, 4);
++	/* RESET1/2 blank the display, RESET3 leaves it enabled. */
++	*dispflag &= ~GDCSCRN_ENABLE;
++	if (cmd == 0x09) *dispflag |= GDCSCRN_ENABLE;
++	*dispflag |= GDCSCRN_ALLDRAW2;
++	pcstat.screenupdate |= 2;
++	return TRUE;
++}
++
+ // ---- I/O master
+ 
+ static void IOOUTCALL gdc_o60(UINT port, REG8 dat) {
+@@ -501,6 +536,7 @@
+ 
+ static void IOOUTCALL gdc_o62(UINT port, REG8 dat) {
+ 	
++	if (gdc_reset_command(GDCWORK_MASTER, dat)) return;
+ 	if (gdc.m.cnt < GDCCMD_MAX) {
+ 		gdc.m.fifo[gdc.m.cnt++] = 0x100 | dat;
+ 	}
+@@ -757,6 +793,7 @@
+ 
+ static void IOOUTCALL gdc_oa2(UINT port, REG8 dat) {
+ 	
++	if (gdc_reset_command(GDCWORK_SLAVE, dat)) return;
+ 	if (gdc.s.cnt < GDCCMD_MAX) {
+ 		gdc.s.fifo[gdc.s.cnt++] = 0x100 | dat;
+ 	}

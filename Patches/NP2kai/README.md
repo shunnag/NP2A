@@ -181,6 +181,11 @@
 | [0205](0205-bios-scsi-sense-heads.patch) · [解説](0205-bios-scsi-sense-heads.md) | バグ修正 | 16 ヘッドの SCSI 画像でヘッド数が 0 と通知される問題を修正 | Report SCSI head counts without truncating 16 heads to zero |
 | [0206](0206-disk-image-transfer-range.patch) · [解説](0206-disk-image-transfer-range.md) | バグ修正 | 複数セクタの読み書きやトラック初期化が画像の末尾を越えないように修正 | Check a full transfer before reading or writing a disk image |
 | [0207](0207-disk-image-geometry.patch) · [解説](0207-disk-image-geometry.md) | バグ修正 | ディスク画像の構成を確認してから容量を計算し、ヘッダの重なりを検出 | Validate image geometry before computing CHS capacity |
+| [0208](0208-gdc-reset-parameters.patch) · [解説](0208-gdc-reset-parameters.md) | バグ修正 | GDC のリセットで処理待ちを解除し、直後の同期パラメータを反映 | Reset either GDC ahead of its FIFO and accept the optional sync bytes |
+| [0209](0209-gdc-input-fifo.patch) · [解説](0209-gdc-input-fifo.md) | バグ修正 | GDC の入力が 16 バイトに達したときに満杯を通知 | Report a full 16-entry FIFO on both GDC input ports |
+| [0210](0210-gdc-drawing-pitch.patch) · [解説](0210-gdc-drawing-pitch.md) | バグ修正 | μPD72020 で 256 ワード以上の行幅を指定したときの転送と図形の位置を修正 | Use all nine 72020 pitch bits for transfers and figures |
+| [0211](0211-gdc-display-pitch.patch) · [解説](0211-gdc-display-pitch.md) | バグ修正 | 広い行幅で同じ走査線が繰り返し表示される問題を修正 | Preserve the full pitch during text and graphics scanout |
+| [0212](0212-gdc-master-pitch-redraw.patch) · [解説](0212-gdc-master-pitch-redraw.md) | バグ修正 | 文字側の行幅だけを変更しても次の画面に反映されるように修正 | Refresh text immediately after changing master pitch |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

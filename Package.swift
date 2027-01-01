@@ -343,6 +343,7 @@ let patchedSources: Set<String> = [
     "i386c/ia32/task.c",
     "io/artic.c",
     "io/gdc.c",
+    "io/gdc_cmd.tbl",
     "io/gdc_pset.c",
     "io/gdc_sub.c",
     "io/gdc_sub.h",
@@ -376,6 +377,8 @@ let patchedSources: Set<String> = [
     "statsave.c",
     "vram/makegrex.c",
     "vram/makegrph.c",
+    "vram/maketext.c",
+    "vram/maketgrp.c",
     "vram/sdraw.c",
     "wab/cirrus_vga.c",
 ]

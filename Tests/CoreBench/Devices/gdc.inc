@@ -432,6 +432,8 @@ static int check_raster(const char *state)
     return 1;
 }
 
+static int check_controller(void);
+static int check_scanout(void);
 static int check_figures(void);
 static int check_areas(void);
 
@@ -439,6 +441,7 @@ __attribute__((visibility("default"))) int check_gdc(const char *state)
 {
     gdc_forceready(GDCWORK_MASTER);
     gdc_forceready(GDCWORK_SLAVE);
+    GDC_TEST(check_controller());
     GDC_TEST(cursor_tests());
     for (unsigned page = 0; page < 2; page++)
     for (unsigned plane = 0; plane < 4; plane++)
@@ -450,5 +453,6 @@ __attribute__((visibility("default"))) int check_gdc(const char *state)
     GDC_TEST(check_areas());
     GDC_TEST(check_drawing_clock());
     GDC_TEST(check_raster(state));
+    GDC_TEST(check_scanout());
     return 1;
 }

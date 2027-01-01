@@ -1,0 +1,49 @@
+Subject: io/gdc: include the 72020 PH bit in vertical address steps
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Read the ninth pitch bit from SYNC P5 on the 72020. Apply
+it when advancing a transfer or a figure through video memory.
+Do not interpret the adjacent horizontal porch or hold bits as PH.
+
+Why: A pitch of 296 words was treated as 40. See NEC uPD7220/A
+User's Manual, Appendix E and NEC Intelligent Peripheral Devices
+Data Book (1989) pp. 3-14 and 3-31.
+
+Check: Set PH and pitch 40. Draw vertically and read EAD with
+CURD after a READ, WRITE, then FIGD. Compare both controller
+settings and repeat across plane boundaries.
+
+--- a/io/gdc_sub.h
++++ b/io/gdc_sub.h
+@@ -24,6 +24,11 @@
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
++
++/* On the 7220A-compatible 72020, PH in SYNC P5 supplies pitch
++ * bit 8. This is independent of PN and of the drawing address. */
++#define GDC_PITCH_WORDS(p) ((UINT)(p)[GDC_PITCH] | \
++		((np2cfg.uPD72020 && ((p)[GDC_SYNC + 4] & 0x40)) ? 256U : 0U))
+ 
+ #if !defined(MEMOPTIMIZE) || (MEMOPTIMIZE < 2)
+ extern const UINT8 gdcbitreverse[0x100];
+--- a/io/gdc_sub.c
++++ b/io/gdc_sub.c
+@@ -628,7 +628,7 @@
+ 	c.ead = ead;
+ 	c.mask = mask;
+ 	c.ctrl = para[GDC_CSRW+2];
+-	c.pitch = para[GDC_PITCH];
++	c.pitch = GDC_PITCH_WORDS(para);
+ 	gdc_move(&c, para[GDC_VECTW]);
+ 	gdc_savecursor(para, &c);
+ }
+@@ -681,7 +681,7 @@
+ 	f->c.ead = gdc_ead(para);
+ 	f->c.mask = LOADINTELWORD(para + GDC_MASK);
+ 	f->c.ctrl = para[GDC_CSRW+2];
+-	f->c.pitch = para[GDC_PITCH];
++	f->c.pitch = GDC_PITCH_WORDS(para);
+ 	f->pat = LOADINTELWORD(para + GDC_TEXTW);
+ 	f->op = para[GDC_WRITE] & 3;
+ 	f->enable = np2cfg.uPD72020 ?

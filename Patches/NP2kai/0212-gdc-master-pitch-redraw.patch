@@ -1,0 +1,24 @@
+Subject: io/gdc: request a text refresh after a master pitch change
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Mark the text screen for a full redraw when the master
+PITCH parameter changes, independently of dirty text cells.
+
+Why: The slave flagged both pages. The master left an old image
+visible until an unrelated display command forced a full redraw.
+
+Check: Set up a text screen. Change the master pitch without
+touching TRAM. Check the flag, consume it and reissue the same
+value. The identical write must not request a second redraw.
+
+--- a/io/gdc_cmd.tbl
++++ b/io/gdc_cmd.tbl
+@@ -309,7 +309,7 @@
+ 				GDCSCRN_ALLDRAW2,
+ 				GDCSCRN_ALLDRAW2,
+ 				GDCSCRN_ALLDRAW2,
+-				0,									// GDC_PITCH
++				GDCSCRN_ALLDRAW,					// GDC_PITCH
+ 				0, 0, 0,							// GDC_LPEN
+ 				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,	// GDC_VECTW
+ 				GDCSCRN_EXT,						// GDC_CSRW

@@ -90,6 +90,11 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0205](0205-bios-scsi-sense-heads.patch) | rev108β8 | 16 ヘッドと拡張シリンダの重なり、AH=24h による設定 | `fdd/newdisk.c` | `test-core-devices` |
 | [0206](0206-disk-image-transfer-range.patch) | rev108β8 | 画像末尾をまたぐ複数セクタと固定 VHD の末尾の保護 | `cbus/scsiio.c` `fdd/hdd_vhd.h` | `test-core-devices` |
 | [0207](0207-disk-image-geometry.patch) | rev108β8 | CHS の検査順、HDI と NHD のヘッダ長、セクタ長の表現範囲 | `fdd/sxsihdd.h` `fdd/newdisk.c` | `test-core-devices` |
+| [0208](0208-gdc-reset-parameters.patch) | rev108β8 | RESET の受信順、同期パラメータ、表示状態と描画待ちの解除 | `io/gdc_cmd.tbl` `io/gdc_cmd.h` | `test-core-devices` |
+| [0209](0209-gdc-input-fifo.patch) | rev108β8 | 16 バイトで満杯となる書き込み FIFO と旧保存状態の受け入れ | `io/gdc.h` | `test-core-devices` |
+| [0210](0210-gdc-drawing-pitch.patch) | rev108β8 | PH ビットを含む描画時の行幅とプレーン境界 | `io/gdc.c` `io/gdc_pset.c` | `test-core-devices` |
+| [0211](0211-gdc-display-pitch.patch) | rev108β8 | 行幅の単位換算、文字とグラフィックのそれぞれの行送り | `vram/dispsync.c` `io/gdc.c` | `test-core-devices` |
+| [0212](0212-gdc-master-pitch-redraw.patch) | rev108β8 | 文字側の行幅変更時の画面更新と同じ値の再設定 | `io/gdc.c` `pccore.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -127,7 +132,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 65 件中 37 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 70 件中 38 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -149,7 +154,7 @@ Scripts/review-np21w --simulate 0156
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156
 Scripts/review-np21w --simulate 0166 0167 0168 0169 0170 0171
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156 0166 0167 0168 0169 0170 0171 0172 0173 0174 0175 0176 0177
-Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195 0196 0197 0198 0199 0200 0201
+Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195 0196 0197 0198 0199 0200 0201 0208 0209 0210 0211 0212
 Scripts/review-np21w --simulate 0179 0180 0181 0182 0183 0184 0185 0186 0187
 Scripts/review-np21w --simulate 0189 0190 0191
 ```

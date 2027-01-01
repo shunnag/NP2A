@@ -284,9 +284,6 @@ void gdc_work(int id) {
 		if (item->fifo[i] & 0xff00) {
 			item->cmd = data;
 			item->paracb = 0;
-			if (data == CMD_RESET) {
-				ZeroMemory(item->para + GDC_WMASK, 4);
-			}
 			if (data == GDC_CMD_WMASK && id == GDCWORK_SLAVE && np2cfg.uPD72020) {
 				item->ptr = GDC_WMASK;
 				item->rcv = 3;
@@ -511,21 +508,65 @@ void gdc_restorekacmode(void) {
 }
 
 
+/* RESET is decoded ahead of the FIFO. Keep programmed parameters
+ * (except the 72020 extension) until the host supplies replacements.
+ * The optional eight bytes use the same register layout as SYNC. */
+static BOOL gdc_reset_command(int id, REG8 cmd) {
+
+	GDCDATA item;
+	UINT8 *dispflag;
+
+	if (cmd != CMD_RESET &&
+			(!np2cfg.uPD72020 || (cmd != 0x01 && cmd != 0x09))) {
+		return FALSE;
+	}
+	if (id == GDCWORK_MASTER) {
+		item = &gdc.m;
+		dispflag = &gdcs.textdisp;
+		gdc.m_drawing = 0;
+	} else {
+		item = &gdc.s;
+		dispflag = &gdcs.grphdisp;
+		gdc.s_drawing = 0;
+		nevent_reset(NEVENT_GDCSLAVE);
+		nevent_waitreset(NEVENT_GDCSLAVE);
+	}
+	item->cnt = 0;
+	item->cmd = (UINT8)cmd;
+	item->paracb = 0;
+	item->ptr = GDC_SYNC;
+	item->rcv = 8;
+	item->snd = 0;
+	ZeroMemory(item->para + GDC_WMASK, 4);
+	/* RESET1/2 blank the display, RESET3 leaves it enabled. */
+	*dispflag &= ~GDCSCRN_ENABLE;
+	if (cmd == 0x09) *dispflag |= GDCSCRN_ENABLE;
+	*dispflag |= GDCSCRN_ALLDRAW2;
+	pcstat.screenupdate |= 2;
+	return TRUE;
+}
+
+/* The GDC has one 16-entry FIFO, shared between the two directions.
+ * Keep the larger state buffer for compatibility. Service a full
+ * batch before the next input instead of dropping a command. */
 // ---- I/O master
 
 static void IOOUTCALL gdc_o60(UINT port, REG8 dat) {
 
-	if (gdc.m.cnt < GDCCMD_MAX) {
-		gdc.m.fifo[gdc.m.cnt++] = dat;
+	if (gdc.m.cnt >= GDC_READ_FIFO) {
+		gdc_work(GDCWORK_MASTER);
 	}
+	gdc.m.fifo[gdc.m.cnt++] = dat;
 	(void)port;
 }
 
 static void IOOUTCALL gdc_o62(UINT port, REG8 dat) {
 	
-	if (gdc.m.cnt < GDCCMD_MAX) {
-		gdc.m.fifo[gdc.m.cnt++] = 0x100 | dat;
+	if (gdc_reset_command(GDCWORK_MASTER, dat)) return;
+	if (gdc.m.cnt >= GDC_READ_FIFO) {
+		gdc_work(GDCWORK_MASTER);
 	}
+	gdc.m.fifo[gdc.m.cnt++] = 0x100 | dat;
 	gdc_work(GDCWORK_MASTER);
 	(void)port;
 }
@@ -734,7 +775,7 @@ static REG8 IOINPCALL gdc_i60(UINT port) {
 	if (gdc.m.snd) {
 		ret |= 0x01;
 	}
-	if (gdc.m.cnt >= GDCCMD_MAX) {
+	if (gdc.m.cnt >= GDC_READ_FIFO) {
 		ret |= 0x02;
 	}
 	if (!gdc.m.cnt) {
@@ -802,9 +843,10 @@ static REG8 IOINPCALL gdc_i6a(UINT port) {
 
 static void IOOUTCALL gdc_oa0(UINT port, REG8 dat) {
 
-	if (gdc.s.cnt < GDCCMD_MAX) {
-		gdc.s.fifo[gdc.s.cnt++] = dat;
+	if (gdc.s.cnt >= GDC_READ_FIFO) {
+		gdc_work(GDCWORK_SLAVE);
 	}
+	gdc.s.fifo[gdc.s.cnt++] = dat;
 //	TRACEOUT(("GDC-B %.2x [%.4x:%.4x]", dat, CPU_CS, CPU_IP));
 	if (gdc.s.paracb) {
 		gdc_work(GDCWORK_SLAVE);
@@ -814,9 +856,11 @@ static void IOOUTCALL gdc_oa0(UINT port, REG8 dat) {
 
 static void IOOUTCALL gdc_oa2(UINT port, REG8 dat) {
 	
-	if (gdc.s.cnt < GDCCMD_MAX) {
-		gdc.s.fifo[gdc.s.cnt++] = 0x100 | dat;
+	if (gdc_reset_command(GDCWORK_SLAVE, dat)) return;
+	if (gdc.s.cnt >= GDC_READ_FIFO) {
+		gdc_work(GDCWORK_SLAVE);
 	}
+	gdc.s.fifo[gdc.s.cnt++] = 0x100 | dat;
 //	TRACEOUT(("GDC-A %.2x", dat));
 	gdc_work(GDCWORK_SLAVE);
 	(void)port;
@@ -854,7 +898,7 @@ static REG8 IOINPCALL gdc_ia0(UINT port) {
 	if (gdc.s.snd) {
 		ret |= 0x01;
 	}
-	if (gdc.s.cnt >= GDCCMD_MAX || gdc.s.snd == GDC_READ_FIFO) {
+	if (gdc.s.cnt >= GDC_READ_FIFO || gdc.s.snd == GDC_READ_FIFO) {
 		ret |= 0x02;
 	}
 	if (!gdc.s.cnt) {

@@ -633,7 +633,7 @@ static void gdc_stepword(UINT8 *para, UINT32 ead, UINT16 mask) {
 	c.ead = ead;
 	c.mask = mask;
 	c.ctrl = para[GDC_CSRW+2];
-	c.pitch = para[GDC_PITCH];
+	c.pitch = GDC_PITCH_WORDS(para);
 	gdc_move(&c, para[GDC_VECTW]);
 	gdc_savecursor(para, &c);
 }
@@ -692,7 +692,7 @@ static void gdc_begin(GDCFIGURE *f, const UINT8 *para) {
 	f->c.ead = gdc_ead(para);
 	f->c.mask = LOADINTELWORD(para + GDC_MASK);
 	f->c.ctrl = para[GDC_CSRW+2];
-	f->c.pitch = para[GDC_PITCH];
+	f->c.pitch = GDC_PITCH_WORDS(para);
 	f->pat = LOADINTELWORD(para + GDC_TEXTW);
 	f->op = para[GDC_WRITE] & 3;
 	f->enable = np2cfg.uPD72020 ?

@@ -222,6 +222,19 @@ if grep -qx 'io/gdc_sub.h' "$TMP/touched"; then
 		fi
 	done
 	echo io/gdc_sub.h >> "$TMP/compiled"
+	if grep -qxF io/gdc_cmd.tbl "$TMP/touched"; then
+		# 0212 changes only the refresh policy. Its sole consumer is
+		# relocated below, so the include must select the patched table.
+		grep -Eq '^[[:space:]]*#[[:space:]]*include[[:space:]]*"gdc_cmd\.tbl"' "$TREE/io/gdc.c" ||
+			fail "check GDC command table in io/gdc.c"
+		for f in "$NP2A_UPSTREAM"/io/*.{c,cpp,h}; do
+			[ -f "$f" ] && [ "${f##*/}" != gdc.c ] || continue
+			if LC_ALL=C grep -Eq '^[[:space:]]*#[[:space:]]*include[[:space:]]*"gdc_cmd\.tbl"' "$f"; then
+				fail "check GDC table selection in io/${f##*/}"
+			fi
+		done
+		echo io/gdc_cmd.tbl >> "$TMP/compiled"
+	fi
 	LC_ALL=C sort -u -o "$TMP/compiled" "$TMP/compiled"
 fi
 LC_ALL=C comm -23 "$TMP/touched" "$TMP/compiled" > "$TMP/not-compiled"
@@ -352,9 +365,16 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 			   grep -q '^#include <mem/memegc.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
 				extra=(-include "$NP2A_CORE/upstream/mem/memegc.h")
 			fi ;;
-		vram/makegrph.c|vram/sdraw.c)
+		vram/makegrph.c|vram/makegrex.c|vram/maketext.c|vram/maketgrp.c|vram/sdraw.c)
 			if [[ "$TRIPLE" == arm64-* ]] && grep -q '^#include <arm_neon.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
 				extra=(-include "$RESOURCE/include/arm_neon.h")
+			fi
+			# The display paths in 0211 share the 72020 pitch decoder.
+			# The entire body of makegrex.c requires PC-9821 support.
+			if [[ "$file" == */vram/make*.c ]] &&
+			   { [[ "$file" != */vram/makegrex.c ]] || grep -qx -- '-DSUPPORT_PC9821' "$TMP/flags.$config.rsp"; } &&
+			   grep -q '^#include[[:space:]]*<io/gdc_sub.h>' "$OUT/${file#"$NP2A_CORE/upstream/"}"; then
+				extra+=(-include "$NP2A_CORE/patched/io/gdc_sub.h")
 			fi ;;
 		esac
 		# Split Makefile output at spaces and continuation backslashes.
@@ -379,6 +399,13 @@ if [ -s "$TMP/touched" ] && [ "$FAIL" = 0 ]; then
 						mv "$TMP/normalized" "$TMP/deps-$side"
 					done
 					sed 's@/upstream/i386c/ia32/cpu\.h$@/patched/i386c/ia32/cpu.h@' "$TMP/deps-upstream" |
+						LC_ALL=C sort -u > "$TMP/expected-deps"
+					mv "$TMP/expected-deps" "$TMP/deps-upstream"
+				fi
+				;;
+			io/gdc.c)
+				if [ -f "$OUT/io/gdc_cmd.tbl" ]; then
+					sed 's@/upstream/io/gdc_cmd\.tbl$@/patched/io/gdc_cmd.tbl@' "$TMP/deps-upstream" |
 						LC_ALL=C sort -u > "$TMP/expected-deps"
 					mv "$TMP/expected-deps" "$TMP/deps-upstream"
 				fi

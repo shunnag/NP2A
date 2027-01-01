@@ -38,6 +38,16 @@ typedef void (*GDCSUBFN)(UINT32 csrw, const GDCVECT *vect,
 extern "C" {
 #endif
 
+/* On the 7220A-compatible 72020, PH in SYNC P5 supplies pitch
+ * bit 8. This is independent of PN and of the drawing address. */
+#define GDC_PITCH_WORDS(p) ((UINT)(p)[GDC_PITCH] | \
+		((np2cfg.uPD72020 && ((p)[GDC_SYNC + 4] & 0x40)) ? 256U : 0U))
+
+/* Scale in full precision before aligning the display address.
+ * The caller selects the PC-98 address unit appropriate to the mode. */
+#define GDC_SCAN_PITCH(p, twice) \
+		((GDC_PITCH_WORDS(p) << ((twice) ? 1 : 0)) & ~1U)
+
 #if !defined(MEMOPTIMIZE) || (MEMOPTIMIZE < 2)
 extern const UINT8 gdcbitreverse[0x100];
 #define	GDCPATREVERSE(d)		gdcbitreverse[(d) & 0xff]

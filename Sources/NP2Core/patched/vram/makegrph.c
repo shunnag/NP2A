@@ -2,6 +2,7 @@
 #include	<cpucore.h>
 #include	<pccore.h>
 #include	<io/iocore.h>
+#include	<io/gdc_sub.h>
 #include	<vram/vram.h>
 #include	<vram/scrndraw.h>
 #include	<vram/dispsync.h>
@@ -254,11 +255,7 @@ static BOOL grphput_indirty0(MKGRPH mkgrph, int gpos) {
 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
 	vad = LOW15(vad << 1);
 	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
-	pitch = gdc.s.para[GDC_PITCH];
-	if (!(remain & (1 << 14))) {
-		pitch <<= 1;
-	}
-	pitch &= 0xfe;
+	pitch = GDC_SCAN_PITCH(gdc.s.para, !(remain & (1 << 14)));
 	remain = LOW14(remain) >> 4;
 	mul = mg.lr;
 	while(1) {
@@ -299,11 +296,7 @@ static BOOL grphput_indirty1(MKGRPH mkgrph, int gpos) {
 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
 	vad = LOW15(vad << 1);
 	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
-	pitch = gdc.s.para[GDC_PITCH];
-	if (!(remain & (1 << 14))) {
-		pitch <<= 1;
-	}
-	pitch &= 0xfe;
+	pitch = GDC_SCAN_PITCH(gdc.s.para, !(remain & (1 << 14)));
 	remain = LOW14(remain) >> 4;
 	mul = mg.lr;
 	while(1) {
@@ -344,11 +337,7 @@ static BOOL grphput_all0(MKGRPH mkgrph, int gpos) {
 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
 	vad = LOW15(vad << 1);
 	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
-	pitch = gdc.s.para[GDC_PITCH];
-	if (!(remain & (1 << 14))) {
-		pitch <<= 1;
-	}
-	pitch &= 0xfe;
+	pitch = GDC_SCAN_PITCH(gdc.s.para, !(remain & (1 << 14)));
 	remain = LOW14(remain) >> 4;
 	mul = mg.lr;
 	while(1) {
@@ -388,11 +377,7 @@ static BOOL grphput_all1(MKGRPH mkgrph, int gpos) {
 	vad = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 0);
 	vad = LOW15(vad << 1);
 	remain = LOADINTELWORD(gdc.s.para + GDC_SCROLL + gpos + 2);
-	pitch = gdc.s.para[GDC_PITCH];
-	if (!(remain & (1 << 14))) {
-		pitch <<= 1;
-	}
-	pitch &= 0xfe;
+	pitch = GDC_SCAN_PITCH(gdc.s.para, !(remain & (1 << 14)));
 	remain = LOW14(remain) >> 4;
 	mul = mg.lr;
 	while(1) {

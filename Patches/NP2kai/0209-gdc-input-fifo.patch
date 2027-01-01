@@ -1,0 +1,97 @@
+Subject: io/gdc: report full input FIFO after sixteen entries
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Use the same capacity in both directions on both GDCs.
+Consume deferred input at a batch boundary before appending the
+next item, keeping previously saved queue storage intact.
+
+Why: Software could enqueue 16 bytes and still see FIFO FULL clear.
+A further command after filling the software array was silently
+lost. See NEC uPD7220/7220A User's Manual pp. 5-1 and 5-2.
+
+Check: Send 15 and 16 PRAM bytes, read status twice, compare all
+bytes and repeat without a status read before CURD. This does not
+model the sub-cycle bus rate or intentional hardware overrun.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -524,22 +524,27 @@
+ 	return TRUE;
+ }
+ 
++/* The GDC has one 16-entry FIFO, shared between the two directions.
++ * Keep the larger state buffer for compatibility. Service a full
++ * batch before the next input instead of dropping a command. */
+ // ---- I/O master
+ 
+ static void IOOUTCALL gdc_o60(UINT port, REG8 dat) {
+ 
+-	if (gdc.m.cnt < GDCCMD_MAX) {
+-		gdc.m.fifo[gdc.m.cnt++] = dat;
+-	}
++	if (gdc.m.cnt >= GDC_READ_FIFO) {
++		gdc_work(GDCWORK_MASTER);
++	}
++	gdc.m.fifo[gdc.m.cnt++] = dat;
+ 	(void)port;
+ }
+ 
+ static void IOOUTCALL gdc_o62(UINT port, REG8 dat) {
+ 	
+ 	if (gdc_reset_command(GDCWORK_MASTER, dat)) return;
+-	if (gdc.m.cnt < GDCCMD_MAX) {
+-		gdc.m.fifo[gdc.m.cnt++] = 0x100 | dat;
+-	}
++	if (gdc.m.cnt >= GDC_READ_FIFO) {
++		gdc_work(GDCWORK_MASTER);
++	}
++	gdc.m.fifo[gdc.m.cnt++] = 0x100 | dat;
+ 	gdc_work(GDCWORK_MASTER);
+ 	(void)port;
+ }
+@@ -708,7 +713,7 @@
+ 	if (gdc.m.snd) {
+ 		ret |= 0x01;
+ 	}
+-	if (gdc.m.cnt >= GDCCMD_MAX) {
++	if (gdc.m.cnt >= GDC_READ_FIFO) {
+ 		ret |= 0x02;
+ 	}
+ 	if (!gdc.m.cnt) {
+@@ -781,9 +786,10 @@
+ 
+ static void IOOUTCALL gdc_oa0(UINT port, REG8 dat) {
+ 
+-	if (gdc.s.cnt < GDCCMD_MAX) {
+-		gdc.s.fifo[gdc.s.cnt++] = dat;
+-	}
++	if (gdc.s.cnt >= GDC_READ_FIFO) {
++		gdc_work(GDCWORK_SLAVE);
++	}
++	gdc.s.fifo[gdc.s.cnt++] = dat;
+ //	TRACEOUT(("GDC-B %.2x [%.4x:%.4x]", dat, CPU_CS, CPU_IP));
+ 	if (gdc.s.paracb) {
+ 		gdc_work(GDCWORK_SLAVE);
+@@ -794,9 +800,10 @@
+ static void IOOUTCALL gdc_oa2(UINT port, REG8 dat) {
+ 	
+ 	if (gdc_reset_command(GDCWORK_SLAVE, dat)) return;
+-	if (gdc.s.cnt < GDCCMD_MAX) {
+-		gdc.s.fifo[gdc.s.cnt++] = 0x100 | dat;
+-	}
++	if (gdc.s.cnt >= GDC_READ_FIFO) {
++		gdc_work(GDCWORK_SLAVE);
++	}
++	gdc.s.fifo[gdc.s.cnt++] = 0x100 | dat;
+ //	TRACEOUT(("GDC-A %.2x", dat));
+ 	gdc_work(GDCWORK_SLAVE);
+ 	(void)port;
+@@ -838,7 +845,7 @@
+ 	if (gdc.s.snd) {
+ 		ret |= 0x01;
+ 	}
+-	if (gdc.s.cnt >= GDCCMD_MAX || gdc.s.snd == GDC_READ_FIFO) {
++	if (gdc.s.cnt >= GDC_READ_FIFO || gdc.s.snd == GDC_READ_FIFO) {
+ 		ret |= 0x02;
+ 	}
+ 	if (!gdc.s.cnt) {
