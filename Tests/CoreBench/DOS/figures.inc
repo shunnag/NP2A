@@ -130,32 +130,36 @@ do_figures: .byte 0
  * Use one word per plane, outside 640 x 400. No DOS calls until
  * the charger has been turned off and the old words restored. */
 charger:
-	/* Treat an open bus, stuck-low input or non-planar mode as
-	 * unsupported. Do this before touching 7Ch, 6Ah or plane I. */
-	xorb %al, %al
-	call ff2_read
-	testb %al, %al
-	jz 1f
+	/* Start in compatible, planar mode. Do not discard a program's
+	 * extended-mode plane mask. Wait for the slave before changing CG. */
+	movw $0xa0, %dx
+	call idle
+	jnc 1f
+	jmp gdc_error
+1:	pushfw
+	cli
 	movb $10, %al
 	call ff2_read
-	testb %al, %al
-	jz 2f
-1:	movb $1, OFF(failed)
+	jnz 2f
+	movb $7, %al
+	call ff2_read
+	jz 3f
+2:	popfw
+	movb $1, OFF(failed)
 	say no_ff2
 	ret
-2:	pushw %es
-	xorb %al, %al
-	outb %al, $0x7c
-	call charge_mode
+3:	call charge_mode
 	jnc 1f
 	call charge_reset
-	popw %es
+	popfw
 	movb $1, OFF(failed)
 	say gate_bad
 	movb OFF(mode_bits), %al
 	call hex_byte
 	jmp newline
-1:	movw $OFF(charge_save), %di
+1:	popfw
+	pushw %es
+	movw $OFF(charge_save), %di
 	call charge_init
 	movb $0x81, %al
 	movw $OFF(tdw_sequence), %si
@@ -270,7 +274,7 @@ charge_rmw: .space 8
 was_analog: .byte 0
 do_charger: .byte 0
 gate_msg: .ascii "CHG gate=$"
-no_ff2: .ascii "/C needs planar PC-9821 with EGC and 09A0h.\r\n$"
+no_ff2: .ascii "/C needs planar PC-9821, compatible EGC mode and 09A0h.\r\n$"
 gate_bad: .ascii "09A0/EGC check failed, no VRAM writes by /C. gate=$"
 tdw_label: .ascii " TDW=$"
 rmw_label: .ascii " RMW=$"
@@ -283,42 +287,76 @@ ff2_read:
 	andb $1, %al
 	ret
 
-/* Require working readback before accessing the intensity plane.
- * Probe both sides of the EGC write gate without switching it on
- * at 7Ch. The four observed mode bits should read 0,1,1,0. */
+/* PC-9800 Technical Data Book HARDWARE, pp. 193-194. Set the
+ * plane mask with CG and Ex active before asking to clear Ex,
+ * including the attempt made with the write gate locked. */
+charge_planes:
+	movw $0x04a0, %dx
+	movw $0xfff0, %ax
+	outw %ax, %dx
+	ret
+charge_sample:
+	movb $7, %al
+	call ff2_read
+	shlb $1, %bl
+	orb %al, %bl
+	ret
+
 charge_mode:
 	movb $4, %al
 	call ff2_read
 	movb %al, OFF(was_analog)
-	movb $7, %al
-	call ff2_read
-	addb $4, %al
-	movb %al, OFF(was_extended)
 	movb $8, %al
 	call ff2_read
 	addb $6, %al
 	movb %al, OFF(was_write)
-	xorb %bl, %bl
-	movw $OFF(gate_sequence), %si
-	movw $4, %cx
-1:	lodsb
-	orb %al, %al
-	jz 3f
+	/* Reject stuck-low readback and missing 16-colour support
+	 * before enabling CG. No reads or writes to VRAM in this block. */
+	movb $7, %al
 	outb %al, $0x6a
-	jmp 1b
-3:	movb $7, %al
+	movb $8, %al
 	call ff2_read
-	shlb $1, %bl
-	orb %al, %bl
-	loop 1b
-	movb %bl, OFF(mode_bits)
-	cmpb $6, %bl
-	jne 2f
+	jz 2f
+	movb $6, %al
+	outb %al, $0x6a
+	movb $8, %al
+	call ff2_read
+	jnz 2f
 	movb $1, %al
 	outb %al, $0x6a
 	movb $4, %al
 	call ff2_read
-	cmpb $1, %al
+	jz 2f
+
+	xorb %bl, %bl
+	movb $0x80, %al
+	outb %al, $0x7c
+	movb $5, %al
+	outb %al, $0x6a
+	call charge_sample	/* Locked, still compatible. */
+	movb $7, %al
+	outb %al, $0x6a
+	movb $5, %al
+	outb %al, $0x6a
+	call charge_sample	/* Write enabled, now extended. */
+	call charge_planes
+	movb $6, %al
+	outb %al, $0x6a
+	movb $4, %al
+	outb %al, $0x6a
+	call charge_sample	/* Locked, still extended. */
+	movb $7, %al
+	outb %al, $0x6a
+	call charge_planes
+	movb $4, %al
+	outb %al, $0x6a
+	call charge_sample	/* Write enabled, back to compatible. */
+	movb $6, %al
+	outb %al, $0x6a
+	xorb %al, %al
+	outb %al, $0x7c
+	movb %bl, OFF(mode_bits)
+	cmpb $6, %bl
 	jne 2f
 	clc
 	ret
@@ -326,20 +364,10 @@ charge_mode:
 	ret
 
 charge_reset:
-	movb $7, %al
-	outb %al, $0x6a
-	movb OFF(was_extended), %al
-	outb %al, $0x6a
 	movb OFF(was_write), %al
 	outb %al, $0x6a
 	movb OFF(was_analog), %al
 	outb %al, $0x6a
 	ret
-gate_sequence:
-	.byte 7,4,6,5,0
-	.byte 7,5,0
-	.byte 6,4,0
-	.byte 7,4,6,0
 mode_bits: .byte 0
-was_extended: .byte 0
 was_write: .byte 0

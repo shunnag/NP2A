@@ -1,0 +1,45 @@
+# EGC・GDC の修正は何を根拠にしたか
+
+[パッチ番号と試験手順](../../Patches/NP2kai/review.md#画面入力) · [DOS 用の比較プログラム](dos.md)
+
+NP2A 0.86.104.260905.24 の表示関係を対象にしています。この検証で実機の比較値を参照したのは垂直同期です。ほかは NEC の仕様、技術書の解説、NP2A での再現試験を分けて記します。NP21/W とのソース比較や、NP2A の 108 構成の合格も、実機の動作とは区別します。
+
+## 実機で観測された垂直同期
+
+[NP21/W の実機調査・表 1](https://simk98.github.io/np21w/docs/vsync.html)からの抜粋です。割り込みを禁止した状態で GDC のステータスと割り込みコントローラの要求ビットを繰り返し読みます。数値はループの回数で、約 1 回の読み取り差があります。同じ行でどの値が近いかを見ます。割り込み処理が実際に始まる時刻や外部端子の波形は測っていません。
+
+| 機種 | GDC ビット 5 が 1 になる | 0 に戻る | IRQ2 要求 | 割り込み位置 |
+| --- | ---: | ---: | ---: | --- |
+| BX2 | 4,963 | 5,045 | 4,963 | 開始 |
+| Xa10/K（24 kHz） | 7,725 | 7,868 | 7,725 | 開始 |
+| Xa10/C | 8,544 | 8,702 | 8,702 | 終了 |
+| Xe10/4 | 11,030 | 11,224 | 11,225 | 終了 |
+
+同期幅と割り込み位置の測定をもとに、[0163](../../Patches/NP2kai/0163-gdc-vsync-pulse.md) では垂直帰線のうち同期パルス中だけビット 5 を立て、報告の多い開始側で IRQ2 を要求します。Xa10/C、Xe10/4、Xe10/C4 の終了側の挙動は未対応です。外部信号とビットの極性が逆という説明は、調査者が資料と測定を照合した結論です。24 kHz の NP2A では 440 行中 8 行で約 1.82% です。`N98` の `SYNC` はパルス幅の比較に使えますが、IRQ2 の位置は測りません。
+
+## EGC と GRCG
+
+- [0196・モード変更の禁止](../../Patches/NP2kai/0196-egc-mode-gate.md)　[NEC『PC-9800シリーズ テクニカルデータブック HARDWARE』193–194 頁](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=204)では、6Ah の変更許可中だけ拡張モードを切り替えられます。修正前は、禁止中の操作で読み戻し用の値だけが変わり、その後の正規の切り替えまで無視することがありました。[『PC-9801 Bible』表 3-3](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=435)には 09A0h の選択値 07h が現在のモード、08h が変更許可とあります。
+- [0195・プレーンの保護](../../Patches/NP2kai/0195-gdc-charger-planes.md)　[同データブック 191–193 頁](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=202)によると、7Ch の下位 4 ビットは 1 で対象の色面を無効にし、EGC の互換モードは GDC からも使えます。青を保護したときに元の `C35Ah` が `5A5Ah` に化けたのは NP2A の修正前の例です。初期の GRCG だけを搭載した基板にはそのまま当てはめられません。
+- **未確認**　GDC から 1 ワードを書くときの EGC 内部シフトの進み方や、読み出しを伴う演算のバス上の値は、実機での切り分けが必要です。[『PC-9801 Bible』456 頁](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=458)も拡張レジスタの説明に著者の推定を含むと断っています。
+
+**実機での注意**　拡張モード解除の前に 04A0h へ FFF0h を設定する指定があります。旧版の `N98 /C` はこの操作を省いていたため、実機では第 7 版以降を使います。対象は EGC と 09A0h の状態読み出しがある PC-9821 で、標準のテキスト DOS、チャージャ停止、EGC 互換モードから始めます。[実装](../../Tests/CoreBench/DOS/figures.inc)は書き込み禁止と許可を両方向で試し、読み値を順に 0、1、1、0 と予測します。互換モードの描画で保護を試す検査で、拡張モードでのシフト回数は測りません。
+
+## GDC の命令と表示
+
+| パッチ | 資料で確認できること | NP2A の検査と残る課題 |
+| --- | --- | --- |
+| 0157–0159、0209 | [μPD7220/7220A の読み書きと FIFO](https://www.bitsavers.org/components/nec/uPD7220/uPD7220-uPD7220A_User_Manual_Dec85.pdf#page=55)、[μPD7220A の 16 バイト FIFO](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107)、[CSRR の 5 バイト](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=137) | `N98 /G` で位置、マスク、連続転送を確認。FIFO を処理する速さや満杯時の超過書き込みは実機未照合です。 |
+| 0160 | [μPD72020 の WMASK](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=141)と[アドレス拡張](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=148) | `N98 /X` は対応機専用。GDC のワード内の保護と EGC の色面の保護は別の機能です。 |
+| 0161、0164 | [ステータスの同期と帰線の区別](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107)、[VH による切り替え](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=113) | 描画待ちの桁あふれと走査時間の丸めを修正。コマンドごとの処理時間と CPU の待ち時間の実測は残っています。 |
+| 0193–0194、0197–0201 | [FIGS の初期値と線の判定式](https://www.bitsavers.org/components/nec/uPD7220/uPD7220-uPD7220A_User_Manual_Dec85.pdf#page=38)、[図形の指定](https://www.bitsavers.org/components/nec/uPD7220/uPD7220-uPD7220A_User_Manual_Dec85.pdf#page=44) | [短い斜線と次の点](../upstream-reports/24-gdc-figures.md)を `N98 /L` で確認。[矩形・円弧・文字](../upstream-reports/25-gdc-areas.md)は座標から別計算。特殊な円弧の終点や複数ビットのマスクは要実測です。 |
+| 0208、0210–0212 | [μPD7220A の RESET と行幅の上位ビット PH](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=112)、[μPD72020 との互換性](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=141) | [行幅の試験](../upstream-reports/27-gdc-reset-pitch.md)で描画と表示を区別。PH を描画の縦送りにも使うこと、機種ごとのリセット配線は実機未確認です。 |
+| 0213–0214、0220–0223 | [NEC の文字属性とカーソル](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=182)、[合成例](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=190) | [カーソルの形](../upstream-reports/28-text-cursor.md)や[文字・色の変更](../upstream-reports/30-attribute-scanout.md)直後の再描画を検査。単色合成の色別のしきい値や文字表示を切った場合は未確定です。 |
+
+## 実機と照合したい結果
+
+次は NP2A での結果です。実機の記録には本体の末尾型番、GDC クロック、水平周波数、DOS、検査プログラムの版と実行引数を添えます。画面を比べる場合はテキスト出力と表示中の写真を分けて残します。
+
+- `N98 /L`　傾き 3/12 の線を 6 点で止めると、先頭の 2 ワードが `0300h`、`00F0h`。続けて点を打つとマスクが `0010h` から `0020h` へ進みます。
+- `G98 /V3`　PITCH を 128 に設定。修正前の 2.5 MHz では VRAM が合っていても表示が青一色になり、54 条件すべてで 207,018 画素が違いました。修正後は 5 MHz を含む 108 条件で一致しました。
+- `T98 /V`　同じ文字メモリのまま表示条件を変えます。旧版で 5 枚目は 20,341 画素、7 枚目は 3,087 画素に差が出ました。修正後は 8 画面とも 108 条件で一致しました。

@@ -1,4 +1,4 @@
-N98 6   PC-9800 DOS 検証プログラム
+N98 7   PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -37,7 +37,10 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
   /L  /G と、斜線の途中で止めて次の点を打つ試験をします。青の
       末尾 768 バイトを退避し、検査後に戻します。
   /C  16 色、EGC と 09A0h の状態読み出しに対応する PC-9821 用。
-      /G と、拡張モードの切り替え、4 プレーン別の保護を検査します。
+      標準のテキスト DOS で、チャージャが停止し EGC が互換モードの
+      ときだけ使用します。/G と、モード変更の禁止、プレーンの保護を
+      検査します。第 7 版は拡張モード解除前に 04A0h へ FFF0h を書き、
+      この設定を残します。実機で /C に旧版を使わないでください。
       各プレーンの表示範囲外 1 ワードを復元してチャージャを切ります。
       タイル設定は残ります。状態を読めないと /C の描画前に失敗します。
   /X  /G に加えて uPD72020 の WMASK を検査します。実機は対応機種
@@ -76,6 +79,9 @@ END=30. Fixed disks skip /R. Only /W creates a file.
 /G changes video mode to planar 640 x 400 and tests off-screen VRAM.
 /L adds a partial line and a chained dot. /C adds EGC mode and plane
 checks for a PC-9821 with 16 colours and 09A0h readback. Both include /G.
+Use /C only from standard text DOS with the charger off and EGC in
+compatible mode. Version 7 writes FFF0h to 04A0h before clearing Ex.
+The mask and tile data persist. Avoid /C on hardware with earlier kits.
 /X also changes the uPD72020 write mask. Display settings may persist.
 Times are hexadecimal 307200 Hz ARTIC ticks. See the full guide at
 https://github.com/shunnag/NP2A/blob/main/Docs/en/dos.md

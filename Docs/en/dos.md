@@ -23,7 +23,9 @@ N98 > RUN01.TXT
 | `/G` | Uses BIOS INT 18h to select planar 640×400. Tests eight off-screen bytes of the blue plane and restores their contents, the cursor address and mask on normal completion. **Video mode and some drawing settings persist.** |
 | `/X` | Includes `/G` and tests the μPD72020 write mask. Use only on compatible hardware. Leaves the mask open and normal addressing enabled. |
 | `/L` | Includes `/G`. Draws a partial line, adds a dot without repositioning and replaces a pending command. Saves and restores the last 768 bytes of the blue plane. |
-| `/C` | **For a PC-9821 with 16 colours, EGC and 09A0h readback.** Includes `/G`, then tests the mode lock and plane protection. Restores one off-screen word per plane and leaves the charger off. The programmed tiles persist. |
+| `/C` | **For a PC-9821 with 16 colours, EGC and 09A0h readback.** Includes `/G`, then tests the mode lock and plane protection. Restores one off-screen word per plane and leaves the charger off. The tile data and plane mask persist. |
+
+**Use N98 7 or later for `/C` on hardware.** Start in standard text DOS with the charger off and the EGC in compatible mode. Version 7 writes FFF0h to port 04A0h before clearing Ex, as specified by [NEC, p. 194](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=205). Earlier versions omitted that step. If Ex is already set, `/C` skips its mode and plane tests. The preceding `/G` check still changes the display mode.
 
 Combine options as needed. Repeat each run with the same configuration. Record the computer model, CPU and clock, controller and 2.5/5 MHz setting, scan rate, DOS, resident programs, disk interface, arguments and complete output. Exit codes are 0 for success, 1 for a mismatch or I/O failure and 2 for an argument or memory problem.
 
@@ -61,7 +63,7 @@ The same `/R` run on 36 configurations before and after [1c3335e5](https://githu
 
 On failure, the first byte of `step+AH` identifies the step. 01 is geometry, 02 and 03 are absolute and relative reads, 04 compares the data and 05 through 07 check the first, last and invalid positions including the buffer guard. The second byte is AH.
 
-N98 3 checks the [GDC and charger fixes](../upstream-reports/24-gdc-figures.md) with `/L` and `/C`. Address predictions assume a 40- or 80-word pitch at 640×400. If 09A0h cannot confirm the expected state, `/C` reports failure and skips its plane writes.
+N98 3 introduced `/L` and `/C` to check the [GDC and charger fixes](../upstream-reports/24-gdc-figures.md). Address predictions assume a 40- or 80-word pitch at 640×400. If 09A0h cannot confirm the expected state, `/C` reports failure and skips its plane writes.
 
 Since N98 2, the test with `/P` reproduces the [x87 cases](../upstream-reports/22-x87-instructions.md) in DOS. Build 23 passed `/F` but returned `scale=00170003` and `PI low=C000C000` under `/P`.
 

@@ -288,7 +288,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
         return
     expected = [
-        "N98:BEGIN  PC-98 DOS 6 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "N98:BEGIN  PC-98 DOS 7 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
         "ALU product=FFFEA070 DAA+DAS=3458 PUSH SP delta=" + ("0002" if cpu == "v30" else "0000"),
         shift_line,
         "SEEK 16 cross-tag + EOF=OK",
