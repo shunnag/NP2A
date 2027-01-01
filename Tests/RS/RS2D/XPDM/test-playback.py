@@ -256,7 +256,7 @@ check_gdi("index", 0x52534958, 512, 121)
 check_gdi("oval", 0x52534f56, 6144, 768)
 check_gdi("box", 0x52534258, 1152, 96)
 
-limits = {}
+limits, directdraw = {}, {}
 assert app["gdi_traffic"]([
     b"RS-GDI op=2 accepted=18 declined=4\n", b"RS-GDI op=6 accepted=4294967298 declined=0\n",
     b"RS-GDI op=2 accepted=3 declined=2\n", b"RS-GDI op=2 accepted=19 declined=9 extra\n",
@@ -267,8 +267,13 @@ assert app["gdi_traffic"]([
     b"RS-SCALE limit=xlate count=2\n", b"RS-SCALE limit=xlate count=3\n",
     b"RS-SCALE limit=halftone count=4294967298\n", b"RS-SCALE limit=xlate count=2 more",
     b"RS-SCALE limit=unknown count=1\n", b"RS-SCALE limit=snapshot count=-1",
-], limits) == {"stretch": (21, 6), "colour-key": (4294967298, 0), "oval": (5, 2), "output": (12, 3)}
+    b"RS-DD source-key=2\n", b"RS-DD stretch=7\n", b"RS-DD source-key=4294967296\n",
+    b"RS-DD dest-key=3\n", b"RS-DD dual-key=2", b"RS-DD source-key=19 extra\n",
+    b"RS-DD other=3\n", b"RS-DD dest-key=-3\n", b"RS-DD dual-key=123456789012345678901\n",
+], limits, directdraw) == {"stretch": (21, 6), "colour-key": (4294967298, 0), "oval": (5, 2), "output": (12, 3)}
 assert limits == {"xlate": 5, "halftone": 4294967298}
+assert directdraw == {"stretch": 7, "source-key": 4294967298, "dest-key": 3, "dual-key": 2}
+assert app["gdi_traffic"]([b"RS-DD source-key=2\n"]) == {}
 
 
 def check_processors():

@@ -1724,6 +1724,11 @@ static bool submitting(const ND2 *d)
     return d->submit && !nd2_paged(d->state.active);
 }
 
+static bool gdi_submit(const ND2 *d)
+{
+    return d->gpu && d->accelerate;
+}
+
 static uint32_t reg_read(const ND2 *d, unsigned offset)
 {
     const ND2State *s = &d->state;
@@ -1749,10 +1754,16 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_Z_FAIL: return d->counting_pixels ? d->stats.depth : 0;
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
+    case ND2_BLIT_PORT:
+    case ND2_OUTPUT_PORT:
+    case ND2_GDI_PORT:
+        // Reuse the ordinary status. A guest resumed on an older
+        // core must not mistake an earlier success for this reply.
+        return gdi_submit(d) ? ND2_GDI_RESULT | s->status : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |
                                            ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM |
-                                           (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY : 0) |
+                                           (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY | ND2_GDI_SUBMIT : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_D24FS8_MS : 0) : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |
                                            ND2_GLIDE_RAW_Z32 | ND2_D15S1 | ND2_PACKED_SHADOWS |
@@ -2052,6 +2063,14 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         // A negotiated, aligned store replaces the two address and
         // command writes. Keep the same status, mapping, draw fence
         // and queued-flip checks, including a later driver fallback.
+        if (off >= ND2_BLIT_PORT && off <= ND2_GDI_PORT) {
+            if (gdi_submit(d)) {
+                unsigned op = off == ND2_BLIT_PORT ? BLIT : off == ND2_OUTPUT_PORT ? OUTPUT : GDI;
+                reg_write(d, 0x34, value);
+                reg_write(d, 0x38, op);
+            }
+            return;
+        }
         if (off == ND2_RECT_SUBMIT) {
             if (d->gpu) {
                 reg_write(d, 0x34, value);
@@ -2086,7 +2105,8 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
         if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP ||
-            index == ND2_RECT_SUBMIT || index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL ||
+            index == ND2_RECT_SUBMIT || (index >= ND2_BLIT_PORT && index <= ND2_GDI_PORT) ||
+            index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL ||
             index == ND2_STIPPLE_CONTROL || index == ND2_STIPPLE_DATA) continue;
         unsigned shift = 8 * ((off + i) & 3);
         uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));

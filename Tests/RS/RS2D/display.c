@@ -19,6 +19,7 @@ typedef struct {
     HDEV device;
     HSURF surface;
 #ifdef RS_XPDM_DDI9
+    BOOL gdi_submit;
     HSURF oval_bitmap; // Unhooked, unlocked, at most one per live surface.
 #endif
     HPALETTE palette;
@@ -295,6 +296,7 @@ HSURF APIENTRY DrvEnableSurface(DHPDEV display)
     p->registers = ranges.VirtualAddress;
     if (!p->registers || p->registers[0] != 0x3244504e) goto fail;
 #ifdef RS_XPDM_DDI9
+    p->gdi_submit = nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_GDI_SUBMIT);
     if (p->videoBytes > VRAM && (p->registers[12] < p->videoBytes ||
         !nd2_features6(p->registers[ND2_GPU_FEATURES6 / 4], ND2_TEXTURE_HEAP))) goto fail;
 #endif

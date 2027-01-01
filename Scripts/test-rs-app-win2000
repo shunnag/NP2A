@@ -2839,7 +2839,7 @@ def playback_log(log, timed, capacity=32 * 1024 * 1024):
                     drain.result()
 
 
-def gdi_traffic(stream, scale_limits=None):
+def gdi_traffic(stream, scale_limits=None, directdraw=None):
     # A mode change or reset can close a device. Aggregate the numeric
     # diagnostics across all devices without copying arbitrary log lines.
     names = {1: "text", 2: "stretch", 3: "stretch-rop", 4: "line", 6: "colour-key",
@@ -2847,6 +2847,8 @@ def gdi_traffic(stream, scale_limits=None):
     totals = {}
     limits = re.compile(rb"RS-SCALE limit=(xlate|surface|source|mask|adjustment|rop|blackonwhite|"
                         rb"whiteonblack|halftone|other|extent|snapshot) count=([0-9]{1,20})\n?")
+    # A stretched keyed transfer contributes to two counters.
+    dd = re.compile(rb"RS-DD (stretch|source-key|dest-key|dual-key)=([0-9]{1,20})\n?")
     output = re.compile(rb"RS-OUTPUT accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
     pattern = re.compile(rb"RS-GDI op=([12346789]) accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
     for line in stream:
@@ -2860,6 +2862,9 @@ def gdi_traffic(stream, scale_limits=None):
             accepted, declined = map(int, match.groups())
             a, d = totals.get("output", (0, 0))
             totals["output"] = a + accepted, d + declined
+        elif directdraw is not None and (blit := dd.fullmatch(line)):
+            key = blit[1].decode("ascii")
+            directdraw[key] = directdraw.get(key, 0) + int(blit[2])
         elif scale_limits is not None and (reason := limits.fullmatch(line)):
             key = reason[1].decode("ascii")
             scale_limits[key] = scale_limits.get(key, 0) + int(reason[2])
@@ -3082,14 +3087,16 @@ def playback(args, binary, path, cpu_profile=None):
     check_raster_options(path / "log", args)
     if args.gdi_counts or args.gdi_probe:
         with (path / "log").open("rb") as stream:
-            limits = {}
-            totals = gdi_traffic(stream, limits)
+            limits, directdraw = {}, {}
+            totals = gdi_traffic(stream, limits, directdraw)
         if args.gdi_counts:
             require(totals, "No GDI packet counters found in the app log")
         for name, (accepted, declined) in totals.items():
             print(f"GDI packets (whole boot): {name} accepted={accepted} declined={declined}")
         for name, count in sorted(limits.items()):
             print(f"GDI stretch constraint (whole boot): {name}={count}")
+        for name, count in sorted(directdraw.items()):
+            print(f"DirectDraw blits (whole boot, overlapping categories): {name}={count}")
     if args.texture_heap:
         check_gpu_option(path / "log", "texture_end_mb", 192, "texture heap")
         print("RS-GPU host: 64 MiB general and 128 MiB texture memory")
@@ -3543,7 +3550,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--voodoo2", type=int, choices=(0, 1, 2), default=0,
                    help="number of optional 12 MiB boards, requires --pci")
     p.add_argument("--gdi-counts", action="store_true",
-                   help="require GDI host packet counts for this boot, including desktop startup")
+                   help="require GDI packet counts and report available DirectDraw counters including desktop startup")
     probe = p.add_mutually_exclusive_group()
     for name, (_, _, _, _, description) in GDI_PROBES.items():
         probe.add_argument(f"--rs{name}-fd", type=int, metavar="FRAME",

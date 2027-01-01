@@ -2656,6 +2656,8 @@ static void scheduled_pages(unsigned bits, unsigned lines, unsigned total)
         assert(sizeof outline == 116);
         memcpy(ram + PACKET, outline, sizeof outline);
         assert(command(0x11) == ND2_INVALID);
+        put(ND2_OUTPUT_PORT, PACKET);
+        assert(get(ND2_OUTPUT_PORT) == (ND2_GDI_RESULT | ND2_INVALID));
         assert(device.swap.request == last && device.swap.target == back);
         assert((nd2_scanout(&device)[0] & 0xffffff) == 0xff0000);
     }
@@ -4046,6 +4048,69 @@ static void shape_commands(void)
     puts("NPDISP 0.4: solid rectangles, 32 pen widths, miters, bevels, round joins, split clips and fallback OK");
 }
 
+// Send the same split-page request through the legacy mailbox and
+// the RS-GPU port. Check completion, drawing and failure atomicity.
+static void gdi_ports(void)
+{
+    assert(nd2_create(&device, page, ram));
+    blocked = readonly = UINT32_MAX;
+    put(0x34, TARGET);
+    put(ND2_BLIT_PORT, PACKET);
+    assert(!get(ND2_BLIT_PORT) && get(0x34) == TARGET && !get(0x3c));
+    assert(!nd2_features8(get(ND2_GPU_FEATURES8), ND2_GDI_SUBMIT));
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu);
+    device.accelerate = false;
+    put(ND2_OUTPUT_PORT, PACKET);
+    assert(!get(ND2_OUTPUT_PORT) && get(0x34) == TARGET);
+    assert(!nd2_features8(get(ND2_GPU_FEATURES8), ND2_GDI_SUBMIT));
+    device.accelerate = true;
+    assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_GDI_SUBMIT));
+    assert(!nd2_features8(0xffffffffu, ND2_GDI_SUBMIT));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | 0x7ff, ND2_GDI_SUBMIT));
+    put(24, ND2_XRGB);
+    assert(get(8) == 640 && get(12) == 480 && !get(ND2_SCAN));
+    const uint32_t fill[25] = {0x10000,100,0x10,9,1,0,0,0,0,RECT,0,0,BRUSH,0,0xf0f0};
+    const uint32_t box[29] = {0x10000,116,0x11,1,1, 0,0, 0,0, 0,0,0,0, 4,0,0,
+                              0,0,16*8,16*8, 0x112233,0,0x0d0d,0,1,1,0,0,0};
+    const uint32_t line[39] = {0x10000,156,0x12,4,9, [16]=SURFACE,BRUSH,
+                               [28]=1,2,10,2,0x0d0d,0x987654};
+    const uint32_t *requests[] = {fill, box, line};
+    const unsigned ports[] = {ND2_BLIT_PORT, ND2_OUTPUT_PORT, ND2_GDI_PORT};
+    memcpy(ram + RECT, (int32_t[]){0, 0, 5, 5}, 16);
+    store(BRUSH, 0x123456);
+    uint32_t expected[640 * 12] = {0};
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned port = ports[i];
+        const uint32_t *q = requests[i];
+        memcpy(ram + PACKET, q, q[1]);
+        put(0x34, TARGET);
+        for (unsigned n = 1; n <= 4; n *= 2)
+            for (unsigned off = port - 3; off <= port + 3; ++off)
+                if (off != port || n != 4) nd2_write(&device, ND2_CONTROL + off, n, PACKET);
+        assert(get(0x34) == TARGET && !get(0x3c));
+        assert(!memcmp(device.pixels, expected, sizeof expected));
+        assert(command(q[2]) == ND2_OK);
+        assert(memcmp(device.pixels, expected, sizeof expected));
+        memcpy(expected, device.pixels, sizeof expected);
+        memset(device.pixels, 0, sizeof expected);
+        put(port, PACKET);
+        assert(get(0x34) == PACKET && get(0x3c) == ND2_OK && get(port) == (ND2_GDI_RESULT | ND2_OK));
+        assert(!memcmp(device.pixels, expected, sizeof expected));
+        // A later failure must replace the prior successful completion.
+        blocked = ND2_PAGE;
+        put(port, PACKET);
+        assert(get(0x3c) == ND2_INVALID && get(port) == (ND2_GDI_RESULT | ND2_INVALID));
+        blocked = UINT32_MAX;
+        put(ports[(i+1) % 3], PACKET);
+        assert(get(0x3c) != ND2_OK && !memcmp(device.pixels, expected, sizeof expected));
+        memset(device.pixels, 0, sizeof expected);
+        memset(expected, 0, sizeof expected);
+    }
+    nd2_destroy(&device);
+    puts("RS-GPU: BLIT, OUTPUT and GDI ports match the legacy path, including split-page failures");
+}
+
 static void submit_commands(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -4144,6 +4209,7 @@ int main(void)
     offscreen_bitmaps();
     shape_commands();
     submit_commands();
+    gdi_ports();
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");
     return 0;
 }
