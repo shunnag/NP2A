@@ -505,6 +505,30 @@ with TemporaryDirectory() as tmp:
     assert subset["window_coverage"]["shown"] == 2 and subset["black_pages"]["intervals"] == 0
     assert report["window_coverage"](1, 4, {1: {"presented": 99}, 2: {"presented": 0}, 3: {}}, {}) == dict(
         first_shown=1, shown=1, recovered=0, skipped=1, pending=1, not_submitted=1, unconfirmed=3)
+    # Recovery closes the gap. Without it a skipped source lasts only
+    # until the very next publication, even when that is a desktop page.
+    assert joined["window_gaps"] == dict(runs=0, longest_run=None, black=0, nonblack=0, no_source=0,
+                                          no_successor=0, next_before_queue=0, longest_source=None)
+    companion.write_text(json.dumps(dict(history, window=dict(draws=6, recovered_sources=[desktop]))))
+    missed = json.loads(subprocess.check_output(view))["window_gaps"]
+    assert missed == dict(runs=1, longest_run=dict(first=2, last=2, frames=1), black=0, nonblack=1,
+                          no_source=0, no_successor=0, next_before_queue=0,
+                          longest_source=dict(frame=2, ns=10_000_000))
+    pages = {}
+    records = [a, live(1).replace("seq=2", "seq=1"), page(2, 10_000_040, 1),
+               page(3, 10_000_050, 1), b, live(2).replace("seq=3", "seq=4").replace("black=0", "black=1"),
+               c, live(3).replace("seq=4", "seq=5")]
+    timing = report["observe_pages"]((line+"\n" for line in records), {}, publications=pages)
+    assert list(timing) == [a+"\n", b+"\n", c+"\n"]
+    missing = []
+    journal = {1: dict(queue=10_000_041, presented=0), 2: dict(queue=20_000_001),
+               4: dict(queue=34_000_000, presented=100)}
+    counts = report["window_coverage"](1, 5, journal, {}, missing=missing)
+    assert missing == [1, 2, 3, 5] and counts["unconfirmed"] == 4
+    assert pages[1]["end"] == 10_000_040
+    assert report["window_gaps"](missing, pages, journal) == dict(
+        runs=2, longest_run=dict(first=1, last=3, frames=3), black=1, nonblack=2, no_source=1,
+        no_successor=1, next_before_queue=1, longest_source=dict(frame=2, ns=10_000_000))
     invalid = [None, history, dict(history, pages=3, window=window), dict(history, window=dict(draws=6))]
     for bad in (None, dict(after, shown=7), dict(after, ns=30_000_003), dict(after, source=2),
                 dict(after, render=True), dict(after, first=2), dict(after, source=2, render=1)):

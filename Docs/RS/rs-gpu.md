@@ -1794,7 +1794,15 @@ Scripts/report-rs-gpu --window-log black.json gpu.log
 `delivery` は初回送信の結果です。`window_coverage` は元画像ごとに 1 回だけ数えます。
 
 - `shown` は初回の表示を確認した `first_shown` と、初回の時刻が 0 で後から同じ画像を表示した `recovered` の合計です。
-- `unconfirmed` は送信前に次の画像に替わった `not_submitted`、時刻が 0 のままの `skipped`、初回の通知がない `pending` の合計です。
+- `unconfirmed` は初回送信の記録がない `not_submitted`、時刻が 0 のままの `skipped`、初回の通知がない `pending` の合計です。
+
+`window_gaps` は表示を確認できなかった画像の連続回数 `runs` と、最長の並び `longest_run` を示します。
+
+- `black` と `nonblack` は元画像の全黒とそれ以外の枚数です。画像の記録がないものは `no_source` に分けます。
+- `longest_source` は次の画像が届くまでが最も長い元画像の番号と時間（ns）です。
+  デスクトップの更新も次の画像に含め、後続の記録がないものは `no_successor` に分けます。
+- `next_before_queue` は初回送信の記録より先に次の画像が届いた枚数です。
+  これらは Mac が受け取った画像の記録で、画面が暗転した時間は示しません。
 
 別の試行のログや、再送記録のない古い形式では集計を中止します。
 デスクトップの再描画は 3D の枚数に加えません。`--require-display-60` は引き続き初回の表示時刻で判定します。
