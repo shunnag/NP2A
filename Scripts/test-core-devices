@@ -133,6 +133,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
                        ("patched/io/gdc.c", "gdc.inc"),
                        ("patched/io/gdc.c", "controller.inc"),
                        ("patched/io/gdc.c", "display.inc"),
+                       ("patched/io/gdc.c", "attributes.inc"),
                        ("patched/io/gdc.c", "figures.inc"),
                        ("patched/io/gdc.c", "areas.inc"),
                        ("patched/wab/cirrus_vga.c", "cirrus.inc"),

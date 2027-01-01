@@ -186,6 +186,8 @@
 | [0210](0210-gdc-drawing-pitch.patch) · [解説](0210-gdc-drawing-pitch.md) | バグ修正 | μPD72020 で 256 ワード以上の行幅を指定したときの転送と図形の位置を修正 | Use all nine 72020 pitch bits for transfers and figures |
 | [0211](0211-gdc-display-pitch.patch) · [解説](0211-gdc-display-pitch.md) | バグ修正 | 広い行幅で同じ走査線が繰り返し表示される問題を修正 | Preserve the full pitch during text and graphics scanout |
 | [0212](0212-gdc-master-pitch-redraw.patch) · [解説](0212-gdc-master-pitch-redraw.md) | バグ修正 | 文字側の行幅だけを変更しても次の画面に反映されるように修正 | Refresh text immediately after changing master pitch |
+| [0213](0213-text-wide-underline.patch) · [解説](0213-text-wide-underline.md) | バグ修正 | 倍幅文字の描画領域の右端で下線に未設定の色が使われる問題を修正 | Use the last populated colour for the double-width underline |
+| [0214](0214-text-cursor-shape.patch) · [解説](0214-text-cursor-shape.md) | バグ修正 | カーソルを移動せずに高さや位置を設定しても次の画面に反映 | Repaint a stationary cursor when its raster limits change |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

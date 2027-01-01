@@ -380,6 +380,17 @@ void gdc_work(int id) {
 				continue;
 			}
 			if (item->para[item->ptr] != data) {
+				/* A steady cursor can change shape without moving.
+				 * Invalidate its cell when either scan limit changes. */
+				if (id == GDCWORK_MASTER && (item->para[GDC_CSRFORM] & 0x80) &&
+						(item->ptr == GDC_CSRFORM + 1 || item->ptr == GDC_CSRFORM + 2)) {
+					UINT mask = (item->ptr == GDC_CSRFORM + 1) ? 0x1f : 0xf8;
+					UINT pos = LOADINTELWORD(item->para + GDC_CSRW);
+					if (((item->para[item->ptr] ^ data) & mask) && pos < 0x1000) {
+						tramupdate[pos] |= 1;
+						(*dispflag) |= GDCSCRN_REDRAW;
+					}
+				}
 				item->para[item->ptr] = data;
 				(*dispflag) |= gdc_dirtyflag[id][item->ptr];
 			}

@@ -714,11 +714,11 @@ void maketext40(int text_renewal) {
 					}
 					if (curx[(TEXTXMAX/2)-1] & TXTATR_UL) {
 						*(UINT32 *)(q+0) = text_table[
-										(color[TEXTXMAX-1] & 0x70) + 0x0f];
+										(color[(TEXTXMAX/2)-1] & 0x70) + 0x0f];
 						*(UINT32 *)(q+4) = text_table[
-										(color[TEXTXMAX-1] & 0x70) + 0x0f];
+										(color[(TEXTXMAX/2)-1] & 0x70) + 0x0f];
 						*(UINT32 *)(q+8) = text_table[
-										(color[TEXTXMAX-1] & 0x70) + 0x0f];
+										(color[(TEXTXMAX/2)-1] & 0x70) + 0x0f];
 					}
 					q += 12;
 				}

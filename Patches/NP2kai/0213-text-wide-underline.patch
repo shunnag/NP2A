@@ -1,0 +1,31 @@
+Subject: vram: take the last double-width underline colour from the final cell
+Upstream-Status: candidate for NP2kai and the NP21/W frame renderer
+
+What: In maketext40 take the last twelve underline pixels from
+the last populated colour entry. Keep the existing four-dot offset.
+
+Why: Only half of the colour array is populated at double width.
+Reading the last element of the full-width array selected an
+uninitialised colour beyond the normal 640-dot crop.
+
+Check: Vary the last internal cell through all eight colours and
+check the full surface. NP21/W rev108 beta 8 uses the half-width
+index in its new scanline path and still has the old frame path.
+
+--- a/vram/maketext.c
++++ b/vram/maketext.c
+@@ -713,11 +713,11 @@
+ 					}
+ 					if (curx[(TEXTXMAX/2)-1] & TXTATR_UL) {
+ 						*(UINT32 *)(q+0) = text_table[
+-										(color[TEXTXMAX-1] & 0x70) + 0x0f];
++										(color[(TEXTXMAX/2)-1] & 0x70) + 0x0f];
+ 						*(UINT32 *)(q+4) = text_table[
+-										(color[TEXTXMAX-1] & 0x70) + 0x0f];
++										(color[(TEXTXMAX/2)-1] & 0x70) + 0x0f];
+ 						*(UINT32 *)(q+8) = text_table[
+-										(color[TEXTXMAX-1] & 0x70) + 0x0f];
++										(color[(TEXTXMAX/2)-1] & 0x70) + 0x0f];
+ 					}
+ 					q += 12;
+ 				}

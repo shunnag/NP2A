@@ -1,0 +1,35 @@
+Subject: io/gdc: repaint a stationary text cursor when CCHAR changes its shape
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Mark the current TRAM cell on a change of the start or
+end raster in the master CCHAR parameters. Leave both the blink
+timer bits and the slave path alone.
+
+Why: The frame renderer normally compares cursor position and
+visibility. When only the height changed, a steady cursor could
+stay a block indefinitely after the guest requested an underline.
+
+Check: Set a steady block cursor on row two. Write 4Bh 8Fh 2Dh 7Bh
+on the master. Expect only rows 13 through 15 to remain highlighted
+at the next frame. Do not move the cursor or touch text memory.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -365,6 +365,17 @@
+ 				continue;
+ 			}
+ 			if (item->para[item->ptr] != data) {
++				/* A steady cursor can change shape without moving.
++				 * Invalidate its cell when either scan limit changes. */
++				if (id == GDCWORK_MASTER && (item->para[GDC_CSRFORM] & 0x80) &&
++						(item->ptr == GDC_CSRFORM + 1 || item->ptr == GDC_CSRFORM + 2)) {
++					UINT mask = (item->ptr == GDC_CSRFORM + 1) ? 0x1f : 0xf8;
++					UINT pos = LOADINTELWORD(item->para + GDC_CSRW);
++					if (((item->para[item->ptr] ^ data) & mask) && pos < 0x1000) {
++						tramupdate[pos] |= 1;
++						(*dispflag) |= GDCSCRN_REDRAW;
++					}
++				}
+ 				item->para[item->ptr] = data;
+ 				(*dispflag) |= gdc_dirtyflag[id][item->ptr];
+ 			}
