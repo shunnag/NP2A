@@ -38,3 +38,4 @@ These are working notes for upstream. Draft numbers are independent of patch num
 | [28](28-text-cursor.md) | Cursor shape changes and underline colours in double-width text | [0213](../../Patches/NP2kai/0213-text-wide-underline.patch) · [0214](../../Patches/NP2kai/0214-text-cursor-shape.patch) |
 | [29](29-floppy-bios.md) | Floppy padding, final ID, end of cylinder, drive masks and repeated READ ID | [0215](../../Patches/NP2kai/0215-bios-floppy-padding.patch)–[0219](../../Patches/NP2kai/0219-bios-floppy-request-eot.patch) |
 | [30](30-attribute-scanout.md) | Graphics splits, text mode switches and attribute colours on both pages | [0220](../../Patches/NP2kai/0220-gdc-attribute-splits.patch)–[0223](../../Patches/NP2kai/0223-gdc-text-output-mix.patch) |
+| [31](31-i286-shifts.md) | 286 and V30 counts, shift and rotate results, flags and timing | [0224](../../Patches/NP2kai/0224-i286-shift-results.patch) · [0225](../../Patches/NP2kai/0225-i286-shift-cycles.patch) |

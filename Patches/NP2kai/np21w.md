@@ -106,6 +106,8 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0221](0221-gdc-text-mode-redraw.patch) | rev108β8 | ポート 68h の桁数、縦線と簡易グラフィックの切替 | `vram/maketext.c` `pccore.c` | `test-core-devices` |
 | [0222](0222-gdc-attribute-pages.patch) | rev108β8 | 裏画面の属性更新、モノクロ合成に使うパレットの変更 | `vram/maketgrp.c` `mem/memtram.c` | `test-core-devices` |
 | [0223](0223-gdc-text-output-mix.patch) | rev108β8 | 文字面の停止・再開・初期化とグラフィックの合成方法 | `vram/palettes.c` `pccore.c` | `test-core-devices` |
+| [0224](0224-i286-shift-results.patch) | rev108β8 | 286 と V30 のシフト回数、1 周後のキャリーと最終ビットの OF。V30 専用テーブルが使われる構成も区別 | `i286c/i286c_sf.mcr` `i286c/v30patch.c` `i286c/i286c_mn.c` | `test-core-vectors` |
+| [0225](0225-i286-shift-cycles.patch) | rev108β8 | C0、C1、D2、D3 の実行時間に加える回数。V30 も共通経路を使う場合に注意 | `i286c/v30patch.c` `i286c/i286c_sf.mcr` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -143,7 +145,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 81 件中 42 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 83 件中 44 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -164,6 +166,7 @@ Scripts/review-np21w --simulate 0151
 Scripts/review-np21w --simulate 0156
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156
 Scripts/review-np21w --simulate 0166 0167 0168 0169 0170 0171
+Scripts/review-np21w --simulate 0224 0225
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156 0166 0167 0168 0169 0170 0171 0172 0173 0174 0175 0176 0177
 Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195 0196 0197 0198 0199 0200 0201 0208 0209 0210 0211 0212 0213 0214 0215 0216 0217 0218 0219 0220 0221 0222 0223
 Scripts/review-np21w --simulate 0179 0180 0181 0182 0183 0184 0185 0186 0187

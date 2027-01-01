@@ -1,0 +1,367 @@
+Subject: i286c: distinguish V30 counts from 286 shifts and rotations
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Take all eight bits of the V30 count or the low five on the
+286. Use a 9- or 17-bit ring for through-carry rotations, preserving
+the shift-out bit even on a full turn. Retain the instruction tables,
+memory callbacks and single-bit rotate path. Compute AF and OF like
+the recorded CPUs including cases outside architectural guarantees.
+
+Why: The native V30 shares the 286 handlers in this build. Masking
+a count of 32 can leave both the destination and carry unchanged.
+The old word rotates also retained stale OF for larger counts.
+
+Check: Scripts/test-core-vectors --v30-shifts --ram-bus --strict
+and --i286-shifts against nuV30 5375b6a089ea and 80286 9cfe9fa10a10.
+Exercise CL as both input and destination, count 0, full-ring counts,
+and positive and negative arithmetic shifts through count FFh.
+
+--- a/i286c/i286c_sf.c
++++ b/i286c/i286c_sf.c
+@@ -5,4 +5,66 @@
+ #include	"i286c_sf.mcr"
+ 
++/* The V30 shares the 286 dispatch tables but uses the whole count.
++ * A complete revolution can change CF and OF. Only a zero count
++ * leaves every flag unmodified. The single-bit rotates stay inline
++ * in the original macros. */
++enum i286c_move_bits { SFT_ROL, SFT_ROR, SFT_RCL, SFT_RCR,
++                      SFT_SHL, SFT_SHR, SFT_SAR };
++
++static inline UINT32 i286c_rotate(UINT32 x, UINT count, UINT bits,
++                                  enum i286c_move_bits op) {
++	BOOL right = op == SFT_ROR || op == SFT_RCR;
++	BOOL through = op == SFT_RCL || op == SFT_RCR;
++	UINT width = bits + through;
++	UINT n = (CPU_TYPE & CPUTYPE_V30) ? count : (count & 31);
++	UINT32 top = 1u << (bits - 1);
++	UINT32 mask = (top << 1) - 1;
++	UINT32 dst, carry;
++
++	if (!n) return x;
++	if (through) x |= (UINT32)(I286_FLAGL & C_FLAG) << bits;
++	n %= width;
++	if (right) dst = (x >> n) | (x << (width - n));
++	else dst = (x << n) | (x >> (width - n));
++	if (through) carry = (dst >> bits) & 1;
++	else carry = right ? ((dst & top) != 0) : (dst & 1);
++	dst &= mask;
++	I286_FLAGL = (UINT8)((I286_FLAGL & ~C_FLAG) | carry);
++	/* The observed overflow comes from the last one-bit step. */
++	if (right) I286_OV = (dst ^ (dst << 1)) & top;
++	else I286_OV = ((dst & top) != 0) ^ carry;
++	return dst;
++}
++
++static inline UINT32 i286c_shift(UINT32 x, UINT count, UINT bits,
++                                 enum i286c_move_bits op) {
++	BOOL nec = (CPU_TYPE & CPUTYPE_V30) != 0;
++	UINT n = nec ? count : (count & 31);
++	UINT32 top = 1u << (bits - 1);
++	UINT32 mask = (top << 1) - 1;
++	UINT32 dst, carry, aux;
++
++	if (!n) return x;
++	/* Beyond the last source bit only sign extension can remain.
++	 * Use unsigned shifts by at most 17, including counts of FFh. */
++	if (n > bits) n = op == SFT_SAR ? bits : bits + 1;
++	if (op != SFT_SHL) {
++		if (op == SFT_SAR && (x & top)) x |= ~mask;
++		carry = (x >> (n - 1)) & 1;
++		dst = (x >> n) & mask;
++		I286_OV = (dst ^ (dst << 1)) & top;
++		aux = A_FLAG;
++	}
++	else {
++		carry = ((x << (n - 1)) & top) != 0;
++		dst = (x << n) & mask;
++		I286_OV = ((dst & top) != 0) ^ carry;
++		aux = dst & A_FLAG;
++	}
++	I286_FLAGL = (UINT8)((bits == 8 ? BYTESZPF(dst) : WORDSZPF(dst)) |
++	                     carry | (nec ? 0 : aux));
++	return dst;
++}
++
+ 
+ // ------------------------------------------------------------------------
+@@ -54,5 +116,5 @@
+ 
+ 	src = *p;
+-	BYTE_SHL1(dst, src)
++	dst = i286c_shift(src, 1, 8, SFT_SHL);
+ 	*p = (UINT8)dst;
+ }
+@@ -64,5 +126,5 @@
+ 
+ 	src = *p;
+-	BYTE_SHR1(dst, src)
++	dst = i286c_shift(src, 1, 8, SFT_SHR);
+ 	*p = (UINT8)dst;
+ }
+@@ -74,5 +136,5 @@
+ 
+ 	src = *p;
+-	BYTE_SAR1(dst, src)
++	dst = i286c_shift(src, 1, 8, SFT_SAR);
+ 	*p = (UINT8)dst;
+ }
+@@ -125,5 +187,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_SHL1(dst, src)
++	dst = i286c_shift(src, 1, 8, SFT_SHL);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -135,5 +197,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_SHR1(dst, src)
++	dst = i286c_shift(src, 1, 8, SFT_SHR);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -145,5 +207,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_SAR1(dst, src)
++	dst = i286c_shift(src, 1, 8, SFT_SAR);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -207,5 +269,5 @@
+ 
+ 	src = *p;
+-	WORD_SHL1(dst, src)
++	dst = i286c_shift(src, 1, 16, SFT_SHL);
+ 	*p = (UINT16)dst;
+ }
+@@ -217,5 +279,5 @@
+ 
+ 	src = *p;
+-	WORD_SHR1(dst, src)
++	dst = i286c_shift(src, 1, 16, SFT_SHR);
+ 	*p = (UINT16)dst;
+ }
+@@ -227,5 +289,5 @@
+ 
+ 	src = *p;
+-	WORD_SAR1(dst, src)
++	dst = i286c_shift(src, 1, 16, SFT_SAR);
+ 	*p = (UINT16)dst;
+ }
+@@ -278,5 +340,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_SHL1(dst, src)
++	dst = i286c_shift(src, 1, 16, SFT_SHL);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -288,5 +350,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_SHR1(dst, src)
++	dst = i286c_shift(src, 1, 16, SFT_SHR);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -298,5 +360,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_SAR1(dst, src)
++	dst = i286c_shift(src, 1, 16, SFT_SAR);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -319,5 +381,5 @@
+ 
+ 	src = *p;
+-	BYTE_ROLCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 8, SFT_ROL);
+ 	*p = (UINT8)dst;
+ }
+@@ -329,5 +391,5 @@
+ 
+ 	src = *p;
+-	BYTE_RORCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 8, SFT_ROR);
+ 	*p = (UINT8)dst;
+ }
+@@ -339,5 +401,5 @@
+ 
+ 	src = *p;
+-	BYTE_RCLCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 8, SFT_RCL);
+ 	*p = (UINT8)dst;
+ }
+@@ -349,5 +411,5 @@
+ 
+ 	src = *p;
+-	BYTE_RCRCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 8, SFT_RCR);
+ 	*p = (UINT8)dst;
+ }
+@@ -359,5 +421,5 @@
+ 
+ 	src = *p;
+-	BYTE_SHLCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 8, SFT_SHL);
+ 	*p = (UINT8)dst;
+ }
+@@ -369,5 +431,5 @@
+ 
+ 	src = *p;
+-	BYTE_SHRCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 8, SFT_SHR);
+ 	*p = (UINT8)dst;
+ }
+@@ -379,5 +441,5 @@
+ 
+ 	src = *p;
+-	BYTE_SARCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 8, SFT_SAR);
+ 	*p = (UINT8)dst;
+ }
+@@ -390,5 +452,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_ROLCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 8, SFT_ROL);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -400,5 +462,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_RORCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 8, SFT_ROR);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -410,5 +472,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_RCLCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 8, SFT_RCL);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -420,5 +482,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_RCRCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 8, SFT_RCR);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -430,5 +492,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_SHLCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 8, SFT_SHL);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -440,5 +502,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_SHRCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 8, SFT_SHR);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -450,5 +512,5 @@
+ 
+ 	src = i286_memoryread(madr);
+-	BYTE_SARCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 8, SFT_SAR);
+ 	i286_memorywrite(madr, (REG8)dst);
+ }
+@@ -472,5 +534,5 @@
+ 
+ 	src = *p;
+-	WORD_ROLCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 16, SFT_ROL);
+ 	*p = (UINT16)dst;
+ }
+@@ -482,5 +544,5 @@
+ 
+ 	src = *p;
+-	WORD_RORCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 16, SFT_ROR);
+ 	*p = (UINT16)dst;
+ }
+@@ -492,5 +554,5 @@
+ 
+ 	src = *p;
+-	WORD_RCLCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 16, SFT_RCL);
+ 	*p = (UINT16)dst;
+ }
+@@ -502,5 +564,5 @@
+ 
+ 	src = *p;
+-	WORD_RCRCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 16, SFT_RCR);
+ 	*p = (UINT16)dst;
+ }
+@@ -512,5 +574,5 @@
+ 
+ 	src = *p;
+-	WORD_SHLCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 16, SFT_SHL);
+ 	*p = (UINT16)dst;
+ }
+@@ -522,5 +584,5 @@
+ 
+ 	src = *p;
+-	WORD_SHRCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 16, SFT_SHR);
+ 	*p = (UINT16)dst;
+ }
+@@ -532,5 +594,5 @@
+ 
+ 	src = *p;
+-	WORD_SARCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 16, SFT_SAR);
+ 	*p = (UINT16)dst;
+ }
+@@ -543,5 +605,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_ROLCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 16, SFT_ROL);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -553,5 +615,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_RORCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 16, SFT_ROR);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -563,5 +625,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_RCLCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 16, SFT_RCL);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -573,5 +635,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_RCRCL(dst, src, cl)
++	dst = i286c_rotate(src, cl, 16, SFT_RCR);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -583,5 +645,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_SHLCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 16, SFT_SHL);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -593,5 +655,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_SHRCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 16, SFT_SHR);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }
+@@ -603,5 +665,5 @@
+ 
+ 	src = i286_memoryread_w(madr);
+-	WORD_SARCL(dst, src, cl)
++	dst = i286c_shift(src, cl, 16, SFT_SAR);
+ 	i286_memorywrite_w(madr, (REG16)dst);
+ }

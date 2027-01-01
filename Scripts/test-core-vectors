@@ -78,6 +78,13 @@ ARITHMETIC_V30 = WordSuite("v30", DATA["v30"][0],
                            tuple(op for op in ARITHMETIC_286.names if op not in ("F6.1", "F7.1")),
                            "80e7331e28026aa628338a06050431fcf4ba359f03a94c8bfb1db82a31dbd078",
                            9000, 4094)
+SHIFTS = tuple(f"{op}.{n}" for op in ("C0", "C1", "D0", "D1", "D2", "D3") for n in range(8))
+SHIFTS_286 = WordSuite("80286", DATA["80286"][0], SHIFTS,
+                       "4c36d6f45a64f37cdf191311ad80847e409e0214b4ab39e42240bb6dce6452c5",
+                       240000, 91526)
+SHIFTS_V30 = WordSuite("v30", DATA["v30"][0], SHIFTS,
+                       "69960db7013ed9cb2825a3d4a6d58dd26ba59de939ebf8faee2a1d744d6b0f7a",
+                       24000, 10649)
 ORDER = "ax bx cx dx si di bp sp ip fl cs ds es ss fs gs".split()
 R16 = "ax bx cx dx cs ss ds es sp bp si di ip fl".split()
 R32 = "cr0 cr3 ax bx cx dx si di bp sp cs ds es fs gs ss ip fl dr6 dr7".split()
@@ -358,7 +365,7 @@ def encode(path, cpu, op, *, ram_bus=False, full_flags=False):
             mask = 0xffff
         b["fl"] &= mask
         undefined_sib = False
-        if op in ALU or op in GROUPS or op in GROUP3_TEST:
+        if op in ALU or op in GROUPS or op in (0xd2, 0xd3) or op in GROUP3_TEST:
             kind = "register" if code[i + 1] >= 0xc0 else "memory"
             # The 386EX suite documents a scaled base for nonzero scale
             # with no index. Keep these undefined encodings in the parity
@@ -496,6 +503,10 @@ def main():
     parser.add_argument("--data", type=Path, required=True, help="directory containing the pinned CPU datasets")
     parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--i286-shifts", action="store_const", dest="suite", const=SHIFTS_286,
+                       help="check 80286 rotates, shifts and flags including the five-bit count mask")
+    group.add_argument("--v30-shifts", action="store_const", dest="suite", const=SHIFTS_V30,
+                       help="check native V30 rotates, shifts and flags using the full eight-bit count")
     group.add_argument("--i286-arithmetic", action="store_const", dest="suite", const=ARITHMETIC_286,
                        help="check 80286 IMUL, F6/F7 and ASCII adjust including all divide fault frames")
     group.add_argument("--v30-arithmetic", action="store_const", dest="suite", const=ARITHMETIC_V30,

@@ -197,6 +197,8 @@
 | [0221](0221-gdc-text-mode-redraw.patch) · [解説](0221-gdc-text-mode-redraw.md) | バグ修正 | 40 桁切替や縦線と簡易グラフィックの切替時に既存の文字も更新 | Refresh text on column and semigraphics mode changes |
 | [0222](0222-gdc-attribute-pages.patch) · [解説](0222-gdc-attribute-pages.md) | バグ修正 | 属性色の変更やパレットによる表示切替を裏画面にも反映 | Refresh cached attribute colours on both graphics pages |
 | [0223](0223-gdc-text-output-mix.patch) · [解説](0223-gdc-text-output-mix.md) | バグ修正 | 文字表示を切り替えた後に以前の色が残る問題を修正 | Rebuild graphics when text output changes the mono renderer |
+| [0224](0224-i286-shift-results.patch) · [解説](0224-i286-shift-results.md) | バグ修正 | V30 の大きなシフト回数と、両 CPU の回転後のフラグを修正 | Use the full V30 shift count and match both chips’ shift and rotate flags |
+| [0225](0225-i286-shift-cycles.patch) · [解説](0225-i286-shift-cycles.md) | バグ修正 | 286 でシフト回数の上位 3 ビットによる余分な待ち時間を解消 | Charge only the effective 286 shift and rotate count |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

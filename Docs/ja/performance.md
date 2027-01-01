@@ -342,6 +342,16 @@ Scripts/test-core-vectors --data out/cpu-vectors --download --strict --i286-arit
 Scripts/test-core-vectors --data out/cpu-vectors --download --strict --v30-arithmetic --ram-bus
 ```
 
+[シフトと回転](../upstream-reports/31-i286-shifts.md)は、即値、CL、1 ビット固定を網羅します。実機記録用の RAM で 286 は 240,000 件、V30 は 24,000 件、通常の RAM で各 91,526 件と 10,649 件を比較します。仕様で値を定めていないフラグは記録に使われた個体での観測値です。
+
+```sh
+for suite in i286-shifts v30-shifts
+do
+    Scripts/test-core-vectors --data out/cpu-vectors --download --strict "--$suite" --ram-bus
+    Scripts/test-core-vectors --data out/cpu-vectors --strict "--$suite"
+done
+```
+
 ## OSを起動して比較する
 
 追加試験には、[FreeDOS(98)の2HD版](https://bauxite.sakura.ne.jp/software/dos/freedos.htm)の `fd98_2hd144_20220123.zip` から取り出した `fd98_2hd.img` と、[ELKS 0.9.2のPC-98版](https://github.com/ghaerr/elks/releases/tag/v0.9.2)の `fd1232-pc98.img` を使います。[ELKSの対応機種とイメージの説明](https://tyama501.github.io/elks98doc/)も参照できます。どちらもリポジトリには含めていません。

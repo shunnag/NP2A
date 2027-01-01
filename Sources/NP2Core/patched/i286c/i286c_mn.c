@@ -2311,14 +2311,14 @@ I286FN _shift_ea8_data8(void) {				// C0:	shift	EA8, DATA8
 		madr = CALC_EA(op);
 		if (madr >= I286_MEMWRITEMAX) {
 			GET_PCBYTE(cl)
-			I286_WORKCLOCK(cl);
+			I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
 			sft_e8cl_table[(op >> 3) & 7](madr, cl);
 			return;
 		}
 		out = mem + madr;
 	}
 	GET_PCBYTE(cl)
-	I286_WORKCLOCK(cl);
+	I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
 	sft_r8cl_table[(op >> 3) & 7](out, cl);
 }
 
@@ -2340,14 +2340,14 @@ I286FN _shift_ea16_data8(void) {			// C1:	shift	EA16, DATA8
 		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			GET_PCBYTE(cl);
-			I286_WORKCLOCK(cl);
+			I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
 			sft_e16cl_table[(op >> 3) & 7](madr, cl);
 			return;
 		}
 		out = (UINT16 *)(mem + madr);
 	}
 	GET_PCBYTE(cl);
-	I286_WORKCLOCK(cl);
+	I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
 	sft_r16cl_table[(op >> 3) & 7](out, cl);
 }
 
@@ -2643,14 +2643,14 @@ I286FN _shift_ea8_cl(void) {			// D2:	shift EA8, cl
 		madr = CALC_EA(op);
 		if (madr >= I286_MEMWRITEMAX) {
 			cl = I286_CL;
-			I286_WORKCLOCK(cl);
+			I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
 			sft_e8cl_table[(op >> 3) & 7](madr, cl);
 			return;
 		}
 		out = mem + madr;
 	}
 	cl = I286_CL;
-	I286_WORKCLOCK(cl);
+	I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
 	sft_r8cl_table[(op >> 3) & 7](out, cl);
 }
 
@@ -2671,14 +2671,14 @@ I286FN _shift_ea16_cl(void) {			// D3:	shift EA16, cl
 		if (!i286_word_ea(op, &madr)) return;
 		if (INHIBIT_WORDP(madr)) {
 			cl = I286_CL;
-			I286_WORKCLOCK(cl);
+			I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
 			sft_e16cl_table[(op >> 3) & 7](madr, cl);
 			return;
 		}
 		out = (UINT16 *)(mem + madr);
 	}
 	cl = I286_CL;
-	I286_WORKCLOCK(cl);
+	I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
 	sft_r16cl_table[(op >> 3) & 7](out, cl);
 }
 

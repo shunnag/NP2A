@@ -214,6 +214,8 @@ Scripts/patch-upstream --check
 | [0188](0188-ia32-x87-store-rounding.patch) | 0180 0187 | 0106 有効時の追加最適化。Scripts/test-core-x87-ops と benchmark-core の x87-mem、x87-orbit で比較。 |
 | [0189](0189-ia32-unsigned-cpu-masks.patch) | — | 32 ビットの最上位。CPU 起動とページング切り替えをシフト診断付きで確認。 |
 | [0190](0190-ia32-bios-page-status.patch) | — | Scripts/test-core-devices。4 KiB の境界で BIOS 転送の A と D を確認。 |
+| [0224](0224-i286-shift-results.patch) | — | [シフトと回転](../../Docs/upstream-reports/31-i286-shifts.md)。CL 自体を回転する場合と回数 0、9、17、32、255 を両 CPU で比較。 |
+| [0225](0225-i286-shift-cycles.patch) | — | [回数と時間](../../Docs/upstream-reports/31-i286-shifts.md)。レジスタ、主記憶、メモリのコールバックを通る場合の差を確認。 |
 
 ## IA-32のタスク・割り込み・例外
 

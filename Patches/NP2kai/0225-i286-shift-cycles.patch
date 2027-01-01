@@ -1,0 +1,73 @@
+Subject: i286c: use the effective 286 count for variable shift time
+Upstream-Status: candidate for NP2kai and NP21/W
+
+What: Charge only the low five count bits for 286 C0/C1/D2/D3,
+both in the direct case and when using the memory callbacks. Keep
+the original base timings and the full V30 count.
+
+Why: A 286 shift by 20h performs zero steps. Charging another
+32 clocks delays events despite leaving the register unchanged.
+A V30 on the same instruction can still perform all 32 steps.
+
+Check: Compare 00h/20h and 1fh/ffh with immediate and CL forms.
+On the recorded 286, register D3 /1 samples with no prefixes take
+the same time within each pair, including fetch and termination.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -2067,5 +2067,5 @@
+ 		if (madr >= I286_MEMWRITEMAX) {
+ 			GET_PCBYTE(cl)
+-			I286_WORKCLOCK(cl);
++			I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
+ 			sft_e8cl_table[(op >> 3) & 7](madr, cl);
+ 			return;
+@@ -2074,5 +2074,5 @@
+ 	}
+ 	GET_PCBYTE(cl)
+-	I286_WORKCLOCK(cl);
++	I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
+ 	sft_r8cl_table[(op >> 3) & 7](out, cl);
+ }
+@@ -2095,5 +2095,5 @@
+ 		if (INHIBIT_WORDP(madr)) {
+ 			GET_PCBYTE(cl);
+-			I286_WORKCLOCK(cl);
++			I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
+ 			sft_e16cl_table[(op >> 3) & 7](madr, cl);
+ 			return;
+@@ -2102,5 +2102,5 @@
+ 	}
+ 	GET_PCBYTE(cl);
+-	I286_WORKCLOCK(cl);
++	I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
+ 	sft_r16cl_table[(op >> 3) & 7](out, cl);
+ }
+@@ -2390,5 +2390,5 @@
+ 		if (madr >= I286_MEMWRITEMAX) {
+ 			cl = I286_CL;
+-			I286_WORKCLOCK(cl);
++			I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
+ 			sft_e8cl_table[(op >> 3) & 7](madr, cl);
+ 			return;
+@@ -2397,5 +2397,5 @@
+ 	}
+ 	cl = I286_CL;
+-	I286_WORKCLOCK(cl);
++	I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
+ 	sft_r8cl_table[(op >> 3) & 7](out, cl);
+ }
+@@ -2418,5 +2418,5 @@
+ 		if (INHIBIT_WORDP(madr)) {
+ 			cl = I286_CL;
+-			I286_WORKCLOCK(cl);
++			I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
+ 			sft_e16cl_table[(op >> 3) & 7](madr, cl);
+ 			return;
+@@ -2425,5 +2425,5 @@
+ 	}
+ 	cl = I286_CL;
+-	I286_WORKCLOCK(cl);
++	I286_WORKCLOCK((CPU_TYPE & CPUTYPE_V30) ? cl : (cl & 31));
+ 	sft_r16cl_table[(op >> 3) & 7](out, cl);
+ }

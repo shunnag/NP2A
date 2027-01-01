@@ -306,6 +306,7 @@ let patchedSources: Set<String> = [
     "i286c/i286c_f6.c",
     "i286c/i286c_mn.c",
     "i286c/i286c_rp.c",
+    "i286c/i286c_sf.c",
     "i286c/v30patch.c",
     "i386c/cpumem.c",
     "i386c/ia32/cpu.c",
