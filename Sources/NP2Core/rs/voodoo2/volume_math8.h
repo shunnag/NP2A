@@ -83,6 +83,10 @@ static inline float rs8_shadow_tap(PS_SHARED const unsigned char *ram, PS_SHARED
     int wide = m->face[0].format == RS8_SHADOW24;
     PS_SHARED const unsigned char *p = ram + base + (unsigned)x * (wide ? 4u : 2u);
     unsigned depth = wide ? p[1] | (p[2] << 8) | (p[3] << 16) : p[0] | (p[1] << 8);
+    // D15S1 stores stencil in bit zero. Discard it at each tap
+    // and compare using the full 15-bit range before filtering.
+    if (m->face[0].format == RS8_SHADOW15)
+        return reference <= PS_DIVIDE((float)(depth >> 1), 32767.f) ? 1.f : 0.f;
     return reference <= PS_DIVIDE((float)depth, wide ? 16777215.f : 65535.f) ? 1.f : 0.f;
 }
 

@@ -380,6 +380,17 @@ static BOOL mode(IDirect3D9 *api)
     pp.hDeviceWindow = window;
     pp.EnableAutoDepthStencil = TRUE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
+    if (pcf_packed || pcf_fallback) {
+        for (unsigned i = 0; i < 2; ++i) {
+            HRESULT support = IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
+                D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, packed_maps[i]);
+            if (pcf_fallback) {
+                if (support != D3DERR_NOTAVAILABLE) return fail("Unexpected packed shadow support");
+            } else {
+                TRY(i ? "PCF D24X4S4" : "PCF D15S1", support);
+            }
+        }
+    }
     if (no_s1 && IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
             D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D15S1) != D3DERR_NOTAVAILABLE)
         return fail("Unexpected D15S1 support");
@@ -1160,6 +1171,13 @@ void start(void)
             pcf_test = TRUE;
             software = !lstrcmpiA(p+1, "/pcfsw");
         }
+        if (!lstrcmpiA(p+1, "/pcfpacked") || !lstrcmpiA(p+1, "/pcfpackedsw") ||
+            !lstrcmpiA(p+1, "/nopcfpacked") || !lstrcmpiA(p+1, "/nopcfpackedsw")) {
+            pcf_test = TRUE;
+            pcf_fallback = !lstrcmpiA(p+1, "/nopcfpacked") || !lstrcmpiA(p+1, "/nopcfpackedsw");
+            pcf_packed = !pcf_fallback;
+            software = !lstrcmpiA(p+1, "/pcfpackedsw") || !lstrcmpiA(p+1, "/nopcfpackedsw");
+        }
         if (!lstrcmpiA(p+1, "/pcfvs") || !lstrcmpiA(p+1, "/pcfvssw")) {
             pcf_test = pcf_vs_test = TRUE;
             software = !lstrcmpiA(p+1, "/pcfvssw");
@@ -1311,7 +1329,9 @@ void start(void)
     else if (pcf_vs_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "VS3 projected shadows, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (pcf_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
-        "D16/D24 PCF, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
+        "%s PCF, %s T&L, 5 resets", frames, samples,
+        pcf_packed ? "D15S1/D24X4S4" : pcf_fallback ? "D16/D24 fallback" : "D16/D24",
+        software ? "software" : "hardware");
     else if (square_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "1024 x 1024, D16 and D24S8, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");

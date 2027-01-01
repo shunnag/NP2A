@@ -500,9 +500,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
 #ifdef RS_XPDM_GPU
 #ifdef RS_XPDM_DDI9
         // The NT5 runtime derives D16 from the D16_LOCKABLE entry.
-        // Keep D15S1, D24X4S4, cube faces and vertex samplers out of this set.
+        // The additional packed formats are only 2D pixel samplers.
         if (args[5] >= 0x900 && primary && primary->depth_textures &&
-            (f.dwFourCC == 70 || f.dwFourCC == 75 || f.dwFourCC == 77))
+            (f.dwFourCC == 70 || f.dwFourCC == 75 || f.dwFourCC == 77 ||
+             (primary->packed_shadows && (f.dwFourCC == 73 || f.dwFourCC == 79))))
             f.dwOperations |= D3DFORMAT_OP_TEXTURE;
 #endif
         if (sample_format8(f.dwFourCC) &&

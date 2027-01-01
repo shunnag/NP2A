@@ -40,8 +40,9 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.141の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.142の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
+0.8.142 では [D15S1 と D24X4S4 の影](#ステンシル付きの深度テクスチャ)に対応します。
 0.8.141 では、Glide 3 で [Z32、ZA16、色と深度を組み合わせた 3 形式](glide-windows.md#32-ビット画面の直接書き込み)の書き込み回数を取得できます。
 0.8.140 は、表示面を確かめてから [DirectDraw の転送](windows2000-ddraw-keys.md#表示面の切り替えと転送順)が終わるまで次の切り替え要求を待たせます。
 0.8.139 では、[1 ビットのステンシル](#1-ビットのステンシル)を 15 ビット深度と組み合わせて使えます。
@@ -1612,7 +1613,7 @@ DDI 9 版 0.8.126 と対応する Mac 版で、Direct3D 9 の `D16`、`D16_LOCKA
 `D24X8`、`D24S8` を 2D の深度テクスチャとして使えます。Mac 版とドライバの
 一方だけを更新した場合は、これらをテクスチャとして通知しません。
 [作成時の用途](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dusage)は
-`D3DUSAGE_DEPTHSTENCIL` で、`D3DPOOL_DEFAULT` に 1 レベル、1 サンプルで確保します。
+キューブ、ボリューム、頂点シェーダーからの読み出しは対象外です。
 `D24X4S4`、キューブ、ボリューム、頂点シェーダーからの読み出しは対象外です。
 
 光源から見た深度を書き込んだ後、深度面を外し、テクスチャに切り替えます。
@@ -1649,6 +1650,20 @@ DDI 9 版 0.8.126 と対応する Mac 版で、Direct3D 9 の `D16`、`D16_LOCKA
   整数の不等式で求めて 3,147,264 画素を照合します。
 - Mac 側の `--rsdx9-pcfvs` は最後の 786,432 画素を別に計算して照合します。
   `--rsdx9-sw` と `--renderer cpu` も組み合わせられます。
+
+### ステンシル付きの深度テクスチャ
+
+DDI 9 版 0.8.142 と対応する Mac 版では、上の 4 形式に
+[`D15S1` と `D24X4S4`](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dformat)
+を加えます。影の濃さがステンシルで変わらないよう、各点の上位 15 ビットまたは 24 ビットだけを
+比較してから補間します。旧版との組み合わせでは、この 2 形式を影用に通知しません。
+
+- `A:\RSDX9.EXE /pcfpacked` は各形式を 2 列ずつ並べ、ステンシルを 0 と最大値にします。
+  下半分の上 2 段で、D15S1 の深度 4,096/32,767 の前後を比較します。
+  32 ビット画面で左 2 列の明るさは順に 255・191、右 2 列は 191・128 です。
+- `/nopcfpacked` は 2 形式とも使えないことを確認し、従来の `/pcf` を続けます。
+  通常版の引数は `--rsdx9-pcfpacked` と `--rsdx9-nopcfpacked` です。
+  どちらも `--rsdx9-sw` と `--renderer cpu` を使えます。
 
 ### 平行光源と点光源のシャドウマップ
 

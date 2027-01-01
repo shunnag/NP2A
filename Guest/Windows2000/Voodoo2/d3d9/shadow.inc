@@ -204,13 +204,16 @@ static BOOL shadow_mode(void)
 
 // Compare the reference depth at each tap before filtering. Use real
 // depth writes with colour masked, then unbind the surface before reading.
-static BOOL pcf_test;
+static BOOL pcf_test, pcf_packed, pcf_fallback;
+static const D3DFORMAT packed_maps[] = {D3DFMT_D15S1, D3DFMT_D24X4S4};
 
 static BOOL pcf_write(unsigned col)
 {
     static const D3DFORMAT formats[] = {D3DFMT_D16,D3DFMT_D16_LOCKABLE,D3DFMT_D24X8,D3DFMT_D24S8};
+    static const DWORD stencil_bits[] = {0,1,0,15};
+    D3DFORMAT format = pcf_packed ? packed_maps[col / 2] : formats[col];
     TRY("Create PCF texture", IDirect3DDevice9_CreateTexture(dev,width,height,1,D3DUSAGE_DEPTHSTENCIL,
-        formats[col],D3DPOOL_DEFAULT,&shadow_map[0],NULL));
+        format,D3DPOOL_DEFAULT,&shadow_map[0],NULL));
     TRY("PCF surface", IDirect3DTexture9_GetSurfaceLevel(shadow_map[0],0,&depth));
     TRY("Bind PCF depth", IDirect3DDevice9_SetDepthStencilSurface(dev,depth));
     TRY("PCF test", IDirect3DDevice9_SetRenderState(dev,D3DRS_ZENABLE,TRUE));
@@ -218,7 +221,8 @@ static BOOL pcf_write(unsigned col)
     TRY("PCF mask", IDirect3DDevice9_SetRenderState(dev,D3DRS_COLORWRITEENABLE,0));
     TRY("PCF writer FVF", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1));
     TRY("Clear PCF map", IDirect3DDevice9_Clear(dev,0,NULL,
-        D3DCLEAR_ZBUFFER | (col == 3 ? D3DCLEAR_STENCIL : 0),0,.875f,0xe9));
+        D3DCLEAR_ZBUFFER | (pcf_packed || col == 3 ? D3DCLEAR_STENCIL : 0),0,.875f,
+        pcf_packed ? stencil_bits[col] : 0xe9));
     for (unsigned i = 0; i < 3; ++i) {
         unsigned quadrant = i ^ ((frames + col + software) & 3);
         if (!square_quad((quadrant&1)*width/2,(quadrant>>1)*height/2,width/2,height/2,
@@ -241,6 +245,11 @@ static BOOL pcf_read(unsigned col)
     TRY("Begin PCF sampling", IDirect3DDevice9_BeginScene(dev));
     for (unsigned row = 0; row < 8; ++row) {
         static const float reference[] = {.25f,.25f,.50f,.75f,.25f,.50f,.75f,.9375f};
+        // 1/8 rounds to 4096/32767. Bracket that value so that reading
+        // either D15S1 word as a plain D16 changes one of the two rows.
+        float z = reference[row];
+        if (pcf_packed && col < 2 && (row == 4 || row == 5))
+            z = row == 4 ? .125003f : .125008f;
         // Sample every format through each reader at both filter settings.
         unsigned reader = (row + col + frames) & 3;
         TRY("PCF stage", IDirect3DDevice9_SetTextureStageState(dev,0,D3DTSS_TEXTURETRANSFORMFLAGS,
@@ -255,7 +264,7 @@ static BOOL pcf_read(unsigned col)
         Vertex vertices[4];
         for (unsigned i = 0; i < 4; ++i)
             vertices[i] = (Vertex){(col+(i&1))*(width/4)-.5f,(row+(i>>1))*(height/8)-.5f,
-                                    .5f,1,u*q,v*q,reference[row]*q,q};
+                                    .5f,1,u*q,v*q,z*q,q};
         TRY("PCF tile", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,vertices,sizeof *vertices));
     }
     TRY("End PCF sampling", IDirect3DDevice9_EndScene(dev));
@@ -354,6 +363,7 @@ static unsigned pcf_grid_rgb(unsigned x, unsigned y)
     unsigned row = y/(height/8), col = x/(width/4);
     unsigned z = row ^ ((frames + col + software) & 3);
     unsigned c = row < 4 ? (z >= pass[row] ? 255 : 0) : grey[row-4];
+    if (pcf_packed && col < 2 && (row == 4 || row == 5)) c = row == 4 ? 255 : 191;
     return c*0x010101;
 }
 

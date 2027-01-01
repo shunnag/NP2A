@@ -308,20 +308,19 @@ static void check_wide_normalized(void)
     puts("RS-GPU: 393216 UNORM/SNORM texels, 262144 masked UNORM round trips and byte ranges OK");
 }
 
-// One palette belongs to a whole chain. Its alpha is ignored only
-// when the index itself has an accompanying alpha byte.
 static void check_depth_textures(void)
 {
     // The view is only valid on the device, through the 2D pixel sampler.
     // Leave a gap at the start and between rows. Treat the low byte
     // of D24 as padding even when it contains a nonzero stencil.
-    for (unsigned f = RS8_SHADOW16; f <= RS8_SHADOW24; ++f) {
-        unsigned step = f == RS8_SHADOW16 ? 2 : 4;
+    for (unsigned f = RS8_SHADOW16; f <= RS8_SHADOW15; ++f) {
+        unsigned step = f == RS8_SHADOW24 ? 4 : 2;
         uint8_t ram[28] = {0};
-        const unsigned max = step == 2 ? 65535 : 16777215;
+        const unsigned max = f == RS8_SHADOW15 ? 32767 : step == 2 ? 65535 : 16777215;
         const unsigned z[4] = {0, max/2, max/2 + 1, max};
         for (unsigned i = 0; i < 4; ++i) {
-            unsigned word = step == 2 ? z[i] : (z[i] << 8) | (i & 1 ? 255 : 0);
+            unsigned word = f == RS8_SHADOW15 ? (z[i] << 1) | (i & 1) :
+                            f == RS8_SHADOW16 ? z[i] : (z[i] << 8) | (i & 1 ? 255 : 0);
             for (unsigned j = 0; j < step; ++j)
                 ram[4 + 12*(i/2) + step*(i&1) + j] = (uint8_t)(word >> (8*j));
         }
@@ -332,6 +331,18 @@ static void check_depth_textures(void)
         assert(!rs8_image_valid(&im, 4, sizeof ram-1));
         assert(!rs8_image_layout(&im, 4, sizeof ram, 0));
         RS8PSMap m = {.face={im}, .stage={.u=3, .v=3, .min=1, .mag=1, .mip=1}};
+        if (f == RS8_SHADOW15) {
+            // Exercise both stencil values at every representable depth.
+            for (unsigned word = 0; word < 65536; ++word) {
+                ram[4] = (uint8_t)word;
+                ram[5] = (uint8_t)(word >> 8);
+                float ref = (float)(word / 2) / 32767.f;
+                assert(rs8_shadow_tap(ram, &m, 0, 0, ref) == 1.f);
+                float greater = ref == 0 ? 1e-20f : nextafterf(ref, 2.f);
+                assert(rs8_shadow_tap(ram, &m, 0, 0, greater) == 0.f);
+            }
+            ram[4] = ram[5] = 0;
+        }
         for (unsigned i = 0; i < 4; ++i) {
             RS8UV uv = {i&1 ? .75f : .25f, i&2 ? .75f : .25f};
             float reference = (float)z[i] / (float)max;

@@ -1969,22 +1969,29 @@ def check_shadow_rows(rows, software):
     check_copy_rows(rows, shadow_rows(software), "Shadow map")
 
 
-def pcf_rows(software):
+def pcf_rows(software, packed=False):
     # Last Reset. All four depth maps hold 1, 3, 5 and 7 eighths in
     # different quadrants. The centre covers a quarter of each.
     for i, reference in enumerate((2, 2, 4, 6, 2, 4, 6, 7.5)):
         row = bytearray()
         for col in range(4):
             depths = (1, 3, 5, 7)
+            threshold = reference
+            if packed and col < 2:
+                # D15S1 with stencil cleared, then set. Compare each rounded
+                # depth before averaging. Values here are in eighths.
+                depths = tuple(((z * 32767 + 4) // 8) * 8 / 32767 for z in depths)
+                if i in (4, 5):
+                    threshold = (0.125003 if i == 4 else 0.125008) * 8
             if i < 4:
                 depths = (depths[i ^ ((5 + col + software) % 4)],)
-            lit = sum(reference <= z for z in depths)
+            lit = sum(threshold <= z for z in depths)
             row += bytes([(255*lit + len(depths)//2)//len(depths)]) * (256*3)
         yield from [bytes(row)] * 96
 
 
-def check_pcf_rows(rows, software):
-    check_copy_rows(rows, pcf_rows(software), "PCF")
+def check_pcf_rows(rows, software, packed=False):
+    check_copy_rows(rows, pcf_rows(software, packed), "Packed PCF" if packed else "PCF")
 
 
 def pcfvs_rows(software):
@@ -3081,8 +3088,8 @@ def playback(args, binary, path, cpu_profile=None):
         elif args.rsdx9_shadow:
             check_shadow_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw)
             print("Direct3D 9 HAL shadow maps matched 62,916,096 guest and 786,432 displayed pixels across 5 resets")
-        elif args.rsdx9_pcf:
-            check_pcf_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw)
+        elif args.rsdx9_pcf or args.rsdx9_pcfpacked or args.rsdx9_nopcfpacked:
+            check_pcf_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw, args.rsdx9_pcfpacked)
             print("Direct3D 9 HAL PCF matched 3,147,264 guest and 786,432 displayed pixels across 5 resets")
         elif args.rsdx9_pcfvs:
             check_pcfvs_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw)
@@ -3140,7 +3147,7 @@ def playback(args, binary, path, cpu_profile=None):
                      tide=args.rsdx9_tide, relief=args.rsdx9_relief,
                      texcopy=args.rsdx9_texcopy, rtmip=args.rsdx9_rtmip, square=args.rsdx9_square, heap=args.rsdx9_heap,
                      shadow=args.rsdx9_shadow,
-                     pcf=args.rsdx9_pcf,
+                     pcf=args.rsdx9_pcf or args.rsdx9_pcfpacked or args.rsdx9_nopcfpacked,
                      pcfvs=args.rsdx9_pcfvs,
                      timestamp=args.rsdx9_timestamp, index32=args.rsdx9_index32 or args.rsdx9_index32up,
                      xrgb=args.rsdx9_xrgb, unormrt=args.rsdx9_unormrt, normvs=args.rsdx9_normvs, chanvs=args.rsdx9_chanvs,
@@ -3333,6 +3340,10 @@ def options(argv=None, *, training=False):
                    help="verify two 2048x2048 R32F maps and a 512x512 cube (0.8.123, enables --texture-heap)")
     p.add_argument("--rsdx9-pcf", action="store_true",
                    help="check D16 and D24 projected depth comparisons and four-tap filtering (0.8.126)")
+    p.add_argument("--rsdx9-pcfpacked", action="store_true",
+                   help="sample D15S1 and D24X4S4 shadow maps with opposite stencil values (0.8.142)")
+    p.add_argument("--rsdx9-nopcfpacked", action="store_true",
+                   help="require packed shadows to be unavailable, then sample D16 and D24 (0.8.126-141)")
     p.add_argument("--rsdx9-pcfvs", action="store_true",
                    help="project a plane into D16 and D24 shadow maps with shader model 3 (0.8.126)")
     p.add_argument("--rsdx9-square", action="store_true", help="check 1024x1024 texture and depth targets (0.8.106)")
@@ -3721,7 +3732,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "fixeduv", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "zcopy1", "texcopy", "rtmip", "square", "heap", "shadow", "pcf", "pcfvs", "timestamp", "index32", "index32up", "xrgb", "unormrt", "normvs", "chanvs", "fptex", "fprt", "fpmrt", "tide", "relief"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "fixeduv", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "zcopy1", "texcopy", "rtmip", "square", "heap", "shadow", "pcf", "pcfpacked", "nopcfpacked", "pcfvs", "timestamp", "index32", "index32up", "xrgb", "unormrt", "normvs", "chanvs", "fptex", "fprt", "fpmrt", "tide", "relief"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

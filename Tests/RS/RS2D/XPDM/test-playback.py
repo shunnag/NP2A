@@ -490,6 +490,17 @@ def d3d9_pixels(software):
     rows = list(app["pcf_rows"](software))
     check(rows, software)
     assert [rows[0][768*i] for i in range(4)] == ([255, 255, 0, 255] if software else [255, 255, 255, 0])
+    packed = list(app["pcf_rows"](software, True))
+    check(packed, software, True)
+    assert [packed[384][768*i] for i in range(4)] == [255, 255, 191, 191]
+    assert [packed[480][768*i] for i in range(4)] == [191, 191, 128, 128]
+    for wrong, flag in ((rows, True), (packed, False)):
+        try:
+            check(wrong, software, flag)
+        except SystemExit as error:
+            assert "line 384 " in str(error)
+        else:
+            raise AssertionError("accepted a different PCF map")
     assert [rows[y][0] for y in (384, 480, 576, 672)] == [191, 128, 64, 0]
     for x, y in ((0,0), (255,95), (256,96), (511,383), (512,384), (768,576), (1023,767)):
         bad = rows.copy()
@@ -2222,6 +2233,10 @@ with TemporaryDirectory() as folder:
     for invalid in (["--disk", str(dummy), "--display", "native", "--texture-heap"],
                     [*window_args, "--rsdx9-shadow"],
                     [*window_args, "--rsdx9-pcf"],
+                    [*window_args, "--rsdx9-pcfpacked"],
+                    [*window_args, "--rsdx9-nopcfpacked"],
+                    [*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                     "--rsdx9-pcfpacked", "--rsdx9-nopcfpacked"],
                     [*window_args, "--rsdx9-pcfvs"],
                     [*window_args, "--rsdx9-heap"],
                     [*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
@@ -2404,6 +2419,10 @@ with TemporaryDirectory() as folder:
     pcf = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                           "--rsdx9-pcf", "--rsdx9-sw"])
     assert not pcf.texture_heap and pcf.rsdx9_mode == "pcf" and pcf.rsdx9_sw and not pcf.rsdx9_aa
+    for mode in ("pcfpacked", "nopcfpacked"):
+        probe = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                                "--rsdx9-" + mode, "--rsdx9-sw"])
+        assert probe.rsdx9_mode == mode and probe.rsdx9_sw and not probe.texture_heap
     pcfvs = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                           "--rsdx9-pcfvs", "--rsdx9-sw"])
     assert not pcfvs.texture_heap and pcfvs.rsdx9_mode == "pcfvs" and pcfvs.rsdx9_sw and not pcfvs.rsdx9_aa

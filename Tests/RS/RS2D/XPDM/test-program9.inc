@@ -167,9 +167,16 @@ static void test_depth_textures9(void)
     memset(&f, 0, sizeof f);
     f.packet.style.stage = (RS8Stage){.color=2, .color1=2, .alpha=2, .alpha1=2, .u=3, .v=3, .mag=1, .min=1};
     f.tex = 19;
-    RS8Image *tex = replace8(&f, f.tex);
-    assert(tex);
-    for (unsigned format = RS8_SHADOW16; format <= RS8_SHADOW24; ++format) {
+    assert(depth_sampler9(SURFACE_D16, FALSE) == RS8_SHADOW16);
+    assert(depth_sampler9(SURFACE_D24X8, FALSE) == RS8_SHADOW24);
+    assert(depth_sampler9(SURFACE_D24S8, FALSE) == RS8_SHADOW24);
+    assert(!depth_sampler9(SURFACE_D15S1, FALSE) && !depth_sampler9(SURFACE_D24X4S4, FALSE));
+    assert(depth_sampler9(SURFACE_D15S1, TRUE) == RS8_SHADOW15);
+    assert(depth_sampler9(SURFACE_D24X4S4, TRUE) == RS8_SHADOW24);
+    assert(!depth_sampler9(0, TRUE) && !depth_sampler9(6, TRUE));
+    for (unsigned format = RS8_SHADOW16; format <= RS8_SHADOW15; ++format) {
+        RS8Image *tex = replace8(&f, f.tex);
+        assert(tex);
         *tex = (RS8Image){.width=4, .height=4, .format=format, .levels=1, .offset={FB_SIZE}, .pitch={16}};
         ++f.shadow_count;
         f.zHandle = f.tex;

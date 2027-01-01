@@ -535,7 +535,7 @@ static inline unsigned rs8_pixel_bytes(unsigned format)
 {
 #ifdef RS8_TEXTURE_PAIRS
     if (rs8_pair_format(format)) return 2;
-    if (rs8_shadow_format(format)) return format == RS8_SHADOW16 ? 2 : 4;
+    if (rs8_shadow_format(format)) return format == RS8_SHADOW24 ? 4 : 2;
 #endif
     if (format >= RS8_P8) return rs8_index_bytes(format);
     if (format >= RS8_A2W10V10U10) return rs8_snorm_bytes(format);
