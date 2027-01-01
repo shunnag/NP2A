@@ -325,6 +325,7 @@
                         depthRange.y == 1.f && m.s.fog != 2) {
                         float farDepth = saturate(projectedDivide(clipZ.y, w));
                         if (rs8_is_float_z(m.depth)) return rs8_plane32f(farDepth, dz, true);
+                        if (rs8_is_z20e4(m.depth)) return rs8_pack20e4(rs8_plane32f(farDepth, dz, true));
                         return rs8_is_s1(m.depth) ? rs8_plane15(farDepth, dz, true) :
                                rs8_plane_depth(farDepth, dz, true, m.depth.d24s8);
                     }

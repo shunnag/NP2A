@@ -381,6 +381,7 @@ static BOOL mode(IDirect3D9 *api)
     pp.hDeviceWindow = window;
     pp.EnableAutoDepthStencil = TRUE;
     if ((d32f || no_d32f) && !check_d32f_format(api, pp.BackBufferFormat)) return FALSE;
+    if ((d24fs8 || no_d24fs8) && !check_d24fs8_format(api, pp.BackBufferFormat)) return FALSE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
     if (pcf_float || no_pcf_float) {
         HRESULT support = IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
@@ -406,7 +407,7 @@ static BOOL mode(IDirect3D9 *api)
             D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D15S1) != D3DERR_NOTAVAILABLE)
         return fail("Unexpected D15S1 support");
     if (depth24 && !check_packed_format(api, pp.BackBufferFormat, D3DFMT_D24X8)) return FALSE;
-    pp.AutoDepthStencilFormat = d32f ? D3DFMT_D32F_LOCKABLE :
+    pp.AutoDepthStencilFormat = d24fs8 ? D3DFMT_D24FS8 : d32f ? D3DFMT_D32F_LOCKABLE :
                                 depth24 ? D3DFMT_D24X8 : lockz ? D3DFMT_D16_LOCKABLE :
                                 stencil1 ? D3DFMT_D15S1 : stencil4 ? D3DFMT_D24X4S4 :
                                 stencil ? D3DFMT_D24S8 : D3DFMT_D16;
@@ -509,6 +510,7 @@ static BOOL mode(IDirect3D9 *api)
     if (square_test) return square_mode();
     if (scanout && !check_scanout()) return FALSE;
     if (d32f && !check_d32f()) return FALSE;
+    if (d24fs8 && !check_d24fs8()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
     if ((stencil4 || stencil1) &&
@@ -886,6 +888,7 @@ static BOOL run(IDirect3D9 *api)
         height = width * 3 / 4;
         bits = i & 1 ? 32 : 16;
         if (!mode(api)) return FALSE;
+        if (d24fs8 && d24fs8_pixels != (i+1)*4096) return fail("Incomplete D24FS8");
     }
     if (heap_test) {
         if (frames != 18 || samples != 9441792) return fail("Incomplete heap test");
@@ -1222,6 +1225,13 @@ void start(void)
             lockz = no_d32f;
             software = !lstrcmpiA(p+1, "/d32fsw") || !lstrcmpiA(p+1, "/nod32fsw");
         }
+        if (!lstrcmpiA(p+1, "/d24fs8") || !lstrcmpiA(p+1, "/d24fs8sw") ||
+            !lstrcmpiA(p+1, "/nod24fs8") || !lstrcmpiA(p+1, "/nod24fs8sw")) {
+            no_d24fs8 = !lstrcmpiA(p+1, "/nod24fs8") || !lstrcmpiA(p+1, "/nod24fs8sw");
+            d24fs8 = !no_d24fs8;
+            depth24 = no_d24fs8;
+            software = !lstrcmpiA(p+1, "/d24fs8sw") || !lstrcmpiA(p+1, "/nod24fs8sw");
+        }
         if (!lstrcmpiA(p+1, "/lockz") || !lstrcmpiA(p+1, "/lockzsw")) {
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
@@ -1398,7 +1408,7 @@ void start(void)
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames + viewport_frames, samples + viewport_samples,
-                      d32f ? "D32F lock" : depth24 ? "D24X8" : lockz ? "D16 lock" :
+                      d24fs8 ? "D24FS8" : d32f ? "D32F lock" : depth24 ? "D24X8" : lockz ? "D16 lock" :
                       stencil1 ? "D15S1" :
                       stencil4 ? "D24X4S4" : stencil ? "D24S8" : "D16",
                       software ? "software" : "hardware",

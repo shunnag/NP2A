@@ -14,6 +14,9 @@
 // Bit 29 of cards selects D32F_LOCKABLE in the existing 32-bit
 // transfer plane. Old hosts reject the card count before drawing.
 #define RS8_FLOAT_DEPTH (1u << 29)
+// Bit 28 selects a non-lockable 20e4 surface with eight stencil bits.
+// The 32-bit transfer and the low stencil byte are shared with D24S8.
+#define RS8_D24FS8 (1u << 28)
 
 // Bit 31 of op selects a 16-bit Z/S surface, independent of cards.
 // The transfer layout is D16. Only the draw and clear distinguish it.

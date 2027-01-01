@@ -126,6 +126,8 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /lockzsw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /d32f  32ビット浮動小数点深度の部分ロックと隣接する値の比較（/d32fsw でソフトウェア頂点処理）\n"
                          "A:\\RSDX9.EXE /nod32f  未対応環境で D32F が選べず D16 が使えることを検査\n"
+                         "A:\\RSDX9.EXE /d24fs8  20e4 深度とステンシルの部分消去、複製、比較（/d24fs8sw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /nod24fs8  未対応環境で D24FS8 が選べず D24X8 が使えることを検査\n"
                          "A:\\RSDX9.EXE /zcopy  深度とステンシルの一括転送、2倍・4倍の各サンプル（DDI 9 版 0.8.102、ソフトウェア頂点処理は /zcopysw）\n"
                          "A:\\RSDX9.EXE /zcopy1 D15S1の一括転送、2倍・4倍の各サンプル（DDI 9 版 0.8.139、ソフトウェア頂点処理は /zcopy1sw）\n"
                          "A:\\RSDX9.EXE /zcopy9 5形式の深度面で9サンプルを両方向に転送（対応Mac版、ソフトウェア頂点処理は /zcopy9sw）\n"

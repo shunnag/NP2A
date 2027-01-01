@@ -571,8 +571,82 @@ static void check_d32f(ND2 *d)
     puts("RS-GPU D32F: adjacent floats, signed zero, partial clears, transfers and draws OK");
 }
 
+static void check_d24fs8(ND2 *d)
+{
+    // Reconstruct the representable interval in base two. Test all
+    // 15,728,640 adjacent pairs, both tie directions and both neighbours.
+    for (unsigned n = 0; n < 0xf00000; ++n) {
+        unsigned e = n >> 20;
+        unsigned mantissa = (n & 0xfffff) + (e ? 0x100000 : 0);
+        float step = ldexpf(1.f, (int)(e ? e : 1) - 35);
+        assert(rs8_pack20e4(rs8_z32f(mantissa * step)) == n);
+        unsigned half = rs8_z32f((mantissa + .5f) * step);
+        assert(rs8_pack20e4(half-1) == n);
+        assert(rs8_pack20e4(half) == n + (n & 1));
+        assert(rs8_pack20e4(half+1) == n+1);
+    }
+    assert(rs8_pack20e4(rs8_z32f(1.f)) == 0xf00000);
+    assert(!rs8_pack20e4(rs8_z32f(-1.f)) && !rs8_pack20e4(rs8_z32f(NAN)));
+    Machine *m = d->context;
+    typedef struct { float x, y, z, rw; unsigned color; } Vertex;
+    const Vertex v[] = {{0,0,.125f,1,~0u}, {8,0,.125f,1,~0u},
+                        {0,8,.125f,1,~0u}, {8,8,.125f,1,~0u}};
+    unsigned clear = RS8_CLEAR | RS8_D24S8, draw = RS8_DRAW | RS8_D24S8 | RS8_OUTPUT9;
+    for (unsigned wide = 0; wide < 2; ++wide) {
+        d->state.active = wide ? ND2_XRGB : ND2_RGB565;
+        d->state.mode = 2;
+        d->scan_base = 0;
+        RS8Packet q = {.size=sizeof q, .version=wide ? RS8_VERSION_XRGB : RS8_VERSION,
+                       .cards=1 | RS8_D24FS8, .width=8, .height=8, .clear=7,
+                       .right=8, .bottom=8, .clear_z=0x3e000004, .clear_stencil=0xa5};
+        uint32_t *z = rs8_packed_plane(d, wide, ND2_GPU_WORDS);
+        assert(issue8(d, &q, clear) == ND2_OK && z[0] == 0xc00000a5u);
+        assert(issue8(d, &q, RS8_CLEAR) == ND2_INVALID);
+        assert(issue8(d, &q, clear | RS8_AA2) == ND2_INVALID);
+        q.cards |= RS8_FLOAT_DEPTH;
+        assert(issue8(d, &q, clear) == ND2_INVALID);
+        q.cards &= ~RS8_FLOAT_DEPTH;
+        q.left = 4;
+        q.clear = 2;
+        q.clear_z = 0x3e000005;
+        assert(issue8(d, &q, clear) == ND2_OK);
+        q.left = 0;
+        q.right = 4;
+        q.clear = 4;
+        q.clear_stencil = 0x2c;
+        assert(issue8(d, &q, clear) == ND2_OK);
+        XpdmTarget t = {XPDM_VERSION_D24S8, sizeof t, 0, wide ? XPDM_XRGB : XPDM_565,
+                        XPDM_HEAP, 40, XPDM_BYTES - 8*40, 40, 8, 8};
+        assert(target_request(d, XPDM_STORE, t) == ND2_OK);
+        memset(d->gpu, 0, ND2_GPU_BYTES);
+        assert(target_request(d, XPDM_BIND, t) == ND2_OK);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x)
+            assert(z[y*1024+x] == (x < 4 ? 0xc000002cu : 0xc00001a5u));
+
+        q.fvf=0x44; q.vertices=0x5201; q.bytes=sizeof v; q.stride=sizeof *v;
+        q.primitive=RS8_STRIP; q.count=2; q.output=0x5000;
+        q.style = (RS8Style){.z=1,.write_z=1,.compare_z=2,.shade=2,.cull=1};
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        RS8OutputDS9 ds = {.output = {.channels=31}, .depth = {1, 8, 1, 6, 3, 0x35, 255, 0xf0}};
+        RS8OutputDS9 bad = ds;
+        bad.depth.write_mask |= RS8_Z20E4;
+        memcpy(m->pages[1], &bad, sizeof bad);
+        assert(issue8(d, &q, draw) == ND2_INVALID);
+        bad.depth = rs8_stencil4(ds.depth);
+        memcpy(m->pages[1], &bad, sizeof bad);
+        assert(issue8(d, &q, draw) == ND2_INVALID);
+        memcpy(m->pages[1], &ds, sizeof ds);
+        assert(issue8(d, &q, draw | RS8_COUNT_SAMPLES) == ND2_OK);
+        assert(nd2_read(d, ND2_CONTROL + 0x34, 4) == 32);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x)
+            assert(z[y*1024+x] == (x < 4 ? 0xc00000dcu : 0xc0000035u));
+    }
+    puts("RS-GPU D24FS8: all 20e4 midpoints, partial clears, full stencil and transfers OK");
+}
+
 static void check_d24s8(ND2 *d)
 {
+    check_d24fs8(d);
     check_d32f(d);
     check_d15s1(d);
     check_stencil_math();

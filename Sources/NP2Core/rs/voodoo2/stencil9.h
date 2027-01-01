@@ -34,6 +34,13 @@ static inline unsigned rs8_is_float_z(RS8Depth9 s)
     return s.write_mask == RS8_FLOAT_Z;
 }
 
+// Internal format tag. Preserve all eight bits of the write mask.
+enum { RS8_Z20E4 = 0x46323400u };
+static inline unsigned rs8_is_z20e4(RS8Depth9 s)
+{
+    return (s.write_mask & ~255u) == RS8_Z20E4;
+}
+
 // A lock can expose arbitrary float bits. Depth produced by the
 // rasterizer is finite, nonnegative and clamped. Compare its bits in
 // unsigned order, preserving subnormals and treating -0 as +0.
@@ -78,7 +85,7 @@ static inline RS8DepthResult rs8_test_ds_ref(RS8Depth9 s, unsigned old, unsigned
         unsigned op = !st ? s.fail : !pass ? s.zfail : s.pass;
         // The validated D24X4S4 mask carries a format tag above the
         // low byte. Keep X out of arithmetic, including DECRSAT at zero.
-        unsigned limit = narrow ? 1u : s.write_mask > 255u ? 15u : 255u;
+        unsigned limit = narrow ? 1u : s.write_mask > 255u && !rs8_is_z20e4(s) ? 15u : 255u;
         unsigned next = rs8_stencil_op(op, mask & limit, s.reference, limit);
         mask ^= (mask ^ next) & (s.write_mask & limit);
     }

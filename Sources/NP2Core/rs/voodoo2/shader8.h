@@ -390,6 +390,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     template<class M> inline uint encodeDepth(M &m, float z) {
         if (rs8_is_float_z(m.depth)) return rs8_z32f(z);
+        if (rs8_is_z20e4(m.depth)) return rs8_pack20e4(rs8_z32f(z));
         return rs8_is_s1(m.depth) ? rs8_z15(z) : m.depth.d24s8 ? rs8_z24(z) : rs8_z(z);
     }
     template<class M> inline uint depthRejection(M &m, uint z, thread uint &depth, bool back, uint features) {
@@ -549,6 +550,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 ? rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z)
                 : rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
             z = rs8_is_float_z(m.depth) ? rs8_plane32f(plane, dz, farZ) :
+                rs8_is_z20e4(m.depth) ? rs8_pack20e4(rs8_plane32f(plane, dz, farZ)) :
                 rs8_is_s1(m.depth) ? rs8_plane15(plane, dz, farZ) :
                 farZ && m.depth.d24s8 ?
                 rs8_far24_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z, dz) :

@@ -416,6 +416,7 @@
             float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
             float dz = depthOffset(m);
             depth = rs8_is_float_z(m.depth) ? rs8_plane32f(plane, dz, farZ) :
+                    rs8_is_z20e4(m.depth) ? rs8_pack20e4(rs8_plane32f(plane, dz, farZ)) :
                     rs8_is_s1(m.depth) ? rs8_plane15(plane, dz, farZ) :
                     farZ && m.depth.d24s8 ? rs8_far24_plane(d.x, d.y, d.z, w.x, w.y, w.z, dz) :
                     rs8_plane_depth(plane, dz, farZ, m.depth.d24s8);

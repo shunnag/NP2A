@@ -210,6 +210,19 @@ static inline unsigned rs8_plane32f(float value, float bias, unsigned far_plane)
     return rs8_z32f(far_plane ? 1.f - (value - bias) : value + bias);
 }
 
+// D24FS8 stores the clamped depth as unsigned 20e4 in the high
+// 24 bits. Use bias 15 (1.0 = 0xf00000) and round to nearest even
+// once, including subnormals down to 2^-34. The input is a finite,
+// nonnegative IEEE word from rs8_z32f or rs8_plane32f.
+static inline unsigned rs8_pack20e4(unsigned bits)
+{
+    if (bits <= 0x2e000000u) return 0; // halfway to the first subnormal
+    unsigned exponent = bits >> 23;
+    unsigned shift = exponent < 113 ? 116 - exponent : 3;
+    unsigned value = exponent < 113 ? 0x800000u | (bits & 0x7fffffu) : bits - (112u << 23);
+    return (value + (1u << (shift - 1)) - 1 + ((value >> shift) & 1u)) >> shift;
+}
+
 static inline unsigned rs8_z24(float z)
 {
     if (!(z > 0.f)) return 0;

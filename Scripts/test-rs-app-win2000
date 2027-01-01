@@ -738,8 +738,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_uma=False, glide_big=False, glide_combine=False,
                  glide_buffer=False, glide_buffer15=False, glide_winbuf=False, glide_tall=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False, mesafx_rgba=False, mesafx_large=False, mesafx_fog=False, mesafx_blend=False, mesafx_window=False,
-                 d3d9=False, software=False, tide=False, relief=False, zcopy=False, zcopy1=False, zcopy9=False, texcopy=False, rtmip=False, square=False, heap=False, shadow=False, pcf=False, pcfvs=False, timestamp=False, index32=False, xrgb=False, unormrt=False, normvs=False, chanvs=False, lockz=False, d32f=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
+                 d3d9=False, software=False, tide=False, relief=False, zcopy=False, zcopy1=False, zcopy9=False, texcopy=False, rtmip=False, square=False, heap=False, shadow=False, pcf=False, pcfvs=False, timestamp=False, index32=False, xrgb=False, unormrt=False, normvs=False, chanvs=False, lockz=False, d32f=False, d24fs8=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, aa_stencil=False, aa9=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, fixeduv=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, srgbtex=False, **probes):
+    if d24fs8:
+        require(d3d9 and not (depth24 or d32f or lockz), "D24FS8 requires Direct3D 9 with one depth format")
+        # Both D24 probes end each mode with five strips and one readback.
+        depth24 = True
     if d32f:
         require(d3d9 and not lockz, "D32F requires Direct3D 9 without D16")
         lockz = True
@@ -2198,7 +2202,7 @@ def check_d3d9_rows(rows, software, *, timestamp=False, index32=False, index32up
     require(count == 768, "Expected 768 RSDX9 rows")
 
 
-def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, fixeduv=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, srgbtex=False, d32f=False, **probes):
+def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, fixeduv=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, srgbtex=False, d32f=False, d24fs8=False, **probes):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
     n = dx9_counts(probes)
@@ -2249,6 +2253,8 @@ def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween
         print("D16 locks: 43,368 guest depth samples match")
     if d32f:
         print("D32F locks, 12 copies and shader depth: 74,088 guest depth samples match")
+    if d24fs8:
+        print("D24FS8 shader depth, stencil and copies: 24,576 guest samples match")
     if depth24:
         print("D24X8 precision and inset clears: 24,576 guest samples match")
     if premod:
@@ -3209,10 +3215,13 @@ def playback(args, binary, path, cpu_profile=None):
                 passes = 14 if args.rsdx9_centroid else 6 if args.rsdx9_resolve_alpha else 4
                 print(f"Direct3D 9: {passes} offscreen resolves, {passes * 128**2:,} additional guest pixels match")
         else:
+            if args.rsdx9_nod24fs8:
+                print("D24FS8 unavailable on this host/driver pair")
             if args.rsdx9_nod32f:
                 print("D32F unavailable on this host/driver pair")
             check_d3d9(capture, args.rsdx9_sw, lockz=args.rsdx9_lockz or args.rsdx9_nod32f,
-                     d32f=args.rsdx9_d32f, depth24=args.rsdx9_d24x8, palette=args.rsdx9_palette,
+                     d32f=args.rsdx9_d32f, d24fs8=args.rsdx9_d24fs8,
+                     depth24=args.rsdx9_d24x8 or args.rsdx9_nod24fs8, palette=args.rsdx9_palette,
                      tween=args.rsdx9_tween, texblend=args.rsdx9_texblend, texargs=args.rsdx9_texargs,
                      premod=args.rsdx9_premod,
                      pixel_fog=args.rsdx9_fog, lines=args.rsdx9_lines, polygon=args.rsdx9_polygon, lineaa=args.rsdx9_lineaa,
@@ -3246,7 +3255,8 @@ def playback(args, binary, path, cpu_profile=None):
                      timestamp=args.rsdx9_timestamp, index32=args.rsdx9_index32 or args.rsdx9_index32up,
                      xrgb=args.rsdx9_xrgb, unormrt=args.rsdx9_unormrt, normvs=args.rsdx9_normvs, chanvs=args.rsdx9_chanvs,
                      lockz=args.rsdx9_lockz or args.rsdx9_nod32f, d32f=args.rsdx9_d32f,
-                     depth24=args.rsdx9_d24x8, palette=args.rsdx9_palette,
+                     d24fs8=args.rsdx9_d24fs8, depth24=args.rsdx9_d24x8 or args.rsdx9_nod24fs8,
+                     palette=args.rsdx9_palette,
                      tween=args.rsdx9_tween, texblend=args.rsdx9_texblend, texargs=args.rsdx9_texargs,
                      premod=args.rsdx9_premod,
                      pixel_fog=args.rsdx9_fog, lines=args.rsdx9_lines, polygon=args.rsdx9_polygon, lineaa=args.rsdx9_lineaa, aa=args.rsdx9_aa,
@@ -3478,6 +3488,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-lineaa", action="store_true", help="test filtered single-sample Direct3D 9 lines (RS-GPU 0.8.64)")
     p.add_argument("--rsdx9-lines", action="store_true", help="test line lists, strips, LASTPIXEL and depth with Direct3D 9")
     p.add_argument("--rsdx9-fog", action="store_true", help="test Z/W pixel fog with the base Direct3D 9 probes")
+    p.add_argument("--rsdx9-d24fs8", action="store_true", help="test 20e4 depth with stencil, copy and shader Z")
+    p.add_argument("--rsdx9-nod24fs8", action="store_true", help="require D24FS8 to be unavailable, then check D24X8")
     p.add_argument("--rsdx9-d32f", action="store_true", help="test lockable float depth, transfers and shader output")
     p.add_argument("--rsdx9-nod32f", action="store_true", help="require D32F to be unavailable, then check D16 locks")
     p.add_argument("--rsdx9-lockz", action="store_true", help="test lockable D16 with the base Direct3D 9 probes")
@@ -3849,7 +3861,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d32f", "nod32f", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "fixeduv", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "zcopy1", "zcopy9", "texcopy", "rtmip", "square", "heap", "shadow", *PCF_MODES, "pcfvs", "timestamp", "index32", "index32up", "xrgb", "unormrt", "normvs", "chanvs", "fptex", "fprt", "fpmrt", "tide", "relief"):
+    for name in ("lockz", "d32f", "nod32f", "d24fs8", "nod24fs8", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "fixeduv", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "zcopy1", "zcopy9", "texcopy", "rtmip", "square", "heap", "shadow", *PCF_MODES, "pcfvs", "timestamp", "index32", "index32up", "xrgb", "unormrt", "normvs", "chanvs", "fptex", "fprt", "fpmrt", "tide", "relief"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

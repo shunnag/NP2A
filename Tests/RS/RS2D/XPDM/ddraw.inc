@@ -34,9 +34,13 @@ static DWORD APIENTRY rs_map(PDD_MAPMEMORYDATA q)
     return DDHAL_DRIVER_HANDLED;
 }
 #ifdef RS_XPDM_DDI9
-// NT5 passes D3DFMT_D32F_LOCKABLE as a FOURCC with a zero bit
-// count. It still needs four bytes per pixel in the DirectDraw heap.
-enum { D32F_LOCKABLE9 = 82 };
+// NT5 can pass floating-point depth as a FOURCC with a zero bit
+// count. Both formats still need four bytes in the DirectDraw heap.
+enum { D32F_LOCKABLE9 = 82, D24FS8_9 = 83 };
+static BOOL float_stencil9(const DDPIXELFORMAT *p)
+{
+    return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_FOURCC && p->dwFourCC == D24FS8_9;
+}
 static BOOL float_depth9(const DDPIXELFORMAT *p)
 {
     return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_FOURCC && p->dwFourCC == D32F_LOCKABLE9;
@@ -45,7 +49,7 @@ static BOOL float_depth9(const DDPIXELFORMAT *p)
 static unsigned depth_size8(const DDPIXELFORMAT *p)
 {
 #ifdef RS_XPDM_DDI9
-    if (float_depth9(p)) return 4;
+    if (float_depth9(p) || float_stencil9(p)) return 4;
 #endif
     return p->dwZBufferBitDepth / 8;
 }
@@ -53,6 +57,7 @@ static BOOL depth_format(const DDPIXELFORMAT *p)
 {
 #ifdef RS_XPDM_DDI9
     if (primary && primary->d32f && float_depth9(p)) return TRUE;
+    if (primary && primary->d24fs8 && float_stencil9(p)) return TRUE;
     if (primary && primary->d15s1 && p->dwSize == sizeof(*p) &&
         p->dwFlags == (DDPF_ZBUFFER | DDPF_STENCILBUFFER) && p->dwZBufferBitDepth == 16)
         return p->dwZBitMask == 0xfffe && p->dwStencilBitDepth == 1 && p->dwStencilBitMask == 1;
@@ -134,7 +139,7 @@ static BOOL depth_texture9(const Display *p, const DDPIXELFORMAT *fmt, DWORD cap
     return p && p->depth_textures && w && h && w <= xpdm_columns(surface_rows9(p)) &&
            h <= surface_rows9(p) && !(caps & (DDSCAPS_MIPMAP | DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE |
                                              DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM)) &&
-           (p->float_shadow || !float_depth9(fmt)) && depth_format(fmt) &&
+           !float_stencil9(fmt) && (p->float_shadow || !float_depth9(fmt)) && depth_format(fmt) &&
            (!(fmt->dwFlags & DDPF_STENCILBUFFER) || fmt->dwStencilBitDepth == 8 || p->packed_shadows);
 }
 #endif
@@ -295,7 +300,8 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
             unsigned n = xpdm_sample_count(type);
             if (!display->multisample || !n ||
 #ifdef RS_XPDM_DDI9
-                (z && float_depth9(&g->ddpfSurface)) || (n == 9 && !display->samples9) ||
+                (z && (float_depth9(&g->ddpfSurface) || float_stencil9(&g->ddpfSurface))) ||
+                (n == 9 && !display->samples9) ||
 #endif
                 (!z && !(p->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))) {
                 d->ddRVal = DDERR_INVALIDPARAMS;
@@ -419,6 +425,11 @@ static DWORD APIENTRY rs_lock(PDD_LOCKDATA d)
 {
 #ifdef RS_XPDM_DDI9
     PDD_SURFACE_LOCAL s = d->lpDDSurface;
+    if (s && s->lpGbl && (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) &&
+        (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) && float_stencil9(&s->lpGbl->ddpfSurface)) {
+        d->ddRVal = DDERR_CANTLOCKSURFACE;
+        return DDHAL_DRIVER_HANDLED;
+    }
     if (d->bHasRect && s && s->lpGbl && (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) &&
         (s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) && !(s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) &&
         (local_yuv9(s) || float_depth9(&s->lpGbl->ddpfSurface))) {
@@ -857,6 +868,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->d24x4s4 = p->d24s8 && nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_D24X4S4);
     p->d15s1 = p->d24s8 && nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_D15S1);
     p->d32f = p->d24s8 && nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_FLOAT_DEPTH);
+    p->d24fs8 = p->d24s8 && nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_D24FS8);
     p->user_clip = nd2_features(features, ND2_USER_CLIP);
     DWORD more = p->ddi9 ? p->registers[ND2_GPU_FEATURES2 / 4] : 0;
     p->vs2x = p->vs20 && nd2_features2(more, ND2_VS2X);
