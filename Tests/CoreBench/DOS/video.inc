@@ -203,6 +203,9 @@ good_table:
 	cmpb $0, OFF(do_figures)
 	je 1f
 	call figures
+1:	cmpb $0, OFF(do_dgd)
+	je 1f
+	call dgd
 1:	cmpb $0, OFF(do_charger)
 	je 1f
 	call charger
