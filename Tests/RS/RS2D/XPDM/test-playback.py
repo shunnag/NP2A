@@ -125,14 +125,15 @@ def check_ddkeys():
         else:
             raise AssertionError("accepted incomplete DirectDraw output")
     for y, x in ((16, 16), (20, 20), (20, 148), (96, 20), (96, 148), (167, 271)):
-        rows[y][x*3] ^= 1
-        try:
-            check(iter(rows), trace)
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("accepted corrupted keyed copy")
-        rows[y][x*3] ^= 1
+        for image, rgb565 in ((rows, False), (packed, True)):
+            image[y][x*3] ^= 1
+            try:
+                check(iter(image), trace, rgb565=rgb565)
+            except SystemExit as error:
+                assert f"at ({x}, {y})" in str(error) and "3 host source-key copies" in str(error)
+            else:
+                raise AssertionError("accepted corrupted keyed copy")
+            image[y][x*3] ^= 1
 
 
 check_ddkeys()

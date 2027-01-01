@@ -14,6 +14,35 @@ static IDirectDrawSurface7 *primary, *src, *dst;
 static HWND window;
 static BOOL packed;
 
+// A STATIC control repaints its white background after the mode switch.
+// Leave the single primary blit visible and keep dispatching messages.
+static LRESULT CALLBACK procedure(HWND w, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_SETCURSOR && packed) { SetCursor(NULL); return TRUE; }
+    if (msg == WM_CLOSE || (msg == WM_KEYDOWN && wp == VK_ESCAPE)) {
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(w, msg, wp, lp);
+}
+
+static void pump(DWORD duration)
+{
+    DWORD start = GetTickCount();
+    MSG msg;
+    for (;;) {
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) { PostQuitMessage((int)msg.wParam); return; }
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+        DWORD elapsed = GetTickCount() - start;
+        if (elapsed >= duration) return;
+        if (MsgWaitForMultipleObjects(0, NULL, FALSE, duration - elapsed, QS_ALLINPUT) == WAIT_FAILED) return;
+    }
+}
+
 static DWORD encode(DWORD rgb)
 {
     if (!packed) return rgb;
@@ -30,7 +59,7 @@ static void fail(unsigned step, HRESULT hr)
     TextOutA(dc, 0, 0, line, n);
     GdiFlush();
     ReleaseDC(window, dc);
-    Sleep(120000);
+    pump(120000);
     ExitProcess(step);
 }
 #define TRY(n, call) do { HRESULT result = (call); if (FAILED(result)) fail(n,result); } while (0)
@@ -100,14 +129,21 @@ void start(void)
 {
     for (const char *arg = GetCommandLineA(); *arg; ++arg)
         if (*arg == ' ' && !lstrcmpiA(arg+1, "/565")) packed = TRUE;
-    window = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_VISIBLE | WS_POPUP,
-                             16,16,W,H,NULL,NULL,NULL,NULL);
+    WNDCLASSA cls = {.lpfnWndProc = procedure, .hInstance = GetModuleHandleA(NULL),
+                     .lpszClassName = "RSKey", .hCursor = LoadCursorA(NULL, IDC_ARROW)};
+    if (!RegisterClassA(&cls)) ExitProcess(1);
+    window = CreateWindowExA(WS_EX_TOPMOST, cls.lpszClassName, "", WS_VISIBLE | WS_POPUP,
+                             16,16,W,H,NULL,NULL,cls.hInstance,NULL);
     if (!window) ExitProcess(1);
     UpdateWindow(window);
     TRY(2, DirectDrawCreateEx(NULL, (void **)&dd, &IID_IDirectDraw7, NULL));
     DWORD level = packed ? DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN : DDSCL_NORMAL;
     TRY(3, IDirectDraw7_SetCooperativeLevel(dd, window, level));
-    if (packed) TRY(27, IDirectDraw7_SetDisplayMode(dd, 640, 480, 16, 0, 0));
+    if (packed) {
+        TRY(27, IDirectDraw7_SetDisplayMode(dd, 640, 480, 16, 0, 0));
+        pump(0);
+        SetCursor(NULL);
+    }
     static DDCAPS caps;
     caps.dwSize = sizeof caps;
     TRY(4, IDirectDraw7_GetCaps(dd, &caps, NULL));
@@ -132,9 +168,14 @@ void start(void)
     if (query.dwColorSpaceLowValue != encode(A)) fail(21, query.dwColorSpaceLowValue);
     TRY(22, IDirectDrawSurface7_Blt(dst,&br,src,&crop,DDBLT_WAIT,NULL));
     visit(dst,23,TRUE);
+    if (packed) {
+        static DDBLTFX fill;
+        fill.dwSize = sizeof fill;
+        TRY(29, IDirectDrawSurface7_Blt(primary,NULL,NULL,NULL,DDBLT_WAIT|DDBLT_COLORFILL,&fill));
+    }
     RECT area = {16,16,16+W,16+H};
     TRY(26, IDirectDrawSurface7_Blt(primary,&area,dst,NULL,DDBLT_WAIT,NULL));
-    Sleep(120000);
+    pump(120000);
     IDirectDrawSurface7_Release(dst);
     IDirectDrawSurface7_Release(src);
     IDirectDrawSurface7_Release(primary);

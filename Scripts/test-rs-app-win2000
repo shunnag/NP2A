@@ -532,9 +532,16 @@ def check_dd_keys(rows, stream, *, rgb565=False):
                 if key is None or bgr(colour) != bgr(key):
                     k = 3*(left + x - 5)
                     expected[top + y - 3][k:k+3] = bgr(colour)
-    require(window == expected, "Incorrect DirectDraw key, override, BltFast or raw copy")
     commands = sum(int(m[1]) for line in stream
                    if (m := re.fullmatch(rb"RS-DD source-key=([0-9]{1,20})\n?", line)))
+    for y, (got, want) in enumerate(zip(window, expected)):
+        if got == want:
+            continue
+        offset = next(k for k in range(0, 768, 3) if got[k:k+3] != want[k:k+3])
+        actual = got[offset:offset+3][::-1].hex()
+        colour = want[offset:offset+3][::-1].hex()
+        raise SystemExit(f"Incorrect DirectDraw pixel at ({16+offset//3}, {16+y}): "
+                         f"#{actual}, expected #{colour} after {commands} host source-key copies")
     require(commands >= 3, f"Only {commands} DirectDraw source-key commands reached the host")
     return commands
 
