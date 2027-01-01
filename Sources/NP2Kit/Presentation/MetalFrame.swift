@@ -31,6 +31,7 @@ struct MetalFramePool: Sendable {
     private let device: any MTLDevice
     private let linear: Bool
     private let alignment: Int
+    private let maximumDimension: Int
     private let format: MTLPixelFormat
     private let bytesPerPixel: Int
     private let writableByGPU: Bool
@@ -45,6 +46,9 @@ struct MetalFramePool: Sendable {
         self.writableByGPU = writableByGPU
         self.device = device
         self.linear = linear
+        // The supported Macs and iOS devices allow 16K two-dimensional
+        // textures. Apple GPU family 10 raises both dimensions to 32K.
+        maximumDimension = device.supportsFamily(.apple10) ? 32_768 : 16_384
         alignment = linear ? device.minimumLinearTextureAlignment(for: format) : 1
     }
 
@@ -58,7 +62,12 @@ struct MetalFramePool: Sendable {
         return frame
     }
 
+    func supports(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= maximumDimension && height <= maximumDimension
+    }
+
     mutating func writable(width: Int, height: Int) -> MetalFrame? {
+        guard supports(width: width, height: height) else { return nil }
         if width != self.width || height != self.height {
             self.width = width
             self.height = height

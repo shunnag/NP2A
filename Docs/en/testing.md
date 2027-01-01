@@ -174,6 +174,12 @@ An offscreen `CAMetalLayer` follows display refreshes up to 120 Hz. A 120 Hz tim
 
 ### Diagnosing a black screen
 
+While the screen is black, hold Option and choose **Help → Copy Diagnostics**. Check the `[Video]` section.
+
+- `Latest published frame` shows whether the store has received a picture, whether it is all black, or whether only the one-pixel border has colour. This check runs on request and records no image or pixel values.
+- `Window presentation` is `confirmed` once Metal reports a presentation. The check restarts when the window becomes visible again. A confirmation can refer to an earlier picture.
+- Copy the report again a few seconds later. If the frame number changes, compare `refreshes`, `uploads` and `draws` under `Renderer activity` to see where updates stop. A still picture can keep the same number.
+
 Set `NP2A_TRACE_BLACK_FRAMES=1` to count the images handed to the renderer during playback. The report contains the total in `publications.total` and the number with all visible RGB components zero in `publications.black`. Row padding and the unused byte of each pixel are ignored. Leave scanning off for speed measurements.
 
 The `--presentation-window` option uses the regular window's screen view. The report sets `renderer.windowPresented` when Metal supplies a nonzero presentation time for an image. An entirely black image can pass this check.

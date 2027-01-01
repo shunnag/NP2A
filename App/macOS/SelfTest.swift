@@ -1317,6 +1317,14 @@ enum SelfTest {
             entry["settingsLoaded"] = model.settingsEditor.isLoaded && model.settingsEditor.kind == kind
             entry["dockIcon"] = dock.icon.rawValue
             entry["firstSlot"] = DriveNames.slot(model.catalog.hardDiskSlots[0])
+            // Exercise the real Help report without touching the pasteboard
+            // or adding the report's system and library details to this log.
+            let diagnostics = await Diagnostics.report(model: model)
+            let videoOK = diagnostics.contains("\nLatest published frame: #") &&
+                (model.renderer == nil || (diagnostics.contains("\nWindow presentation: ") &&
+                                          diagnostics.contains("\nRenderer activity: ")))
+            entry["videoDiagnostics"] = videoOK
+            if !videoOK { fail("\(name): missing frame or presentation diagnostics") }
             if frames < 30 { fail("\(name): \(frames) frames in 1.5 s") }
             if session.audio == nil {
                 fail("\(name): no audio output (\(session.audioError.map { String(describing: $0) } ?? "unknown"))")

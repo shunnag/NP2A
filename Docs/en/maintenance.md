@@ -116,6 +116,7 @@ Run these in order from the repository root.
 
 ```sh
 Scripts/patch-upstream --check
+Scripts/test-patch-order
 Scripts/test-ymfm
 Scripts/test-fmgen
 Scripts/check-upstream-sources
@@ -138,6 +139,7 @@ swift test
 | Check | Where to look for differences |
 | --- | --- |
 | `patch-upstream` | [Local patches](../../Patches/NP2kai/README.md#english), `NP2A-PATCHED-SOURCES` in `Package.swift` and the patched copies |
+| `test-patch-order` | [Note format](../../Patches/NP2kai/README.md#解説の書式) and [review order](../../Patches/NP2kai/review.md). Use `--notes-only` to check notes, links and review rows without a submodule checkout. |
 | `check-upstream-sources` | Upstream CMake, [Package.swift](../../Package.swift) sources and defines, [exclusions](../../Scripts/upstream-exclusions.txt), `NP2KAI_GIT_HASH` and the app's upstream version fields |
 | `gen-core-api` | C API declarations and generated function table |
 | `port-contract` | Interfaces required of the port. Regenerate [IA-32](../port-contract.txt) and [i286](../port-contract-i286.txt) without `--check` and inspect the diff. |

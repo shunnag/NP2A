@@ -152,6 +152,8 @@ struct RendererTests {
         publish(7, flip: true)
         publish(8, flip: true, id: 702)
         let desktop = publish565(to: store, width: 512, height: 8, pitch: 512, sli: false)
+        // Diagnostics see the new desktop and leave the pending flip alone.
+        #expect(store.inspectLatestFrame() == FrameInspection(sequence: 9, width: 512, height: 8, content: .nonBlack))
         #expect(store.packedFrame(newerThan: 4, presenting: true) == nil)
         let untimed: [UInt64] = [7, 0, 7]
         let first = try #require(read(4))
@@ -269,6 +271,7 @@ struct RendererTests {
         let store = FrameStore()
         for sli in [false, true] {
             let expected = publish565(to: store, width: 512, height: 129, pitch: 576, sli: sli)
+            #expect(store.inspectLatestFrame()?.content == .nonBlack)
             #expect(store.packedFrame(newerThan: 0) == nil)
             let sequence = store.withFrame(newerThan: 0) { frame in
                 #expect(Data(frame.pixels) == expected)
@@ -292,6 +295,7 @@ struct RendererTests {
             data.withUnsafeBytes { bytes in
                 reference.publish(width: width, height: height, bytesPerRow: width * 4, pixels: bytes)
             }
+            #expect(store.inspectLatestFrame() == reference.inspectLatestFrame())
             for filter in ScreenFilter.allCases {
                 renderer.filter = filter
                 copied.filter = filter

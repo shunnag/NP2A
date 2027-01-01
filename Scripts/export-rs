@@ -181,7 +181,8 @@ def export(parts, work):
                   "App/macOS/Settings/DisplayPane.swift", "App/macOS/Settings/DrivesPane.swift",
                   "App/macOS/Settings/InputPane.swift",
                   "App/macOS/Settings/DevicesPane.swift",
-                  "App/macOS/QuickStartView.swift"})
+                  "App/macOS/QuickStartView.swift", "App/macOS/Diagnostics.swift",
+                  "Docs/ja/testing.md", "Docs/en/testing.md"})
             commands = "App/macOS/AppCommands.swift"
             stage(commands, replace(read(commands), b"NP2A-RS", b"NP2A", 2))
             model = "App/macOS/AppModel.swift"

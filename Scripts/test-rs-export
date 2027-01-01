@@ -19,7 +19,7 @@ CR4_SOURCE = "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c"
 CR4_PATCH = "Patches/NP2kai/0134-rs-cr4-pages.patch"
 HOSTDRV_SOURCE = "Sources/NP2Core/patched/generic/hostdrv.c"
 HOSTDRV_PATCH = "Patches/NP2kai/0116-rs-hostdrive.patch"
-SHARED_TIP = "3ecc6b6ea3e35b5681a8bc12b326119954aba992"  # shared descriptions and note format
+SHARED_TIP = "9618abdb83a2ffebc8a590ecbb9f2f4b5d21b0fd"  # frame diagnostics and presentation fixes
 # These files already ship with the base. Changes here deserve a separate
 # review instead of quietly becoming part of a CPU import.
 SHARED = {
@@ -304,6 +304,26 @@ def main():
             shared = fixed & paths
             if label in ("core", "settings", "full"):
                 for path, expected in updates.items():
+                    # The library can inspect a frame in every build. Only app
+                    # exports contain the Help command and its testing guide.
+                    if label == "core" and path in ("App/macOS/Diagnostics.swift", "App/macOS/SelfTest.swift",
+                                                    "Docs/ja/testing.md", "Docs/en/testing.md"):
+                        require(path not in paths, "core unexpectedly included " + path)
+                        continue
+                    if path in ("App/macOS/SelfTest.swift", "Sources/NP2Kit/Presentation/MetalFrame.swift",
+                                "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift"):
+                        # RS adds playback and RGB565 handling at adjacent sites.
+                        # Check every contiguous insertion and deletion from main
+                        # without requiring its line numbers or surrounding context.
+                        body = expected[expected.index(b"@@ "):]
+                        if path == "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift":
+                            # RS can also present a brief flip superseded by a desktop update.
+                            body = body.replace(b"+        let updated = frameStore.withStoredFrame(newerThan: lastSequence)",
+                                                b"+        let updated = frameStore.withStoredFrame(newerThan: lastSequence, presenting: presenting)")
+                        edits = re.findall(rb"^(?:\+.*\n)+|^(?:-.*\n)+", body, re.M)
+                        require(edits and path in files and all(edit in files[path] for edit in edits),
+                                f"{label} lost shared changes to {path}")
+                        continue
                     require(files.get(path) == expected, f"{label} diverged from main on {path}")
                 shared.difference_update(updates)
                 check_patched_sources(files)
