@@ -24,6 +24,8 @@ N98 > RUN01.TXT
 | `/X` | Includes `/G` and tests the μPD72020 write mask. Use only on compatible hardware. Leaves the mask open and normal addressing enabled. |
 | `/L` | Includes `/G`. Draws a partial line, adds a dot without repositioning and replaces a pending command. Saves and restores the last 768 bytes of the blue plane. |
 | `/C` | **For a PC-9821 with 16 colours, EGC and 09A0h readback.** Includes `/G`, then tests the mode lock and plane protection. Restores one off-screen word per plane and leaves the charger off. The tile data and plane mask persist. |
+| `/E` | New in N98 8. **Same hardware and starting state as `/C`.** Tests CPU word transfers through the EGC. Running `/E` alone skips `/G`. Restores and rechecks 32 bytes per plane beyond 640×400 and leaves the charger off. EGC register settings persist. |
+| `/B` | New in N98 8. Includes `/C` and shares its prerequisites. Compares CPU and GDC writes in extended mode. Saves and restores the same 32 bytes per plane as `/E`. EGC register settings persist. |
 
 **Use N98 7 or later for `/C` on hardware.** Start in standard text DOS with the charger off and the EGC in compatible mode. Version 7 writes FFF0h to port 04A0h before clearing Ex, as specified by [NEC, p. 194](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=205). Earlier versions omitted that step. If Ex is already set, `/C` skips its mode and plane tests. The preceding `/G` check still changes the display mode.
 
@@ -52,6 +54,8 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | WMASK | NP2A returns `3CC33C0300C0` with the μPD72020 and `FFFFFF1F00FC` with the μPD7220. Do not rely on this for hardware detection. |
 | DDA | The partial line and following dot give `030000F00008`. The next word is `7ED9` at 2.5 MHz or `7F29` at 5 MHz, with masks `0010` then `0020`. Replacing the pending list gives `FFFF0000`. |
 | CHG | The four mode reads give `gate=06`. In blue, red, green and intensity order the TDW words are `C35AB1B10303F0F0` and the RMW words are `425AC35A431AC2DA`. |
+| EGC | NP2A shows the blue plane without prefetch (`first=C35A`), two rows with prefetch (`rows=694B2ACFBD4413F8`) and the swapped start offsets (`ctrl=2D5A3CA7`). The first mismatch gives `word` (00–3F across blue, red, green and intensity, 16 words each), `got` and `want`. [Hardware report and procedure](../upstream-reports/24-gdc-figures.md#cpu-word-transfers) |
+| BUS | Each row shows the first word followed by five CPU writes. The fourth follow-up word is `00F0` in NP2A. The program appends red `p01`, green `p02` or intensity `p03` only where they differ from blue. The DOS program reports these words without grading them. [Procedure and limits](../upstream-reports/24-gdc-figures.md#observing-gdc-writes-in-extended-mode) |
 
 N98 4 adds [fixed-disk BIOS checks](../upstream-reports/26-fixed-disk.md) with `/D`. The buffers start at physical 4 KiB boundaries. The program compares the two reads and checks that VERIFY leaves memory alone. A sample line is `HDD DA=80 B+C+HS=02000EB50811 R+V=OK END=78`. Real boards may return different error codes. The out-of-range test checks carry.
 
