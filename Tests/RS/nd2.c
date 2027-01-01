@@ -268,6 +268,85 @@ static void rendering(void)
     draw(q, 3);
 }
 
+// Put consecutive virtual image pages in reverse physical order. Every
+// request re-resolves them, even at the same virtual address and stride.
+static uint8_t *dib_page(void *ctx, uint32_t a, bool write)
+{
+    if (a < IMAGE) return page(ctx, a, write);
+    assert(!(a & (ND2_PAGE - 1)) && !write && ctx == ram);
+    if (a >= sizeof ram || a == blocked) return NULL;
+    return ram + sizeof ram - ND2_PAGE - (a - IMAGE);
+}
+
+static void bitmap_uploads(void)
+{
+    enum { W = 2560, H = 4 };
+    const unsigned widths[] = {1, 7, 64, 639, 1023, 1024, 1025, 2048, W};
+    assert(nd2_create(&device, dib_page, ram));
+    pixels = device.pixels;
+    put(8, W); put(12, 1440); put(16, 32); put(20, W*4); put(0x18, 1);
+    unsigned width, height;
+    assert(nd2_geometry(&device, &width, &height) && width == W && height == 1440);
+    for (unsigned i = IMAGE; i < sizeof ram; ++i) ram[i] = (uint8_t)sample(i, i / ND2_PAGE);
+    uint32_t q[25] = {0x10000, 100, 16, 9, 1, SURFACE, 0, 0, 0, RECT, POINT,
+                      0, BRUSH, 0, 0xcccc};
+    memcpy(ram + POINT, (int32_t[]){0, 0}, 8);
+    for (unsigned n = 0; n < sizeof widths / sizeof *widths; ++n) {
+        unsigned w = widths[n], left = W - w;
+        // Exercise both source directions and both clip representations.
+        // In the clipped cases column zero and row zero must be skipped.
+        for (unsigned layout = 0; layout < (w == W ? 4u : 12u); ++layout) {
+            unsigned clip = layout / 4, skip = clip != 0;
+            int pitch = 4 * (int)(w + skip) + (layout & 2 ? 13 : 0);
+            int stride = layout & 1 ? -pitch : pitch;
+            int base = IMAGE + (layout & 2 ? ND2_PAGE - 5 : 0);
+            int scan0 = base + (stride < 0 ? (H - 1 + (int)skip) * pitch : 0);
+            int scan = scan0 + (int)skip * (stride + 4);
+            uint32_t b[13] = {0, 0, 0, 0, w + skip, H + skip, pitch * (H + skip),
+                              base, scan0, (uint32_t)stride, 0, 6, 0};
+            memcpy(ram + SURFACE, b, sizeof b);
+            memcpy(ram + RECT, (int32_t[]){(int)(left - skip), (int)(1 - skip), W, H+1}, 16);
+            q[1] = clip == 2 ? 132 : 100;
+            q[19] = clip;
+            q[20] = clip == 2 ? 2 : 0;
+            q[21] = left; q[22] = 1; q[23] = W; q[24] = H + 1;
+            if (clip == 2) {
+                // The second area is invisible. Only one survives clipping.
+                memcpy(ram + PACKET + 100, q + 21, 16);
+                memcpy(ram + PACKET + 116, (int32_t[]){0, H+1, W, H+2}, 16);
+            }
+            memset(pixels, 0x5c, 4 * W * (H + 2));
+            device.dirty = false;
+            device.written = device.changed_end = 0;
+            device.changed_start = ND2_SIZE;
+            device.texture_epoch = 12;
+            // Refuse the last row, including its final partial page.
+            unsigned last = scan + (H - 1) * stride;
+            blocked = (stride < 0 ? last : last + 4*w - 1) & ~(ND2_PAGE - 1u);
+            draw(q, ND2_UNSUPPORTED);
+            for (unsigned i = 0; i < W * (H + 2); ++i) assert(pixels[i] == 0x5c5c5c5cu);
+            assert(!device.dirty && !device.written && !device.changed_end && device.texture_epoch == 12);
+            blocked = UINT32_MAX;
+            draw(q, ND2_OK);
+            assert(device.dirty && !device.texture_epoch && device.changed_start == 4 * W);
+            assert(device.changed_end == 4 * W * (H + 1) && device.written == device.changed_end);
+            const uint8_t *out = (const uint8_t *)pixels;
+            for (unsigned row = 0; row < H + 2; ++row) for (unsigned x = 0; x < W * 4; ++x) {
+                uint8_t value = 0x5c;
+                if (row && row <= H && x >= 4 * left) {
+                    unsigned a = scan + ((int)row - 1) * stride + x - 4 * left;
+                    unsigned offset = a % ND2_PAGE;
+                    value = dib_page(ram, a - offset, false)[offset];
+                }
+                assert(out[row * W * 4 + x] == value);
+            }
+        }
+    }
+    nd2_destroy(&device);
+    memset(ram, 0, sizeof ram);
+    puts("GDI DIB uploads: 100 clipped, top-down/bottom-up, split-page and late failure cases OK");
+}
+
 static void regions(void)
 {
     uint32_t q[25] = {0x10000, 100 + 4*16, 16, 11, 1, SURFACE, 0, 0, 0, RECT, POINT,
@@ -3418,6 +3497,7 @@ static void submit_commands(void)
 
 int main(void)
 {
+    bitmap_uploads();
     assert(nd2_create(&device, page, ram));
     pixels = device.pixels;
     transport();

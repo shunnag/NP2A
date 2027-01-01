@@ -87,6 +87,18 @@ DirectDraw は約 79% でした。2 CPU では総合点が 5,148 に伸びる一
 増設後の実機 1 台の事例であり、標準仕様の代表値ではありません。
 実機と仮想ディスクのストレージ、OS のキャッシュ状態、動画出力方式も異なります。
 
+### BitBlt の比較で注意する点
+
+[NP21/W rev108β8 のソース](https://simk98.github.io/np21w/download.html)では、
+`wab/npdisp2k/npdisp_w2k_blt.cpp` の `npdisp_w2k_bltValidateMemoryAddresses` で
+画面にコピーする前に転送元のページを検査します。`npdisp_w2k.cpp` の
+`npdisp_w2k_guestReadStrided` は読み出しに成功すると、転送バイト数を 64 で割った
+整数分を `CPU_REMCLOCK` から引きます。
+RS の [DIB 転送](windows2000-nd2.md#windows-のメモリから画面へのコピー)には
+同じ転送量に比例するゲスト側のクロック消費がありません。
+従って 6,024 と 3,872 の差にはゲストでの時間の扱いも影響し得ます。
+この比から Mac での処理時間の短縮率を計算することはできません。
+
 ## CrystalMark Retro
 
 | 表示環境 | CPU 数 | 実行 | テキスト | スクエア | サークル | イメージ |

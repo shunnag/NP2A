@@ -342,15 +342,48 @@ static bool vram_valid(const Bitmap *b, unsigned base)
            !(b->stride & 3) && (uint64_t)b->stride * b->height <= ND2_APERTURE - base;
 }
 
+static bool bitmap_view(ND2 *d, uint32_t address, Bitmap *b, int64_t x, int64_t y,
+                        unsigned w, unsigned h, bool ddb)
+{
+    return fetch(d, address, b, sizeof(*b)) && (ddb ? ddb_valid(b) : !b->type && b->format == 6) &&
+           b->scan0 && b->stride && x >= 0 && y >= 0 && x + w <= b->width && y + h <= b->height;
+}
+
+// A screen SRCCOPY can read ordinary RAM directly. The page callback
+// exposes no VRAM, and the mappings stay live for this MMIO transaction.
+// Resolve every page before writing anything, including the last split
+// row. Neither a new page walk nor a second image copy is then needed.
+static bool upload_bitmap(ND2 *d, const Bitmap *b, int64_t x, int64_t y,
+                          unsigned w, unsigned h, uint32_t *dst, unsigned pitch)
+{
+    const unsigned bytes = w * 4;
+    unsigned parts = (bytes + ND2_PAGE - 1) / ND2_PAGE;
+    if (!reserve(d, h * parts * (sizeof(Span) / 4))) return false;
+    Span *spans = (Span *)d->scratch, *next = spans;
+    for (unsigned row = 0; row < h; ++row) {
+        int64_t p = (int64_t)b->scan0 + (y + row) * b->stride + 4 * x;
+        if (p <= 0 || p > UINT32_MAX - (bytes - 1)) return false;
+        for (unsigned off = 0; off < bytes; off += ND2_PAGE) {
+            unsigned n = bytes - off;
+            if (!map(d, next++, (uint32_t)p + off, n < ND2_PAGE ? n : ND2_PAGE, false))
+                return false;
+        }
+    }
+    next = spans;
+    for (unsigned row = 0; row < h; ++row) {
+        for (unsigned off = 0; off < bytes; off += ND2_PAGE)
+            receive(*next++, dst + row * pitch + off / 4);
+    }
+    return true;
+}
+
 // Copy only visible source pixels, including bottom-up bitmaps. No
 // destination byte is changed when a later source row cannot be mapped.
 static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, unsigned h,
                    unsigned offset, bool ddb, unsigned vram)
 {
     Bitmap b;
-    if (!fetch(d, address, &b, sizeof(b)) || (ddb ? !ddb_valid(&b) : b.type || b.format != 6) ||
-        !b.scan0 || !b.stride || x < 0 || y < 0 || x + w > b.width || y + h > b.height ||
-        !reserve(d, offset + w * h)) return false;
+    if (!bitmap_view(d, address, &b, x, y, w, h, ddb) || !reserve(d, offset + w * h)) return false;
     if (vram) {
         if (!d->vram || !ddb || !vram_valid(&b, vram)) return false;
         const uint8_t *src = (const uint8_t *)d->pixels + vram + y * b.stride + 4 * x;
@@ -627,6 +660,13 @@ static unsigned blit(ND2 *d)
                 // that another rectangle is about to overwrite.
                 for (unsigned row = 0; row < h; ++row)
                     memcpy(d->scratch + used + row*w, src + row*screen_width, w*4);
+            } else if (!dst_ddb && !src_ddb && count == 1 && rop == 0xcc && 4 * w >= sizeof(Span)) {
+                Bitmap b;
+                uint32_t *dst = d->pixels + box.top * width + box.left;
+                if (!bitmap_view(d, q.src, &b, sx, sy, w, h, false) ||
+                    !upload_bitmap(d, &b, sx, sy, w, h, dst, width)) return UNSUPPORTED;
+                touched(d, box.top * width * 4, box.bottom * width * 4);
+                return OK;
             } else if (!bitmap(d, q.src, sx, sy, w, h, used, src_ddb, src_base)) return UNSUPPORTED;
             used += w*h;
         }
