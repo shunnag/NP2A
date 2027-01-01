@@ -371,6 +371,7 @@ static BOOL check(unsigned pass)
 #include "square.inc"
 #include "shadow.inc"
 #include "pair565.inc"
+#include "pairaa.inc"
 #include "heap.inc"
 
 static BOOL mode(IDirect3D9 *api)
@@ -523,6 +524,7 @@ static BOOL mode(IDirect3D9 *api)
     if (xrgb_test && bits == 32 && !xrgb_mode(api)) return FALSE;
     if (rtmip_test) return rtmip_mode();
     if (heap_test) return heap_mode();
+    if (pairaa_test) return pairaa_mode(api);
     if (pair565_test) return pair565_mode();
     if (shadow_test) return shadow_mode();
     if (pcf_test) return pcf_mode();
@@ -939,6 +941,12 @@ static BOOL run(IDirect3D9 *api)
         pump(TRUE);
 #endif
     }
+    if (pairaa_test) {
+        if (frames != 6 || samples != 6096384) return fail("Incomplete packed samples");
+#ifdef RS9_HOLD_LAST
+        pump(TRUE);
+#endif
+    }
     if (pair565_test) {
         if (frames != 6 || samples != 28313088) return fail("Incomplete shadow pairs");
 #ifdef RS9_HOLD_LAST
@@ -1290,6 +1298,10 @@ void start(void)
             heap_test = TRUE;
             software = !lstrcmpiA(p+1, "/heapsw");
         }
+        if (!lstrcmpiA(p+1, "/pairaa") || !lstrcmpiA(p+1, "/pairaasw")) {
+            pairaa_test = TRUE;
+            software = !lstrcmpiA(p+1, "/pairaasw");
+        }
         if (!lstrcmpiA(p+1, "/pair565") || !lstrcmpiA(p+1, "/pair565sw")) {
             pair565_test = TRUE;
             software = !lstrcmpiA(p+1, "/pair565sw");
@@ -1494,6 +1506,8 @@ void start(void)
     if (heap_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "128 and 160 MiB, dynamic textures, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");
+    else if (pairaa_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+        "R5G6B5 samples, D16/D24S8/D24X8, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (pair565_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "R5G6B5 and D24X8 textures, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (shadow_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"

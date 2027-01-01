@@ -1311,6 +1311,14 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         mask9 = (q.cards & RS8_AA9_MASK) >> RS8_AA9_SHIFT;
         q.cards &= ~RS8_AA9_MASK;
     }
+    // Keep the scanout mode untouched. A separate packet version is
+    // required so a full clear can switch formats without an XPDM_BIND.
+    bool aa565 = q.version == RS8_VERSION_AA565;
+    if (aa565) {
+        if (pair || super || d->state.active != ND2_XRGB || !(q.op & (RS8_AA2 | RS8_AA4 | RS8_AA9)))
+            return ND2_INVALID;
+        q.version = RS8_VERSION;
+    }
     if (!rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
     bool clipped = (q.op & RS8_SCISSOR) != 0;
     bool gather = (q.op & RS8_GATHER) != 0;
@@ -1378,7 +1386,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         unsigned mask = rs8_sample_mask(r.aa);
         if (!samples || samples > d->gpu_capacity || (samples == 9 && !d->banks9) ||
             pair || multi || !d->gpu || !nd2_paged(d->state.active) ||
-            (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565) ||
+            (q.version == RS8_VERSION) != (aa565 || d->state.active == ND2_RGB565) ||
+            (drawing && d->gpu_aa565 != aa565) ||
             (samples == 2 && (r.aa & RS8_AA4)) || (mask >> samples) ||
             (drawing ? (!super && q.style.z > 1) || d->gpu_samples != samples :
                        q.op != RS8_CLEAR || (mask && !tbuffer) || (r.aa & RS8_AA_CENTER))) return ND2_INVALID;
@@ -1412,7 +1421,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if (((alpha && !fp) || srgb) && (pair || q.version != RS8_VERSION_XRGB || d->state.active == ND2_RGB565 ||
                            (!drawing && q.op != RS8_CLEAR))) return ND2_INVALID;
     if (packed && (pair || !d->gpu || (drawing ? !extended : q.op != RS8_CLEAR) ||
-                   (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565))) return ND2_INVALID;
+                   (q.version == RS8_VERSION) != (aa565 || d->state.active == ND2_RGB565))) return ND2_INVALID;
     if ((gather || separate || output || extended) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
     if (planes && (!extended || q.op == RS8_DRAW || q.op == RS8_DUAL ||
                    q.op == RS8_ENV || q.op == RS8_TRIPLE)) return ND2_INVALID;
@@ -1600,7 +1609,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
         // A new sample layout needs a bind or a complete clear. A
         // partial first clear would expose pixels from an older target.
-        if (((samples && samples != d->gpu_samples) || layout != d->gpu_layout) &&
+        if (((samples && samples != d->gpu_samples) || aa565 != d->gpu_aa565 || layout != d->gpu_layout) &&
             (!(q.clear & 1) || q.clear > 7 || (packed && q.clear != (depth_only ? 3u : 7u)) || q.left || q.top ||
              q.right != q.width || q.bottom != q.height ||
              (tbuffer && rs8_sample_mask(r.aa) != (1u << samples) - 1))) return ND2_INVALID;
@@ -1615,6 +1624,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             rs8_clear(&next);
         }
         d->gpu_samples = samples;
+        d->gpu_aa565 = aa565;
         d->gpu_layout = layout;
         if (multi) rs8_clear_extra(&attachments, &q, q.version == RS8_VERSION_XRGB, linear);
         break;

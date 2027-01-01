@@ -265,7 +265,8 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
             }
             bytes = 2;
         } else if (!tex && !z && display->fp_targets && local_target_bytes9(local_format(display, p))) {
-            if (sample_type8(p) || (p->ddsCaps.dwCaps & DDSCAPS_FLIP)) {
+            if ((sample_type8(p) && (local_format(display, p) != RS8_565 || !samples565_9())) ||
+                (p->ddsCaps.dwCaps & DDSCAPS_FLIP)) {
                 d->ddRVal = DDERR_INVALIDPIXELFORMAT;
                 return DDHAL_DRIVER_HANDLED;
             }

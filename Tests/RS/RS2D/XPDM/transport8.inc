@@ -31,7 +31,8 @@ static BOOL send8(Frame *f, unsigned op)
     DWORD z = q->style.z;
     if (!f->target.depth) q->style.z = 0;
 #ifdef RS_XPDM_DDI9
-    unsigned cards = q->cards;
+    unsigned cards = q->cards, version = q->version;
+    if ((op & RS8_AA) && f->fp_target == RS8_565) q->version = RS8_VERSION_AA565;
     q->cards = rs8_sample_cards(op, cards, f->sample_mask);
     if ((op & RS8_D24S8) && f->packed_depth == SURFACE_D32F) q->cards |= RS8_FLOAT_DEPTH;
     if ((op & RS8_D24S8) && f->packed_depth == SURFACE_D32) q->cards |= RS8_D32;
@@ -44,6 +45,7 @@ static BOOL send8(Frame *f, unsigned op)
     BOOL ok = packet8(primary->registers, RS8_COMMAND, q);
 #ifdef RS_XPDM_DDI9
     q->cards = cards;
+    q->version = version;
 #endif
     if (ok && (op & RS8_COUNT_SAMPLES)) f->samples += primary->registers[13];
     q->style.z = z;

@@ -253,7 +253,7 @@ static void rs8_exchange_glide(ND2 *d, const XpdmTarget *t, unsigned n, bool dep
 static void rs8_transfer_samples(ND2 *d, XpdmSamples m, unsigned high)
 {
     const XpdmTarget *t = &m.target;
-    unsigned n = m.samples, bytes = d->state.active == ND2_RGB565 ? 2 : 4;
+    unsigned n = m.samples, bytes = t->format == XPDM_XRGB ? 4 : 2;
     bool packed = t->version == XPDM_VERSION_AA_D24S8;
     bool store = t->code == XPDM_STORE;
     uint8_t *ram = (uint8_t *)d->pixels;
@@ -293,6 +293,7 @@ static void rs8_transfer_samples(ND2 *d, XpdmSamples m, unsigned high)
         if (d->written < high) d->written = high;
     } else {
         d->gpu_samples = n;
+        d->gpu_aa565 = t->format == RS8_565;
         d->gpu_layout = ND2_GPU_STANDARD;
         d->gpu_used = true;
     }
@@ -309,11 +310,15 @@ static unsigned rs8_exchange_samples(ND2 *d, unsigned op, const XpdmTarget *t, u
         t->size != sizeof m || !nd2_request(d, &m, sizeof m) ||
         memcmp(t, &m.target, sizeof *t)) return ND2_INVALID;
     unsigned n = m.samples, bytes = d->state.active == ND2_RGB565 ? 2 : 4;
+    bool aa565 = t->format == RS8_565;
+    // A typed attachment uses heap storage for its resolved image and
+    // every sample. It cannot be presented or cover any byte of scanout.
+    if (aa565 && (d->state.active != ND2_XRGB || m.present)) return ND2_INVALID;
     bool packed = t->version == XPDM_VERSION_AA_D24S8;
     bool store = op == XPDM_STORE;
     if ((n != 2 && n != 4 && n != 9) || n > d->gpu_capacity || (n == 9 && !d->banks9) ||
-        (store && d->gpu_samples != n) ||
-        m.present > (unsigned)store || t->format != (bytes == 2 ? XPDM_565 : XPDM_XRGB) ||
+        (store && (d->gpu_samples != n || d->gpu_aa565 != aa565)) ||
+        m.present > (unsigned)store || (!aa565 && t->format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) ||
         (t->depth ? m.z_rows < t->height || m.z_rows > 768 : packed || t->z_pitch || m.z_rows))
         return ND2_INVALID;
 
@@ -323,12 +328,12 @@ static unsigned rs8_exchange_samples(ND2 *d, unsigned op, const XpdmTarget *t, u
     for (unsigned k = 0; k < (t->depth ? 3u : 2u); ++k) {
         bool z = k == 2;
         CopyRequest p = {z && packed ? XPDM_VERSION_D24S8 : XPDM_VERSION, sizeof p,
-                         z ? XPDM_Z : t->format, 1, z ? t->depth : k ? m.color : t->base,
+                         z ? XPDM_Z : aa565 ? XPDM_565 : t->format, 1, z ? t->depth : k ? m.color : t->base,
                          z ? t->z_pitch : t->pitch, t->width, z ? m.z_rows : t->height};
-        if (!valid_copy(&p, k ? XPDM_HEAP : 0, XPDM_BYTES)) return ND2_INVALID;
+        if (!valid_copy(&p, k || aa565 ? XPDM_HEAP : 0, XPDM_BYTES)) return ND2_INVALID;
         unsigned rows = p.height * (k ? xpdm_sample_planes(n) : 1);
         if (rows > (XPDM_BYTES - p.base) / p.pitch ||
-            !xpdm_hidden(p.code, p.base, p.pitch, p.width, rows, w, h, d->scan_base, bytes))
+            !xpdm_hidden(aa565 ? XPDM_Z : p.code, p.base, p.pitch, p.width, rows, w, h, d->scan_base, bytes))
             return ND2_INVALID;
         first[k] = p.base;
         end[k] = p.base + rows * p.pitch;

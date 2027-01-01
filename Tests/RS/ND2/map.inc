@@ -321,7 +321,7 @@ __attribute__((visibility("default"))) int nd2_banks_test(int present, int resum
     return 1;
 }
 
-__attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int layout, int resume)
+__attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int layout, int packed_ms, int resume)
 {
     unsigned active = count == 1 ? 0 : count;
     unsigned words = layout == 2 ? 2048*2048 : layout ? ND2_GPU_MAX_WORDS : ND2_GPU_WORDS;
@@ -348,9 +348,11 @@ __attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int l
     CPU_ADRSMASK = mask;
     if (resume) {
         VERIFY(rs_nd2.gpu_used && rs_nd2.gpu_samples == active && rs_nd2.gpu_layout == (ND2Layout)layout);
+        VERIFY(rs_nd2.gpu_aa565 == !!packed_ms);
     } else {
         rs_nd2.gpu_used = true;
         rs_nd2.gpu_samples = active;
+        rs_nd2.gpu_aa565 = !!packed_ms;
         rs_nd2.gpu_layout = (ND2Layout)layout;
     }
     // Distinguish every plane and its first and last colour/depth words.

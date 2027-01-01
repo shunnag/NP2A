@@ -417,6 +417,10 @@ static BOOL depth_copy9(Frame *f, const Surface8 *dst, const BYTE *p)
 // be adjacent. Check all planes before the first write.
 static BOOL sample_span9(const Surface8 *s, unsigned n, unsigned bytes)
 {
+#ifdef RS_XPDM_UNORM_TARGETS
+    // In a typed rectangle 'bits' contains a format code, not a width.
+    if (s->fp) bytes = rs8_target_bytes(s->fp);
+#endif
     if (!n || s->plain || !heap_valid(s->sample_base, s->width, s->height, s->pitch, bytes)) return FALSE;
     unsigned size = s->pitch * s->height;
     n = xpdm_sample_planes(n);
@@ -495,7 +499,8 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
     ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_FILL, f->target.rgb565 ? 16u : 32u,
                  w, h, 0, plane9(dst,b), {0}};
     if (dst->fp) {
-        if (!f->fp_targets || dst->sample_type || !target_bytes9(f, dst->fp)) return FALSE;
+        if (!f->fp_targets || invalid_samples9(f, dst) ||
+            !target_bytes9(f, dst->fp)) return FALSE;
         q.version = ND2_RECT_FLOAT;
         q.bits = dst->fp;
     }
@@ -558,7 +563,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
 #ifndef RS_XPDM_OPAQUE_BLIT
         src->alpha != dst->alpha ||
 #endif
-        src->fp != dst->fp || (src->fp && src->sample_type) ||
+        src->fp != dst->fp || (src->fp && invalid_samples9(f, src)) ||
         !crop9(&a, p+4, src->width, src->height)) return FALSE;
 #ifdef RS_XPDM_OPAQUE_BLIT
     if (src->alpha != dst->alpha) {

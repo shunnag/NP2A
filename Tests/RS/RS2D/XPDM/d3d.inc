@@ -475,6 +475,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->opaque_blit = primary->opaque_blit;
         owner->unorm_targets = unorm_targets9();
         owner->offscreen565 = !rgb565 && offscreen565_9();
+        owner->samples565 = owner->offscreen565 && samples565_9();
         owner->mrt = primary->mrt;
         owner->fp_targets = primary->fp_targets;
         owner->tall_targets = primary->tall_targets;

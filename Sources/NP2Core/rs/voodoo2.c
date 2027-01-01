@@ -340,6 +340,7 @@ void rs_v2_destroy(void)
     free(rs_nd2.banks8);
     rs_nd2.banks8 = NULL;
     rs_nd2.gpu_capacity = rs_nd2.gpu_samples = 0;
+    rs_nd2.gpu_aa565 = false;
     rs_nd2.gpu_warm = NULL;
     rs_nd2.gpu_finish = NULL;
     rs_nd2.gpu_used = false;

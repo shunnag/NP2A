@@ -88,6 +88,12 @@ static BOOL offscreen565_9(void)
            nd2_features8(primary->registers[ND2_GPU_FEATURES8 / 4], ND2_OFFSCREEN_565);
 }
 
+static BOOL samples565_9(void)
+{
+    return offscreen565_9() && primary->multisample &&
+           nd2_features9(primary->registers[ND2_GPU_FEATURES9 / 4], ND2_OFFSCREEN_565_MS);
+}
+
 static unsigned local_target_bytes9(unsigned format)
 {
     if (format == RS8_565 && !offscreen565_9()) return 0;

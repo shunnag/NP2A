@@ -1604,6 +1604,10 @@ static void fp_rectangles(void)
     assert(get(ND2_GPU_FEATURES7) == 0 && !nd2_features7(0xffffffffu, ND2_DEPTH_TEXTURES));
     assert(!nd2_features7(ND2_FEATURE_TAG6 | ND2_DEPTH_TEXTURES, ND2_DEPTH_TEXTURES));
     assert(!get(ND2_GPU_FEATURES8));
+    assert(!get(ND2_GPU_FEATURES9));
+    assert(!nd2_features9(0xffffffffu, ND2_OFFSCREEN_565_MS));
+    assert(!nd2_features9(ND2_FEATURE_TAG8 | 0xffff, ND2_OFFSCREEN_565_MS));
+    assert(!nd2_features9(ND2_FEATURE_TAG9, ND2_OFFSCREEN_565_MS));
     assert(!nd2_features8(0xffffffffu, ND2_D24FS8_MS));
     assert(!nd2_features8(ND2_FEATURE_TAG7 | 0xffff, ND2_D24FS8_MS));
     assert(!nd2_features8(ND2_FEATURE_TAG8, ND2_D24FS8_MS));
@@ -1615,6 +1619,10 @@ static void fp_rectangles(void)
     static const unsigned f32[] = {0xbf000000,0x3fc00000,0x3f400000,0x3e800000};
     uint8_t *src = (uint8_t *)pixels + A, *dst = (uint8_t *)pixels + B;
     assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_OFFSCREEN_565));
+    assert(!get(ND2_GPU_FEATURES9));
+    device.gpu_capacity = 4;
+    assert(nd2_features9(get(ND2_GPU_FEATURES9), ND2_OFFSCREEN_565_MS));
+    device.gpu_capacity = 0;
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 0x7fff, ND2_OFFSCREEN_565));
     // Offscreen R5G6B5 uses texture ID 1 even on a 32-bit desktop.
     // Average 2 x 2 primaries at native precision, rounding half up.
@@ -1851,6 +1859,48 @@ static void depth_rectangles(void)
     }
     q.target.base = 0;
     assert(rectangle(q) == ND2_INVALID);
+    // A 9x R5G6B5 attachment in XRGB mode uses three independent
+    // banks. A paired copy preserves differences, a fill broadcasts.
+    ND2Rect rgb = {ND2_RECT_FLOAT, sizeof rgb, ND2_RECT_COPY | ND2_RECT_PAIR9, 1, 3, 3, 0,
+                   {B, 64, W, H, 1, 1}, {A, 60, W, H, 2, 2}};
+    for (unsigned bank = 0; bank < 3; ++bank) {
+        uint8_t *page = bank ? device.banks9->data[bank-1] : (uint8_t *)pixels;
+        memset(page+B, 0xdd, SIZE);
+        for (unsigned i = 0; i < SIZE; ++i) page[A+i] = original[i] ^ (bank*31);
+    }
+    assert(rectangle(rgb) == ND2_OK);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            rgb.operation = ND2_RECT_FILL | ND2_RECT_REPEAT9;
+            rgb.color = 0x10817ff9;
+            assert(rectangle(rgb) == ND2_OK);
+        }
+        for (unsigned bank = 0; bank < 3; ++bank) {
+            const uint8_t *page = bank ? device.banks9->data[bank-1] : (uint8_t *)pixels;
+            memset(expected, 0xdd, SIZE);
+            for (unsigned y = 0; y < 3; ++y) {
+                uint8_t *out = expected + (y+1)*64 + 2;
+                if (pass) memcpy(out, (uint16_t[]){0x83ff, 0x83ff, 0x83ff}, 6);
+                else memcpy(out, page+A+(y+2)*60+4, 6);
+            }
+            assert(!memcmp(page+B, expected, SIZE));
+        }
+        ND2Rect bad = rgb;
+        bad.bits = 32;
+        assert(rectangle(bad) == ND2_INVALID);
+        bad = rgb;
+        bad.operation |= ND2_RECT_PAIR9 | ND2_RECT_REPEAT9;
+        assert(rectangle(bad) == ND2_INVALID);
+        device.state.active = ND2_RGB565;
+        assert(rectangle(rgb) == ND2_INVALID);
+        device.state.active = ND2_XRGB;
+    }
+    rgb.version = ND2_RECT_FLOAT_TEXTURE;
+    rgb.operation = ND2_RECT_COPY | ND2_RECT_PAIR9;
+    assert(rectangle(rgb) == ND2_INVALID);
+    rgb.operation = ND2_RECT_COPY | ND2_RECT_REPEAT9;
+    assert(rectangle(rgb) == ND2_OK);
+    for (unsigned k = 0; k < 2; ++k) assert(!memcmp(device.banks9->data[k]+B, dst, SIZE));
     // A 2K scaled blit needs all 2048 horizontal taps. Four white
     // neighbours also exercise the largest rounded accumulation.
     enum { SIDE = 2048, BASE = 16 << 20 };

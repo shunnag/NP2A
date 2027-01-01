@@ -1025,6 +1025,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_GPU
     BOOL multi = f->extra_bound && op == RS8_PS20_DRAW;
     BOOL fp = f->fp_target || (multi && f->fp_bound);
+#ifdef RS_XPDM_UNORM_TARGETS
+    if (f->sampling.type && f->fp_target == RS8_565) fp = FALSE;
+#endif
     if (fp && !multi && f->extra_bound) {
         // A fixed-function draw has no secondary outputs. The next
         // command reconstructs the active set from its surface handles.

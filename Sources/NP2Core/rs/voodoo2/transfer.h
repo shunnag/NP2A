@@ -196,6 +196,7 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     } else {
         d->gpu_used = true;
         d->gpu_samples = samples;
+        d->gpu_aa565 = false;
         d->gpu_layout = layout;
     }
     return ND2_OK;

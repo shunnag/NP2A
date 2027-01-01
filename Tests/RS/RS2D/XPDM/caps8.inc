@@ -10,6 +10,15 @@ _Static_assert(sizeof(D3DCAPS8) == 212 && sizeof(DDPIXELFORMAT) == 32, "NT5 DX8 
 static const D3DNTHALDEVICEDESC_V1 *legacy8;
 
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_DDI9
+// R5G6B5 can flip in a native 16-bit mode. On the 32-bit desktop
+// both the blt mask and the quality query require separate planes.
+static BOOL sample_blt9(DWORD format)
+{
+    return format != 23 || primary->bpp != 32 || samples565_9();
+}
+#endif
+
 static BOOL sample_format8(DWORD format)
 {
     if (!primary || !primary->multisample) return FALSE;
@@ -101,8 +110,12 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
 #ifdef RS_XPDM_GPU
     case 0x16: { // DD_MULTISAMPLEQUALITYLEVELSDATA
         if (expected < 28 || !sample_format8(args[4])) return FALSE;
+#ifdef RS_XPDM_DDI9
+        // DDNT_MULTISAMPLEQUALITYLEVELSDATA stores bFlip in bit 0.
+        if (!(args[5] & 1) && !sample_blt9(args[4])) return FALSE;
+#endif
         unsigned kind = args[5] >> 1;
-        // Both flip and blit presentation use the same resolve. Two
+        // Supported flip and blit modes use the same resolve. Two
         // NONMASKABLE qualities select the same patterns as 2x and 4x.
         args[6] = kind == 1 ? 2 : kind == 2 || kind == 4;
 #ifdef RS_XPDM_DDI9
@@ -548,6 +561,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             if (primary->samples9) f.MultiSampleCaps.wFlipMSTypes |= 1u << 8;
 #endif
             f.MultiSampleCaps.wBltMSTypes = f.MultiSampleCaps.wFlipMSTypes;
+#ifdef RS_XPDM_DDI9
+            if (!sample_blt9(f.dwFourCC)) f.MultiSampleCaps.wBltMSTypes = 0;
+#endif
         }
 #endif
         vertex_copy8(args + 5, &f, sizeof f);

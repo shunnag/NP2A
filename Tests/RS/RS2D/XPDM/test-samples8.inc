@@ -459,8 +459,11 @@ static void check_samples8(ND2 *d)
     unsigned features8 = nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4);
     assert(nd2_features8(features8, ND2_D32 | ND2_D32_SHADOW));
     assert(!nd2_features8(features8, ND2_D24FS8_MS));
+    assert(!nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES9, 4));
     d->gpu_capacity = 4;
     assert(nd2_features8(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4), ND2_D24FS8_MS));
+    assert(nd2_features9(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES9, 4), ND2_OFFSCREEN_565_MS));
+    assert(!nd2_features9(features8, ND2_OFFSCREEN_565_MS));
     assert(issue8(d, &q, RS8_CLEAR | RS8_AA9) == ND2_INVALID);
     assert(!nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_MULTISAMPLE9));
     d->gpu_capacity = 9;
@@ -566,12 +569,13 @@ static void check_samples8(ND2 *d)
             memcpy(vm->pages[1] + 0x201, v, sizeof v);
         }
     }
-    for (unsigned wide = 0; wide < 2; ++wide) for (unsigned pattern = 0; pattern < 3; ++pattern) {
+    for (unsigned mode = 0; mode < 3; ++mode) for (unsigned pattern = 0; pattern < 3; ++pattern) {
         unsigned n = counts[pattern];
-        d->state.active = wide ? ND2_XRGB : ND2_RGB565;
-        XpdmSamples m = {{XPDM_VERSION_AA_D24S8, sizeof m, 0, wide ? XPDM_XRGB : XPDM_565,
+        bool mixed = mode == 1, wide = mode == 2;
+        d->state.active = mode ? ND2_XRGB : ND2_RGB565;
+        XpdmSamples m = {{XPDM_VERSION_AA_D24S8, sizeof m, 0, mixed ? RS8_565 : wide ? XPDM_XRGB : XPDM_565,
                           XPDM_HEAP, 40, XPDM_HEAP+4096, 36, 8, 8}, n, XPDM_HEAP+1024, 10, 0};
-        q.version = wide ? RS8_VERSION_XRGB : RS8_VERSION;
+        q.version = mixed ? RS8_VERSION_AA565 : wide ? RS8_VERSION_XRGB : RS8_VERSION;
         q.clear = 7;
         q.clear_stencil = 73;
         q.background = 0xff39ae76;
@@ -583,7 +587,39 @@ static void check_samples8(ND2 *d)
         fp.cards = 1 | RS8_D24FS8;
         fp.clear = 7;
         fp.clear_z = 0x3f800000;
-        assert(issue8(d, &fp, clear) == ND2_OK);
+        assert(issue8(d, &fp, clear) == ND2_OK && d->gpu_aa565 == mixed);
+        if (mixed) {
+            XpdmSamples bad = m;
+            bad.present = 1;
+            assert(samples_request(d, XPDM_STORE, bad) == ND2_INVALID);
+            bad = m;
+            bad.target.format = XPDM_XRGB;
+            assert(samples_request(d, XPDM_STORE, bad) == ND2_INVALID);
+            bad = m;
+            bad.target.pitch = 12;
+            assert(samples_request(d, XPDM_BIND, bad) == ND2_INVALID);
+            assert(samples_request(d, XPDM_STORE, bad) == ND2_INVALID);
+            // The second half of the displayed XRGB page would appear
+            // hidden if scanout were incorrectly counted as two bytes.
+            d->scan_base = XPDM_HEAP;
+            bad = m;
+            bad.target.base = XPDM_HEAP + 640*480*3;
+            bad.color = bad.target.base + 1024;
+            bad.target.depth = bad.target.base + 4096;
+            assert(samples_request(d, XPDM_BIND, bad) == ND2_INVALID);
+            assert(samples_request(d, XPDM_STORE, bad) == ND2_INVALID);
+            d->scan_base = 0;
+            RS8Packet other = q;
+            other.version = RS8_VERSION_XRGB;
+            other.left = 1;
+            assert(issue8(d, &other, clear) == ND2_INVALID);
+            assert(issue8(d, &other, RS8_DRAW | flags[pattern]) == ND2_INVALID);
+            assert(issue8(d, &q, RS8_CLEAR | RS8_D24S8) == ND2_INVALID);
+            d->state.active = ND2_RGB565;
+            assert(samples_request(d, XPDM_BIND, m) == ND2_INVALID);
+            assert(issue8(d, &q, clear) == ND2_INVALID);
+            d->state.active = ND2_XRGB;
+        }
         RS8OutputDS9 ds = {.output={.channels=31}, .depth={1,8,1,1,3,0xc7,255,255}};
         memcpy(vm->pages[1], &ds, sizeof ds);
         fp.output = 0x5000;
@@ -609,7 +645,12 @@ static void check_samples8(ND2 *d)
             unsigned at = (m.color + j * 320) / 4;
             mem[at] = k ? 0 : ~0u;
         }
-        assert(samples_request(d, XPDM_BIND, m) == ND2_OK);
+        if (mixed) {
+            RS8Packet other = q;
+            other.version = RS8_VERSION_XRGB;
+            assert(issue8(d, &other, clear) == ND2_OK && !d->gpu_aa565);
+        }
+        assert(samples_request(d, XPDM_BIND, m) == ND2_OK && d->gpu_aa565 == mixed);
         assert(samples_request(d, XPDM_STORE, m) == ND2_OK);
         for (unsigned k = 0; k < n; ++k) {
             uint32_t *mem = n < 9 || k < 3 ? d->pixels : (uint32_t *)d->banks9->data[k/3 - 1];

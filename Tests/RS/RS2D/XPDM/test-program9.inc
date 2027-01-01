@@ -463,8 +463,16 @@ static void test_texture_blits9(void)
     assert(packed && !packed->alpha && packed->fp == RS8_565 && valid_target9(&f, packed, 0, 0));
     packed->sample_type = 2;
     assert(!valid_target9(&f, packed, 0, 0));
-    packed->sample_type = 0;
+    f.samples565 = TRUE;
+    assert(valid_target9(&f, packed, A, 256));
+    assert(!valid_target9(&f, packed, RT, 256));
+    assert(!valid_target9(&f, packed, A, 252));
+    packed->fp = RS8_R16F;
+    assert(!valid_target9(&f, packed, A, 256));
+    packed->fp = RS8_565;
     f.offscreen565 = FALSE;
+    assert(!valid_target9(&f, packed, 0, 0));
+    packed->sample_type = 0;
     assert(!valid_target9(&f, packed, 0, 0));
     f.target.rgb565 = f.offscreen565 = TRUE;
     assert(keep_color9(&f, 25, RT, 256, 128, 16, RS8_565, FALSE));

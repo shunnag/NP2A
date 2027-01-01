@@ -21,8 +21,13 @@ static unsigned target_bytes9(const Frame *f, unsigned format)
     if (format == RS8_565) return !f->target.rgb565 && f->offscreen565 ? 2u : 0u;
     return f->unorm_targets ? rs8_target_bytes(format) : rs8_float_bytes(format);
 }
+static BOOL invalid_samples9(const Frame *f, const Surface8 *p)
+{
+    return p->sample_type && !(p->fp == RS8_565 && f->samples565 && target_bytes9(f, p->fp));
+}
 #define target_alpha9 rs8_target_alpha
 #else
+#define invalid_samples9(f, p) ((p)->sample_type)
 #define target_bytes9(f, format) rs8_float_bytes(format)
 #define target_alpha9 rs8_float_alpha
 #endif
@@ -162,7 +167,7 @@ static BOOL valid_target9(const Frame *f, const Surface8 *p, DWORD depth, DWORD 
 #endif
     if (!p->fp)
         return targets_rows_valid(p->base, p->width, p->height, p->pitch, depth, pitch, f->target.rgb565, rows);
-    if (!f->fp_targets || p->sample_type ||
+    if (!f->fp_targets || invalid_samples9(f, p) ||
         !xpdm_float_rows(p->base, p->pitch, p->width, p->height, target_bytes9(f, p->fp), rows)) return FALSE;
     if (!depth) return !pitch;
     return heap_rows_valid(depth, p->width, p->height, pitch, 2, rows) &&
@@ -474,7 +479,13 @@ static BOOL target9(Frame *f, DWORD op, DWORD index, DWORD key)
 static BOOL extra_targets9(Frame *f, const Surface8 *color, DWORD zKey)
 {
     Surface8 *z = surface8(f, zKey);
-    if (!color || color->depth || color->plain || color->sample_type || (zKey && (!z || !z->depth))) return FALSE;
+    if (!color || color->depth || color->plain || invalid_samples9(f, color) ||
+        (zKey && (!z || !z->depth))) return FALSE;
+#ifdef RS_XPDM_UNORM_TARGETS
+    // A packed MSAA target uses the native narrow sample planes, never
+    // the single-sample typed attachment array or a second render target.
+    if (color->sample_type) return !f->extra_bound;
+#endif
     RS8Targets9 *set = &f->targets;
     for (unsigned i = 1; i < RS8_TARGET_COUNT; ++i) f->formats[i] = 0;
     f->formats[0] = color->fp;

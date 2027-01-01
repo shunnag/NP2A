@@ -53,6 +53,7 @@ enum {
     // These ports do not overlap NPDISP 0.4's optional submit window.
     ND2_BLIT_PORT = 0xd0, ND2_OUTPUT_PORT = 0xd4, ND2_GDI_PORT = 0xd8, ND2_RECT_PORT = 0xdc,
     ND2_GDI_RESULT = 0x47444900,
+    ND2_GPU_FEATURES9 = 0xe0,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_ROWS = 768, ND2_GPU_WORDS = ND2_GPU_PITCH * ND2_GPU_ROWS, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS,
     // Single-sample targets can borrow part of the second sample allocation.
@@ -184,6 +185,13 @@ static inline bool nd2_features8(uint32_t value, uint32_t bits)
     return (value & 0xffff0000u) == ND2_FEATURE_TAG8 && (value & bits) == bits;
 }
 
+enum { ND2_FEATURE_TAG9 = 0x52390000, ND2_OFFSCREEN_565_MS = 1 };
+
+static inline bool nd2_features9(uint32_t value, uint32_t bits)
+{
+    return (value & 0xffff0000u) == ND2_FEATURE_TAG9 && (value & bits) == bits;
+}
+
 // The high word counts starts of active scanout modulo 65536. Lines
 // include the vertical porch and sync pulse. Only full DWORD reads of
 // POLL may yield the remainder of a short CPU slice to the next event.
@@ -308,6 +316,7 @@ typedef struct ND2 {
     uint64_t gpu_epoch;
     ND2Fence *fence;
     bool gpu_used;
+    bool gpu_aa565; // packed samples behind a 32-bit scan page
     ND2Layout gpu_layout;
     bool sync_status; // host test policy, outside ND2State
     // Optional synchronous sink, borrowed for a single core call.

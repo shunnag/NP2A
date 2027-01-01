@@ -1357,15 +1357,22 @@ static unsigned dd_rectangle(ND2 *d)
     unsigned banks = q.operation & (ND2_RECT_REPEAT9 | ND2_RECT_PAIR9);
     q.operation &= ~banks;
     bool paired = banks == ND2_RECT_PAIR9;
-    if (banks && (!d->gpu || !d->banks9 || d->gpu_capacity < 9 ||
-                  !nd2_paged(d->state.active) || q.target.base < ND2_DD_FIRST ||
-                  q.target.width > ND2_GPU_PITCH || q.target.height > ND2_GPU_ROWS ||
-                  q.operation == ND2_RECT_PROBE ||
-                  (paired ? (q.operation != ND2_RECT_COPY || q.source.base < ND2_DD_FIRST ||
-                             q.source.width > ND2_GPU_PITCH || q.source.height > ND2_GPU_ROWS ||
-                             (q.version != ND2_RECT_VERSION && q.version != ND2_RECT_OPAQUE))
-                          : (banks != ND2_RECT_REPEAT9 || q.version == ND2_RECT_FLOAT ||
-                             q.version == ND2_RECT_FLOAT_TEXTURE)))) return INVALID;
+    if (banks) {
+        if (!d->gpu || !d->banks9 || d->gpu_capacity < 9 || !nd2_paged(d->state.active) ||
+            q.target.base < ND2_DD_FIRST || q.target.width > ND2_GPU_PITCH ||
+            q.target.height > ND2_GPU_ROWS || q.operation == ND2_RECT_PROBE) return INVALID;
+        // Only R5G6B5 has multisample planes among the typed attachments.
+        if ((q.version == ND2_RECT_FLOAT || q.version == ND2_RECT_FLOAT_TEXTURE) &&
+            (!rs8_target_565(q.bits) || d->state.active != ND2_XRGB)) return INVALID;
+        if (paired) {
+            // Each source bank must be a surface. Texture sources have
+            // a single image and can only be broadcast to all banks.
+            if (q.operation != ND2_RECT_COPY || q.source.base < ND2_DD_FIRST ||
+                q.source.width > ND2_GPU_PITCH || q.source.height > ND2_GPU_ROWS ||
+                (q.version != ND2_RECT_VERSION && q.version != ND2_RECT_OPAQUE &&
+                 q.version != ND2_RECT_FLOAT)) return INVALID;
+        } else if (banks != ND2_RECT_REPEAT9) return INVALID;
+    }
     bool texture = q.version == ND2_RECT_TEXTURE || q.version == ND2_RECT_FLOAT_TEXTURE ||
                    q.version == ND2_RECT_OPAQUE_TEXTURE;
     bool opaque = q.version == ND2_RECT_OPAQUE || q.version == ND2_RECT_OPAQUE_TEXTURE;
@@ -1755,6 +1762,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         // Reuse the ordinary status. A guest resumed on an older
         // core must not mistake an earlier success for this reply.
         return drawing_ports(d) ? ND2_GDI_RESULT | s->status : 0;
+    case ND2_GPU_FEATURES9: return d->gpu && d->gpu_capacity >= 4 ?
+                                    ND2_FEATURE_TAG9 | ND2_OFFSCREEN_565_MS : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |
                                            ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM | ND2_AUTOGEN_FLOAT | ND2_AUTOGEN_SIGNED |

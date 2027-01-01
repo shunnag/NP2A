@@ -395,12 +395,15 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     # Number of pages touched in each private bank before the last test
     # byte. A single page is in the heap, 150 and 768 cover full primary
     # images at 640x480x16 and 1024x768x32.
-    for count, flags, layout, pages in ((1, 0, 0, 0), (2, 0x08000000, 0, 0),
-                                      (4, 0x10000000, 0, 0), (9, 0x18000000, 0, 1),
-                                      (1, 0, 1, 0), (1, 0, 2, 0), (1, 0, 0, 1),
-                                      (2, 0x08000000, 0, 150), (2, 0x08000000, 0, 768),
-                                      (4, 0x10000000, 0, 768), (1, 0, 0, 768),
-                                      (8, 0x18000000, 0, 768), (8, 0x18000000, 0, 0)):
+    planes = ((1, 0, 0, 0), (2, 0x08000000, 0, 0),
+              (4, 0x10000000, 0, 0), (9, 0x18000000, 0, 1),
+              (1, 0, 1, 0), (1, 0, 2, 0), (1, 0, 0, 1),
+              (2, 0x08000000, 0, 150), (2, 0x08000000, 0, 768),
+              (4, 0x10000000, 0, 768), (1, 0, 0, 768),
+              (8, 0x18000000, 0, 768), (8, 0x18000000, 0, 0))
+    cases = [(*item, False) for item in planes]
+    cases.extend((*item, True) for item in planes if item[0] in (2, 4, 9) and item[3] <= 1)
+    for count, flags, layout, pages, aa565 in cases:
         quad = pages == 768 and count in (1, 4, 8)
         upper = quad and count in (1, 8)
         banks, primary = pages > 0, pages > 1
@@ -409,6 +412,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             mode += "-primary32" if pages == 768 else "-primary"
         if quad:
             mode += "-eight" if upper else "-quad"
+        if aa565:
+            mode += "-packedms"
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
@@ -421,7 +426,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         upper_size = 2048 + 4*151*4096 if upper else 0
         if (size != tail - start + bank_size + extra_size + upper_size + 8 or tag != (0x80300004 | flags) or
                 bool(data[start+5] & 0x80) != (count == 8) or bool(data[start+5] & 0x40) != upper or
-                bool(data[start+6] & 2) != quad or
+                bool(data[start+5] & 0x20) != aa565 or bool(data[start+6] & 2) != quad or
                 (data[start+6] & 0x41) != (0, 0x40, 1)[layout] or bool(data[start+6] & 0x10) != (count == 9) or
                 bool(data[start+6] & 8) != banks or bool(data[start+6] & 4) != primary):
             raise SystemExit(f"Unexpected {mode} layout")
@@ -492,6 +497,14 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                 b[tail], b[tail+96] = 1, 0
                 bank_crc(b)
                 invalid(mode + "-outside", b)
+        if count in (1, 8) and not banks and not layout:
+            # A valid checksum cannot enable packed MSAA for a single
+            # sample image or an incompatible Glide eight-plane image.
+            b = bytearray(data)
+            b[start+5] |= 0x20
+            end = start + size - 4
+            struct.pack_into("<I", b, end, crc32c(memoryview(b)[start:end]) ^ 0xffffffff)
+            invalid(mode + "-packedms", b)
         # Combining the count bits requires exactly one of the two
         # high sample count markers.
         if count in (8, 9):
