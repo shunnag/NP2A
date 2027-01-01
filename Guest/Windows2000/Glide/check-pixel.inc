@@ -295,7 +295,7 @@ static BOOL paired_aux(unsigned height)
     step = "AUX paired lock";
     Mapping2 m = {.size = sizeof m};
     if (!grLfbLock(WRITE_BUFFER, BACK, 13, 1, FALSE, &m) ||
-        m.format != 13 || m.stride != width * 4 || m.origin != 1) return FALSE;
+        m.format != 13 || m.stride < width * 4 || m.origin != 1) return FALSE;
     DWORD *line = (DWORD *)((BYTE *)m.pixels + (height-9) * m.stride);
     if (line[11] != 0x81347c00 || line[12] != 0x012303e0 || line[13] != 0x9bc2001f ||
         line[14] != 0xfedc7c00) return FALSE;
@@ -395,7 +395,7 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
     grLfbWriteColorSwizzle(TRUE, FALSE);
     if (!grLfbWriteRegion(AUX_BUFFER, 0, 0, 15, 2, 1, FALSE, 6, narrow) ||
         !grLfbLock(WRITE_BUFFER, AUX_BUFFER, 15, 1, FALSE, &m) ||
-        m.format != 15 || m.stride != 2*width || m.origin != 1) return FALSE;
+        m.format != 15 || m.stride < 2*width || m.origin != 1) return FALSE;
     WORD *first = (WORD *)((BYTE *)m.pixels + (height-1) * m.stride);
     if (first[0] != narrow[0] || first[1] != narrow[1]) return FALSE;
     first[2] = 0xd04d;

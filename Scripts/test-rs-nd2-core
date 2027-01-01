@@ -521,14 +521,14 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     # offsets and compare modes even on images with a valid checksum.
     for mode in ("565-lfb", "565-lfb-ramp", "565-lfb-read", "565-lfb-read-ramp",
                  "565-1555-lfb", "565-1555-lfb-ramp", "xrgb-lfb", "xrgb-lfb-ramp",
-                 "xrgb-lfb-raw", "xrgb-lfb-raw-ramp"):
+                 "xrgb-lfb-raw", "xrgb-lfb-raw-ramp", "xrgb-lfb-rawz", "xrgb-lfb-rawz-ramp"):
         raw = "-raw" in mode
         extra = (768 if "-ramp" in mode else 0) + (20 if raw else 0)
         wide, paired = mode.startswith("xrgb"), "-read" in mode
         written = 0x700008 if wide else 0x600004 if paired else 0x500004
         version = 0x4c460101 if paired else 0x4c460501 if "-1555" in mode else 0x4c460001
         if wide:
-            version = 0x4c460701 if raw else 0x4c460401
+            version = 0x4c460801 if "-rawz" in mode else 0x4c460701 if raw else 0x4c460401
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
@@ -558,7 +558,10 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             if wide:
                 fields.extend([(17, 0x1000000), (21, 16), (24, 8), (25, 8 << 16),
                                (26, 10 << 8), (27, 2 << 24)])
-            if raw:
+            if "-rawz" in mode:
+                fields.extend([(0, 0x4c460701), (3, 5), (3, 12), (4, 16), (12, 1), (18, 1),
+                               (20, 0), (21, 15), (26, 1 << 8), (27, 4 | (1 << 24))])
+            elif raw:
                 fields.extend([(3, 8), (4, 16), (12, 1), (18, 1), (20, 1), (21, 7),
                                (26, 1 << 8), (27, 4 | (1 << 24))])
             for field, value in fields:

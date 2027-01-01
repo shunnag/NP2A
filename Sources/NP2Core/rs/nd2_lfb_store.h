@@ -33,6 +33,31 @@ static void nd2_lfb_seed(ND2 *d, const ND2Lfb *p)
         uint8_t *out = vram + p->window + row * p->stride;
         const uint8_t *color = vram + p->color + y * p->pitch;
         const uint8_t *z = vram + p->z + y * p->z_pitch;
+        if (p->version == ND2_LFB_RAW_Z32) {
+            if (fmt == 8 && !(layout & 12)) {
+                memcpy(out, z, 4 * p->width);
+                continue;
+            }
+            for (unsigned x = 0; x < p->width; ++x) {
+                uint32_t depth;
+                memcpy(&depth, z + 4*x, 4);
+                if (fmt == 15) {
+                    uint16_t v = (uint16_t)(depth >> 16);
+                    if (layout & 4) v = __builtin_bswap16(v);
+                    memcpy(out + 2*(x ^ swap), &v, 2);
+                } else {
+                    uint32_t value;
+                    if (fmt == 8) value = nd2_lfb_shuffle32(depth, layout);
+                    else {
+                        uint32_t c;
+                        memcpy(&c, color + 4*x, 4);
+                        value = nd2_lfb_encode_pair(c, depth, layout, fmt);
+                    }
+                    memcpy(out + 4*x, &value, 4);
+                }
+            }
+            continue;
+        }
         if (p->version == ND2_LFB_RAW32) {
             unsigned size = nd2_lfb_size32(fmt);
             if (fmt == 5 && !layout) {
@@ -130,11 +155,37 @@ static inline void nd2_lfb_count(ND2 *d, unsigned result)
                          result == ND2_LFB_REJECT_ALPHA, result == ND2_LFB_PASS);
 }
 
+// The display driver resolved the actual D24S8 attachment. A raw
+// store never writes stencil, even when the low input byte changes.
+static void nd2_lfb_raw_depth(ND2 *d, unsigned color, unsigned z, uint32_t value)
+{
+    const ND2Lfb *p = &d->lfb;
+    uint8_t *vram = (uint8_t *)d->pixels;
+    ND2LfbSample s = nd2_lfb_decode32(p, value);
+    uint32_t old;
+    memcpy(&old, vram + z, 4);
+    if (p->write_rgb) {
+        uint32_t c;
+        memcpy(&c, vram + color, 4);
+        if (nd2_lfb_pair_rgb_changed(c, value, p->layout, p->format)) {
+            c = s.rgb | (s.alpha << 24);
+            memcpy(vram + color, &c, 4);
+            touched(d, color, color + 4);
+        }
+        if (!((old ^ value) & 0xffff0000u)) return;
+    }
+    uint32_t depth = (s.z << 8) | (old & 255);
+    if (depth != old) {
+        memcpy(vram + z, &depth, 4);
+        touched(d, z, z + 4);
+    }
+}
+
 static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
 {
     const ND2Lfb *p = &d->lfb;
     if (!nd2_lfb_overlap(p, off, end)) return;
-    const bool raw32 = p->version == ND2_LFB_RAW32;
+    const bool raw32 = p->version == ND2_LFB_RAW32 || p->version == ND2_LFB_RAW_Z32;
     const bool wide = p->version == ND2_LFB_ARGB || raw32;
     const unsigned size = wide ? nd2_lfb_size32(p->format) : nd2_lfb_size(p->format);
     const unsigned exchange = size == 2 && (!!(p->layout & 4) != !!(p->layout & 8));
@@ -162,11 +213,14 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
                 if (p->layout & 8) value = (value >> 16) | (value << 16);
             }
             if (raw32) {
-                ND2LfbSample s = nd2_lfb_decode32(p, value);
-                uint32_t c = s.rgb | (s.alpha << 24);
-                unsigned at = color + x*4;
-                memcpy(vram + at, &c, 4);
-                touched(d, at, at + 4);
+                if (p->version == ND2_LFB_RAW_Z32) nd2_lfb_raw_depth(d, color + x*4, z + x*4, value);
+                else {
+                    ND2LfbSample s = nd2_lfb_decode32(p, value);
+                    uint32_t c = s.rgb | (s.alpha << 24);
+                    unsigned at = color + x*4;
+                    memcpy(vram + at, &c, 4);
+                    touched(d, at, at + 4);
+                }
                 nd2_lfb_count(d, ND2_LFB_PASS);
                 continue;
             }
@@ -233,7 +287,7 @@ static unsigned nd2_lfb_command(ND2 *d, unsigned op)
         !nd2_lfb_active_valid(d, &d->state, d->scan_base, d->argb1555, &next)) return ND2_INVALID;
     nd2_sync(d);
     if (next.version == ND2_LFB_RAW || next.version == ND2_LFB_RAW1555 ||
-        next.version == ND2_LFB_RAW32) nd2_lfb_seed(d, &next);
+        next.version == ND2_LFB_RAW32 || next.version == ND2_LFB_RAW_Z32) nd2_lfb_seed(d, &next);
     d->lfb = next;
     return ND2_OK;
 }

@@ -135,7 +135,7 @@ __attribute__((visibility("default"))) int nd2_shape_test(int flags)
 }
 
 // Resume between identical MMIO stores. A pipeline lock blends again
-// and advances stencil. A raw lock counts twice and leaves Z/S intact.
+// Raw colour and Z locks count twice, preserving the opposite plane.
 static int nd2_lfb_argb_test(int resume, int raw)
 {
     ND2Lfb lfb = {
@@ -147,8 +147,13 @@ static int nd2_lfb_argb_test(int resume, int raw)
                  .st_write = 255, .rgb_src = 1, .rgb_dst = 5, .alpha_src = 4}
     };
     if (raw) {
-        lfb.version = ND2_LFB_RAW32;
+        lfb.version = raw == 2 ? ND2_LFB_RAW_Z32 : ND2_LFB_RAW32;
         lfb.mode = lfb.write_z = 0;
+        if (raw == 2) {
+            lfb.format = 8;
+            lfb.write_z = 1;
+            lfb.write_rgb = 0;
+        }
         lfb.wide = (ND2Lfb32){.alpha_func = 7, .rgb_src = 4, .alpha_src = 4};
     }
     if (rs_nd2.vram) lfb.window = ND2_TEXTURE_END - lfb.stride * lfb.height;
@@ -162,13 +167,13 @@ static int nd2_lfb_argb_test(int resume, int raw)
         rs_nd2.lfb = lfb;
     } else {
         VERIFY(!memcmp(&rs_nd2.lfb, &lfb, sizeof lfb));
-        VERIFY(memp_read32(rgb) == (raw ? 0x80ff0000 : 0x8080007f));
-        VERIFY(memp_read32(z) == (raw ? 0xffffff7e : 0x2345677f));
+        VERIFY(memp_read32(rgb) == (raw == 2 ? 0xff0000ff : raw ? 0x80ff0000 : 0x8080007f));
+        VERIFY(memp_read32(z) == (raw == 2 ? 0x80ff007e : raw ? 0xffffff7e : 0x2345677f));
         VERIFY(memp_read32(src) == 0x80ff0000);
     }
     memp_write32(src, 0x80ff0000);
-    uint32_t color = raw ? 0x80ff0000 : resume ? 0x80c0003f : 0x8080007f;
-    uint32_t depth = raw ? 0xffffff7e : resume ? 0x23456780 : 0x2345677f;
+    uint32_t color = raw == 2 ? 0xff0000ff : raw ? 0x80ff0000 : resume ? 0x80c0003f : 0x8080007f;
+    uint32_t depth = raw == 2 ? 0x80ff007e : raw ? 0xffffff7e : resume ? 0x23456780 : 0x2345677f;
     VERIFY(memp_read32(rgb) == color && memp_read32(z) == depth);
     if (resume) {
         memp_write32(ND2_CONTROL + 0x38, ND2_LFB_END);

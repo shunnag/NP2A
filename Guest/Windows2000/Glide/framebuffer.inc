@@ -235,6 +235,16 @@ static BOOL lock_surface(unsigned type, unsigned buffer, unsigned format, unsign
         if (g.rgba) format = buffer == AUX_BUFFER ? LFB_Z32 : 5;
 #endif
     }
+#ifdef RS_GLIDE3
+    // Try monitoring Z stores before taking an AUX snapshot. A previous
+    // driver or host can decline. Release the page before staging Z.
+    if (g.rgba && !pipeline && mode == WRITE_BUFFER && (buffer == AUX_BUFFER || lfb_combined(format)) &&
+        g.pixel_stats && !g.stats_incomplete && linear_supported() &&
+        begin_lfb(mode, buffer, format, TRUE)) {
+        if (linear_begin(format, origin, out, TRUE)) return TRUE;
+        if (!unlock_surface() || g.lost) return FALSE;
+    }
+#endif
     if (!begin_lfb(mode, buffer, format, pipeline)) return FALSE;
     if (pipeline) {
         if (linear_begin(format, origin, out, FALSE)) return TRUE;
@@ -254,8 +264,7 @@ static BOOL lock_surface(unsigned type, unsigned buffer, unsigned format, unsign
         g.stats_incomplete = g.pixel_stats;
     }
     if (g.rgba) {
-        // Monitor stores only for colour locks. Preserve the ordinary
-        // mapping if the display, target or scratch texture is unsuitable.
+        // Colour-only locks can reuse this mapping after a refusal.
         if (mode == WRITE_BUFFER && buffer != AUX_BUFFER && format <= 5 &&
             g.pixel_stats && !g.stats_incomplete) {
             if (linear_begin(format, origin, out, TRUE)) return TRUE;

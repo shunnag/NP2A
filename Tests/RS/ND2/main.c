@@ -245,7 +245,7 @@ int main(int argc, char **argv)
         int stipple = strstr(argv[2], "-stipple") != NULL;
         int linear = strstr(argv[2], "-lfb") != NULL;
         int paired = strstr(argv[2], "-read") != NULL;
-        int raw = strstr(argv[2], "-raw") != NULL;
+        int raw = strstr(argv[2], "-rawz") ? 2 : strstr(argv[2], "-raw") != NULL;
         int layout = strstr(argv[2], "-large") ? 2 : strstr(argv[2], "-tall") != NULL;
         int banks = strstr(argv[2], "-eight") ? 8 :
                     strstr(argv[2], "-quad") ? 4 :

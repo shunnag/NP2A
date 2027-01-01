@@ -573,11 +573,12 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
             ND2Lfb request;
             vertex_copy8(&request, in, sizeof request);
 #ifdef RS_XPDM_DDI9
-            if (request.version == ND2_LFB_ARGB || request.version == ND2_LFB_RAW32) {
-                BOOL raw = request.version == ND2_LFB_RAW32;
+            if (request.version == ND2_LFB_ARGB || request.version == ND2_LFB_RAW32 ||
+                request.version == ND2_LFB_RAW_Z32) {
+                DWORD feature = request.version == ND2_LFB_RAW_Z32 ? ND2_GLIDE_RAW_Z32 : ND2_GLIDE_RAW32;
                 ok = owner && !primary->lfb_window && primary->bpp == 32 &&
-                     (!raw || (owner->glide_stats && nd2_features7(primary->registers[ND2_GPU_FEATURES7 / 4],
-                                                                  ND2_GLIDE_RAW32))) &&
+                     (request.version == ND2_LFB_ARGB || (owner->glide_stats &&
+                      nd2_features7(primary->registers[ND2_GPU_FEATURES7 / 4], feature))) &&
                      (request.chroma <= 1 || range) &&
                      nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_LFB32) &&
                      glide_lfb9(owner, &request, primary->width, primary->height, primary->registers[ND2_SCAN / 4]) &&

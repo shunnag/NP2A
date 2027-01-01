@@ -1209,6 +1209,7 @@ with TemporaryDirectory() as folder:
         else:
             assert faces == 510
     for flag, valid in (("glide_stats32", (9, 90, 24, 66, 180)), ("glide_raw32", (9, 165, 24, 66, 180)),
+                        ("glide_rawz32", (9, 240, 24, 66, 180)),
                         ("glide_nostats32", (0, 0, 18, 48, 144))):
         for i in range(-1, len(valid)):
             for delta in (-1, 1):
@@ -2712,7 +2713,7 @@ with TemporaryDirectory() as folder:
     old = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                           "--glide-api", "3", "--glide-nohistory32"])
     assert old.glide_mode == "nohistory32" and not old.glide_history32
-    for opt in ("stats32", "nostats32", "stipple32", "nostipple32", "raw32", "noraw32"):
+    for opt in ("stats32", "nostats32", "stipple32", "nostipple32", "raw32", "noraw32", "rawz32", "norawz32"):
         parsed = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                  "--glide-api", "3", "--glide-" + opt])
         assert parsed.glide_mode == opt and not parsed.glide_stats
@@ -2905,6 +2906,8 @@ with TemporaryDirectory() as folder:
         (["--glide-nostipple32"], b"--glide-nostipple32 requires"),
         (["--glide-raw32"], b"--glide-raw32 requires"),
         (["--glide-noraw32"], b"--glide-noraw32 requires"),
+        (["--glide-rawz32"], b"--glide-rawz32 requires"),
+        (["--glide-norawz32"], b"--glide-norawz32 requires"),
         (["--glide-stats"], b"--glide-stats requires"),
         (["--glide-stipple"], b"--glide-stipple requires"),
         (["--glide-front"], b"--glide-front requires"),

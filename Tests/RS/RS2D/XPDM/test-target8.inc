@@ -161,6 +161,25 @@ static void test_lfb9(void)
     p.z = p.z_pitch = 0;
     p.color += 4;
     assert(!BEGIN9());
+    p.color = base.color;
+    p.version = ND2_LFB_RAW_Z32;
+    p.format = 8;
+    p.write_z = 1;
+    p.write_rgb = 0;
+    assert(BEGIN9() && p.z == depth && p.z_pitch == 2592);
+    assert(!BEGIN9());
+    p.z = p.z_pitch = 0;
+    surface8(&f, z)->depth = SURFACE_D24X8;
+    assert(!BEGIN9() && !p.z && !p.z_pitch);
+    surface8(&f, z)->depth = SURFACE_D24S8;
+    p.format = 14;
+    assert(!BEGIN9());
+    p.write_rgb = 15;
+    assert(BEGIN9() && p.z == depth && p.z_pitch == 2592);
+    p.z = p.z_pitch = 0;
+    p.format = 15;
+    p.write_rgb = 0;
+    assert(!BEGIN9()); // ZA16 needs a narrow scratch texture.
     p = base;
     p.color = 0;
     assert(!BEGIN9());
@@ -202,6 +221,12 @@ static void test_lfb9(void)
     assert(!BEGIN9());
     p.mode = p.write_z = p.wide.stencil = 0;
     assert(BEGIN9() && !p.z && !p.z_pitch);
+    p.version = ND2_LFB_RAW_Z32;
+    p.wide = (ND2Lfb32){.alpha_func=7, .rgb_src=4, .alpha_src=4};
+    p.format = 15;
+    p.write_z = 1;
+    p.write_rgb = 0;
+    assert(!BEGIN9() && !p.z && !p.z_pitch);
 #undef BEGIN9
     puts("Glide 3: registered ARGB lock windows, device-owned D24S8 and stale handles OK");
 }

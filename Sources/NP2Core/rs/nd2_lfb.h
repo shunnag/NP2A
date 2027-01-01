@@ -17,7 +17,7 @@ enum {
     ND2_LFB_RAW = 0x4c460301,
     ND2_LFB_ARGB_QUERY = 0x52534c41, ND2_LFB_ARGB = 0x4c460401,
     ND2_LFB_1555 = 0x4c460501, ND2_LFB_RAW1555 = 0x4c460601,
-    ND2_LFB_RAW32 = 0x4c460701,
+    ND2_LFB_RAW32 = 0x4c460701, ND2_LFB_RAW_Z32 = 0x4c460801,
     ND2_LFB_H5 = 0x48450000,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
@@ -249,6 +249,20 @@ static inline uint32_t nd2_lfb_encode_argb(uint32_t pixel, unsigned layout, unsi
     return nd2_lfb_encode16(c, layout, format);
 }
 
+// Formats 12..14 share one 32-bit swizzle. Preserve the full precision
+// of the other plane when only half the packed value changes.
+static inline uint32_t nd2_lfb_encode_pair(uint32_t c, uint32_t z, unsigned layout, unsigned format)
+{
+    uint32_t rgb = nd2_lfb_encode_argb(c, layout & 3, format - 12);
+    return nd2_lfb_shuffle32((z & 0xffff0000u) | rgb, layout);
+}
+
+static inline int nd2_lfb_pair_rgb_changed(uint32_t c, uint32_t v, unsigned layout, unsigned format)
+{
+    unsigned mask = format == 13 ? (layout & 2 ? 0xfffe : 0x7fff) : 0xffff;
+    return !!((nd2_lfb_encode_argb(c, layout & 3, format - 12) ^ v) & mask);
+}
+
 static inline unsigned nd2_lfb_size32(unsigned format)
 {
     return format == 8 ? 4 : nd2_lfb_size(format);
@@ -293,11 +307,17 @@ static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned heig
     enum { HEAP = 3 * 1024 * 1024 };
     const ND2Lfb32 *a = &p->wide;
     unsigned bytes = nd2_lfb_size32(p->format);
-    if (p->version == ND2_LFB_RAW32) {
-        // Only complete colour pages. Never interpret a depth or
-        // combined lock as a simple colour write, even after restore.
-        if (p->format > 5 || p->write_rgb != 15 || p->left || p->top ||
-            p->right != width || p->bottom != height || p->mode || p->write_z ||
+    if (p->version == ND2_LFB_RAW32 || p->version == ND2_LFB_RAW_Z32) {
+        // Preserve the colour-only contract for older clients and
+        // snapshots. Both raw modes bypass the fragment pipeline.
+        if (p->version == ND2_LFB_RAW32) {
+            if (p->format > 5 || p->write_rgb != 15 || p->write_z) return 0;
+        } else {
+            int pair = p->format >= 12 && p->format <= 14;
+            if ((!pair && p->format != 8 && p->format != 15) ||
+                p->write_rgb != (pair ? 15u : 0u) || p->write_z != 1) return 0;
+        }
+        if (p->left || p->top || p->right != width || p->bottom != height || p->mode ||
             p->chroma || p->fog || p->dither || a->stencil || a->alpha_func != 7 ||
             a->rgb_src != 4 || a->alpha_src != 4 || a->rgb_dst || a->alpha_dst ||
             a->rgb_op || a->alpha_op) return 0;

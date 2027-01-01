@@ -57,8 +57,7 @@ typedef struct { uint32_t color, depth; } LfbPair32;
 // Formats 12..14 share a single 32-bit swizzle across both planes.
 static inline uint32_t lfb_pair32_encode(LfbPair32 p, unsigned layout, unsigned format)
 {
-    uint32_t rgb = lfb_rgba_encode(p.color, layout & LFB_ORDER, format - LFB_Z565);
-    return lfb_shuffle32((p.depth & 0xffff0000u) | rgb, layout);
+    return nd2_lfb_encode_pair(p.color, p.depth, layout, format);
 }
 
 static inline LfbPair32 lfb_pair32_decode(LfbPair32 before, uint32_t stream,
@@ -68,10 +67,9 @@ static inline LfbPair32 lfb_pair32_decode(LfbPair32 before, uint32_t stream,
     unsigned order = layout & LFB_ORDER;
     unsigned color = format - LFB_Z565;
     uint32_t pixel = lfb_shuffle32(stream, layout);
-    uint32_t mask = color == 1 ? (order & 2 ? 0xfffe : 0x7fff) : 0xffff;
     // A lock is compared separately for each half. Do not quantize
     // untouched ARGB or Z24 channels on a write to the other half.
-    if (!mapped || ((lfb_rgba_encode(before.color, order, color) ^ pixel) & mask))
+    if (!mapped || nd2_lfb_pair_rgb_changed(before.color, pixel, order, format))
         before.color = lfb_rgba_decode((uint16_t)pixel, order, color, alpha);
     if (!mapped || ((before.depth ^ pixel) & 0xffff0000u))
         before.depth = lfb_depth24((uint16_t)(pixel >> 16)) | (before.depth & 255);

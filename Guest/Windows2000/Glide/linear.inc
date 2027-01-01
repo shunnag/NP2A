@@ -208,9 +208,13 @@ static BOOL bind_linear(unsigned format, unsigned origin, Mapping2 *out, BOOL ra
         if (!raw) p.dither |= (s->aux_alpha & 3) << 2;
     }
     if (g.rgba && raw) {
-        if (!g.wide_pixel || !g.prefog || aux || format > 5 || g.locked_z) return FALSE;
-        p.version = ND2_LFB_RAW32;
-        p.write_rgb = 15;
+        BOOL z = aux || format == LFB_Z32 || lfb_combined(format);
+        if (!g.wide_pixel || !g.prefog || g.locked_z || (z && !g.pp.EnableAutoDepthStencil)) return FALSE;
+        bytes = nd2_lfb_size32(format);
+        aux = have_z = FALSE; // Map only colour. The driver supplies the attached D24S8.
+        p.version = z ? ND2_LFB_RAW_Z32 : ND2_LFB_RAW32;
+        p.write_rgb = !z || lfb_combined(format) ? 15 : 0;
+        p.write_z = z;
         p.wide = (ND2Lfb32){.alpha_func=7, .rgb_src=4, .alpha_src=4};
     } else if (g.rgba) {
         if (!g.wide_pixel || !nd2_lfb_rgb_factor(s->src) || !nd2_lfb_rgb_factor(s->dst))

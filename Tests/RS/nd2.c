@@ -2898,6 +2898,98 @@ static void raw_argb(ND2Lfb p, uint32_t *rgb, uint32_t *z)
     puts("RS-GPU ARGB raw colour locks: 160 initial mappings, 320 stores, 17 invalid requests OK");
 }
 
+static void raw_argb_depth(ND2Lfb p, uint32_t *rgb, uint32_t *z)
+{
+    assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_GLIDE_RAW_Z32));
+    assert(!nd2_features7(ND2_FEATURE_TAG7 | 255, ND2_GLIDE_RAW_Z32));
+    p.version = ND2_LFB_RAW_Z32;
+    p.mode = p.write_rgb = 0;
+    p.format = 8;
+    p.wide = (ND2Lfb32){.alpha_func=7, .rgb_src=4, .alpha_src=4};
+    z[0] = 0x12345678;
+    rgb[0] = 0x87654321;
+    for (unsigned i = 0; i < 16; ++i) {
+        ND2Lfb q = p;
+        switch (i) {
+        case 0: q.version = ND2_LFB_RAW32; break;
+        case 1: q.format = 5; q.write_rgb = 15; break;
+        case 2: q.format = 12; break;
+        case 3: q.write_rgb = 15; break;
+        case 4: q.format = 14; q.write_rgb = 7; break;
+        case 5: q.write_z = 0; break;
+        case 6: q.mode = 1; break;
+        case 7: q.top = 1; break;
+        case 8: q.z = q.z_pitch = 0; break;
+        case 9: q.z = q.window; break;
+        case 10: q.z = q.color; break;
+        case 11: q.z_pitch = 1280; break;
+        case 12: q.wide.stencil = 1; break;
+        case 13: q.wide.alpha_op = 1; break;
+        case 14: q.format = 15; q.write_rgb = 15; break;
+        case 15: q.format = 7; break;
+        }
+        assert(!nd2_lfb_active_valid(&device, &device.state, 0, false, &q));
+        assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
+        assert(z[0] == 0x12345678 && rgb[0] == 0x87654321);
+    }
+
+    put(ND2_STATS_CONTROL, ND2_STATS_START);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+    put(ND2_STIPPLE_DATA, 1);
+    unsigned writes = 0;
+    for (unsigned i = 0; i < 5; ++i) for (unsigned origin = 0; origin < 2; ++origin)
+    for (unsigned layout = 0; layout < 16; ++layout) {
+        p.format = i < 3 ? i + 12 : i == 3 ? 8 : 15;
+        p.write_rgb = i < 3 ? 15 : 0;
+        p.layout = layout;
+        p.origin = origin;
+        unsigned size = i == 4 ? 2 : 4;
+        unsigned swap = size == 2 && (!!(layout & 4) != !!(layout & 8));
+        unsigned at = ND2_BASE + p.window + (origin ? p.height-2 : 1)*p.stride;
+        uint32_t *c = rgb + p.pitch/4, *d = z + p.z_pitch/4;
+        c[0] = 0xc1fb0307; c[1] = 0x55271639; c[2] = 0x1bc0a527;
+        d[0] = 0x12457839; d[1] = 0xd16f8c54; d[2] = 0x654321ab;
+        unsigned seed, value;
+        if (i < 3) {
+            unsigned red = layout & 1 ? 31 : i ? 0x7c00 : 0xf800;
+            if (i && (layout & 2)) red = (red << 1) | (i == 2);
+            else if (i == 2) red |= 0x8000;
+            seed = 0x12450000 | red;
+            // Change depth on pixel 0 and colour on pixel 1. The
+            // unused X bit of 555 does not constitute a colour edit.
+            if (i == 1) red |= layout & 2 ? 1 : 0x8000;
+            value = 0xd16f0000 | red;
+        } else {
+            seed = i == 3 ? d[0] : d[0] >> 16;
+            value = i == 3 ? 0xd16f7ea2 : 0xd16f;
+        }
+        if (size == 4 && (layout & 8)) {
+            seed = (seed >> 16) | (seed << 16);
+            value = (value >> 16) | (value << 16);
+        }
+        if (layout & 4) {
+            seed = size == 4 ? __builtin_bswap32(seed) : __builtin_bswap16((uint16_t)seed);
+            value = size == 4 ? __builtin_bswap32(value) : __builtin_bswap16((uint16_t)value);
+        }
+        assert(bind_linear(p) == ND2_OK && get(ND2_PIXELS_OUT) == writes);
+        assert(nd2_read(&device, at + swap*size, size) == seed);
+        nd2_write(&device, at + swap*size, size, value);
+        nd2_write(&device, at + (swap^1)*size, size, value);
+        nd2_write(&device, at + (swap^1)*size, size, value);
+        writes += 3;
+        assert(command(ND2_LFB_END) == ND2_OK);
+        assert(c[0] == 0xc1fb0307 && c[2] == 0x1bc0a527 && d[2] == 0x654321ab);
+        assert(c[1] == (i >= 3 ? 0x55271639 : i == 2 ? 0xffff0000 : 0x80ff0000));
+        assert(d[0] == (i == 3 ? 0xd16f7e39 : 0xd16fd139));
+        assert(d[1] == (i < 3 ? 0xd16f8c54 : i == 3 ? 0xd16f7e54 : 0xd16fd154));
+        assert(get(ND2_STIPPLE_DATA) == 1 && !get(ND2_PIXELS_IN) && !get(ND2_ALPHA_FAIL) &&
+               !get(ND2_CHROMA_FAIL) && !get(ND2_Z_FAIL) && get(ND2_PIXELS_OUT) == writes);
+    }
+    put(ND2_STATS_CONTROL, ND2_STATS_STOP);
+    assert(writes == 480);
+    puts("RS-GPU ARGB raw AUX and colour/Z: 160 mappings, 480 stores, 16 invalid requests OK");
+}
+
 static void linear_argb(void)
 {
     enum { W = 640, H = 480, WIN = 16 << 20, RGB = 4 << 20, Z = 8 << 20 };
@@ -2968,6 +3060,7 @@ static void linear_argb(void)
     }
 
     raw_argb(p, rgb, z);
+    raw_argb_depth(p, rgb, z);
 
     // Repeat identical stores with different strides. A second blend
     // must see the first result, including the wrapped stencil byte.
