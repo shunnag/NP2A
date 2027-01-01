@@ -2,11 +2,11 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β8 および β7 の本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
-[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。共通の22件に版ごとの修正を加え、β8には計25件、β7には計23件を使用します。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
+[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。共通の22件に版ごとの修正を加え、β8には計27件、β7には計23件を使用します。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
 
 | 版 | その版だけで使う差分 | ソースZIPのSHA-256 |
 | --- | --- | --- |
-| β8 | [矩形のグラデーション](rev108b8-npdisp-gradient.patch)・[太い矩形](rev108b8-npdisp-geometric.patch)・[再開フラグ](rev108b8-ia32-resume.patch) | `59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1` |
+| β8 | [矩形のグラデーション](rev108b8-npdisp-gradient.patch)・[太い矩形](rev108b8-npdisp-geometric.patch)・[再開フラグ](rev108b8-ia32-resume.patch)・[V30のフラグ](rev108b8-v30-flags.patch)・[範囲判定と2語の読み込み](rev108b7-i286-pairs.patch) | `59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1` |
 | β7 | [線と色の処理](rev108b7-npdisp-effects.patch) | `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482` |
 
 | 提案する差分 | 確認する動作 | 個別試験 |
@@ -18,6 +18,8 @@
 | [MMXとSSE2のシフト](rev108b7-packed-shift.patch) | PSRADの上位2要素、シフト量と境界値 | [test-sse-alias.py](test-sse-alias.py) |
 | [MOVSS](rev108b7-movss.patch) | 32ビットの転送で宛先上位を保持するレジスタ形と消去するメモリ読み込み | [test-sse-alias.py](test-sse-alias.py) |
 | [80286のLOCK](rev108b7-i286-lock.patch) | NP2 x64で先行するセグメント指定と反復指定を維持 | [test-i286-lock.py](test-i286-lock.py) |
+| [V30のフラグ（β8）](rev108b8-v30-flags.patch) | NP2 x64でAHに読み戻す値、PUSHFと割り込みが保存する値 | [test-v30-flags.py](test-v30-flags.py) |
+| [範囲判定と2語の読み込み](rev108b7-i286-pairs.patch) | NP2 x64で符号付きの範囲、セグメント末尾の読み出しと復帰先を修正 | [test-i286-pairs.py](test-i286-pairs.py) |
 | [システム・IDE・サウンドのBIOS](rev108b7-rom-complete.patch) | 短いROMから一部のデータがメモリに残る | [test-rom.py](test-rom.py) |
 | [GP-IB BIOS](rev108b7-gpib-reset.patch) | ファイルの閉じ忘れと短いROMの一部がメモリに残る問題 | [test-gpib.py](test-gpib.py) |
 | [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
@@ -80,6 +82,37 @@ python3 Patches/NP21W/test-i286-lock.py "$src" --bin /path/to/llvm-mingw/bin
 `--bin` を指定すると、公式のRelease x64設定を読み、修正前後の `i286c_mn.c` と `v30patch.c` をLLVM-MinGWでコンパイルします。両版の計4組とも命令列が変わり、公開する命令表と関数名は同じで、警告の増加はありませんでした。
 
 実際のメモリ書き込み、反復再開と[実機記録](https://github.com/SingleStepTests/80286/tree/9cfe9fa10a10738dc41c9c3f7c3402ec052d6642)の照合は、同じ修正を施した[NP2kaiベースのNP2Aで実施](https://github.com/shunnag/NP2A/blob/0d7d2bc726ab565362fbe238c76e379a0af5ffd4/Docs/upstream-reports/15-i286-lock-prefix.md)しました。80286の対象113,743件で記録との差が17件から0件になりました。NP2 x64実行ファイル全体の動作や外部バスの排他制御は未検証です。
+
+## β8のV30でフラグを保存するとき
+
+NP2 x64のV30を選び、TF、IF、DF、OFをクリアしてから `MOV AH,28h`、`SAHF`、`LAHF`、`PUSHF`、`INT 3` の順に実行します。
+
+| 割り込みハンドラ開始時 | β8 | 差分適用後 |
+| --- | ---: | ---: |
+| AH | 28h | 02h |
+| 直前のPUSHFが積んだ語（SP+6） | F028h | F002h |
+| 割り込みが積んだ語（SP+4） | 0028h | F002h |
+
+[NECの命令資料](https://www.ardent-tool.com/CPU/docs/NEC/V20-V30/v_series.pdf#page=109)で未定義のAHのビットは、[µPD70116C-8の記録](https://github.com/wickerwaka/nuV30/blob/5375b6a089eadd2562180d7b062d719948d747f2/tests/v30/v0.1/README.md)に合わせます。共通の命令で下位バイトを整え、V30の保存時だけ上位4ビットを立てます。80286の上位4ビット、OFの保持、割り込みの条件と命令クロックは維持します。
+
+```sh
+python3 Patches/NP21W/test-v30-flags.py "$src" --bin /path/to/llvm-mingw/bin
+```
+
+[単独試験](test-v30-flags.py)はβ8の命令処理と割り込み処理を取り出して、試験用のスタックで両CPUのAH全256通りとフラグ全65,536通りを確認します。`--bin` を指定すると、変更前後の `i286c.c`、`i286c_mn.c`、`v30patch.c` をNP2 Release x64の設定でコンパイルします。NP2全体の起動、8080エミュレーション、Win32のアセンブリ版とNP21のIA-32コアは対象外です。
+
+## 80286とV30で2語を読む命令
+
+- **効果**　下限が負の場合にも正しく判定し、範囲外のとき80286は接頭辞から、V30は次の命令から再開します。
+- **変更点**　BOUND、LES、LDSで各語の開始位置を16ビットに収めます。FFFFhから始まる語はV30では2回に分けて読み、80286の実モードでは例外にします。
+- **確認**　[単独試験](test-i286-pairs.py)はβ7・β8の命令処理を取り出し、FFFChからFFFFhまでの読み出し、符号付きの上下限、レジスタと復帰先を調べます。
+
+```sh
+python3 Patches/NP21W/test-i286-pairs.py "$src" --bin /path/to/llvm-mingw/bin
+```
+
+`--bin` を付けるとNP2 Release x64の設定で `i286c_mn.c` をコンパイルします。
+接頭辞自体は[LOCKの試験](test-i286-lock.py)で確認します。NP2全体の起動、Win32のアセンブリ版とNP21のIA-32コアは対象外です。
 
 ## β8で命令を再開するときのRF
 
