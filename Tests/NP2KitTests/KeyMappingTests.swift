@@ -7,6 +7,7 @@
 #if os(macOS)
 import AppKit
 #endif
+import GameController
 import Testing
 @testable import NP2Kit
 
@@ -138,7 +139,57 @@ struct KeyMappingTests {
         #expect(events.count == 1 && events[0] == (PC98Key.capsLock, false))
     }
 
+    @MainActor
+    @Test func focusLossEndsOnlyMomentaryF12() {
+        let input = InputController(mapping: KeyMapping(layout: .ansi, f12: .noWait))
+        var changes: [NoWaitChange] = []
+        input.noWaitHandler = { changes.append($0) }
+        _ = input.f12(pressed: true)
+        input.focusLost()
+        input.focusLost()
+        #expect(changes == [.on, .off])
+        _ = input.f12(pressed: false) // late key-up
+        #expect(changes == [.on, .off])
+
+        input.keyboard.mapping.f12 = .noWaitToggle
+        _ = input.f12(pressed: true)
+        input.focusLost()
+        _ = input.f12(pressed: false)
+        #expect(changes == [.on, .off, .toggle])
+    }
+
     #if os(macOS)
+    @MainActor
+    @Test func f12ReleasesTheOriginalBinding() throws {
+        var codes: [UInt8] = []
+        var changes: [NoWaitChange] = []
+        let keyboard = KeyboardController(mapping: KeyMapping(layout: .ansi)) { code, down in
+            codes.append(down ? code : code | 0x80)
+        }
+        let input = InputController(keyboard: keyboard)
+        input.noWaitHandler = { changes.append($0) }
+        let view = EmulatorMTKView(frame: .zero, device: nil)
+        view.input = input
+        func key(_ type: NSEvent.EventType, repeatKey: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                         isARepeat: repeatKey, keyCode: 0x6f))
+        }
+        view.keyDown(with: try key(.keyDown))
+        keyboard.mapping.f12 = .noWait
+        view.keyUp(with: try key(.keyUp))
+        #expect(codes == [PC98Key.vf2, PC98Key.vf2 | 0x80])
+        #expect(keyboard.heldCodes.isEmpty)
+        #expect(changes.isEmpty)
+
+        view.keyDown(with: try key(.keyDown))
+        keyboard.mapping.f12 = .copy
+        view.keyDown(with: try key(.keyDown, repeatKey: true))
+        view.keyUp(with: try key(.keyUp))
+        #expect(codes.count == 2)
+        #expect(changes == [.on, .off])
+    }
+
     @Test func seamlessMouseFollowsTheMetalViewport() throws {
         let bounds = CGRect(x: 20, y: 10, width: 800, height: 600)
         let size = CGSize(width: 1600, height: 1200)
@@ -311,6 +362,68 @@ struct KeyMappingTests {
         #expect(axis(0.2, true, false) == 0)
         #expect(axis(-0.8, false, true) == 65535)
         #expect(axis(.nan, false, false) == 32768)
+    }
+
+    @MainActor
+    @Test func gamepadAndKeyboardReleaseTheirOwnKeys() {
+        var edges: [UInt8] = []
+        let keyboard = KeyboardController(mapping: ansi) { code, down in
+            edges.append(down ? code : code | 0x80)
+        }
+        let cases: [(UInt16, JoystickButtons, UInt8)] = [
+            (HIDUsage.up, .up, PC98Key.up), (HIDUsage.down, .down, PC98Key.down),
+            (HIDUsage.left, .left, PC98Key.left), (HIDUsage.right, .right, PC98Key.right),
+            (HIDUsage.space, .button1, PC98Key.space), (HIDUsage.enter, .button2, PC98Key.enter),
+            (HIDUsage.escape, .rapid1, PC98Key.escape), (HIDUsage.leftShift, .rapid2, PC98Key.shift)
+        ]
+        for (usage, buttons, code) in cases {
+            let keys = GamepadInput.keys(for: buttons)
+            for padFirst in [false, true] {
+                for padUpFirst in [false, true] {
+                    edges.removeAll()
+                    if padFirst { keyboard.setGamepadKeys(keys) }
+                    keyboard.keyDown(hidUsage: usage)
+                    if !padFirst { keyboard.setGamepadKeys(keys) }
+                    keyboard.setGamepadKeys(keys)
+                    if padUpFirst { keyboard.setGamepadKeys([]) } else { keyboard.keyUp(hidUsage: usage) }
+                    #expect(edges == [code])
+                    if padUpFirst { keyboard.keyUp(hidUsage: usage) } else { keyboard.setGamepadKeys([]) }
+                    #expect(edges == [code, code | 0x80])
+                    #expect(keyboard.heldCodes.isEmpty)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    @Test func gamepadHandoffDropsOldCallbacks() throws {
+        let keyboard = KeyboardController(mapping: ansi) { _, _ in }
+        let input = GamepadInput(mode: .keys, keyboard: keyboard)
+        let first = GCController.withExtendedGamepad()
+        let second = GCController.withExtendedGamepad()
+        let a = try #require(first.extendedGamepad)
+        let b = try #require(second.extendedGamepad)
+        a.buttonA.setValue(1)
+        b.buttonB.setValue(1)
+        input.attach(a)
+        #expect(keyboard.heldCodes == [PC98Key.space])
+        let stale = try #require(a.valueChangedHandler)
+        input.attach(b)
+        #expect(a.valueChangedHandler == nil)
+        stale(a, a.buttonA)
+        #expect(keyboard.heldCodes == [PC98Key.enter])
+        input.mode = .off
+        #expect(keyboard.heldCodes.isEmpty)
+        input.mode = .keys
+        #expect(keyboard.heldCodes == [PC98Key.enter])
+
+        keyboard.releaseAll()
+        keyboard.keyDown(hidUsage: HIDUsage.enter)
+        input.stop()
+        #expect(b.valueChangedHandler == nil)
+        #expect(keyboard.heldCodes == [PC98Key.enter])
+        keyboard.keyUp(hidUsage: HIDUsage.enter)
+        #expect(keyboard.heldCodes.isEmpty)
     }
 
     @Test func gamepadMapping() {

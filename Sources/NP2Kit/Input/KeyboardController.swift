@@ -26,6 +26,7 @@ public final class KeyboardController {
     public private(set) var kanaLock = false
 
     @ObservationIgnored private var held: [UInt16: UInt8] = [:]
+    @ObservationIgnored private var gamepadKeys = Set<UInt8>()
     @ObservationIgnored private var pressCount: [UInt8: Int] = [:]
     @ObservationIgnored private var releaseGeneration: UInt64 = 0
     private let sink: Sink
@@ -39,7 +40,7 @@ public final class KeyboardController {
         }
     }
 
-    /// PC-98 codes currently held by host keys, scripts or Send Key.
+    /// PC-98 codes held by the keyboard, gamepad, scripts or Send Key.
     public var heldCodes: Set<UInt8> { Set(pressCount.keys) }
 
     /// A host key went down. Returns false when the key has no PC-98
@@ -66,6 +67,16 @@ public final class KeyboardController {
         }
         release(code)
         return true
+    }
+
+    /// Gamepad buttons can overlap host keys and Send Key chords. Keep
+    /// their contribution separate so a late release after focus loss
+    /// cannot release a new press of the same key.
+    func setGamepadKeys(_ keys: Set<UInt8>) {
+        let previous = gamepadKeys
+        gamepadKeys = keys
+        for code in previous.subtracting(keys) { release(code) }
+        for code in keys.subtracting(previous) { press(code) }
     }
 
     /// Presses a PC-98 key that has no host key (scripts, Send Key). Counts
@@ -103,6 +114,7 @@ public final class KeyboardController {
         releaseGeneration &+= 1
         let codes = pressCount.keys.sorted()
         held.removeAll()
+        gamepadKeys.removeAll()
         pressCount.removeAll()
         for code in codes {
             sink(code, false)

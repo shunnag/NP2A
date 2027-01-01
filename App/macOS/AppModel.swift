@@ -298,8 +298,9 @@ final class AppModel {
         machineType = preferences.machineMode
         settingsEditor = MachineSettingsEditor(kind: preferences.machineMode)
         ideTypes = CoreCatalog(preferences.machineMode).appDefaults.ideTypes
-        input = InputController(mapping: KeyMapping(layout: .ansi))
-        gamepad = GamepadInput(mode: .joystick)
+        let keyboard = KeyboardController(mapping: KeyMapping(layout: .ansi))
+        input = InputController(keyboard: keyboard)
+        gamepad = GamepadInput(keyboard: keyboard)
         renderer = try? MetalScreenRenderer(frameStore: session.frameStore)
         if !preview {
             DriveNames.machineType = machineType

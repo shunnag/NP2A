@@ -102,10 +102,11 @@ public final class GamepadInput {
     public private(set) var controllerName: String?
     private var observers: [any NSObjectProtocol] = []
     private weak var attachedPad: GCExtendedGamepad?
-    private var heldKeys = Set<UInt8>()
+    private let keyboard: KeyboardController
 
-    public init(mode: GamepadMode = .joystick) {
+    public init(mode: GamepadMode = .joystick, keyboard: KeyboardController? = nil) {
         self.mode = mode
+        self.keyboard = keyboard ?? KeyboardController(mapping: KeyMapping(layout: .ansi))
     }
 
     public func start() {
@@ -123,9 +124,8 @@ public final class GamepadInput {
             NotificationCenter.default.removeObserver(observer)
         }
         observers.removeAll()
-        attachedPad?.valueChangedHandler = nil
-        attachedPad = nil
-        reset()
+        controllerName = nil
+        attach(nil)
     }
 
     /// The buttons for a gamepad state (pure, for tests).
@@ -161,11 +161,15 @@ public final class GamepadInput {
     }
 
     private func attach() {
-        attachedPad?.valueChangedHandler = nil
         let controller = GCController.current ?? GCController.controllers().first
         controllerName = controller?.vendorName
-        attachedPad = controller?.extendedGamepad
-        guard let gamepad = attachedPad else {
+        attach(controller?.extendedGamepad)
+    }
+
+    func attach(_ gamepad: GCExtendedGamepad?) {
+        attachedPad?.valueChangedHandler = nil
+        attachedPad = gamepad
+        guard let gamepad else {
             reset()
             return
         }
@@ -208,16 +212,12 @@ public final class GamepadInput {
                 | (pad.buttonX.isPressed ? 4 : 0) | (pad.buttonY.isPressed ? 8 : 0)
             EmulatorCore.sampleJoystick(buttons: buttons, x: x, y: y, face: face)
         case .keys:
-            let keys = Self.keys(for: buttons)
-            for code in heldKeys.subtracting(keys) { EmulatorCore.keyUp(code) }
-            for code in keys.subtracting(heldKeys) { EmulatorCore.keyDown(code) }
-            heldKeys = keys
+            keyboard.setGamepadKeys(Self.keys(for: buttons))
         }
     }
 
     private func reset() {
-        for code in heldKeys { EmulatorCore.keyUp(code) }
-        heldKeys.removeAll()
+        keyboard.setGamepadKeys([])
         EmulatorCore.setJoystick(connected: false, buttons: [])
     }
 }

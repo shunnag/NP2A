@@ -255,6 +255,8 @@ Scripts/test-rs-release --all-cores
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、本流のパッチや共通化した演算ヘッダーが変わっていないことも確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
 - [公開版との比較](tests.md#公開版と直接比較する)にはリリース時のテストプログラム、ディスク、依存関係を使います。`Scripts/export-core-patch` はNP2kai単体向けなので、RSのフックを除外します。
 
-`Scripts/test-rs-export` の `SHARED_TIP` は最後に取り込んだ `main` のコミットです。共通のパッチは [一覧](../../Patches/NP2kai/README.md) と [適用順](../../Patches/NP2kai/review.md) の各行を番号ごとに照合します。RS の追加行を挟んでも、共通の種別や説明が変われば検出できます。
+`Scripts/export-rs` の `SHARED_TIP` は最後に取り込んだ `main` のコミットです。共通のパッチは [一覧](../../Patches/NP2kai/README.md) と [適用順](../../Patches/NP2kai/review.md) の各行を番号ごとに照合します。RS の追加行を挟んでも、共通の種別や説明が変われば検出できます。
+
+`core` には F12 の解除とキーの同時押しを扱うライブラリが入ります。`App/` は変更しません。アプリ側でキーボードとゲームパッドの押下状態を共有するには、`settings` を選びます。NPJOY のスティックはどちらも連続値を送ります。
 
 次のリリースを基点にするときは、旧RSの先端を保ったまま新しいタグから統合し、`Scripts/export-rs` の `BASE` と `VERSION` を更新します。`SHARED_TIP` も同じコミットにそろえ、基点との差がなくなったファイルを `Scripts/export-rs` の選択から外します。本流で採用済みの処理を重ねず、NP2kaiのパッチからソースを再生成し、上の検証をやり直します。

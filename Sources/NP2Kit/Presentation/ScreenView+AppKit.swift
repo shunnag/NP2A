@@ -157,23 +157,14 @@ final class EmulatorMTKView: MTKView {
             return
         }
         guard let usage = MacVirtualKeyCodes.hidUsage(forKeyCode: event.keyCode, layout: layout) else { return }
-        if usage == HIDUsage.f12, input.keyboard.mapping.f12.pc98Code == nil {
-            // An action (mouse capture, No Wait), not a PC-98 key.
-            if !event.isARepeat {
-                _ = input.f12(pressed: true)
-            }
-            return
-        }
+        if usage == HIDUsage.f12, event.isARepeat || input.f12(pressed: true) { return }
         input.keyboard.keyDown(hidUsage: usage)
     }
 
     override func keyUp(with event: NSEvent) {
         guard let input,
               let usage = MacVirtualKeyCodes.hidUsage(forKeyCode: event.keyCode, layout: layout) else { return }
-        if usage == HIDUsage.f12, input.keyboard.mapping.f12.pc98Code == nil {
-            _ = input.f12(pressed: false)
-            return
-        }
+        if usage == HIDUsage.f12, input.f12(pressed: false) { return }
         input.keyboard.keyUp(hidUsage: usage)
     }
 

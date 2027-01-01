@@ -110,16 +110,25 @@ public final class InputController {
         setMouseCaptured(!isMouseCaptured)
     }
 
-    /// F12 went down (not a repeat) or up. Returns whether F12 is an action
-    /// here (mouse capture, No Wait) rather than a PC-98 key.
+    // Use the binding at key-down even if the settings change before key-up.
+    @ObservationIgnored private var heldF12Action: F12Key?
+
+    /// Returns true if an F12 action consumed this event. Otherwise the
+    /// keyboard controller handles it using its own record of held keys.
     public func f12(pressed: Bool) -> Bool {
-        let f12 = keyboard.mapping.f12
-        if f12 == .mouseCapture {
-            if pressed { toggleMouseCapture() }
-            return true
+        let action: F12Key
+        if pressed {
+            guard heldF12Action == nil else { return true }
+            action = keyboard.mapping.f12
+            guard action.pc98Code == nil else { return false }
+            heldF12Action = action
+        } else {
+            guard let heldF12Action else { return false }
+            action = heldF12Action
+            self.heldF12Action = nil
         }
-        guard f12 == .noWait || f12 == .noWaitToggle else { return false }
-        if let change = f12.noWaitChange(pressed: pressed) {
+        if pressed && action == .mouseCapture { toggleMouseCapture() }
+        if let change = action.noWaitChange(pressed: pressed) {
             noWaitHandler?(change)
         }
         return true
@@ -128,6 +137,7 @@ public final class InputController {
     /// Call when the screen loses keyboard focus or the app deactivates:
     /// releases keys, buttons and the mouse.
     public func focusLost() {
+        _ = f12(pressed: false)
         keyboard.releaseAll()
         wheelResidual = 0
         leaveGuestImage()
