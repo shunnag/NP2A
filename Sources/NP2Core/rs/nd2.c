@@ -107,6 +107,8 @@ void nd2_destroy(ND2 *d)
             fprintf(stderr, "RS-DD stretch=%llu\n", (unsigned long long)d->dd_stretch_blits);
         if (d->dd_keyed_blits)
             fprintf(stderr, "RS-DD source-key=%llu\n", (unsigned long long)d->dd_keyed_blits);
+        if (d->dd_dual_blits)
+            fprintf(stderr, "RS-DD dual-key=%llu\n", (unsigned long long)d->dd_dual_blits);
         if (d->dd_dest_blits)
             fprintf(stderr, "RS-DD dest-key=%llu\n", (unsigned long long)d->dd_dest_blits);
         for (unsigned i = 1; i < sizeof d->gdi_calls / sizeof d->gdi_calls[0]; ++i) {
@@ -1138,65 +1140,82 @@ static unsigned depth_copy(ND2 *d, const ND2Rect *q, unsigned w, unsigned h)
 
 // A source key protects matching pixels. A destination key permits
 // writes only on a match. Test RGB and copy the entire source pixel.
-enum { DD_PLAIN, DD_SOURCE_KEY, DD_DEST_KEY };
+enum { DD_PLAIN, DD_SOURCE_KEY, DD_DEST_KEY, DD_BOTH_KEYS = DD_SOURCE_KEY | DD_DEST_KEY };
+typedef struct { unsigned src, dst; } DDColors;
 
 static inline void dd_pixel(uint8_t *dst, const uint8_t *src, unsigned step,
-                            unsigned mode, uint32_t mask, uint32_t key)
+                            unsigned mode, uint32_t mask, DDColors keys)
 {
-    if (mode == DD_DEST_KEY) {
+    if (mode & DD_DEST_KEY) {
         uint32_t old = 0;
         memcpy(&old, dst, step);
-        if ((old & mask) != key) return;
+        if ((old & mask) != keys.dst) return;
     }
     uint32_t value = 0;
     memcpy(&value, src, step);
-    if (mode != DD_SOURCE_KEY || (value & mask) != key) memcpy(dst, &value, step);
+    if (!(mode & DD_SOURCE_KEY) || (value & mask) != keys.src) memcpy(dst, &value, step);
 }
+
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+static inline uint8x16_t dd_match(uint8x16_t pixels, unsigned step, uint32_t key)
+{
+    if (step == 2)
+        return vreinterpretq_u8_u16(vceqq_u16(vreinterpretq_u16_u8(pixels), vdupq_n_u16((uint16_t)key)));
+    uint32x4_t rgb = vandq_u32(vreinterpretq_u32_u8(pixels), vdupq_n_u32(0xffffffu));
+    return vreinterpretq_u8_u32(vceqq_u32(rgb, vdupq_n_u32(key)));
+}
+#endif
 
 // A rightward shift within one row must consume the last pixel first.
 static inline void copy_keyed(uint8_t *dst, const uint8_t *src, unsigned count,
-                              unsigned step, uint32_t color, bool backwards, unsigned mode)
+                              unsigned step, unsigned mode, DDColors keys, bool backwards)
 {
-    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu, key = color & mask;
     unsigned i = 0;
 #if defined(__aarch64__) && !defined(RS_NO_NEON)
     // Read both blocks before writing, even when the shift is one pixel.
-    // Test the colour once per pixel and select all of its bytes together.
-    unsigned lanes = 16 / step;
-    for (; i + lanes <= count; i += lanes) {
-        unsigned offset = (backwards ? count - i - lanes : i) * step;
+    unsigned lanes = 16 / step, blocks = count / lanes;
+    for (unsigned b = 0; b < blocks; ++b) {
+        unsigned offset = backwards ? (count - (b+1)*lanes)*step : b*16;
         uint8x16_t s = vld1q_u8(src + offset);
         uint8x16_t d = vld1q_u8(dst + offset);
-        uint8x16_t test = mode == DD_DEST_KEY ? d : s, match;
-        if (step == 2) {
-            match = vreinterpretq_u8_u16(vceqq_u16(vreinterpretq_u16_u8(test), vdupq_n_u16((uint16_t)key)));
-        } else {
-            uint32x4_t rgb = vandq_u32(vreinterpretq_u32_u8(test), vdupq_n_u32(mask));
-            match = vreinterpretq_u8_u32(vceqq_u32(rgb, vdupq_n_u32(key)));
-        }
-        vst1q_u8(dst + offset, mode == DD_DEST_KEY ? vbslq_u8(match, s, d) : vbslq_u8(match, d, s));
+        uint8x16_t write = mode & DD_DEST_KEY ? dd_match(d, step, keys.dst) : vdupq_n_u8(255);
+        if (mode & DD_SOURCE_KEY) write = vbicq_u8(write, dd_match(s, step, keys.src));
+        vst1q_u8(dst + offset, vbslq_u8(write, s, d));
     }
+    i = blocks * lanes;
 #endif
+    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu;
     for (; i < count; ++i) {
         unsigned offset = (backwards ? count - i - 1 : i) * step;
-        dd_pixel(dst + offset, src + offset, step, mode, mask, key);
+        dd_pixel(dst + offset, src + offset, step, mode, mask, keys);
     }
 }
 
-static void keyed_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q, bool backwards, unsigned mode)
+// Keep step and mode constant in the pixel loops. In particular, the
+// short tail of a 16-bit blit must not need variable-sized memcpy calls.
+static void keyed_row(uint8_t *dst, const uint8_t *src, unsigned width, bool packed,
+                      bool backwards, unsigned mode, DDColors keys)
 {
-    if (q->bits == 16) copy_keyed(dst, src, q->width, 2, q->color, backwards, mode);
-    else copy_keyed(dst, src, q->width, 4, q->color, backwards, mode);
+    if (mode == DD_SOURCE_KEY) {
+        if (packed) copy_keyed(dst, src, width, 2, DD_SOURCE_KEY, keys, backwards);
+        else copy_keyed(dst, src, width, 4, DD_SOURCE_KEY, keys, backwards);
+    } else if (mode == DD_DEST_KEY) {
+        if (packed) copy_keyed(dst, src, width, 2, DD_DEST_KEY, keys, backwards);
+        else copy_keyed(dst, src, width, 4, DD_DEST_KEY, keys, backwards);
+    } else {
+        if (packed) copy_keyed(dst, src, width, 2, DD_BOTH_KEYS, keys, backwards);
+        else copy_keyed(dst, src, width, 4, DD_BOTH_KEYS, keys, backwards);
+    }
 }
 
 // The caller has validated both crops and ruled out overlap. Reverse
 // whole pixels, keeping the X byte on copies and ignoring it for keys.
 static inline void mirror_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
-                              unsigned step, unsigned mode)
+                              unsigned step, unsigned mode, DDColors keys)
 {
-    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu, key = q->color & mask;
+    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu;
     for (unsigned x = 0; x < q->width; ++x) {
-        dd_pixel(dst + x * step, src + (q->width - 1 - x) * step, step, mode, mask, key);
+        dd_pixel(dst + x * step, src + (q->width - 1 - x) * step, step, mode, mask, keys);
     }
 }
 
@@ -1214,12 +1233,12 @@ static unsigned dd_sample(unsigned pos, unsigned src, unsigned dst,
 }
 
 static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
-                       unsigned sw, unsigned sh, unsigned mirror, unsigned mode, unsigned step)
+                       unsigned sw, unsigned sh, unsigned mirror, unsigned mode, unsigned step, DDColors keys)
 {
     // plane_bounds limits both axes to 2048 pixels. Cache the byte
     // offsets once per rectangle, including non-integral reductions.
     uint16_t offsets[ND2_GPU_LARGE_EDGE];
-    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu, key = q->color & mask;
+    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu;
     for (unsigned x = 0; x < q->width; ++x) {
         unsigned dx = mirror & ND2_RECT_MIRROR_X ? q->width - 1 - x : x;
         offsets[dx] = (uint16_t)(step * dd_sample(x, sw, q->width, mirror != 0, true));
@@ -1229,7 +1248,7 @@ static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
         uint8_t *dst = out + dy * q->target.pitch;
         const uint8_t *src = in + dd_sample(y, sh, q->height, mirror != 0, false) * q->source.pitch;
         for (unsigned x = 0; x < q->width; ++x) {
-            dd_pixel(dst + x * step, src + offsets[x], step, mode, mask, key);
+            dd_pixel(dst + x * step, src + offsets[x], step, mode, mask, keys);
         }
     }
 }
@@ -1243,11 +1262,22 @@ static unsigned dd_rectangle(ND2 *d)
     bool packed = d->state.active == ND2_RGB565;
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768)) return UNSUPPORTED;
     ND2Rect q;
-    if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
+    if (!nd2_request(d, &q, sizeof q)) return INVALID;
+    unsigned mask = packed ? 0xffffu : 0xffffffu;
+    DDColors keys = {q.color & mask, q.color & mask};
+    bool dual = nd2_dual_key(q.version);
+    if (dual) {
+        // The extra word may cross a guest page. Fetch only after the
+        // size check and require the same prefix in the full snapshot.
+        ND2DualRect pair;
+        if (q.size != sizeof pair || !nd2_request(d, &pair, sizeof pair) ||
+            memcmp(&pair.rect, &q, sizeof q)) return INVALID;
+        keys.dst = pair.dest_color & mask;
+    } else if (q.size != sizeof q) return INVALID;
     if (q.version == ND2_RECT_DEPTH) return depth_copy(d, &q, w, h);
     bool stretch = q.version == ND2_RECT_DD_SCALE || q.version == ND2_RECT_DD_SCALE_KEYED ||
-                   q.version == ND2_RECT_DD_SCALE_DEST;
-    unsigned keyed = DD_PLAIN;
+                   q.version == ND2_RECT_DD_SCALE_DEST || q.version == ND2_RECT_DD_SCALE_DUAL;
+    unsigned keyed = dual ? DD_BOTH_KEYS : DD_PLAIN;
     if (q.version == ND2_RECT_KEYED || q.version == ND2_RECT_DD_SCALE_KEYED) keyed = DD_SOURCE_KEY;
     if (q.version == ND2_RECT_DEST_KEYED || q.version == ND2_RECT_DD_SCALE_DEST) keyed = DD_DEST_KEY;
     unsigned mirror = q.operation & (ND2_RECT_MIRROR_X | ND2_RECT_MIRROR_Y);
@@ -1316,8 +1346,8 @@ static unsigned dd_rectangle(ND2 *d)
         } else if (src.base < dst.base + dst.pitch * dst.height &&
                    dst.base < src.base + src.pitch * src.height) return INVALID;
         unsigned from = src.base + src.y * src.pitch + src.x * step;
-        if (packed) dd_stretch(ram + top, ram + from, &q, sw, sh, mirror, keyed, 2);
-        else dd_stretch(ram + top, ram + from, &q, sw, sh, mirror, keyed, 4);
+        if (packed) dd_stretch(ram + top, ram + from, &q, sw, sh, mirror, keyed, 2, keys);
+        else dd_stretch(ram + top, ram + from, &q, sw, sh, mirror, keyed, 4, keys);
         if (d->track_gdi) ++d->dd_stretch_blits;
     } else if (q.operation == ND2_RECT_COPY) {
         if (!plane_bounds(d, &src, &q, w, h, texture)) return INVALID;
@@ -1330,7 +1360,15 @@ static unsigned dd_rectangle(ND2 *d)
                    dst.base < src.base + src.pitch * src.height) return INVALID;
         bool reverse = dst.base == src.base && dst.y > src.y;
         unsigned from = src.base + src.y * src.pitch + src.x * step;
-        for (unsigned i = 0; i < q.height; ++i) {
+        if (keyed && !(mirror & ND2_RECT_MIRROR_X)) {
+            bool backwards = src.base == dst.base && src.y == dst.y && dst.x > src.x;
+            for (unsigned i = 0; i < q.height; ++i) {
+                unsigned y = reverse ? q.height - i - 1 : i;
+                unsigned sy = (mirror & ND2_RECT_MIRROR_Y) ? q.height - y - 1 : y;
+                keyed_row(ram + top + y*dst.pitch, ram + from + sy*src.pitch,
+                          q.width, packed, backwards, keyed, keys);
+            }
+        } else for (unsigned i = 0; i < q.height; ++i) {
             unsigned y = reverse ? q.height - i - 1 : i;
             unsigned sy = (mirror & ND2_RECT_MIRROR_Y) ? q.height - y - 1 : y;
             for (unsigned k = 0; k < (paired ? 3u : 1u); ++k) {
@@ -1338,10 +1376,8 @@ static unsigned dd_rectangle(ND2 *d)
                 uint8_t *target = page + top + y * dst.pitch;
                 const uint8_t *source = page + from + sy * src.pitch;
                 if (mirror & ND2_RECT_MIRROR_X) {
-                    if (packed) mirror_row(target, source, &q, 2, keyed);
-                    else mirror_row(target, source, &q, 4, keyed);
-                } else if (keyed) {
-                    keyed_row(target, source, &q, src.base == dst.base && src.y == dst.y && dst.x > src.x, keyed);
+                    if (packed) mirror_row(target, source, &q, 2, keyed, keys);
+                    else mirror_row(target, source, &q, 4, keyed, keys);
                 } else if (opaque) {
                     // Both rows are DWORD aligned and the allocations are disjoint.
                     const uint32_t *in = (const uint32_t *)source;
@@ -1402,7 +1438,8 @@ static unsigned dd_rectangle(ND2 *d)
         !src.x && !src.y && src.pitch == span)
         d->display_event(d, ND2_DISPLAY_COPY, src.base);
     if (keyed && d->track_gdi) {
-        if (keyed == DD_DEST_KEY) ++d->dd_dest_blits;
+        if (keyed == DD_BOTH_KEYS) ++d->dd_dual_blits;
+        else if (keyed == DD_DEST_KEY) ++d->dd_dest_blits;
         else ++d->dd_keyed_blits;
     }
     // An off-screen DirectDraw allocation may also contain texels.
@@ -1654,7 +1691,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES |
-                                           (d->accelerate ? ND2_DD_DEST_KEY : 0) |
+                                           (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_D24FS8_MS : 0) : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |
                                            ND2_GLIDE_RAW_Z32 | ND2_D15S1 | ND2_PACKED_SHADOWS |

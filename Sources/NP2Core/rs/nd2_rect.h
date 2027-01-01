@@ -28,6 +28,8 @@ enum {
     // Compare the destination before writing, including for reflections.
     // Use a distinct version so older hosts never treat it as a source key.
     ND2_RECT_DEST_KEYED = 0x1000a, ND2_RECT_DD_SCALE_DEST = 0x1000b,
+    // Both keys present. These versions require ND2DualRect.
+    ND2_RECT_DUAL_KEY = 0x1000c, ND2_RECT_DD_SCALE_DUAL = 0x1000d,
     // Input FOURCC identifies a packed 4:2:2 source. The destination
     // remains RGB and bits always describes the output pixel.
     ND2_RECT_YUY2 = 0x32595559, ND2_RECT_UYVY = 0x59565955,
@@ -58,5 +60,18 @@ typedef struct {
     ND2Plane target, source;
 } ND2Rect;
 _Static_assert(sizeof(ND2Rect) == 76, "NT5 rectangle request");
+
+// The prefix carries the source key in color. Do not enlarge any
+// existing command or read beyond its 76-byte prefix.
+typedef struct {
+    ND2Rect rect;
+    unsigned dest_color;
+} ND2DualRect;
+_Static_assert(sizeof(ND2DualRect) == 80, "NT5 rectangle with two colour keys");
+
+static inline int nd2_dual_key(unsigned version)
+{
+    return version == ND2_RECT_DUAL_KEY || version == ND2_RECT_DD_SCALE_DUAL;
+}
 
 #endif

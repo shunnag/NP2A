@@ -666,6 +666,9 @@ static BOOL submit_rectangle_locked(Display *p, ND2Rect *q)
     if (!p->registers) return FALSE;
     if (!q->version) q->version = ND2_RECT_VERSION;
     q->size = sizeof(*q);
+#ifdef RS_XPDM_DDI9
+    if (nd2_dual_key(q->version)) q->size = sizeof(ND2DualRect);
+#endif
     q->bits = p->bpp;
     __asm__ volatile("" ::: "memory");
 #ifdef RS_XPDM_DDI9
@@ -682,7 +685,7 @@ static BOOL submit_rectangle_locked(Display *p, ND2Rect *q)
 }
 #ifdef RS_XPDM_DDI9
 // A destination key admits matching RGB pixels. A source key skips
-// matches. Leave colour ranges and combined keys to DirectDraw.
+// matches. Validate each side independently and decline colour ranges.
 enum { DD_SRC_KEYS = DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE,
        DD_DST_KEYS = DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE };
 
@@ -727,7 +730,7 @@ static DWORD blt_locked(PDD_BLTDATA d)
     if (!p || p != primary || !p->bits || d->IsClipped) return DDHAL_DRIVER_NOTHANDLED;
     DWORD rop = (format & DDBLT_ROP) ? d->bltFX.dwROP : SRCCOPY;
 #ifdef RS_XPDM_DDI9
-    DWORD key = 0, mirror = 0;
+    DWORD key = 0, second = 0, mirror = 0;
     if (format & DDBLT_DDFX) {
         DWORD fx = d->bltFX.dwDDFX;
         if (!p->dd_mirror || !fx || (fx & ~(DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN)) ||
@@ -738,9 +741,14 @@ static DWORD blt_locked(PDD_BLTDATA d)
         format = (format & ~DDBLT_DDFX) | DDBLT_ROP;
     }
     BOOL dest_key = (format & DD_DST_KEYS) != 0;
-    BOOL keyed = dest_key || (format & DD_SRC_KEYS);
+    BOOL source_key = (format & DD_SRC_KEYS) != 0;
+    BOOL dual = dest_key && source_key;
+    BOOL keyed = dest_key || source_key;
     if (keyed) {
-        if (!blt_key(p, d, format, &key)) return DDHAL_DRIVER_NOTHANDLED;
+        if (dual) {
+            if (!p->dd_dual_key || !blt_key(p, d, format & ~DD_DST_KEYS, &key) ||
+                !blt_key(p, d, format & ~DD_SRC_KEYS, &second)) return DDHAL_DRIVER_NOTHANDLED;
+        } else if (!blt_key(p, d, format, &key)) return DDHAL_DRIVER_NOTHANDLED;
         format = DDBLT_ROP;
     }
 #endif
@@ -803,7 +811,15 @@ static DWORD blt_locked(PDD_BLTDATA d)
         q.operation |= mirror;
         q.color = key;
 #endif
-        BOOL submitted = submit_rectangle_locked(p, &q);
+        BOOL submitted;
+#ifdef RS_XPDM_DDI9
+        if (dual) {
+            q.version = stretch ? ND2_RECT_DD_SCALE_DUAL : ND2_RECT_DUAL_KEY;
+            ND2DualRect pair = {q, second};
+            submitted = submit_rectangle_locked(p, &pair.rect);
+        } else
+#endif
+            submitted = submit_rectangle_locked(p, &q);
 #ifdef RS_XPDM_DDI9
         // The local copy loop only handles unmodified equal-sized rectangles.
         if ((keyed || mirror || stretch) && !submitted) return DDHAL_DRIVER_NOTHANDLED;
@@ -978,6 +994,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD dd_features = p->registers[ND2_GPU_FEATURES7 / 4];
     p->dd_source_key = p->ddi9 && nd2_features7(dd_features, ND2_DD_SOURCE_KEY);
     p->dd_dest_key = p->dd_source_key && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_DD_DEST_KEY);
+    p->dd_dual_key = p->dd_dest_key && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_DD_DUAL_KEY);
     p->dd_submit = p->ddi9 && nd2_features7(dd_features, ND2_DD_SUBMIT);
     p->dd_stretch = p->ddi9 && nd2_features7(dd_features, ND2_DD_STRETCH);
     // NT5 can reject combined stretch and reflection when only reflection

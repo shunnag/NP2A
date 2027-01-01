@@ -17,7 +17,7 @@ enum { W = 256, H = 152, SW = 136, SH = 76, A = 0xd925af, B = 0x23d89a, BG = 0x2
 static IDirectDraw7 *dd;
 static IDirectDrawSurface7 *primary, *src, *dst;
 static HWND window;
-static BOOL packed, mirror, noMirror, scale, destKey, noDest;
+static BOOL packed, mirror, noMirror, scale, destKey, noDest, both;
 
 // Crops and output sizes include odd ratios, integer ties and a
 // stretch in one direction with a reduction in the other.
@@ -147,7 +147,9 @@ static void visit(IDirectDrawSurface7 *surface, unsigned step, BOOL check)
                     unsigned sy = 3 + (scale ? selected(v,sizes[panel].sh,dh,FALSE) : v);
                     DWORD colour = encode(pixel(sx,sy));
                     DWORD key = encode(panel == 2 ? B : A);
-                    if (panel == 3 || (destKey ? want == key : colour != key)) want = colour;
+                    BOOL write = destKey ? want == key : colour != key;
+                    if (both && colour == encode(panel == 0 ? B : A)) write = FALSE;
+                    if (panel == 3 || write) want = colour;
                 }
                 DWORD actual = packed ? ((WORD *)row)[x] : ((DWORD *)row)[x] & 0xffffffu;
                 if (actual != want) valid = FALSE;
@@ -166,6 +168,7 @@ void start(void)
         char prefix[5];
         lstrcpynA(prefix, mode, sizeof prefix);
         if (!lstrcmpiA(prefix, "dest")) { destKey = TRUE; mode += 4; }
+        if (!lstrcmpiA(prefix, "both")) { both = destKey = TRUE; mode += 4; }
         if (!lstrcmpiA(mode, "nodest")) noDest = TRUE;
         if (!lstrcmpiA(mode, "565")) packed = TRUE;
         if (!lstrcmpiA(mode, "scale")) scale = TRUE;
@@ -215,6 +218,10 @@ void start(void)
     IDirectDrawSurface7 *keyed = destKey ? dst : src;
     DWORD which = destKey ? DDCKEY_DESTBLT : DDCKEY_SRCBLT;
     TRY(16, IDirectDrawSurface7_SetColorKey(keyed, which, &key));
+    if (both) {
+        DDCOLORKEY other = {encode(B), encode(B)};
+        TRY(33, IDirectDrawSurface7_SetColorKey(src, DDCKEY_SRCBLT, &other));
+    }
     static DDBLTFX fx;
     fx.dwSize = sizeof fx;
     for (unsigned n = 0; n < 4; ++n) {
@@ -222,7 +229,7 @@ void start(void)
         LONG x = 4 + 128*(n&1), y = 4 + 76*(n>>1);
         RECT crop = {5, 3, 5+(LONG)(scale ? s->sw : 120), 3+(LONG)(scale ? s->sh : 68)};
         RECT area = {x, y, x+(LONG)(scale ? s->w : 120), y+(LONG)(scale ? s->h : 68)};
-        if (n == 1 && !mirror && !scale) {
+        if (n == 1 && !mirror && !scale && !both) {
             DWORD fast = destKey ? DDBLTFAST_DESTCOLORKEY : DDBLTFAST_SRCCOLORKEY;
             TRY(18, IDirectDrawSurface7_BltFast(dst,x,y,src,&crop,DDBLTFAST_WAIT|fast));
             continue;
@@ -238,10 +245,24 @@ void start(void)
             DDCOLORKEY *once = destKey ? &fx.ddckDestColorkey : &fx.ddckSrcColorkey;
             once->dwColorSpaceLowValue = once->dwColorSpaceHighValue = encode(B);
         }
-        TRY(n == 3 ? 22 : 17+n, IDirectDrawSurface7_Blt(dst,&area,src,&crop,flags,mirror || n == 2 ? &fx : NULL));
+        if (both && n < 3) {
+            if (!n) flags |= DDBLT_KEYSRC;
+            else {
+                flags |= DDBLT_KEYSRCOVERRIDE;
+                fx.ddckSrcColorkey.dwColorSpaceLowValue = fx.ddckSrcColorkey.dwColorSpaceHighValue = encode(A);
+            }
+        }
+        BOOL effects = mirror || n == 2 || (both && n == 1);
+        TRY(n == 3 ? 22 : 17+n, IDirectDrawSurface7_Blt(dst,&area,src,&crop,flags,effects ? &fx : NULL));
         if (n == 2) {
             TRY(20, IDirectDrawSurface7_GetColorKey(keyed, which, &query));
-            if (query.dwColorSpaceLowValue != encode(A)) fail(21, query.dwColorSpaceLowValue);
+            if (query.dwColorSpaceLowValue != encode(A) || query.dwColorSpaceHighValue != encode(A))
+                fail(21, query.dwColorSpaceLowValue);
+            if (both) {
+                TRY(34, IDirectDrawSurface7_GetColorKey(src, DDCKEY_SRCBLT, &query));
+                if (query.dwColorSpaceLowValue != encode(B) || query.dwColorSpaceHighValue != encode(B))
+                    fail(35, query.dwColorSpaceLowValue);
+            }
         }
     }
     visit(dst,23,TRUE);
