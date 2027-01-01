@@ -33,6 +33,7 @@ typedef struct {
 #define RS_XPDM_GLIDE_8888 1
 #define RS_XPDM_SRGB_CHANNELS 1
 #define RS_XPDM_STENCIL4 1
+#define RS_XPDM_AUTOGEN16 1
 #define RS_XPDM_DEPTH_COPY 1
 #define RS_XPDM_DEPTH_TEXTURES 1
 #define RS_XPDM_TEXTURE_BLIT 1
@@ -351,7 +352,11 @@ typedef struct {
     struct PaletteStore9 *palettes;
 #endif
     DWORD mip_bytes[RS8_HANDLES];
+#ifdef RS_XPDM_AUTOGEN16
+    DWORD autogen;
+#else
     BOOL autogen;
+#endif
     unsigned automatic;
     BYTE mip_filter[RS8_HANDLES];
     unsigned block_count;

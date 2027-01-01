@@ -31,6 +31,98 @@ static uint32_t mip_oracle9(const uint32_t *src, unsigned pitch, unsigned w, uns
     return result;
 }
 
+// Independent reference in native channel units. Point picks one
+// pixel. Linear and anisotropic reductions mix the four neighbours.
+static uint16_t reference_mip16(const uint16_t *p, unsigned stride, unsigned fmt,
+                                unsigned w, unsigned h, unsigned x, unsigned y, unsigned filter)
+{
+    unsigned nx = w > 1 ? w/2 : 1, ny = h > 1 ? h/2 : 1;
+    double u = (x+.5)*w/nx, v = (y+.5)*h/ny;
+    if (filter == 1) return p[(unsigned)v*stride + (unsigned)u];
+    unsigned i = u-.5, j = v-.5;
+    u -= i+.5;
+    v -= j+.5;
+    uint16_t result = 0;
+    for (unsigned bit = 0; bit < 16;) {
+        unsigned bits = fmt == RS8_4444 ? 4 : bit == 15 ? 1 : bit == 5 && fmt == RS8_565 ? 6 : 5;
+        double value = 0;
+        for (unsigned k = 0; k < 4; ++k) {
+            unsigned col = i + ((k & 1) && i+1 < w), row = j + ((k & 2) && j+1 < h);
+            unsigned sample = (p[row*stride+col] >> bit) & ((1u << bits)-1);
+            value += sample*(k & 1 ? u : 1-u)*(k & 2 ? v : 1-v);
+        }
+        result |= (unsigned)(value+.500000001) << bit;
+        bit += bits;
+    }
+    return result;
+}
+
+static void automatic16(ND2 *d)
+{
+    const unsigned formats[] = {RS8_565, RS8_X1555, RS8_1555, RS8_4444};
+    const unsigned sizes[][2] = {{1,1}, {1,17}, {13,1}, {2,2}, {3,5}, {4,2}, {7,4},
+                                 {8,8}, {13,13}, {32,32}, {63,64}, {257,129}, {4096,1}};
+    enum { STRIDE = 65536 };
+    uint16_t *base = (uint16_t *)d->pixels + FB_SIZE/2;
+    unsigned total = 0;
+    assert(nd2_features8(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4), ND2_AUTOGEN_16));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | 255, ND2_AUTOGEN_16));
+    for (unsigned k = 0; k < sizeof formats/sizeof *formats; ++k) {
+        unsigned fmt = formats[k];
+        assert(!rs8_auto_enabled(RS8_AUTO_RGB32, fmt) && !rs8_auto_enabled(RS8_AUTO_RGB16, fmt));
+        assert(rs8_auto_enabled(RS8_AUTO_RGB32 | RS8_AUTO_RGB16, fmt));
+        for (unsigned n = 0; n < sizeof sizes/sizeof *sizes; ++n)
+        for (unsigned filter = 1; filter <= 3; ++filter) {
+            unsigned w = sizes[n][0], h = sizes[n][1], pitch = (w+7) & ~1u;
+            unsigned count = w == h ? 6 : 1;
+            RS8AutoMip q = {RS8_AUTOGEN_PACKED, sizeof q, filter, fmt, w, h, count, {{0,0}}};
+            for (unsigned face = 0; face < count; ++face) {
+                uint16_t *pixels = base + STRIDE*face;
+                q.face[face].base = FB_SIZE + 2*STRIDE*face;
+                q.face[face].pitch = pitch*2;
+                assert(pitch*h < 3*STRIDE/4);
+                for (unsigned i = 0; i < pitch*h; ++i) pixels[i] = (i*191u + face*37u)*99991u;
+                memset(pixels+pitch*h, 0xcd, (STRIDE-pitch*h)*2);
+            }
+            d->texture_epoch = 47;
+            RS8AutoMip bad = q;
+            bad.version = RS8_AUTOGEN_VERSION;
+            assert(mip_request9(d, &bad) == ND2_INVALID);
+            bad = q;
+            bad.format = RS8_8888;
+            assert(mip_request9(d, &bad) == ND2_INVALID);
+            bad = q;
+            bad.face[count-1].pitch--;
+            assert(mip_request9(d, &bad) == ND2_INVALID);
+            assert(d->texture_epoch == 47 && base[pitch*h] == 0xcdcd);
+            assert(mip_request9(d, &q) == ND2_OK && !d->texture_epoch);
+            for (unsigned face = 0; face < count; ++face) {
+                const uint16_t *pixels = base + STRIDE*face, *src = pixels;
+                unsigned width = w, height = h, stride = pitch;
+                for (unsigned i = 0; i < pitch*h; ++i)
+                    assert(src[i] == (uint16_t)((i*191u + face*37u)*99991u));
+                while (width > 1 || height > 1) {
+                    unsigned nx = width > 1 ? width/2 : 1, ny = height > 1 ? height/2 : 1;
+                    unsigned next = (nx+1u) & ~1u;
+                    const uint16_t *dest = src + stride*height;
+                    assert(dest + next*ny < pixels + STRIDE);
+                    for (unsigned y = 0; y < ny; ++y) {
+                        for (unsigned x = 0; x < nx; ++x) {
+                            assert(dest[y*next+x] == reference_mip16(src, stride, fmt, width, height, x,y,filter));
+                            ++total;
+                        }
+                        if (next > nx) assert(dest[y*next+nx] == 0xcdcd);
+                    }
+                    src = dest;
+                    width = nx; height = ny; stride = next;
+                }
+                assert(src[stride*height] == 0xcdcd);
+            }
+        }
+    }
+    printf("Direct3D 9: %u packed automatic mip texels, six faces and row padding OK\n", total);
+}
+
 static void automatic_levels9(void)
 {
     ND2 d;
@@ -46,6 +138,7 @@ static void automatic_levels9(void)
     m.deny = 1;
     assert(mip_request9(&d, &q) == ND2_INVALID);
     m.deny = 0;
+    automatic16(&d);
     const unsigned dims[] = {1,2,3,4,5,7,8,9,13,16,29,32,47,64,127,256,513};
     unsigned tested = 0;
     uint32_t *base = d.pixels + FB_SIZE/4;
@@ -204,6 +297,18 @@ static void texture_heap9(void)
         assert(d.written == ND2_SIZE && (d.vram->bits[0] & (1u << (2*i))));
     }
     assert(d.vram->bits[0] == 7);
+    // The packed 1x1 level has two bytes of row padding on its own page.
+    unsigned page = ND2_SIZE + 4*ND2_PAGE;
+    RS8AutoMip packed = {RS8_AUTOGEN_PACKED, sizeof packed, 2, RS8_4444, 2, 2, 1, {{page-8, 4}}};
+    nd2_write(&d, ND2_BASE+page-8, 4, 0x0000ffff);
+    nd2_write(&d, ND2_BASE+page-4, 4, 0xffff0000);
+    assert(d.vram->bits[0] == 15 && !d.pixels[page/4]);
+    assert(mip_request9(&d, &packed) == ND2_OK && d.pixels[page/4] == 0x00008888);
+    assert(d.vram->bits[0] == 31 && d.written == ND2_SIZE);
+    packed.face[0].base = ND2_TEXTURE_END-8;
+    d.texture_epoch = 59;
+    assert(mip_request9(&d, &packed) == ND2_INVALID && d.texture_epoch == 59);
+    assert(d.pixels[ND2_TEXTURE_END/4-1] == color && !d.pixels[ND2_TEXTURE_END/4]);
     RS8Packet draw = {.version=RS8_VERSION_XRGB, .size=sizeof draw, .cards=1, .width=8, .height=8,
         .vertices=0x4ff1, .bytes=128, .stride=32, .fvf=0x1c4, .primitive=RS8_FAN, .count=2,
         .style={.cull=1, .shade=2,

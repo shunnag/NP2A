@@ -195,7 +195,7 @@ static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format)
     if (rs8_index_bytes(format))
         g->dwBlockSizeY += (RS8_PALETTE_BYTES + g->dwBlockSizeX - 1) / g->dwBlockSizeX;
     if (automatic9(s)) {
-        if (display->autogen && rs8_auto_format(format)) reserve_tail9(g, format);
+        if (rs8_auto_enabled(display->autogen, format)) reserve_tail9(g, format);
         return;
     }
     // The application may create the destination before the upload

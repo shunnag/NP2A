@@ -4,7 +4,9 @@
 #pragma once
 #include "stream.h"
 
-enum { RS8_AUTOGEN = 0x4d395352u, RS8_AUTOGEN_VERSION = 0x10000 };
+enum { RS8_AUTOGEN = 0x4d395352u, RS8_AUTOGEN_VERSION = 0x10000,
+       RS8_AUTOGEN_PACKED = 0x10001 };
+enum { RS8_AUTO_RGB32 = 1, RS8_AUTO_RGB16 = 2 };
 typedef struct {
     unsigned version, size, filter, format, width, height, count;
     struct { unsigned base, pitch; } face[6];
@@ -14,6 +16,18 @@ _Static_assert(sizeof(RS8AutoMip) == 76, "RS9 mip generation packet");
 static inline int rs8_auto_format(unsigned format)
 {
     return format == RS8_8888 || format == RS8_X8888;
+}
+
+static inline int rs8_auto_16(unsigned format)
+{
+    return format == RS8_565 || format == RS8_X1555 || format == RS8_1555 || format == RS8_4444;
+}
+
+static inline int rs8_auto_enabled(unsigned formats, unsigned format)
+{
+    if (!(formats & RS8_AUTO_RGB32)) return 0;
+    return rs8_auto_format(format) ||
+           ((formats & RS8_AUTO_RGB16) && rs8_auto_16(format));
 }
 
 // Managed D3D9 textures with a complete chain can arrive as a

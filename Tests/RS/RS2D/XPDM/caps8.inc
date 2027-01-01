@@ -513,7 +513,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 f.dwOperations |= D3DFORMAT_OP_OFFSCREEN_RENDERTARGET | D3DFORMAT_OP_OFFSCREENPLAIN;
             if (primary->volume && rs8_volume_format(image, primary->volume_formats))
                 f.dwOperations |= D3DFORMAT_OP_VOLUMETEXTURE;
-            if (primary->autogen && rs8_auto_format(format)) f.dwOperations |= D3DFORMAT_OP_AUTOGENMIPMAP;
+            if (rs8_auto_enabled(primary->autogen, image)) f.dwOperations |= D3DFORMAT_OP_AUTOGENMIPMAP;
             // image, not the enumeration index, names the actual
             // channel layout when optional depth/float entries exist.
             if (rs8_srgb_channels(image) && srgb_channels9())

@@ -2,6 +2,8 @@
 // Refill a still-bound texture, switch filters and reuse a cube's
 // handles with both implicit and application-provided sublevels.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static const D3DFORMAT auto16_formats[] = {D3DFMT_R5G6B5, D3DFMT_X1R5G5B5, D3DFMT_A1R5G5B5, D3DFMT_A4R4G4B4};
+static D3DFORMAT auto16_format;
 static IDirect3DTexture9 *auto_texture;
 static IDirect3DCubeTexture9 *auto_cube;
 static IDirect3DSurface9 *auto_surface;
@@ -22,6 +24,14 @@ static BOOL check_autogen(IDirect3D9 *api, D3DFORMAT desktop)
     if (cubenpot && ((caps.TextureCaps & cubes) != cubes ||
                     (caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP_POW2))) return fail("NPOT cube caps");
     if (!(caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) return fail("Autogen caps");
+    if (autogen16) {
+        if ((caps.TextureCaps & cubes) != cubes) return fail("Packed cube mip caps");
+        for (unsigned i = 0; i < 2; ++i) for (unsigned j = 0; j < sizeof auto16_formats / sizeof *auto16_formats; ++j) {
+            TRY("Autogen16 format", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
+                D3DUSAGE_AUTOGENMIPMAP, i ? D3DRTYPE_CUBETEXTURE : D3DRTYPE_TEXTURE, auto16_formats[j]));
+            if (hr != D3D_OK) return fail("Autogen16 unavailable");
+        }
+    }
     for (unsigned i = 0; i < 2; ++i) for (unsigned j = 0; j < 2; ++j) {
         TRY("Autogen format", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
             D3DUSAGE_AUTOGENMIPMAP, i ? D3DRTYPE_CUBETEXTURE : D3DRTYPE_TEXTURE,
@@ -36,9 +46,23 @@ static BOOL keep_autogen(unsigned pass)
     return pass == AUTO_DYNAMIC || pass == AUTO_MANAGED || pass == CUBE_DYNAMIC || pass == CUBE_MANAGED;
 }
 
-static unsigned auto_color(unsigned pass, unsigned x)
+static unsigned auto_color(unsigned pass, unsigned x, unsigned y)
 {
     unsigned face = pass >= CUBE_DYNAMIC ? ((x + 1)*6 - 1)/SIDE : 0;
+    if (autogen16) {
+        BOOL point = pass == AUTO_POINT || pass == CUBE_POINT;
+        BOOL update = pass == AUTO_WRITE || pass == CUBE_WRITE;
+        BOOL nibble = auto16_format == D3DFMT_A4R4G4B4;
+        if (y >= SIDE/2) {
+            if (auto16_format == D3DFMT_R5G6B5 || auto16_format == D3DFMT_X1R5G5B5) return 0xffffff;
+            if (point || update) return 0;
+            return nibble ? 0x888888 : 0xffffff;
+        }
+        unsigned red = point ? 0 : face+1, low = point ? 12 : 6;
+        red = nibble ? 17*red : 8*red + red/4;
+        low = nibble ? 17*low : update && auto16_format == D3DFMT_R5G6B5 ? 4*low : 8*low + low/4;
+        return (red << 16) | (low << (update ? 8 : 0));
+    }
     if (pass == CUBE_MIP) return 0x603020 + face*0x100000;
     if (pass == AUTO_POINT || pass == CUBE_POINT) return 0x0000c0;
     BOOL updated = pass == AUTO_WRITE || pass == CUBE_WRITE || pass == AUTO_FILL || pass == CUBE_FILL;
@@ -65,7 +89,7 @@ static BOOL prepare_autogen(unsigned pass)
         DWORD usage = explicit_mips ? 0 : D3DUSAGE_AUTOGENMIPMAP;
         usage |= dynamic ? D3DUSAGE_DYNAMIC : target ? D3DUSAGE_RENDERTARGET : 0;
         D3DPOOL pool = dynamic || target ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
-        D3DFORMAT format = dynamic ? D3DFMT_X8R8G8B8 : D3DFMT_A8R8G8B8;
+        D3DFORMAT format = autogen16 ? auto16_format : dynamic ? D3DFMT_X8R8G8B8 : D3DFMT_A8R8G8B8;
         if (cube) {
             TRY("Autogen cube", IDirect3DDevice9_CreateCubeTexture(dev, edge, 0, usage, format, pool, &auto_cube, NULL));
         } else {
@@ -84,6 +108,15 @@ static BOOL prepare_autogen(unsigned pass)
     for (unsigned i = 0; i < (cube ? 6u : 1u); ++i) {
         DWORD left = 0xff000000 | (i+1)*0x200000;
         DWORD right = fill || update ? 0xff00c000 : 0xff0000c0;
+        if (autogen16) {
+            // The last mip combines equally wide halves. Its red channel
+            // distinguishes all six faces. Only the left half has alpha.
+            unsigned shift = auto16_format == D3DFMT_R5G6B5 ? 11 : auto16_format == D3DFMT_A4R4G4B4 ? 8 : 10;
+            left = (2*(i+1)) << shift;
+            if (!update && auto16_format == D3DFMT_A1R5G5B5) left |= 0x8000;
+            if (!update && auto16_format == D3DFMT_A4R4G4B4) left |= 0xf000;
+            right = update ? (auto16_format == D3DFMT_A4R4G4B4 ? 0xc0 : 0x180) : 12;
+        }
         if (target) {
             TRY("Autogen surface", cube ? IDirect3DCubeTexture9_GetCubeMapSurface(auto_cube, i, 0, &auto_surface)
                                          : IDirect3DTexture9_GetSurfaceLevel(auto_texture, 0, &auto_surface));
@@ -101,11 +134,15 @@ static BOOL prepare_autogen(unsigned pass)
             TRY("Autogen lock", cube ? IDirect3DCubeTexture9_LockRect(auto_cube, i, k, &r, NULL, flags)
                                      : IDirect3DTexture9_LockRect(auto_texture, k, &r, NULL, flags));
             unsigned size = edge >> k;
-            BOOL ok = r.pBits && r.Pitch >= (int)size*4 && r.Pitch <= 8192 && !(r.Pitch & 3);
+            unsigned step = autogen16 ? 2 : 4;
+            BOOL ok = r.pBits && r.Pitch >= (int)(size*step) && r.Pitch <= 8192 && !(r.Pitch & (step-1));
             for (unsigned y = 0; ok && y < size; ++y) {
-                DWORD *row = (DWORD *)((BYTE *)r.pBits + y*r.Pitch);
-                for (unsigned x = 0; x < size; ++x)
-                    row[x] = k ? 0xff600020 + k*0x1000 + i*0x100000 : x < edge/2 ? left : right;
+                BYTE *row = (BYTE *)r.pBits + y*r.Pitch;
+                for (unsigned x = 0; x < size; ++x) {
+                    DWORD c = k ? 0xff600020 + k*0x1000 + i*0x100000 : x < edge/2 ? left : right;
+                    if (autogen16) ((WORD *)row)[x] = (WORD)c;
+                    else ((DWORD *)row)[x] = c;
+                }
             }
             TRY("Autogen unlock", cube ? IDirect3DCubeTexture9_UnlockRect(auto_cube, i, k)
                                        : IDirect3DTexture9_UnlockRect(auto_texture, k));
@@ -127,11 +164,16 @@ static BOOL draw_autogen(unsigned pass)
     TRY("Autogen mip", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MIPFILTER, D3DTEXF_POINT));
     TRY("Autogen last", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAXMIPLEVEL, cube ? 3 : 0));
     unsigned count = cube ? 6 : 1;
-    for (unsigned i = 0; i < count; ++i) {
+    unsigned rows = autogen16 ? 2 : 1;
+    for (unsigned strip = 0; strip < count*rows; ++strip) {
+        unsigned i = strip % count, row = strip / count;
+        if (autogen16 && !i)
+            TRY("Autogen16 channel", IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLORARG1,
+                D3DTA_TEXTURE | (row ? D3DTA_ALPHAREPLICATE : 0)));
         struct { float x,y,z,rhw; DWORD color; float tex[3]; } v[4];
         for (unsigned j = 0; j < 4; ++j) {
             v[j].x = (width - SIDE)/2.f + ((i + (j&1))*SIDE / count) - .5f;
-            v[j].y = (height - SIDE)/2.f + (j>>1)*SIDE - .5f;
+            v[j].y = (height - SIDE)/2.f + (row + (j>>1))*SIDE/rows - .5f;
             v[j].z = .5f;
             v[j].rhw = 1.f;
             v[j].color = 0xffffffff;
@@ -144,6 +186,8 @@ static BOOL draw_autogen(unsigned pass)
         }
         TRY("Autogen strip", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, v, sizeof v[0]));
     }
+    if (autogen16)
+        TRY("Restore RGB", IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
     if (pass != AUTO_DYNAMIC && pass != CUBE_DYNAMIC)
         TRY("Autogen unbind", IDirect3DDevice9_SetTexture(dev, 0, NULL));
     TRY("Reset mip", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE));
