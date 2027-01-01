@@ -14,6 +14,8 @@
 
 ビルド24公開後の [N98 第7版と VSIRRCHK](../ja/display-evidence.md) も `main` の `77362000` から取り込みました。RS で第7版の 108 構成を再検査し、配布元の VSIRRCHK による GDC と IRQ2 の 156 条件も公開版と照合しました。機種ごとの IRQ2 の発生位置の違いは未対応です。
 
+[N98 第8版](https://github.com/shunnag/NP2A/commit/1efb97e6f09b099e5a0aeb051fee782719d5a622) は、ビルド24の依存を保つため `77362000` に検査の変更だけを重ねました。[配布 ZIP](https://github.com/shunnag/NP2A/releases/download/v0.86.104.260905.24/N98-8.zip) と RS の出力はバイト単位で一致しました。RS で通常の 108 構成に加え、IA-32 の 36 構成で CPU の先読みと GDC 経由の転送を比較しました。[`/B` の観測値](../ja/display-evidence.md#gdc-から-egc-への転送)は実機での追試が必要です。
+
 ## CPU と保存状態
 
 - [公開版との比較](../../Scripts/test-rs-release)は RS の無効・有効で各 171 件、合計 342 件が一致しました。 [共通の main](https://github.com/shunnag/NP2A/commit/773620009bdd8f3839726649c0a6ce09988f3abf) との比較でも同じ 342 件が一致しました。FreeDOS(98)、ELKS、保存状態の相互読み込みを含みます。ランダム入力は各構成で 39 群 × 12,800 件です。

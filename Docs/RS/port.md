@@ -255,11 +255,11 @@ Scripts/test-rs-release --all-cores
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、本流のパッチや共通化した演算ヘッダーが変わっていないことも確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。
 - [公開版との比較](tests.md#公開版と直接比較する)にはリリース時のテストプログラム、ディスク、依存関係を使います。`Scripts/export-core-patch` はNP2kai単体向けなので、RSのフックを除外します。
 
-`Scripts/export-rs` の `SHARED_TIP` は最後に取り込んだ `main` のコミットです。共通のパッチは [一覧](../../Patches/NP2kai/README.md) と [適用順](../../Patches/NP2kai/review.md) の各行を番号ごとに照合します。RS の追加行を挟んでも、共通の種別や説明が変われば検出できます。
+`Scripts/export-rs` の `SHARED_TIP` は、公開版の依存を保ったまま `main` から取り込んだ変更を照合するコミットです。共通のパッチは [一覧](../../Patches/NP2kai/README.md) と [適用順](../../Patches/NP2kai/review.md) の各行を番号ごとに照合します。RS の追加行を挟んでも、共通の種別や説明が変われば検出できます。
 
 ビルド22以降は F12 の解除とキーの同時押しの修正が入っています。`core` は公開版の入力設定と `App/` を保ちます。RS の入力設定も試すには `settings` を選びます。NPJOY のスティックはどちらも連続値を送ります。
 
-ビルド24以後は [77362000](https://github.com/shunnag/NP2A/commit/773620009bdd8f3839726649c0a6ce09988f3abf) までを共有します。`core`、`settings`、`full` には N98 第7版と [VSIRRCHK の照合手順](../ja/dos.md#vsirrchk-で同期と割り込み要求を比べる)を含めます。外部の COM とディスクは含みません。`Scripts/test-core-dos` から RS 専用のオプションとビルド引数を除いた内容が main と一致することも検査します。
+ビルド24以後は [77362000](https://github.com/shunnag/NP2A/commit/773620009bdd8f3839726649c0a6ce09988f3abf)  に [N98 第8版](https://github.com/shunnag/NP2A/commit/1efb97e6f09b099e5a0aeb051fee782719d5a622) の変更だけを適用した [80665a13](https://github.com/shunnag/NP2A/commit/80665a13f819df515ae5afe53dd9b77bfc52646b) を使います。これにより `ymfm-fix` はビルド24と同じ版を保ちます。`core`、`settings`、`full` には N98 第8版と [VSIRRCHK の照合手順](../ja/dos.md#vsirrchk-で同期と割り込み要求を比べる)を含めます。外部の COM とディスクは含みません。`Scripts/test-core-dos` から RS 専用のオプションとビルド引数を除いた内容が main と一致することも検査します。
 
 保守用スクリプトと文書、診断画面は公開版にある限り再出力しません。公開後に `SHARED_TIP` を進めると、確認したコミットから実行権限も含めて差分を取り出します。診断画面と操作ガイドの変更は `settings` と `full` で確認します。
 
