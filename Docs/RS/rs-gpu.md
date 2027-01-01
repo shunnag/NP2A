@@ -8,13 +8,14 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.52 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.52 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.163 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.164 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で DDI 9 版 0.8.156、16 ビット表示で 0.8.157 以降を使います。
+DDI 9 版 0.8.164 では、[輝度や透明度などの 10 形式](windows2000-dx9.md#輝度と透明度の自動ミップマップ)でも縮小画像を自動生成できます。
 DDI 9 版 0.8.163 では、[16 ビットの自動ミップマップ](windows2000-dx9.md#16-ビットの自動ミップマップ)を 2D とキューブで使えます。
 DDI 9 版 0.8.154 では、[D32 を使った影](windows2000-dx9.md#d32-の影)を描けます。
 DDI 9 版 0.8.153 では、[D32 の深度面](windows2000-dx9.md#d32-の深度面)を使えます。

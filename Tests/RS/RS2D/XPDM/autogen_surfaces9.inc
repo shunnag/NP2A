@@ -25,7 +25,7 @@ static void reserve_tail9(DD_SURFACE_GLOBAL *g, DWORD format)
 static BOOL tail_chain9(PDD_SURFACE_LOCAL s, RS8Image *image)
 {
     const DD_SURFACE_GLOBAL *g = s->lpGbl;
-    if ((automatic9(s) && !rs8_auto_format(image->format) && !rs8_auto_16(image->format)) || !g->dwReserved1 || g->lPitch <= 0 ||
+    if ((automatic9(s) && !rs8_auto_version(image->format)) || !g->dwReserved1 || g->lPitch <= 0 ||
         g->fpVidMem < FB_SIZE || g->fpVidMem >= texture_end9() ||
         g->dwBlockSizeY > (texture_end9() - g->fpVidMem) / (DWORD)g->lPitch ||
         g->dwBlockSizeY * (DWORD)g->lPitch < g->dwReserved1) return FALSE;

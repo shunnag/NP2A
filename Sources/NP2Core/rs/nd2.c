@@ -1751,6 +1751,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |
+                                           ND2_AUTOGEN_CHANNELS |
                                            (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_D24FS8_MS : 0) : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |

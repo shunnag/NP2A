@@ -33,90 +33,119 @@ static uint32_t mip_oracle9(const uint32_t *src, unsigned pitch, unsigned w, uns
 
 // Independent reference in native channel units. Point picks one
 // pixel. Linear and anisotropic reductions mix the four neighbours.
-static uint16_t reference_mip16(const uint16_t *p, unsigned stride, unsigned fmt,
-                                unsigned w, unsigned h, unsigned x, unsigned y, unsigned filter)
+typedef struct { unsigned format, bytes, bits[4]; } MipLayout9;
+
+static uint32_t reference_texel9(const uint8_t *p, unsigned bytes)
 {
-    unsigned nx = w > 1 ? w/2 : 1, ny = h > 1 ? h/2 : 1;
+    uint32_t value = 0;
+    for (unsigned i = 0; i < bytes; ++i) value |= (uint32_t)p[i] << (8*i);
+    return value;
+}
+
+static uint32_t reference_packed9(const uint8_t *p, unsigned stride, const MipLayout9 *layout,
+                                  unsigned w, unsigned h, unsigned x, unsigned y, unsigned filter)
+{
+    unsigned nx = w > 1 ? w/2 : 1, ny = h > 1 ? h/2 : 1, bytes = layout->bytes;
     double u = (x+.5)*w/nx, v = (y+.5)*h/ny;
-    if (filter == 1) return p[(unsigned)v*stride + (unsigned)u];
+    if (filter == 1) return reference_texel9(p + (unsigned)v*stride + (unsigned)u*bytes, bytes);
     unsigned i = u-.5, j = v-.5;
     u -= i+.5;
     v -= j+.5;
-    uint16_t result = 0;
-    for (unsigned bit = 0; bit < 16;) {
-        unsigned bits = fmt == RS8_4444 ? 4 : bit == 15 ? 1 : bit == 5 && fmt == RS8_565 ? 6 : 5;
+    uint32_t result = 0;
+    unsigned shift = 0;
+    for (unsigned n = 0; n < 4 && layout->bits[n]; ++n) {
+        unsigned bits = layout->bits[n];
         double value = 0;
         for (unsigned k = 0; k < 4; ++k) {
             unsigned col = i + ((k & 1) && i+1 < w), row = j + ((k & 2) && j+1 < h);
-            unsigned sample = (p[row*stride+col] >> bit) & ((1u << bits)-1);
+            unsigned texel = reference_texel9(p + row*stride + col*bytes, bytes);
+            unsigned sample = (texel >> shift) & ((1u << bits)-1);
             value += sample*(k & 1 ? u : 1-u)*(k & 2 ? v : 1-v);
         }
-        result |= (unsigned)(value+.500000001) << bit;
-        bit += bits;
+        result |= (unsigned)(value+.50000001) << shift;
+        shift += bits;
     }
+    assert(shift == bytes*8);
     return result;
 }
 
-static void automatic16(ND2 *d)
+static void automatic_packed9(ND2 *d)
 {
-    const unsigned formats[] = {RS8_565, RS8_X1555, RS8_1555, RS8_4444};
+    const MipLayout9 layouts[] = {
+        {RS8_565, 2, {5,6,5}}, {RS8_X1555, 2, {5,5,5,1}}, {RS8_1555, 2, {5,5,5,1}},
+        {RS8_4444, 2, {4,4,4,4}}, {RS8_L8, 1, {8}}, {RS8_A8, 1, {8}},
+        {RS8_A4L4, 1, {4,4}}, {RS8_R332, 1, {2,3,3}}, {RS8_A8L8, 2, {8,8}},
+        {RS8_A8332, 2, {2,3,3,8}}, {RS8_X4444, 2, {4,4,4,4}}, {RS8_L16, 2, {16}},
+        {RS8_ABGR8, 4, {8,8,8,8}}, {RS8_XBGR8, 4, {8,8,8,8}}
+    };
     const unsigned sizes[][2] = {{1,1}, {1,17}, {13,1}, {2,2}, {3,5}, {4,2}, {7,4},
                                  {8,8}, {13,13}, {32,32}, {63,64}, {257,129}, {4096,1}};
-    enum { STRIDE = 65536 };
-    uint16_t *base = (uint16_t *)d->pixels + FB_SIZE/2;
+    enum { STRIDE = 262144 };
+    uint8_t *base = (uint8_t *)d->pixels + FB_SIZE;
     unsigned total = 0;
-    assert(nd2_features8(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4), ND2_AUTOGEN_16));
+    unsigned features = nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4);
+    assert(nd2_features8(features, ND2_AUTOGEN_16 | ND2_AUTOGEN_CHANNELS));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 255, ND2_AUTOGEN_16));
-    for (unsigned k = 0; k < sizeof formats/sizeof *formats; ++k) {
-        unsigned fmt = formats[k];
-        assert(!rs8_auto_enabled(RS8_AUTO_RGB32, fmt) && !rs8_auto_enabled(RS8_AUTO_RGB16, fmt));
-        assert(rs8_auto_enabled(RS8_AUTO_RGB32 | RS8_AUTO_RGB16, fmt));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | 511, ND2_AUTOGEN_CHANNELS));
+    assert(!rs8_auto_enabled(~0u, RS8_P8) && !rs8_auto_enabled(~0u, RS8_A2B10G10R10));
+    // Largest power-of-two reduction and a non-integral sampling location.
+    assert(rs8_linear_packed(65535,65535,65535,65535,RS8_L16,2048,2048,4096,4096) == 65535);
+    assert(rs8_linear_packed(65535,0,0,65535,RS8_L16,2047,2047,4094,4094) == 32768);
+    for (unsigned k = 0; k < sizeof layouts/sizeof *layouts; ++k) {
+        unsigned fmt = layouts[k].format, step = layouts[k].bytes;
+        unsigned extension = k < 4 ? RS8_AUTO_RGB16 : RS8_AUTO_CHANNELS;
+        unsigned version = k < 4 ? RS8_AUTOGEN_PACKED : RS8_AUTOGEN_CHANNELS;
+        assert(!rs8_auto_enabled(~extension, fmt) && !rs8_auto_enabled(extension, fmt));
+        assert(rs8_auto_enabled(RS8_AUTO_RGB32 | extension, fmt));
         for (unsigned n = 0; n < sizeof sizes/sizeof *sizes; ++n)
         for (unsigned filter = 1; filter <= 3; ++filter) {
-            unsigned w = sizes[n][0], h = sizes[n][1], pitch = (w+7) & ~1u;
+            unsigned w = sizes[n][0], h = sizes[n][1], pitch = w == 4096 ? w*step : (step*w+15) & ~3u;
             unsigned count = w == h ? 6 : 1;
-            RS8AutoMip q = {RS8_AUTOGEN_PACKED, sizeof q, filter, fmt, w, h, count, {{0,0}}};
+            RS8AutoMip q = {version, sizeof q, filter, fmt, w, h, count, {{0,0}}};
             for (unsigned face = 0; face < count; ++face) {
-                uint16_t *pixels = base + STRIDE*face;
-                q.face[face].base = FB_SIZE + 2*STRIDE*face;
-                q.face[face].pitch = pitch*2;
+                uint8_t *pixels = base + STRIDE*face;
+                q.face[face].base = FB_SIZE + STRIDE*face;
+                q.face[face].pitch = pitch;
                 assert(pitch*h < 3*STRIDE/4);
-                for (unsigned i = 0; i < pitch*h; ++i) pixels[i] = (i*191u + face*37u)*99991u;
-                memset(pixels+pitch*h, 0xcd, (STRIDE-pitch*h)*2);
+                for (unsigned i = 0; i < pitch*h; ++i) pixels[i] = ((i*191u + face*37u)*99991u) >> 11;
+                memset(pixels+pitch*h, 0xcd, STRIDE-pitch*h);
             }
             d->texture_epoch = 47;
             RS8AutoMip bad = q;
             bad.version = RS8_AUTOGEN_VERSION;
             assert(mip_request9(d, &bad) == ND2_INVALID);
+            bad.version = k < 4 ? RS8_AUTOGEN_CHANNELS : RS8_AUTOGEN_PACKED;
+            assert(mip_request9(d, &bad) == ND2_INVALID);
             bad = q;
             bad.format = RS8_8888;
             assert(mip_request9(d, &bad) == ND2_INVALID);
             bad = q;
-            bad.face[count-1].pitch--;
+            bad.face[count-1].pitch = step*w-1;
             assert(mip_request9(d, &bad) == ND2_INVALID);
-            assert(d->texture_epoch == 47 && base[pitch*h] == 0xcdcd);
+            assert(d->texture_epoch == 47 && base[pitch*h] == 0xcd);
             assert(mip_request9(d, &q) == ND2_OK && !d->texture_epoch);
             for (unsigned face = 0; face < count; ++face) {
-                const uint16_t *pixels = base + STRIDE*face, *src = pixels;
+                const uint8_t *pixels = base + STRIDE*face, *src = pixels;
                 unsigned width = w, height = h, stride = pitch;
                 for (unsigned i = 0; i < pitch*h; ++i)
-                    assert(src[i] == (uint16_t)((i*191u + face*37u)*99991u));
+                    assert(src[i] == (uint8_t)(((i*191u + face*37u)*99991u) >> 11));
                 while (width > 1 || height > 1) {
                     unsigned nx = width > 1 ? width/2 : 1, ny = height > 1 ? height/2 : 1;
-                    unsigned next = (nx+1u) & ~1u;
-                    const uint16_t *dest = src + stride*height;
+                    unsigned next = (nx*step+3u) & ~3u;
+                    const uint8_t *dest = src + stride*height;
                     assert(dest + next*ny < pixels + STRIDE);
                     for (unsigned y = 0; y < ny; ++y) {
                         for (unsigned x = 0; x < nx; ++x) {
-                            assert(dest[y*next+x] == reference_mip16(src, stride, fmt, width, height, x,y,filter));
+                            assert(reference_texel9(dest + y*next + x*step, step) ==
+                                   reference_packed9(src, stride, layouts+k, width, height, x,y,filter));
                             ++total;
                         }
-                        if (next > nx) assert(dest[y*next+nx] == 0xcdcd);
+                        for (unsigned j = nx*step; j < next; ++j) assert(dest[y*next+j] == 0xcd);
                     }
                     src = dest;
                     width = nx; height = ny; stride = next;
                 }
-                assert(src[stride*height] == 0xcdcd);
+                assert(src[stride*height] == 0xcd);
             }
         }
     }
@@ -138,7 +167,7 @@ static void automatic_levels9(void)
     m.deny = 1;
     assert(mip_request9(&d, &q) == ND2_INVALID);
     m.deny = 0;
-    automatic16(&d);
+    automatic_packed9(&d);
     const unsigned dims[] = {1,2,3,4,5,7,8,9,13,16,29,32,47,64,127,256,513};
     unsigned tested = 0;
     uint32_t *base = d.pixels + FB_SIZE/4;
@@ -305,6 +334,14 @@ static void texture_heap9(void)
     assert(d.vram->bits[0] == 15 && !d.pixels[page/4]);
     assert(mip_request9(&d, &packed) == ND2_OK && d.pixels[page/4] == 0x00008888);
     assert(d.vram->bits[0] == 31 && d.written == ND2_SIZE);
+    // The one-byte tail must leave all three bytes of padding untouched.
+    page += 2*ND2_PAGE;
+    RS8AutoMip small = {RS8_AUTOGEN_CHANNELS, sizeof small, 2, RS8_A4L4, 2, 2, 1, {{page-8, 4}}};
+    nd2_write(&d, ND2_BASE+page-8, 4, 0x7777f00f);
+    nd2_write(&d, ND2_BASE+page-4, 4, 0x77770ff0);
+    assert(d.vram->bits[0] == 63 && !d.pixels[page/4]);
+    assert(mip_request9(&d, &small) == ND2_OK && d.pixels[page/4] == 0x88);
+    assert(d.vram->bits[0] == 127 && d.written == ND2_SIZE);
     packed.face[0].base = ND2_TEXTURE_END-8;
     d.texture_epoch = 59;
     assert(mip_request9(&d, &packed) == ND2_INVALID && d.texture_epoch == 59);

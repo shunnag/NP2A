@@ -965,7 +965,8 @@ with TemporaryDirectory() as folder:
                          ("p8", (30, 240, 480)), ("yuvtex", (30, 240, 480)), ("rgbpair", (30, 144, 288)),
                          ("srgbtex", (30, 456, 912)),
                          ("volnpot", (114, 2358, 4716)), ("cubenpot", (78, 4584, 9168)),
-                         ("auto16", (216, 1392, 2784)),
+                         ("auto16", (216, 1392, 2784)), ("autoch", (504, 3408, 6816)),
+                         ("noautoch", (216, 1392, 2784)),
                          ("wrap", (48, 144, 288)), ("wrapfallback", (48, 144, 288)),
                          ("wrap3", (48, 144, 288)), ("wrap3fallback", (48, 144, 288)),
                          ("fixed8", (48, 144, 288)), ("fixed6", (48, 144, 288)), ("fixeduv", (48, 144, 288)),
@@ -975,7 +976,7 @@ with TemporaryDirectory() as folder:
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
         wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
-        if mode in ("unorm", "snorm", "cx", "p8", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "auto16", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "fixeduv", "psmip", "sprite", "bumpmip", "viewport"):
+        if mode in ("unorm", "snorm", "cx", "p8", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "auto16", "autoch", "noautoch", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "fixeduv", "psmip", "sprite", "bumpmip", "viewport"):
             wrong.extend(((n+1,c,t), (n,c+1,t)))
         if mode == "fpmrt":
             wrong.append((114,c,t))  # /fprt with only individual surfaces
@@ -2724,7 +2725,7 @@ with TemporaryDirectory() as folder:
     assert yuv.rsdx9_mode == "yuv" and yuv.rsdx9_sw and not yuv.rsdx9_surfaces and not yuv.rsdx9_ddi9
     odd = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volnpot", "--rsdx9-sw"])
     assert odd.rsdx9_mode == "volnpot" and odd.rsdx9_sw and not odd.rsdx9_volume and not odd.rsdx9_ddi9
-    for mode in ("yuvtex", "rgbpair", "srgbtex", "sprite", "psmip", "bumpmip", "viewport", "auto16", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "fixeduv"):
+    for mode in ("yuvtex", "rgbpair", "srgbtex", "sprite", "psmip", "bumpmip", "viewport", "auto16", "autoch", "noautoch", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "fixeduv"):
         probe = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-" + mode])
         assert probe.rsdx9_mode == mode and not probe.rsdx9_aa
     cube = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-cubenpot"])
@@ -3200,6 +3201,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-volaniso"], b"--rsdx9-volaniso requires"),
         (["--rsdx9-volfallback"], b"--rsdx9-volfallback requires"),
         (["--rsdx9-cubeaniso"], b"--rsdx9-cubeaniso requires"),
+        (["--rsdx9-noautoch"], b"--rsdx9-noautoch requires"),
+        (["--rsdx9-autoch"], b"--rsdx9-autoch requires"),
         (["--rsdx9-auto16"], b"--rsdx9-auto16 requires"),
         (["--rsdx9-cubenpot"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-volnpot"], b"--rsdx9-volnpot requires"),
@@ -3376,6 +3379,9 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fixed8", "--rsdx9-fixeduv"], b"--rsdx9-fixeduv requires"),
         (["--rsdx9-volaniso", "--rsdx9-volfallback"], b"--rsdx9-volfallback requires"),
         (["--rsdx9-cubeaniso", "--rsdx9-cubenpot"], b"--rsdx9-cubeaniso requires"),
+        (["--rsdx9-auto16", "--rsdx9-autoch"], b"--rsdx9-autoch requires"),
+        (["--rsdx9-autoch", "--rsdx9-noautoch"], b"--rsdx9-noautoch requires"),
+        (["--rsdx9-autoch", "--rsdx9-autogen"], b"--rsdx9-autoch requires"),
         (["--rsdx9-auto16", "--rsdx9-autogen"], b"--rsdx9-auto16 requires"),
         (["--rsdx9-auto16", "--rsdx9-cubenpot"], b"--rsdx9-auto16 requires"),
         (["--rsdx9-cubenpot", "--rsdx9-volnpot"], b"--rsdx9-cubenpot requires"),

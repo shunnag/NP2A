@@ -40,50 +40,113 @@ static inline unsigned rs8_auto_component(unsigned a, unsigned b, unsigned c, un
 {
     unsigned p = ((a >> shift) & mask) * (dx-u) + ((b >> shift) & mask) * u;
     unsigned q = ((c >> shift) & mask) * (dx-u) + ((d >> shift) & mask) * u;
+    // A horizontal L16 sum fits in 28 bits. A second axis can
+    // require 40. Keep the common smaller channels on the 32-bit path.
+    if (mask == 65535)
+        return (unsigned)(((uint64_t)p*(dy-v) + (uint64_t)q*v + dx*dy/2) / (dx*dy));
     return ((p*(dy-v) + q*v + dx*dy/2) / (dx*dy)) << shift;
 }
 
-static uint16_t rs8_linear16(const uint16_t *top, const uint16_t *bottom, unsigned format,
-                              unsigned x, unsigned y, unsigned dx, unsigned dy)
+static unsigned rs8_linear_packed(unsigned a, unsigned b, unsigned c, unsigned d,
+                                  unsigned format, unsigned u, unsigned v, unsigned dx, unsigned dy)
 {
-    unsigned i = x / dx, u = x % dx, v = y % dy;
-    unsigned a = top[i], b = top[i + !!u], c = bottom[i], d = bottom[i + !!u];
     unsigned result = 0;
-    if (format == RS8_4444) {
-        for (unsigned shift = 0; shift < 16; shift += 4)
-            result |= rs8_auto_component(a, b, c, d, shift, 15, u, v, dx, dy);
-    } else {
+    if (rs8_auto_16(format) && format != RS8_4444) {
         bool rgb = format == RS8_565;
         result = rs8_auto_component(a, b, c, d, 0, 31, u, v, dx, dy) |
                  rs8_auto_component(a, b, c, d, 5, rgb ? 63 : 31, u, v, dx, dy) |
                  rs8_auto_component(a, b, c, d, rgb ? 11 : 10, 31, u, v, dx, dy);
         if (!rgb) result |= rs8_auto_component(a, b, c, d, 15, 1, u, v, dx, dy);
+    } else if (format == RS8_A8 || format == RS8_L8 || format == RS8_L16) {
+        return rs8_auto_component(a, b, c, d, 0, format == RS8_L16 ? 65535 : 255, u, v, dx, dy);
+    } else if (format == RS8_A8L8) {
+        result = rs8_auto_component(a, b, c, d, 0, 255, u, v, dx, dy) |
+                 rs8_auto_component(a, b, c, d, 8, 255, u, v, dx, dy);
+    } else if (format == RS8_R332 || format == RS8_A8332) {
+        result = rs8_auto_component(a, b, c, d, 0, 3, u, v, dx, dy) |
+                 rs8_auto_component(a, b, c, d, 2, 7, u, v, dx, dy) |
+                 rs8_auto_component(a, b, c, d, 5, 7, u, v, dx, dy);
+        if (format == RS8_A8332)
+            result |= rs8_auto_component(a, b, c, d, 8, 255, u, v, dx, dy);
+    } else { // A4L4, A4R4G4B4 or X4R4G4B4
+        unsigned bits = format == RS8_A4L4 ? 8 : 16;
+        for (unsigned shift = 0; shift < bits; shift += 4)
+            result |= rs8_auto_component(a, b, c, d, shift, 15, u, v, dx, dy);
     }
-    return (uint16_t)result;
+    return result;
 }
 
-static void rs8_downsample16(uint16_t *ram, const RS8Image *s, unsigned filter)
+static inline unsigned rs8_mip_read(const uint8_t *row, unsigned x, unsigned step)
+{
+    return step == 1 ? row[x] : ((const uint16_t *)row)[x];
+}
+
+static inline void rs8_mip_write(uint8_t *row, unsigned x, unsigned step, unsigned value)
+{
+    if (step == 1) row[x] = (uint8_t)value;
+    else ((uint16_t *)row)[x] = (uint16_t)value;
+}
+
+// At an exact 2:1 reduction, add alternating fields in parallel.
+// Each gap leaves at least two carry bits for a sum of four. The
+// lowest bit in each field provides the half-unit rounding bias.
+static inline unsigned rs8_mip_mask(unsigned format)
+{
+    switch (format) {
+    case RS8_565: return 0xf81f;
+    case RS8_X1555: case RS8_1555: return 0x7c1f;
+    case RS8_A4L4: case RS8_4444: case RS8_X4444: return 0x0f0f;
+    case RS8_R332: case RS8_A8332: return 0xe3;
+    case RS8_A8L8: return 0xff;
+    default: return 0xffff; // L8, A8 and L16
+    }
+}
+
+static inline unsigned rs8_mip_half(unsigned a, unsigned b, unsigned c, unsigned d, unsigned mask)
+{
+    unsigned round = 2*(mask & ~(mask << 1));
+    unsigned sum = (a & mask) + (b & mask) + (c & mask) + (d & mask);
+    return ((sum + round) >> 2) & mask;
+}
+
+// Pitches and offsets are in bytes. Only the texel access depends
+// on the width, so odd dimensions follow the same sampling grid.
+static inline void rs8_downsample_packed(uint8_t *ram, const RS8Image *s, unsigned filter, unsigned step)
 {
     unsigned w = s->width, h = s->height;
+    unsigned first = rs8_mip_mask(s->format) & (step == 1 ? 255u : 65535u);
+    unsigned second = first ^ (step == 1 ? 255u : 65535u);
     for (unsigned j = 1; j < s->levels; ++j) {
-        const uint16_t *src = ram + rs8_offset_at(s, j-1)/2;
-        uint16_t *dst = ram + rs8_offset_at(s, j)/2;
-        unsigned pitch = rs8_pitch_at(s, j-1)/2;
+        const uint8_t *src = ram + rs8_offset_at(s, j-1);
+        uint8_t *dst = ram + rs8_offset_at(s, j);
+        unsigned pitch = rs8_pitch_at(s, j-1);
         unsigned nx = w > 1 ? w/2 : 1, ny = h > 1 ? h/2 : 1;
         for (unsigned y = 0; y < ny; ++y) {
             unsigned cy = (2*y + 1)*h;
             if (filter == 1) {
-                const uint16_t *row = src + (cy / (2*ny))*pitch;
+                const uint8_t *row = src + (cy/(2*ny))*pitch;
                 for (unsigned x = 0; x < nx; ++x)
-                    dst[x] = row[((2*x+1)*w) / (2*nx)];
+                    rs8_mip_write(dst, x, step, rs8_mip_read(row, ((2*x+1)*w)/(2*nx), step));
+            } else if (2*nx == w && 2*ny == h) {
+                const uint8_t *row = src + 2*y*pitch;
+                for (unsigned x = 0; x < nx; ++x) {
+                    unsigned a = rs8_mip_read(row, 2*x, step), b = rs8_mip_read(row, 2*x+1, step);
+                    unsigned c = rs8_mip_read(row+pitch, 2*x, step), d = rs8_mip_read(row+pitch, 2*x+1, step);
+                    rs8_mip_write(dst, x, step, rs8_mip_half(a,b,c,d,first) | rs8_mip_half(a,b,c,d,second));
+                }
             } else {
                 unsigned sy = cy - ny;
-                const uint16_t *top = src + (sy / (2*ny))*pitch;
-                const uint16_t *bottom = sy % (2*ny) ? top + pitch : top;
-                for (unsigned x = 0; x < nx; ++x)
-                    dst[x] = rs8_linear16(top, bottom, s->format, (2*x+1)*w - nx, sy, 2*nx, 2*ny);
+                const uint8_t *top = src + (sy / (2*ny))*pitch;
+                const uint8_t *bottom = sy % (2*ny) ? top + pitch : top;
+                for (unsigned x = 0; x < nx; ++x) {
+                    unsigned sx = (2*x+1)*w - nx, i = sx / (2*nx), u = sx % (2*nx), right = i + !!u;
+                    unsigned value = rs8_linear_packed(rs8_mip_read(top, i, step), rs8_mip_read(top, right, step),
+                        rs8_mip_read(bottom, i, step), rs8_mip_read(bottom, right, step),
+                        s->format, u, sy % (2*ny), 2*nx, 2*ny);
+                    rs8_mip_write(dst, x, step, value);
+                }
             }
-            dst += rs8_pitch_at(s, j)/2;
+            dst += rs8_pitch_at(s, j);
         }
         w = nx;
         h = ny;
@@ -125,9 +188,8 @@ static void rs8_downsample9(uint32_t *ram, const RS8Image *s, unsigned filter)
 static bool rs8_auto_images(RS8Image *images, const RS8AutoMip *q, unsigned scan, unsigned visible,
                             unsigned limit)
 {
-    unsigned version = rs8_auto_16(q->format) ? RS8_AUTOGEN_PACKED : RS8_AUTOGEN_VERSION;
-    if (q->version != version || q->size != sizeof *q ||
-        (!rs8_auto_format(q->format) && !rs8_auto_16(q->format)) || q->filter < 1 || q->filter > 3 ||
+    unsigned version = rs8_auto_version(q->format);
+    if (!version || q->version != version || q->size != sizeof *q || q->filter < 1 || q->filter > 3 ||
         (q->count != 1 && !(q->count == 6 && q->height == q->width && rs8_extent(q->width))))
         return false;
     // Validate every face, including the last byte of every implicit
@@ -160,9 +222,11 @@ static unsigned rs8_autogen9(ND2 *d)
         return ND2_INVALID;
     d->texture_epoch = 0;
     for (unsigned j = 0; j < q.count; ++j) {
-        if (rs8_auto_16(q.format)) rs8_downsample16((uint16_t *)d->pixels, images + j, q.filter);
+        unsigned step = rs8_pixel_bytes(q.format);
+        if (step == 1) rs8_downsample_packed((uint8_t *)d->pixels, images + j, q.filter, 1);
+        else if (step == 2) rs8_downsample_packed((uint8_t *)d->pixels, images + j, q.filter, 2);
         else rs8_downsample9(d->pixels, images + j, q.filter);
-        // Include the final level in snapshots. The last 16-bit texel
+        // Include the final level in snapshots. The last narrow texel
         // may have a padded row or be the only pixel in the surface.
         unsigned last = images[j].levels - 1;
         unsigned end = rs8_offset_at(images + j, last) + rs8_level_bytes(images + j, last);

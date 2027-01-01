@@ -28,7 +28,7 @@ static BOOL generate9(Frame *f, unsigned slot)
     unsigned filter = f->mip_filter[slot] & 3;
 #ifdef RS_XPDM_AUTOGEN16
     if (!filter || !rs8_auto_enabled(f->autogen, s->format)) return FALSE;
-    unsigned version = rs8_auto_16(s->format) ? RS8_AUTOGEN_PACKED : RS8_AUTOGEN_VERSION;
+    unsigned version = rs8_auto_version(s->format);
 #else
     if (!filter || !f->autogen || !rs8_auto_format(s->format)) return FALSE;
     unsigned version = RS8_AUTOGEN_VERSION;

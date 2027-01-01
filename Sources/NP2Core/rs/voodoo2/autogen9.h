@@ -5,8 +5,8 @@
 #include "stream.h"
 
 enum { RS8_AUTOGEN = 0x4d395352u, RS8_AUTOGEN_VERSION = 0x10000,
-       RS8_AUTOGEN_PACKED = 0x10001 };
-enum { RS8_AUTO_RGB32 = 1, RS8_AUTO_RGB16 = 2 };
+       RS8_AUTOGEN_PACKED = 0x10001, RS8_AUTOGEN_CHANNELS = 0x10002 };
+enum { RS8_AUTO_RGB32 = 1, RS8_AUTO_RGB16 = 2, RS8_AUTO_CHANNELS = 4 };
 typedef struct {
     unsigned version, size, filter, format, width, height, count;
     struct { unsigned base, pitch; } face[6];
@@ -23,11 +23,27 @@ static inline int rs8_auto_16(unsigned format)
     return format == RS8_565 || format == RS8_X1555 || format == RS8_1555 || format == RS8_4444;
 }
 
+// The ten narrow channel formats predate automatic generation.
+// Distinguish them from the later 10- and 16-bit-per-channel UNORMs.
+static inline int rs8_auto_channels(unsigned format)
+{
+    return format >= RS8_L8 && format <= RS8_XBGR8;
+}
+
+static inline unsigned rs8_auto_version(unsigned format)
+{
+    if (rs8_auto_format(format)) return RS8_AUTOGEN_VERSION;
+    if (rs8_auto_16(format)) return RS8_AUTOGEN_PACKED;
+    if (rs8_auto_channels(format)) return RS8_AUTOGEN_CHANNELS;
+    return 0;
+}
+
 static inline int rs8_auto_enabled(unsigned formats, unsigned format)
 {
     if (!(formats & RS8_AUTO_RGB32)) return 0;
     return rs8_auto_format(format) ||
-           ((formats & RS8_AUTO_RGB16) && rs8_auto_16(format));
+           ((formats & RS8_AUTO_RGB16) && rs8_auto_16(format)) ||
+           ((formats & RS8_AUTO_CHANNELS) && rs8_auto_channels(format));
 }
 
 // Managed D3D9 textures with a complete chain can arrive as a

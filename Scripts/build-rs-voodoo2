@@ -263,6 +263,8 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /volumesw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /autogen ミップマップの自動生成と立方体の各面を確認\n"
                          "A:\\RSDX9.EXE /autogensw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /noautoch 0.8.163との組み合わせで10形式の自動縮小が未対応、16ビット4形式が対応済みか検査\n"
+                         "A:\\RSDX9.EXE /autoch 輝度・透明度など10形式の平面・立方体の自動縮小を検査（ソフトウェア頂点処理は /autochsw）\n"
                          "A:\\RSDX9.EXE /auto16 16ビット4形式の平面と立方体で縮小画像の色と透明度を検査（ソフトウェア頂点処理は /auto16sw）\n"
                          "A:\\RSDX9.EXE /volfmt 立体テクスチャ 21 形式の色、透明度と各縮小段階を確認\n"
                          "A:\\RSDX9.EXE /volfmtsw 同じ試験をソフトウェア頂点処理で実行\n"

@@ -932,8 +932,11 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     if (p->volume_formats && p == primary && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_SIGNED_VOLUMES))
         p->volume_formats |= RS8_VOLUME_SIGNED;
     p->autogen = p->ddi9 && p->npot && nd2_features2(more, ND2_AUTOGEN) ? RS8_AUTO_RGB32 : 0;
-    if (p->autogen && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_AUTOGEN_16))
-        p->autogen |= RS8_AUTO_RGB16;
+    if (p->autogen) {
+        DWORD extensions = p->registers[ND2_GPU_FEATURES8 / 4];
+        if (nd2_features8(extensions, ND2_AUTOGEN_16)) p->autogen |= RS8_AUTO_RGB16;
+        if (nd2_features8(extensions, ND2_AUTOGEN_CHANNELS)) p->autogen |= RS8_AUTO_CHANNELS;
+    }
     p->two_sided = nd2_features(features, ND2_D24S8 | ND2_TWO_SIDED);
     p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
     p->srgb = nd2_features(features, ND2_SRGB);
