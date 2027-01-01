@@ -36,9 +36,11 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0142](0142-scsi-boot-keys.patch) | rev108β7 | 移植。SCSI 単独起動時の Tab と複数の機器での待ち時間 | `bios/bios.c` | `test-core-devices` |
 | [0143](0143-ia32-exec-break.patch) | rev108β8 | 実行前の停止、SS 変更直後の抑制、反復命令の再開 | `i386c/ia32/cpu.c` `i386c/ia32/cpu.h` | `test-core-clocks` |
 | [0144](0144-hostdrv-dos3-create.patch) | rev108β6 | 移植。DOS 3 の作成直後の書き込みと読み取り専用で開いた場合 | `generic/hostdrv.h` | `test-core-devices` |
+| [0151](0151-i286-lock-prefix.patch) | rev108β8 | 80286 の LOCK の前に付いたセグメント指定と反復指定を維持。V30 の処理と区別 | `i286c/i286c.c` `i286c/i286c.h` | `test-core-devices` |
 | [0153](0153-i286-trap-boundaries.patch) | rev108β8 | 0025 に追加。80286 の SS 読み込み、次が HLT のときの IP、POPF と IRET の TF 解除 | `i286c/i286c.h` `i286c/i286c_0f.c` | `test-core-devices` |
 | [0154](0154-i286-visible-flags.patch) | rev108β8 | 80286 の予約ビットを AH とスタックで照合。V30 の専用処理を保つ | `i286c/i286c.mcr` `i286c/v30patch.c` | `test-core-devices` |
 | [0155](0155-v30-visible-flags.patch) | rev108β8 | 0154 に追加。V30 の AH とスタックの値を実機記録と照合。β8 では共通の SAHF と LAHF も確認 | `i286c/i286c.mcr` `i286c/i286c_mn.c` | `test-core-devices` |
+| [0156](0156-i286-word-pairs.patch) | rev108β8 | BOUND、LES、LDS の符号判定と境界処理を確認。接頭辞と割り込みの変更にも注意 | `i286c/i286c_ea.c` `i286c/i286c.mcr` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -72,7 +74,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 14 件中 11 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 15 件中 12 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -88,7 +90,13 @@ Scripts/review-np21w --simulate 0154
 Scripts/review-np21w --simulate 0025 0153 0154
 Scripts/review-np21w --simulate 0154 0155
 Scripts/review-np21w --simulate 0025 0153 0154 0155
+Scripts/review-np21w --simulate 0151
+Scripts/review-np21w --simulate 0156
+Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156
 ```
+
+0156 を先に当てると、0047 が 83h と同じ変数宣言を持つ 81h に誤って適用されました。
+0047 の照合範囲に関数名 `_calc_ea16_i8` を含め、行番号が動いても適用先を区別します。
 
 0153 では、関数の追加位置が 0012 の適用箇所と重なると、通常の順で成功しても
 0025 と 0153 を先に当てる試験で失敗しました。追加位置を変えた後はどちらの順でも同じ結果になります。

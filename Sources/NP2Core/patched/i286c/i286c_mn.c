@@ -1282,30 +1282,55 @@ I286FN _popa(void) {						// 61:	popa
 
 #endif
 
-I286FN _bound(void) {						// 62:	bound
+/* Each 16-bit offset wraps before adding the segment base. A word
+ * starting at ffff is split on the V30 but raises #GP in 286 real
+ * mode. Finish both reads before committing either destination. */
+static int i286_operand_pair(UINT op, UINT16 start, REG16 pair[2]) {
 
-	UINT	vect = 0;
-	UINT	op;
-	UINT32	madr;
-	REG16	reg;
+	UINT32	seg;
+	UINT	ad;
+	UINT	i;
 
-	I286_WORKCLOCK(13);										// ToDo
-	GET_PCBYTE(op);
-	if (op < 0xc0) {
-		reg = *(REG16_B53(op));
-		madr = CALC_EA(op);
-		if (reg >= i286_memoryread_w(madr)) {
-			madr += 2;										// ToDo
-			if (reg <= i286_memoryread_w(madr)) {
-				return;
+	ad = GET_EA(op, &seg);
+	for (i = 0; i < 2; i++, ad = LOW16(ad + 2)) {
+		if (ad == 0xffff) {
+			if (CPU_TYPE & CPUTYPE_V30) {
+				pair[i] = i286_memoryread(seg + ad);
+				pair[i] |= (REG16)i286_memoryread(seg) << 8;
+				continue;
+			}
+			if (!(I286_MSW & 1)) {
+				INT_NUM(13, start);
+				return 0;
 			}
 		}
-		vect = 5;
+		pair[i] = i286_memoryread_w(seg + ad);
 	}
-	else {
-		vect = 6;
+	return 1;
+}
+
+I286FN _bound(void) {						// 62:	bound
+
+	UINT	op;
+	REG16	pair[2];
+	SINT16	index;
+	UINT16	start = LOW16(I286_IP - 1 - I286_PREFIX);
+
+	I286_WORKCLOCK(13);
+	GET_PCBYTE(op);
+	if (op >= 0xc0) {
+		INT_NUM(6, (CPU_TYPE & CPUTYPE_V30) ? I286_IP : start);
+		return;
 	}
-	INT_NUM(vect, I286_IP);
+	index = (SINT16)*(REG16_B53(op));
+	if (!i286_operand_pair(op, start, pair)) {
+		return;
+	}
+	/* V30 CHKIND traps after the instruction. 286 BOUND faults at
+	 * the first prefix. Both compare inclusive, signed limits. */
+	if ((index < (SINT16)pair[0]) || (index > (SINT16)pair[1])) {
+		INT_NUM(5, (CPU_TYPE & CPUTYPE_V30) ? I286_IP : start);
+	}
 }
 
 I286FN _arpl(void) {						// 63:	arpl
@@ -2231,42 +2256,38 @@ I286FN _ret_near(void) {					// C3:	ret near
 	REGPOP0(I286_IP)
 }
 
-I286FN _les_r16_ea(void) {					// C4:	les		REG16, EA
+static int i286_far_load(REG16 *selector) {
 
 	UINT	op;
-	UINT32	seg;
-	UINT	ad;
+	REG16	pair[2];
+	UINT16	start = LOW16(I286_IP - 1 - I286_PREFIX);
 
 	I286_WORKCLOCK(3);
-	GET_PCBYTE(op)
-	if (op < 0xc0) {
-		ad = GET_EA(op, &seg);
-		*(REG16_B53(op)) = i286_memoryread_w(seg + ad);
-		I286_ES = i286_memoryread_w(seg + LOW16(ad + 2));
-		ES_BASE = SEGSELECT(I286_ES);
+	GET_PCBYTE(op);
+	if (op >= 0xc0) {
+		INT_NUM(6, (CPU_TYPE & CPUTYPE_V30) ? I286_IP - 2 : start);
+		return 0;
 	}
-	else {
-		INT_NUM(6, I286_IP - 2);
+	if (!i286_operand_pair(op, start, pair)) {
+		return 0;
+	}
+	*(REG16_B53(op)) = pair[0];
+	*selector = pair[1];
+	return 1;
+}
+
+I286FN _les_r16_ea(void) {					// C4:	les		REG16, EA
+
+	if (i286_far_load(&I286_ES)) {
+		ES_BASE = SEGSELECT(I286_ES);
 	}
 }
 
 I286FN _lds_r16_ea(void) {					// C5:	lds		REG16, EA
 
-	UINT	op;
-	UINT32	seg;
-	UINT	ad;
-
-	I286_WORKCLOCK(3);
-	GET_PCBYTE(op)
-	if (op < 0xc0) {
-		ad = GET_EA(op, &seg);
-		*(REG16_B53(op)) = i286_memoryread_w(seg + ad);
-		I286_DS = i286_memoryread_w(seg + LOW16(ad + 2));
+	if (i286_far_load(&I286_DS)) {
 		DS_BASE = SEGSELECT(I286_DS);
 		DS_FIX = DS_BASE;
-	}
-	else {
-		INT_NUM(6, I286_IP - 2);
 	}
 }
 

@@ -146,6 +146,7 @@ Scripts/patch-upstream --check
 | [0153](0153-i286-trap-boundaries.patch) | 0025 | [80286 の INT 1](../../Docs/upstream-reports/16-i286-trap-boundaries.md)。SS と SP を続けて変更し、新しいスタックに積む IP と CS を確認。NOP の次が HLT の場合、TF を解除する POPF と IRET、次の命令の例外も両方の実行経路で調べる。 |
 | [0154](0154-i286-visible-flags.patch) | — | [80286 の FLAGS](../../Docs/upstream-reports/17-i286-visible-flags.md)。SAHF と LAHF、POPF と IRET の後の PUSHF、割り込み時の保存値を検査。OF の保持と V30 の動作も確認する。 |
 | [0155](0155-v30-visible-flags.patch) | 0154 | [V30 のフラグ保存](../../Docs/upstream-reports/18-v30-visible-flags.md)。AH を 28h にして SAHF、LAHF の順に実行し、02h を確認。PUSHF、INT、外部割り込みと NMI がスタックに保存する上位 4 ビットも照合する。 |
+| [0156](0156-i286-word-pairs.patch) | — | [BOUND とポインタ読み込み](../../Docs/upstream-reports/19-i286-word-pairs.md)。負の下限、FFFDh〜FFFFh の読み出し、例外時の復帰先を確認。接頭辞は 0151、保存フラグは 0154 と 0155 も確認する。 |
 
 ## IA-32のタスク・割り込み・例外
 

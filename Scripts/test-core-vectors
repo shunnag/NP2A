@@ -3,7 +3,7 @@
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
-from collections import Counter
+from collections import Counter, namedtuple
 import gzip
 import hashlib
 import json
@@ -35,11 +35,17 @@ I286_FLAGS_DIGEST = "b4e0aec219c5d48e4b13c3005872f1be8d29e774088792e79779489590e
 V30_FLAGS = (*I286_FLAGS, "CC", "CD", "CE", "INT.90", "NMI.90")
 V30_EVENTS = {"INT.90.json.gz": 0xff, "NMI.90.json.gz": 2}
 V30_FLAGS_DIGEST = "1f576b5d40d43a89853e1930ff278910c03e8c0e0a2bb30b83a4e9fa161c18cd"
-# Filenames, aggregate digest, all records, records in conventional RAM.
-FLAGS_DATA = {
-    "80286": (I286_FLAGS, I286_FLAGS_DIGEST, 25000, 9711),
-    "v30": (V30_FLAGS, V30_FLAGS_DIGEST, 4400, 1896),
-}
+# These focused suites compare all 16 flag bits as well as the four
+# segment registers. Keep the default, non-faulting corpus unchanged.
+WordSuite = namedtuple("WordSuite", "cpu folder names digest total conventional")
+FLAGS_286 = WordSuite("80286", DATA["80286"][0], I286_FLAGS, I286_FLAGS_DIGEST, 25000, 9711)
+FLAGS_V30 = WordSuite("v30", DATA["v30"][0], V30_FLAGS, V30_FLAGS_DIGEST, 4400, 1896)
+PAIRS_286 = WordSuite("80286", DATA["80286"][0], ("62", "C4", "C5"),
+                      "40e4cd7acedc3df4687a2e0bab6cb85da4ac1ea898455c7a473773c5fc034dcc",
+                      15000, 3781)
+PAIRS_V30 = WordSuite("v30", "tests/v30/f4a_boundary", ("62", "C4"),
+                      "e5469babc05843ac7178e4569b17994f49f426c77c49812b65c42e18fc8e8560",
+                      80, 27)
 ORDER = "ax bx cx dx si di bp sp ip fl cs ds es ss fs gs".split()
 R16 = "ax bx cx dx cs ss ds es sp bp si di ip fl".split()
 R32 = "cr0 cr3 ax bx cx dx si di bp sp cs ds es fs gs ss ip fl dr6 dr7".split()
@@ -88,14 +94,14 @@ def files(cpu):
     return names
 
 
-def corpus(directory, cpu, download, *, full_flags=False):
+def corpus(directory, cpu, download, *, suite=None):
     folder, _, revision = DATA[cpu]
     paths = {}
     digest = hashlib.sha256()
     repository = "wickerwaka/nuV30" if cpu == "v30" else f"SingleStepTests/{cpu}"
     suffix = ".json.gz" if cpu == "v30" else ".MOO.gz"
-    if full_flags:
-        names, expected_digest = FLAGS_DATA[cpu][:2]
+    if suite:
+        folder, names, expected_digest = suite.folder, suite.names, suite.digest
     else:
         names = files(cpu)
         expected_digest = DIGESTS[cpu]
@@ -140,7 +146,7 @@ def ram(state):
     return dict(struct.iter_unpack("<IB", raw[4:]))
 
 
-def moo_records(path, cpu, counts):
+def moo_records(path, cpu, counts, *, pairs=False):
     """Read V20 and Intel recordings with sparse final registers."""
     it = chunks(gzip.decompress(path.read_bytes()))
     tag, header = next(it)
@@ -159,7 +165,13 @@ def moo_records(path, cpu, counts):
             continue
         counts["total"] += 1
         row = dict(chunks(test, 4))
-        if b"EXCP" in row:
+        if pairs and b"EXCP" in row:
+            # The handler consists of HLT. Compare the IVT destination
+            # and all six bytes of the restart frame like ordinary RAM.
+            fault = row[b"EXCP"]
+            if cpu != "80286" or len(fault) != 5 or fault[0] not in (5, 6, 13):
+                raise ValueError(f"Unexpected 286 exception in {path}")
+        elif b"EXCP" in row:
             counts["exceptions"] += 1
             continue
         start = dict(chunks(row[b"INIT"]))
@@ -182,10 +194,11 @@ def moo_records(path, cpu, counts):
 
 
 def v30_records(path, cpu, counts):
-    """nuV30 v0.1 records architectural IP even with a primed prefetch queue."""
+    """nuV30 records architectural IP even with a primed prefetch queue."""
     rows = json.loads(gzip.decompress(path.read_bytes()))
     event = V30_EVENTS.get(path.name)
-    if len(rows) != (200 if event else 500):
+    boundary = path.parent.name == "f4a_boundary"
+    if len(rows) != (40 if boundary else 200 if event else 500):
         raise ValueError(f"Invalid V30 test count in {path}")
     for row in rows:
         counts["total"] += 1
@@ -216,17 +229,21 @@ def v30_records(path, cpu, counts):
 
 
 def encode(path, cpu, op, *, ram_bus=False, full_flags=False):
-    """Keep non-faulting tests inside the selected RAM window. Preserve original segments and offsets."""
+    """Preserve original segments and offsets within the selected RAM window."""
     wide = cpu == "80386"
-    records = v30_records if cpu == "v30" else moo_records
+    counts = Counter()
+    if cpu == "v30":
+        records = v30_records(path, cpu, counts)
+    else:
+        pairs = full_flags and cpu == "80286" and op in (0x62, 0xc4, 0xc5)
+        records = moo_records(path, cpu, counts, pairs=pairs)
     checked = ORDER[:14 if full_flags else 10]
     expected = []
     payload = bytearray()
-    counts = Counter()
     limit = 0xa0000
     if ram_bus:
         limit = 0x100000 if cpu == "v30" else 0x110000
-    for a, b, before, after, code, file_mask, iord in records(path, cpu, counts):
+    for a, b, before, after, code, file_mask, iord in records:
         if max(max(before, default=0), max(after, default=0)) >= limit:
             counts["mapping"] += 1
             continue
@@ -356,7 +373,8 @@ COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
            "undefined_sib", "different_sib")
 
 
-def compare(cpu, paths, binaries, base, *, ram_bus=False, full_flags=False):
+def compare(cpu, paths, binaries, base, *, ram_bus=False, suite=None):
+    full_flags = suite is not None
     base.mkdir()
     settings = "[NP2A]" if cpu == "80386" else "[NP2A.PC9801]"
     if cpu in ("v20", "v30"):
@@ -378,10 +396,10 @@ def compare(cpu, paths, binaries, base, *, ram_bus=False, full_flags=False):
     n = total["tested"]
     if not n or n + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
         raise ValueError("Incomplete test accounting")
-    if full_flags:
-        count, conventional = FLAGS_DATA[cpu][2:]
+    if suite:
+        count, conventional = suite.total, suite.conventional
         if total["total"] != count or n != (count if ram_bus else conventional):
-            raise ValueError(f"Check {cpu} FLAGS coverage against the pinned files")
+            raise ValueError(f"Check {cpu} suite coverage against the pinned files")
     print(f"{cpu}: {n} identical executions, {n - total['different']} match recorded results, "
           f"{total['different']} differences shared by both builds", flush=True)
     return report, total["different"]
@@ -422,30 +440,34 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True, help="directory containing the pinned CPU datasets")
     parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
-    flags = parser.add_mutually_exclusive_group()
-    flags.add_argument("--i286-flags", action="store_true",
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--i286-flags", action="store_const", dest="suite", const=FLAGS_286,
                        help="check guest-visible FLAGS with the 80286 PUSHF, POPF, SAHF, LAHF and IRET files")
-    flags.add_argument("--v30-flags", action="store_true",
+    group.add_argument("--v30-flags", action="store_const", dest="suite", const=FLAGS_V30,
                        help="check V30 native FLAGS including software, external and non-maskable interrupts")
+    group.add_argument("--i286-pairs", action="store_const", dest="suite", const=PAIRS_286,
+                       help="check 80286 BOUND, LES, LDS and fault frames including prefixes")
+    group.add_argument("--v30-pairs", action="store_const", dest="suite", const=PAIRS_V30,
+                       help="check V30 CHKIND and LES at the last four segment offsets")
     parser.add_argument("--download", action="store_true", help="fetch missing test files from the pinned revisions")
     parser.add_argument("--report", type=Path, help="create a per-opcode TSV")
     parser.add_argument("--ram-bus", action="store_true",
-                        help="use the test RAM map with --i286-flags or --v30-flags")
+                        help="use the test RAM map with --i286-flags, --v30-flags, --i286-pairs or --v30-pairs")
     parser.add_argument("--strict", action="store_true", help="also fail on inherited hardware discrepancies")
     options = parser.parse_args()
-    full_flags = options.i286_flags or options.v30_flags
-    if full_flags:
-        selected = "v30" if options.v30_flags else "80286"
+    suite = options.suite
+    if suite:
+        selected = suite.cpu
         if options.cpu and options.cpu != [selected]:
-            parser.error(f"this FLAGS test selects only the {selected} dataset")
+            parser.error(f"this test selects only the {selected} dataset")
         options.cpu = [selected]
-    if options.ram_bus and not full_flags:
-        parser.error("--ram-bus requires --i286-flags or --v30-flags")
+    if options.ram_bus and not suite:
+        parser.error("--ram-bus requires --i286-flags, --v30-flags, --i286-pairs or --v30-pairs")
     if sys.byteorder != "little":
         parser.error("the vector test harness requires a little-endian Mac")
     if options.report and options.report.exists():
         parser.error(f"report already exists: {options.report}")
-    paths = {cpu: corpus(options.data, cpu, options.download, full_flags=full_flags)
+    paths = {cpu: corpus(options.data, cpu, options.download, suite=suite)
              for cpu in dict.fromkeys(options.cpu or DATA)}
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
     rows = ["\t".join(("dataset", "opcode", *COLUMNS))]
@@ -460,7 +482,7 @@ def main():
         binaries = [build("before"), build("after")]
         for cpu, data in paths.items():
             result, count = compare(cpu, data, binaries, directory / cpu,
-                                    ram_bus=options.ram_bus, full_flags=full_flags)
+                                    ram_bus=options.ram_bus, suite=suite)
             rows.extend(result)
             differences += count
     if options.report:

@@ -10,6 +10,10 @@ Why: Decoding a short immediate used to enter the upper memory map
 twice in a row. Recheck A20 and the active display mapping for each
 pair. Do not combine across IP wrap, ITF, device or 32 KiB edges.
 
+Check: Include _calc_ea16_i8 in the hunk context. The local declarations
+in 81h and 83h are identical, so an earlier import of 0156 can otherwise
+move the one-byte fast path into the two-byte immediate handler.
+
 --- a/i286c/i286c.c
 +++ b/i286c/i286c.c
 @@ -301,13 +301,19 @@
@@ -43,7 +47,11 @@ pair. Do not combine across IP wrap, ITF, device or 32 KiB edges.
  #else
  #define i286c_upper_read8 memp_read8
  #define i286c_upper_read16 memp_read16
-@@ -1537,6 +1538,24 @@
+@@ -1533,10 +1534,28 @@
+ I286FN _calc_ea16_i8(void) {				// 83:	op		EA16, DATA8
+ 
+ 	UINT16	*out;
+ 	UINT	op;
  	UINT32	madr;
  	UINT32	src;
  

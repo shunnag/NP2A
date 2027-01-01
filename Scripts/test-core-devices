@@ -76,6 +76,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
                        ("patched/i286c/v30patch.c", "lock.inc"),
                        ("patched/i286c/v30patch.c", "step.inc"),
                        ("patched/i286c/v30patch.c", "flags.inc"),
+                       ("patched/i286c/v30patch.c", "pairs.inc"),
                        ("patched/wab/cirrus_vga.c", "cirrus.inc"),
                        ("patched/wab/cirrus_vga.c", "scanout.inc"),
                        ("port/np2a_input.c", "mouse.inc"),

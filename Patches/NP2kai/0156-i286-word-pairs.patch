@@ -1,0 +1,163 @@
+Subject: i286c: read BOUND, LES and LDS as pairs of segmented words
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Compare signed, inclusive limits and read both words before
+committing a register or selector. Offset fffe reads the second word
+at 0000. For a word at ffff, split the bytes on a V30 or raise #GP
+in 286 real mode. Save the first prefix for 286 faults and retain
+the next IP for a V30 CHKIND range trap.
+
+Why: Unsigned comparisons reject a positive index within a range
+that starts below zero. Using the next IP for a 286 fault also skips
+the instruction on return. Keep the V30 and 286 rules separate.
+No change to MOVSW, instruction fetch or the global memory map.
+
+Check: Scripts/test-core-vectors --i286-pairs --ram-bus --strict
+and --v30-pairs --ram-bus --strict. Review 0151 for LOCK prefixes
+and 0154/0155 for the independent interrupt FLAGS image.
+
+--- a/i286c/i286c_mn.c
++++ b/i286c/i286c_mn.c
+@@ -1282,30 +1282,55 @@
+ 
+ #endif
+ 
+-I286FN _bound(void) {						// 62:	bound
+-
+-	UINT	vect = 0;
+-	UINT	op;
+-	UINT32	madr;
+-	REG16	reg;
+-
+-	I286_WORKCLOCK(13);										// ToDo
+-	GET_PCBYTE(op);
+-	if (op < 0xc0) {
+-		reg = *(REG16_B53(op));
+-		madr = CALC_EA(op);
+-		if (reg >= i286_memoryread_w(madr)) {
+-			madr += 2;										// ToDo
+-			if (reg <= i286_memoryread_w(madr)) {
+-				return;
++/* Each 16-bit offset wraps before adding the segment base. A word
++ * starting at ffff is split on the V30 but raises #GP in 286 real
++ * mode. Finish both reads before committing either destination. */
++static int i286_operand_pair(UINT op, UINT16 start, REG16 pair[2]) {
++
++	UINT32	seg;
++	UINT	ad;
++	UINT	i;
++
++	ad = GET_EA(op, &seg);
++	for (i = 0; i < 2; i++, ad = LOW16(ad + 2)) {
++		if (ad == 0xffff) {
++			if (CPU_TYPE & CPUTYPE_V30) {
++				pair[i] = i286_memoryread(seg + ad);
++				pair[i] |= (REG16)i286_memoryread(seg) << 8;
++				continue;
++			}
++			if (!(I286_MSW & 1)) {
++				INT_NUM(13, start);
++				return 0;
+ 			}
+ 		}
+-		vect = 5;
+-	}
+-	else {
+-		vect = 6;
+-	}
+-	INT_NUM(vect, I286_IP);
++		pair[i] = i286_memoryread_w(seg + ad);
++	}
++	return 1;
++}
++
++I286FN _bound(void) {						// 62:	bound
++
++	UINT	op;
++	REG16	pair[2];
++	SINT16	index;
++	UINT16	start = LOW16(I286_IP - 1 - I286_PREFIX);
++
++	I286_WORKCLOCK(13);
++	GET_PCBYTE(op);
++	if (op >= 0xc0) {
++		INT_NUM(6, (CPU_TYPE & CPUTYPE_V30) ? I286_IP : start);
++		return;
++	}
++	index = (SINT16)*(REG16_B53(op));
++	if (!i286_operand_pair(op, start, pair)) {
++		return;
++	}
++	/* V30 CHKIND traps after the instruction. 286 BOUND faults at
++	 * the first prefix. Both compare inclusive, signed limits. */
++	if ((index < (SINT16)pair[0]) || (index > (SINT16)pair[1])) {
++		INT_NUM(5, (CPU_TYPE & CPUTYPE_V30) ? I286_IP : start);
++	}
+ }
+ 
+ I286FN _arpl(void) {						// 63:	arpl
+@@ -2231,42 +2256,38 @@
+ 	REGPOP0(I286_IP)
+ }
+ 
++static int i286_far_load(REG16 *selector) {
++
++	UINT	op;
++	REG16	pair[2];
++	UINT16	start = LOW16(I286_IP - 1 - I286_PREFIX);
++
++	I286_WORKCLOCK(3);
++	GET_PCBYTE(op);
++	if (op >= 0xc0) {
++		INT_NUM(6, (CPU_TYPE & CPUTYPE_V30) ? I286_IP - 2 : start);
++		return 0;
++	}
++	if (!i286_operand_pair(op, start, pair)) {
++		return 0;
++	}
++	*(REG16_B53(op)) = pair[0];
++	*selector = pair[1];
++	return 1;
++}
++
+ I286FN _les_r16_ea(void) {					// C4:	les		REG16, EA
+ 
+-	UINT	op;
+-	UINT32	seg;
+-	UINT	ad;
+-
+-	I286_WORKCLOCK(3);
+-	GET_PCBYTE(op)
+-	if (op < 0xc0) {
+-		ad = GET_EA(op, &seg);
+-		*(REG16_B53(op)) = i286_memoryread_w(seg + ad);
+-		I286_ES = i286_memoryread_w(seg + LOW16(ad + 2));
++	if (i286_far_load(&I286_ES)) {
+ 		ES_BASE = SEGSELECT(I286_ES);
+ 	}
+-	else {
+-		INT_NUM(6, I286_IP - 2);
+-	}
+ }
+ 
+ I286FN _lds_r16_ea(void) {					// C5:	lds		REG16, EA
+ 
+-	UINT	op;
+-	UINT32	seg;
+-	UINT	ad;
+-
+-	I286_WORKCLOCK(3);
+-	GET_PCBYTE(op)
+-	if (op < 0xc0) {
+-		ad = GET_EA(op, &seg);
+-		*(REG16_B53(op)) = i286_memoryread_w(seg + ad);
+-		I286_DS = i286_memoryread_w(seg + LOW16(ad + 2));
++	if (i286_far_load(&I286_DS)) {
+ 		DS_BASE = SEGSELECT(I286_DS);
+ 		DS_FIX = DS_BASE;
+-	}
+-	else {
+-		INT_NUM(6, I286_IP - 2);
+ 	}
+ }
+ 

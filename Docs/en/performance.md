@@ -301,6 +301,15 @@ Scripts/test-core-vectors --data out/cpu-vectors --download --v30-flags --strict
 Scripts/test-core-vectors --data out/cpu-vectors --v30-flags --ram-bus --strict
 ```
 
+The [word-pair checks](../upstream-reports/19-i286-word-pairs.md) compare signed limits,
+addresses at the end of a segment and exception frames. The PC-98 map admits 3,781
+80286 and 27 V30 cases. The test RAM map admits all 15,000 and 80 respectively.
+
+```sh
+Scripts/test-core-vectors --data out/cpu-vectors --download --i286-pairs --ram-bus --strict
+Scripts/test-core-vectors --data out/cpu-vectors --download --v30-pairs --ram-bus --strict
+```
+
 ## Testing with operating systems
 
 These optional tests use `fd98_2hd.img` from the [FreeDOS(98) 2HD archive](https://bauxite.sakura.ne.jp/software/dos/freedos.htm) `fd98_2hd144_20220123.zip` and `fd1232-pc98.img` from [ELKS 0.9.2](https://github.com/ghaerr/elks/releases/tag/v0.9.2). The [ELKS PC-98 guide](https://tyama501.github.io/elks98doc/) describes the supported machines and disk formats. Neither image is included in the repository.
