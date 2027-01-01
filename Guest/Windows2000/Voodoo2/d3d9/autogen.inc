@@ -8,11 +8,13 @@ static unsigned auto_bytes;
 
 static unsigned auto_format_count(void)
 {
+    if (auto_unorm) return sizeof unorm_formats / sizeof *unorm_formats;
     return auto_channels ? CHANNEL_CASES : sizeof auto16_formats / sizeof *auto16_formats;
 }
 
 static D3DFORMAT auto_format_at(unsigned i)
 {
+    if (auto_unorm) return unorm_formats[i];
     return auto_channels ? channel_cases[i].format : auto16_formats[i];
 }
 
@@ -36,13 +38,14 @@ static BOOL check_autogen(IDirect3D9 *api, D3DFORMAT desktop)
     if (cubenpot && ((caps.TextureCaps & cubes) != cubes ||
                     (caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP_POW2))) return fail("NPOT cube caps");
     if (!(caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) return fail("Autogen caps");
-    if (no_auto_channels) {
+    if (no_auto_channels || no_auto_unorm) {
         // A supported format without automatic generation returns
         // D3DOK_NOAUTOGEN, not an unavailable texture. Also run all
         // four RGB16 chains as a positive control on these hosts.
-        for (unsigned i = 0; i < 2; ++i) for (unsigned j = 0; j < CHANNEL_CASES; ++j) {
+        unsigned count = no_auto_unorm ? sizeof unorm_formats / sizeof *unorm_formats : CHANNEL_CASES;
+        for (unsigned i = 0; i < 2; ++i) for (unsigned j = 0; j < count; ++j) {
             D3DRESOURCETYPE kind = i ? D3DRTYPE_CUBETEXTURE : D3DRTYPE_TEXTURE;
-            D3DFORMAT format = channel_cases[j].format;
+            D3DFORMAT format = no_auto_unorm ? unorm_formats[j] : channel_cases[j].format;
             TRY("Ordinary channel texture", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
                 0, kind, format));
             hr = IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
@@ -78,6 +81,18 @@ static unsigned auto_color(unsigned pass, unsigned x, unsigned y)
     if (packed_mips) {
         BOOL point = pass == AUTO_POINT || pass == CUBE_POINT;
         BOOL update = pass == AUTO_WRITE || pass == CUBE_WRITE;
+        if (auto_unorm) {
+            BOOL rg = auto_format == D3DFMT_G16R16;
+            if (y >= SIDE/2) {
+                if (rg) return 0xffffff;
+                if (point) return 0;
+                // Half of a 2-bit opaque value rounds up to 2, not 1.
+                return auto_format == D3DFMT_A16B16G16R16 ? 0x808080 : 0xaaaaaa;
+            }
+            unsigned red = point ? 0 : (face+1)*16;
+            if (rg) return (red << 16) | (point ? 0xc0ff : update ? 0x40ff : 0x60ff);
+            return (red << 16) | (point ? 192 : update ? 0x6000 : 96);
+        }
         if (auto_channels) {
             // Expected UNORM values in the final display, independent
             // of the packed data written below. Show alpha in grey.
@@ -161,7 +176,23 @@ static BOOL prepare_autogen(unsigned pass)
     for (unsigned i = 0; i < (cube ? 6u : 1u); ++i) {
         DWORD left = 0xff000000 | (i+1)*0x200000;
         DWORD right = fill || update ? 0xff00c000 : 0xff0000c0;
-        if (auto_channels) {
+        DWORD left_high = 0, right_high = 0;
+        if (auto_unorm) {
+            // Use odd red values so averaging includes the low bit.
+            if (auto_format == D3DFMT_G16R16 || auto_format == D3DFMT_A16B16G16R16) {
+                left = 32*(i+1)*257-1;
+                if (auto_format == D3DFMT_G16R16) right = update ? 0x80800000u : 0xc0c00000u;
+                else {
+                    left_high = 0xffff0000u;
+                    right = update ? 0xc0c00000u : 0;
+                    right_high = update ? 0 : 0xc0c0;
+                }
+            } else {
+                BOOL bgr = auto_format == D3DFMT_A2B10G10R10;
+                left = 0xc0000000u | ((128*(i+1)-1) << (bgr ? 0 : 20));
+                right = 770u << (update ? 10 : bgr ? 20 : 0);
+            }
+        } else if (auto_channels) {
             // Every last texel is either an equal mixture of two
             // columns or just the right one with point filtering.
             unsigned value = 32*(i+1);
@@ -220,7 +251,11 @@ static BOOL prepare_autogen(unsigned pass)
                     DWORD c = k ? 0xff600020 + k*0x1000 + i*0x100000 : x < edge/2 ? left : right;
                     if (step == 1) row[x] = (BYTE)c;
                     else if (step == 2) ((WORD *)row)[x] = (WORD)c;
-                    else ((DWORD *)row)[x] = c;
+                    else if (step == 4) ((DWORD *)row)[x] = c;
+                    else {
+                        ((DWORD *)row)[2*x] = c;
+                        ((DWORD *)row)[2*x+1] = x < edge/2 ? left_high : right_high;
+                    }
                 }
             }
             TRY("Autogen unlock", cube ? IDirect3DCubeTexture9_UnlockRect(auto_cube, i, k)
