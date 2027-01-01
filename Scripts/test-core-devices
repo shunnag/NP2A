@@ -85,6 +85,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
                        ("patched/sound/tms3631c.c", "tms.inc"),
                        ("patched/sound/beepg.c", "beep.inc"),
                        ("patched/io/gdc.c", "gdc.inc"),
+                       ("patched/io/gdc.c", "figures.inc"),
                        ("patched/wab/cirrus_vga.c", "cirrus.inc"),
                        ("patched/wab/cirrus_vga.c", "scanout.inc"),
                        ("port/np2a_input.c", "mouse.inc"),

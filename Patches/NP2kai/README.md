@@ -166,6 +166,8 @@
 | [0190](0190-ia32-bios-page-status.patch) · [解説](0190-ia32-bios-page-status.md) | バグ修正 | BIOS が初めて書いたページにアクセス済みと変更済みを両方記録 | Preserve accessed and dirty bits on the first BIOS page write |
 | [0191](0191-ia32-bios-text-writes.patch) · [解説](0191-ia32-bios-text-writes.md) | バグ修正 | BIOS の一括転送でも文字の再描画と属性・メモリスイッチの保護を維持 | Honor text dirty flags and protected bytes on BIOS block writes |
 | [0192](0192-beep-signed-level.patch) · [解説](0192-beep-signed-level.md) | バグ修正 | ビープ音で負のサンプルを左シフトする未定義動作を解消 | Scale negative PC-98 speaker samples with defined arithmetic |
+| [0193](0193-gdc-figure-defaults.patch) · [解説](0193-gdc-figure-defaults.md) | バグ修正 | 新たな VECTW で省略した描画指定に前回の値が残る問題を修正 | Start each FIGS command with fresh drawing parameters |
+| [0194](0194-gdc-line-steps.patch) · [解説](0194-gdc-line-steps.md) | バグ修正 | 点と直線の描画で傾き、書き込み範囲、次の描画位置を維持 | Use the programmed line error, pitch and mask and retain the next dot |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

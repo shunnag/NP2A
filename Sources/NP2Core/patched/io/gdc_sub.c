@@ -587,27 +587,259 @@ static UINT8 *gdc_wordptr(UINT32 ead) {
 			gdcplaneseg[(ead >> 14) & 3] + ((ead & 0x3fff) << 1);
 }
 
-static void gdc_stepword(UINT8 *para, UINT32 ead, UINT16 mask) {
+/* The bit crossing the end of MASK carries into the linear word
+ * address. A full mask therefore moves one whole word at a time. */
+typedef struct {
+	UINT32	ead;
+	UINT16	mask;
+	UINT8	ctrl;
+	UINT	pitch;
+} GDCCURSOR;
+
+static void gdc_move(GDCCURSOR *c, UINT direction) {
 
 	const VECTDIR *dir;
-	UINT8 ctrl;
+	UINT mask;
 
-	dir = vectdir + (para[GDC_VECTW] & 7);
-	ctrl = para[GDC_CSRW+2] & ~GDC_EAD_HIGH(para);
-	ead += dir->y * para[GDC_PITCH];
+	dir = vectdir + (direction & 7);
+	mask = c->mask;
+	c->ead += dir->y * c->pitch;
 	if (dir->x > 0) {
-		ead += mask >> 15;
-		mask = (UINT16)((mask << 1) | (mask >> 15));
-		ctrl = (UINT8)(ctrl + 0x10);
+		c->ead += mask >> 15;
+		c->mask = (UINT16)((mask << 1) | (mask >> 15));
+		c->ctrl = (UINT8)(c->ctrl + 0x10);
 	}
 	else if (dir->x < 0) {
-		ead -= mask & 1;
-		mask = (UINT16)((mask >> 1) | (mask << 15));
-		ctrl = (UINT8)(ctrl - 0x10);
+		c->ead -= mask & 1;
+		c->mask = (UINT16)((mask >> 1) | (mask << 15));
+		c->ctrl = (UINT8)(c->ctrl - 0x10);
 	}
-	STOREINTELWORD(para + GDC_CSRW, (UINT16)ead);
-	para[GDC_CSRW+2] = ctrl | ((ead >> 16) & GDC_EAD_HIGH(para));
-	STOREINTELWORD(para + GDC_MASK, mask);
+}
+
+static void gdc_savecursor(UINT8 *para, const GDCCURSOR *c) {
+
+	UINT8 high;
+
+	high = GDC_EAD_HIGH(para);
+	STOREINTELWORD(para + GDC_CSRW, (UINT16)c->ead);
+	para[GDC_CSRW+2] = (c->ctrl & ~high) | ((c->ead >> 16) & high);
+	STOREINTELWORD(para + GDC_MASK, c->mask);
+}
+
+static void gdc_stepword(UINT8 *para, UINT32 ead, UINT16 mask) {
+
+	GDCCURSOR c;
+
+	c.ead = ead;
+	c.mask = mask;
+	c.ctrl = para[GDC_CSRW+2];
+	c.pitch = para[GDC_PITCH];
+	gdc_move(&c, para[GDC_VECTW]);
+	gdc_savecursor(para, &c);
+}
+
+static void gdc_rmw(UINT32 ead, UINT16 mask, UINT16 data, UINT op, UINT8 dirty) {
+
+	UINT8 *ptr;
+	UINT adrs;
+	UINT16 bits;
+	UINT16 old;
+
+	ptr = gdc_wordptr(ead);
+	old = LOADINTELWORD(ptr);
+	bits = gdc_busword(data & mask);
+	switch (op) {
+		case GDCOPE_REPLACE:
+			old &= (UINT16)~gdc_busword(mask);
+			old |= bits;
+			break;
+		case GDCOPE_COMPLEMENT:
+			old ^= bits;
+			break;
+		case GDCOPE_CLEAR:
+			old &= (UINT16)~bits;
+			break;
+		case GDCOPE_SET:
+			old |= bits;
+			break;
+	}
+	STOREINTELWORD(ptr, old);
+	adrs = (ead & 0x3fff) << 1;
+	vramupdate[adrs] |= dirty;
+	vramupdate[adrs + 1] |= dirty;
+}
+
+/* Direct graphics commands start from the live EAD and MASK. BIOS
+ * helpers supply independent coordinates and retain their own setup. */
+typedef struct {
+	GDCCURSOR c;
+	_GDCPSET charger;
+	UINT16 pat;
+	UINT16 enable;
+	UINT op;
+	UINT8 dirty;
+	BOOL special;
+} GDCFIGURE;
+
+static void gdc_begin(GDCFIGURE *f, const UINT8 *para) {
+
+	f->c.ead = gdc_ead(para);
+	f->c.mask = LOADINTELWORD(para + GDC_MASK);
+	f->c.ctrl = para[GDC_CSRW+2];
+	f->c.pitch = para[GDC_PITCH];
+	f->pat = LOADINTELWORD(para + GDC_TEXTW);
+	f->op = para[GDC_WRITE] & 3;
+	f->enable = np2cfg.uPD72020 ?
+			(UINT16)~LOADINTELWORD(para + GDC_WMASK) : 0xffff;
+	f->dirty = gdcs.access ? 2 : 1;
+	f->special = (vramop.operate & (1 << VOPBIT_EGC)) ||
+					(grcg.gdcwithgrcg & 8);
+	if (f->special) {
+		gdcpset_prepare(&f->charger, f->c.ead, f->pat, f->op);
+	}
+	else {
+		gdcs.grphdisp |= f->dirty;
+	}
+}
+
+static void gdc_mark(GDCFIGURE *f, UINT on) {
+
+	UINT16 mask;
+	UINT bit;
+	UINT addr;
+
+	mask = f->c.mask & f->enable;
+	if (!mask || (!on && f->op != GDCOPE_REPLACE)) {
+		return;
+	}
+	if (!f->special) {
+		gdc_rmw(f->c.ead, mask, on ? 0xffff : 0, f->op, f->dirty);
+		return;
+	}
+	/* Preserve the existing charger paths, including EGC word writes. */
+	if (vramop.operate & (1 << VOPBIT_EGC)) {
+		f->charger.base.addr = gdcplaneseg[(f->c.ead >> 14) & 3];
+	}
+	addr = (f->c.ead & 0x3fff) << 1;
+	for (bit = 0; mask; bit++, mask >>= 1) {
+		if (mask & 1) {
+			(*f->charger.func[on])(&f->charger, addr + (bit >> 3), bit & 7);
+		}
+	}
+}
+
+static void gdc_stroke(GDCFIGURE *f, UINT dir) {
+
+	UINT on;
+
+	on = f->pat & 1;
+	f->pat = (UINT16)((f->pat >> 1) | (on << 15));
+	gdc_mark(f, on);
+	gdc_move(&f->c, dir);
+}
+
+/* With a single enabled dot the address is also a linear bit index.
+ * Hoist both possible steps out of the loop. The word path below
+ * handles multi-bit MASK, WMASK and the charger boards. */
+static UINT32 gdc_dotstep(UINT dir, UINT pitch) {
+
+	const VECTDIR *v;
+
+	v = vectdir + (dir & 7);
+	return v->y * (pitch << 4) + v->x;
+}
+
+static void gdc_linebits(GDCFIGURE *f, UINT dir, UINT dots,
+							UINT d, UINT d1, UINT d2) {
+
+	UINT32 pos;
+	UINT32 axis;
+	UINT32 diag;
+	UINT8 *page;
+	UINT8 *ptr;
+	UINT adrs;
+	UINT mask;
+	UINT on;
+	UINT i;
+
+	axis = gdc_dotstep(dir + (dir & 1), f->c.pitch);
+	diag = gdc_dotstep(dir + 1 - (dir & 1), f->c.pitch);
+	pos = (f->c.ead << 4) | (f->c.ctrl >> 4);
+	page = mem + (gdcs.access ? VRAM_STEP : 0);
+	for (i = 0; i < dots; i++) {
+		on = (f->pat >> (i & 15)) & 1;
+		if (on || f->op == GDCOPE_REPLACE) {
+			adrs = (pos >> 3) & 0x7fff;
+			ptr = page + gdcplaneseg[(pos >> 18) & 3] + adrs;
+			mask = 0x80 >> (pos & 7);
+			vramupdate[adrs] |= f->dirty;
+			if (f->op == GDCOPE_COMPLEMENT) {
+				*ptr ^= mask;
+			}
+			else if (on && f->op != GDCOPE_CLEAR) {
+				*ptr |= mask;
+			}
+			else {
+				*ptr &= ~mask;
+			}
+		}
+		pos += (d & 0x2000) ? axis : diag;
+		d += (d & 0x2000) ? d1 : d2;
+	}
+	f->c.ead = pos >> 4;
+	f->c.ctrl = (UINT8)((f->c.ctrl & 15) | (pos << 4));
+	f->c.mask = (UINT16)(1U << (pos & 15));
+}
+
+static UINT gdc_line(GDCFIGURE *f, const GDCVECT *vect) {
+
+	UINT dir;
+	UINT dots;
+	UINT d;
+	UINT d1;
+	UINT d2;
+	UINT i;
+	UINT step;
+
+	dir = vect->ope & 7;
+	dots = (LOADINTELWORD(vect->DC) & 0x3fff) + 1;
+	d = LOADINTELWORD(vect->D);
+	d1 = LOADINTELWORD(vect->D1);
+	d2 = LOADINTELWORD(vect->D2);
+	if ((vect->ope & 8) && !f->special && f->enable == 0xffff &&
+		f->c.mask == (1U << (f->c.ctrl >> 4))) {
+		gdc_linebits(f, dir, dots, d, d1, d2);
+		return dots;
+	}
+	for (i = 0; i < dots; i++) {
+		step = dir;
+		if (vect->ope & 8) {
+			/* The sign is bit 13, including after an addition.
+			 * A tie takes the diagonal in either octant. */
+			if (d & 0x2000) {
+				step += dir & 1;
+				d += d1;
+			}
+			else {
+				step += 1 - (dir & 1);
+				d += d2;
+			}
+		}
+		gdc_stroke(f, step);
+	}
+	return dots;
+}
+
+void gdcsub_figd(const GDCVECT *vect) {
+
+	GDCFIGURE f;
+	UINT dots;
+
+	gdc_begin(&f, gdc.s.para);
+	dots = gdc_line(&f, vect);
+	/* The DDA also steps while writing the last dot. */
+	gdc_savecursor(gdc.s.para, &f.c);
+	calc_gdcslavewait(dots);
 }
 
 /* Queue complete words (or single lanes), never more than 16 bytes.
@@ -651,15 +883,11 @@ void gdcsub_prefetch(void) {
 void gdcsub_write(void) {
 
 	UINT8 *para;
-	UINT8 *ptr;
 	UINT16 lane;
 	UINT16 data;
 	UINT16 mask;
-	UINT16 bits;
-	UINT16 old;
 	UINT32 ead;
 	UINT dc;
-	UINT adrs;
 	UINT8 dirty;
 
 	para = gdc.s.para;
@@ -697,28 +925,7 @@ void gdcsub_write(void) {
 	do {
 		ead = gdc_ead(para);
 		mask = LOADINTELWORD(para + GDC_MASK);
-		ptr = gdc_wordptr(ead);
-		old = LOADINTELWORD(ptr);
-		bits = gdc_busword(data & mask & lane);
-		switch (gdc.s.cmd & 3) {
-			case GDCOPE_REPLACE:
-				old &= (UINT16)~gdc_busword(mask & lane);
-				old |= bits;
-				break;
-			case GDCOPE_COMPLEMENT:
-				old ^= bits;
-				break;
-			case GDCOPE_CLEAR:
-				old &= (UINT16)~bits;
-				break;
-			case GDCOPE_SET:
-				old |= bits;
-				break;
-		}
-		STOREINTELWORD(ptr, old);
-		adrs = (ead & 0x3fff) << 1;
-		vramupdate[adrs] |= dirty;
-		vramupdate[adrs + 1] |= dirty;
+		gdc_rmw(ead, mask & lane, data, gdc.s.cmd & 3, dirty);
 		gdc_stepword(para, ead, mask);
 	} while (dc--);
 }

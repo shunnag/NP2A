@@ -432,6 +432,8 @@ static int check_raster(const char *state)
     return 1;
 }
 
+static int check_figures(void);
+
 __attribute__((visibility("default"))) int check_gdc(const char *state)
 {
     gdc_forceready(GDCWORK_MASTER);
@@ -443,6 +445,7 @@ __attribute__((visibility("default"))) int check_gdc(const char *state)
     GDC_TEST(check_directions());
     GDC_TEST(check_read_fifo(state));
     GDC_TEST(check_72020());
+    GDC_TEST(check_figures());
     GDC_TEST(check_drawing_clock());
     GDC_TEST(check_raster(state));
     return 1;

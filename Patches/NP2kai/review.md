@@ -109,6 +109,8 @@ Scripts/patch-upstream --check
 | [0163](0163-gdc-vsync-pulse.patch) | — | NP21/W の[実機調査](https://simk98.github.io/np21w/docs/vsync.html)の多数派を採用。N98 の V と 8 周期の時間を比べ、Kai が同等の変更を取り込めば外す。 |
 | [0164](0164-gdc-blanking-clock.patch) | 0163 | 1 走査線の有効幅と帰線幅を比較。VH は両ポートで独立に切り替え、旧保存状態の読み出しも試す。 |
 | [0191](0191-ia32-bios-text-writes.patch) | — | Scripts/test-core-devices。文字と属性のバイト、更新印、メモリスイッチを照合。 |
+| [0193](0193-gdc-figure-defaults.patch) | — | VECTW の全項目を設定した後、描画せずに方向だけ再指定し、省略した各項目を見る。 |
+| [0194](0194-gdc-line-steps.patch) | 0157 0158 0159 0160 | DC だけを短くした線と途中から描く線を全 8 方向で調べ、CSRR の 5 バイトも比較する。 |
 
 ## タイマ・クロック
 

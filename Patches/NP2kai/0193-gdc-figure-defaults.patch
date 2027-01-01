@@ -1,0 +1,29 @@
+Subject: io/gdc: initialize omitted parameters at the start of FIGS
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Reuse gdc_vectreset on VECTW (4ch), before receiving P1.
+Do not change the cursor, drawing mode, pattern or mask.
+
+Why: A previous parameter list need not end in FIGD. A direction-only
+FIGS after an abandoned line could give WDAT a nonzero repeat count.
+The new list starts with DC=0, D=D2=8 and D1=DM=-1. See the NEC
+uPD7220/7220A User's Manual, sec. 4, p. 4-9.
+
+Check: Supply all eleven bytes, replace with FIGS and one direction
+byte, and check the five initial parameters before drawing.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -308,6 +308,12 @@
+ 					(*dispflag) &= (~GDCSCRN_ENABLE);
+ //					(*dispflag) |= GDCSCRN_ALLDRAW2;
+ 					pcstat.screenupdate |= 2;
++					break;
++
++				case CMD_VECTW:
++					/* FIGS starts a fresh parameter list, even if the
++					 * previous list was never followed by FIGD. */
++					gdc_vectreset(item);
+ 					break;
+ 
+ 				case CMD_VECTE:

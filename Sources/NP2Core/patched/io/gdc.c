@@ -208,6 +208,12 @@ const GDCVECT	*vect;
 	textw = LOADINTELWORD(gdc.s.para + GDC_TEXTW);
 	ope = gdc.s.para[GDC_WRITE];
 
+	if (vect->ope < 0x10) {
+		gdcsub_figd(vect);
+		gdc_vectreset(&gdc.s);
+		return;
+	}
+	/* Preserve the legacy handling of undocumented combinations. */
 	if (!(vect->ope & 0x78)) {
 		gdcsub_vectp(csrw, vect, textw, ope); // Single Dot Writing?
     }
@@ -325,6 +331,12 @@ void gdc_work(int id) {
 					(*dispflag) &= (~GDCSCRN_ENABLE);
 //					(*dispflag) |= GDCSCRN_ALLDRAW2;
 					pcstat.screenupdate |= 2;
+					break;
+
+				case CMD_VECTW:
+					/* FIGS starts a fresh parameter list, even if the
+					 * previous list was never followed by FIGD. */
+					gdc_vectreset(item);
 					break;
 
 				case CMD_VECTE:
