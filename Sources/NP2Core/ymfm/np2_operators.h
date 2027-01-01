@@ -68,10 +68,15 @@ struct opdata_cache
 	// in the case of PM LFO changes
 	static constexpr uint32_t PHASE_STEP_DYNAMIC = 1;
 
+	// set lfo_pm to this value to compute everything that depends on it anew
+	static constexpr int32_t LFO_PM_UNKNOWN = 0x7fffffff;
+
 	uint16_t const *waveform;         // base of sine table
 	uint32_t phase_step;              // phase step, or PHASE_STEP_DYNAMIC if PM is active
 	uint32_t total_level;             // total level * 8 + KSL
 	uint32_t block_freq;              // raw block frequency value (used to compute phase_step)
+	int32_t lfo_pm;                   // PM value that lfo_pm_step, detune and eg_rate are for (OPM/OPZ only)
+	uint32_t lfo_pm_step;             // phase step for this PM value (OPM/OPZ only)
 	int32_t detune;                   // detuning value (used to compute phase_step)
 	uint32_t multiple;                // multiple value (x.1, used to compute phase_step)
 	uint32_t eg_sustain;              // sustain level, shifted up to envelope values
@@ -171,6 +176,7 @@ public:
 	uint32_t op_total_level(uint32_t) const          { return 0; } // all but the OPLL
 	uint32_t op_ramp_level(uint32_t) const           { return 0; } // OPP/OPZ only
 	void set_op_ramp_level(uint32_t, uint32_t)       { }           // OPP/OPZ only
+	uint32_t op_volume_offset(uint32_t, uint32_t) const { return 0; } // OPZ only
 
 protected:
 	// helper to encode four operator numbers into a 32-bit value in the

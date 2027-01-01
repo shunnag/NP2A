@@ -2,7 +2,9 @@
 
 [開発資料](../README.md) · [English](../en/ymfm-fix.md) · [実験記録と見送った案](ymfm-experiments.md) · [ボードと音量](sound.md)
 
-この資料は[ymfm-fix `ba57f8d`](https://github.com/madscient/ymfm-fix/tree/ba57f8d0383743455a31e82f42673f73223fbaf9)とNP2kai `5939e0c` を組み合わせた時点の記録です。次の更新では、[0027の依存リビジョン](../../Patches/NP2kai/0027-ymfm-fix.patch)を起点にしてください。NP2kai側での配線と、ymfm-fixの合成処理を分けて調べます。
+この資料は[ymfm-fix `5d523b0`](https://github.com/madscient/ymfm-fix/tree/5d523b096b9ec43bd7521aa340048920a6c25067)とNP2kai `5939e0c` を組み合わせた時点の記録です。次の更新では、[0027の依存リビジョン](../../Patches/NP2kai/0027-ymfm-fix.patch)を起点にしてください。NP2kai側での配線と、ymfm-fixの合成処理を分けて調べます。
+
+[ビルド24で取り込んだ変更](https://github.com/madscient/ymfm-fix/compare/ba57f8d0383743455a31e82f42673f73223fbaf9...5d523b096b9ec43bd7521aa340048920a6c25067)では、OPM・OPZの位相変調用キャッシュが増え、共通の無音判定と音量計算も変わりました。NP2Aで使うOPN系とOPL3では `eg_shift` と `op_volume_offset` はともに0です。一括処理ではこの前提を使います。次回は両方の値とヘッダーの再生成を確認してください。新旧のライブラリで通常試験と長時間試験を繰り返し、PCMと保存状態が一致しました。
 
 上流の[遅い減衰レート](https://github.com/madscient/ymfm-fix/commit/00bb76f236280f43ea961f48b55a14110a8abbea)と[サステインへの移行](https://github.com/madscient/ymfm-fix/commit/cec31155896733936ff80d3085ff6f5c6ceff94c)に合わせました。FMチャンネルに渡すカウンターは分周用の下位2ビットに加えて、OPN系では12ビット、OPL3では16ビットに制限します。ADPCM-Aと保存状態には全幅の値を残します。減衰中に設定値を書き換えた場合は、音量が指定の範囲に入ったときだけサステインに移ります。
 
@@ -50,7 +52,7 @@ HEADと `old` が違えば、どの差分を試しているか先に確認しま
 | `ymfm_opl.cpp`、`ymfm_fm.ipp` の `output_rhythm_ch*`、`keyonoff` | `opl_generate`、`released`、OPL3用のキー処理 | 楽器間での位相参照、4演算子の再割り当て、再発音 | `opl`、`opl_parity` |
 | クロック、音声の型、出力範囲、サンプル数 | `Filter`、`Stream`、`Device::mix_to` | 飽和と丸め、履歴の上書き、パン変更直後の左右差 | `filters`、`filter_batches`、`ssg_windows`、`stereo_tail`、`ssg_dc` |
 
-参照先は[上流の共通FM処理](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/src/ymfm_fm.ipp)、[OPN](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/src/ymfm_opn.cpp)、[OPL](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/src/ymfm_opl.cpp)、[SSG](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/src/ymfm_ssg.cpp)、[アダプター](../../Sources/NP2Core/ymfm/)、[単体試験](../../Tests/YMFMFix/check.cpp)、[全数照合](../../Tests/YMFMFix/tables.cpp)、[NP2Aの統合試験](../../Tests/NP2KitTests/YMFMTests.swift)です。表は関数名で追えるようにしています。
+参照先は[上流の共通FM処理](https://github.com/madscient/ymfm-fix/blob/5d523b096b9ec43bd7521aa340048920a6c25067/src/ymfm_fm.ipp)、[OPN](https://github.com/madscient/ymfm-fix/blob/5d523b096b9ec43bd7521aa340048920a6c25067/src/ymfm_opn.cpp)、[OPL](https://github.com/madscient/ymfm-fix/blob/5d523b096b9ec43bd7521aa340048920a6c25067/src/ymfm_opl.cpp)、[SSG](https://github.com/madscient/ymfm-fix/blob/5d523b096b9ec43bd7521aa340048920a6c25067/src/ymfm_ssg.cpp)、[アダプター](../../Sources/NP2Core/ymfm/)、[単体試験](../../Tests/YMFMFix/check.cpp)、[全数照合](../../Tests/YMFMFix/tables.cpp)、[NP2Aの統合試験](../../Tests/NP2KitTests/YMFMTests.swift)です。表は関数名で追えるようにしています。
 
 ### 2. 作業中の版を動かさずに試す
 
@@ -173,7 +175,7 @@ CMake、Ninja、SDL3、SDL3_ttfを使います。書き出し時には `0027` �
 
 境界の試験では、41,600 Hzの3,072フレームが通常分周のFMでちょうど4,096クロックになることを使います。`channel_blocks` は3,071、3,072、3,073フレームとその直後の1フレームを検査します。位相には別の落とし穴があります。`0x55555555 × 3 = 0xffffffff` は正しい32ビットの増分ですが、位相増分のキャッシュでは同じ値が「毎回計算する」という目印です。`Sustained::advance` は積をキャッシュへ格納せず、符号なしのまま位相へ足します。
 
-ここでのSSG-EGはFM演算子の特殊エンベロープです。独立の矩形波を作るSSGとは検査も処理も違います。上流でSSG-EGが変わったら[実測に基づく試験](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/doc/fork/upstream-review.md#L326-L358)と `ssg_eg` を先に見ます。
+ここでのSSG-EGはFM演算子の特殊エンベロープです。独立の矩形波を作るSSGとは検査も処理も違います。上流でSSG-EGが変わったら[実測に基づく試験](https://github.com/madscient/ymfm-fix/blob/5d523b096b9ec43bd7521aa340048920a6c25067/doc/fork/upstream-review.md#L326-L358)と `ssg_eg` を先に見ます。
 
 #### 例　12クロック目で通常処理に戻す理由
 
