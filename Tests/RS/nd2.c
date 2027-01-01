@@ -1906,6 +1906,10 @@ static void dd_source_keys(unsigned bits)
     device.gpu = calloc(1, ND2_GPU_BYTES);
     assert(device.gpu && nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY | ND2_DD_SUBMIT));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 127, ND2_DD_SUBMIT));
+    assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_MIRROR));
+    assert(!nd2_features7(ND2_FEATURE_TAG7 | 4095, ND2_DD_MIRROR));
+    assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_STRETCH));
+    assert(!nd2_features7(ND2_FEATURE_TAG7 | 8191, ND2_DD_STRETCH));
     const uint32_t port = ND2_CONTROL + ND2_RECT_SUBMIT;
     nd2_write(&device, port, 1, PACKET);
     nd2_write(&device, port, 2, PACKET);
@@ -1918,6 +1922,8 @@ static void dd_source_keys(unsigned bits)
     blocked = UINT32_MAX;
     device.accelerate = false;
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY));
+    assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_MIRROR));
+    assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_STRETCH));
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SUBMIT));
     assert(rectangle(q) == ND2_UNSUPPORTED && submit_rect(q) == ND2_UNSUPPORTED);
     device.accelerate = true;
@@ -1943,6 +1949,9 @@ static void dd_source_keys(unsigned bits)
     device.texture_epoch = 29;
 #define REJECT_KEY(field, value) do { ND2Rect bad = q; bad.field = (value); \
     assert(rectangle(bad) == ND2_INVALID && submit_rect(bad) == ND2_INVALID && !memcmp(heap,expected,sizeof expected)); } while (0)
+    REJECT_KEY(operation, ND2_RECT_MIRROR_X | ND2_RECT_POINT);
+    REJECT_KEY(operation, ND2_RECT_MIRROR_Y | ND2_RECT_FILL);
+    REJECT_KEY(operation, ND2_RECT_MIRROR_X | ND2_RECT_REPEAT9 | ND2_RECT_COPY);
     REJECT_KEY(operation, ND2_RECT_POINT);
     REJECT_KEY(operation, ND2_RECT_COPY | ND2_RECT_REPEAT9);
     REJECT_KEY(operation, ND2_RECT_COPY | ND2_RECT_PAIR9);
@@ -1956,7 +1965,108 @@ static void dd_source_keys(unsigned bits)
 #undef REJECT_KEY
     assert(device.texture_epoch == 29);
     assert(device.dd_keyed_blits == 2 * 2 * 11 * 11 * (sizeof widths / sizeof *widths));
-    device.dd_keyed_blits = 0;
+    // Reflect just the crop. Cover odd pitches relative to the crop,
+    // X bytes, both submission paths and the last pixel of the last row.
+    for (unsigned dir = 1; dir < 4; ++dir) for (unsigned keyed = 0; keyed < 2; ++keyed) {
+        q.version = keyed ? ND2_RECT_KEYED : ND2_RECT_VERSION;
+        q.operation = ND2_RECT_COPY | (dir & 1 ? ND2_RECT_MIRROR_X : 0) | (dir & 2 ? ND2_RECT_MIRROR_Y : 0);
+        for (unsigned n = 0; n < sizeof widths / sizeof *widths; ++n) {
+            q.width = widths[n];
+            q.source = view;
+            q.target = view;
+            q.target.base += N;
+            q.target.x = COLS - q.width;
+            q.target.y = ROWS - q.height;
+            memcpy(expected, before, sizeof before);
+            for (unsigned j = 0; j < q.height; ++j) for (unsigned i = 0; i < q.width; ++i) {
+                const uint8_t *p = before + (5+j)*ROW + (5+i)*step;
+                if (keyed && reference_texel(p, step == 2 ? 2 : 3) == key) continue;
+                unsigned tx = q.target.x + (dir & 1 ? q.width-1-i : i);
+                unsigned ty = q.target.y + (dir & 2 ? q.height-1-j : j);
+                memcpy(expected + N + ty*ROW + tx*step, p, step);
+            }
+            memcpy(heap, before, sizeof before);
+            assert(rectangle(q) == ND2_OK && !memcmp(heap, expected, sizeof expected));
+            memcpy(heap, before, sizeof before);
+            assert(submit_rect(q) == ND2_OK && !memcmp(heap, expected, sizeof expected));
+        }
+        q.target = view;
+        q.target.x++;
+        device.texture_epoch = 17;
+        assert(submit_rect(q) == ND2_INVALID && device.texture_epoch == 17);
+        assert(!memcmp(heap, expected, sizeof expected));
+    }
+    // Integer pixel selections on NT5, with ties on both axes. The
+    // runtime switches to edge sampling when either axis is reflected.
+    static const struct axis { unsigned s, d; uint8_t x[11], y[11]; } sizes[] = {
+        {4, 7, {0,0,1,1,2,3,3}, {0,0,1,2,2,3,3}},
+        {6, 9, {0,0,1,2,2,3,4,4,5}, {0,1,1,2,3,3,4,5,5}},
+        {11, 6, {0,2,4,6,7,9}, {0,2,4,6,7,9}},
+        {7, 4, {0,2,4,5}, {0,2,4,5}},
+        {2, 1, {1}, {1}},
+        {1, 11, {0,0,0,0,0,0,0,0,0,0,0}, {0,0,0,0,0,0,0,0,0,0,0}},
+        {8, 3, {1,4,6}, {1,4,6}},
+        {11, 11, {0,1,2,3,4,5,6,7,8,9,10}, {0,1,2,3,4,5,6,7,8,9,10}},
+    };
+    device.dd_stretch_blits = device.dd_keyed_blits = 0;
+    unsigned stretches = 0;
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; ++i)
+    for (unsigned j = 0; j < sizeof sizes / sizeof *sizes; ++j) {
+        const struct axis *a = sizes + i, *b = sizes + j;
+        if (a->s == a->d && b->s == b->d) continue;
+        q.width = (a->s << 16) | a->d;
+        q.height = (b->s << 16) | b->d;
+        q.source = view;
+        for (unsigned dir = 0; dir < 4; ++dir) for (unsigned keyed = 0; keyed < 2; ++keyed)
+        for (unsigned separate = 0; separate < 2; ++separate) {
+            q.version = keyed ? ND2_RECT_DD_SCALE_KEYED : ND2_RECT_DD_SCALE;
+            q.operation = ND2_RECT_POINT | (dir & 1 ? ND2_RECT_MIRROR_X : 0) | (dir & 2 ? ND2_RECT_MIRROR_Y : 0);
+            q.target = view;
+            q.target.base += separate*N;
+            q.target.x = COLS - a->d;
+            q.target.y = ROWS - b->d;
+            memcpy(expected, before, sizeof before);
+            for (unsigned y = 0; y < b->d; ++y) for (unsigned x = 0; x < a->d; ++x) {
+                unsigned sx = dir ? x*a->s/a->d : a->x[x];
+                unsigned sy = dir ? y*b->s/b->d : b->y[y];
+                const uint8_t *p = before + (5+sy)*ROW + (5+sx)*step;
+                if (keyed && reference_texel(p, step == 2 ? 2 : 3) == key) continue;
+                unsigned tx = q.target.x + (dir & 1 ? a->d-1-x : x);
+                unsigned ty = q.target.y + (dir & 2 ? b->d-1-y : y);
+                memcpy(expected + separate*N + ty*ROW + tx*step, p, step);
+            }
+            memcpy(heap, before, sizeof before);
+            assert(rectangle(q) == ND2_OK && !memcmp(heap, expected, sizeof expected));
+            memcpy(heap, before, sizeof before);
+            assert(submit_rect(q) == ND2_OK && !memcmp(heap, expected, sizeof expected));
+            stretches += 2;
+        }
+    }
+    assert(device.dd_stretch_blits == stretches && device.dd_keyed_blits == stretches/2);
+    q.version = ND2_RECT_DD_SCALE_KEYED;
+    q.operation = ND2_RECT_POINT;
+    q.width = (7u<<16) | 11u;
+    q.height = (8u<<16) | 9u;
+    q.target.x = q.target.y = 6;
+    device.texture_epoch = 19;
+#define REJECT_SCALE(field, value) do { ND2Rect bad = q; bad.field = (value); \
+    assert(rectangle(bad) == ND2_INVALID && submit_rect(bad) == ND2_INVALID); } while (0)
+    REJECT_SCALE(operation, ND2_RECT_COPY);
+    REJECT_SCALE(operation, ND2_RECT_LINEAR);
+    REJECT_SCALE(operation, ND2_RECT_POINT | ND2_RECT_REPEAT9);
+    REJECT_SCALE(operation, ND2_RECT_POINT | ND2_RECT_PAIR9);
+    REJECT_SCALE(width, 11);
+    REJECT_SCALE(height, 8u << 16);
+    REJECT_SCALE(width, UINT32_MAX);
+    REJECT_SCALE(width, (71u<<16) | 11u);
+    REJECT_SCALE(height, (12u<<16) | 9u);
+    REJECT_SCALE(target.base, view.base);
+    REJECT_SCALE(target.base, view.base + 4);
+    REJECT_SCALE(bits, 48-bits);
+#undef REJECT_SCALE
+    assert(device.texture_epoch == 19 && device.dd_stretch_blits == stretches);
+    assert(device.dd_keyed_blits == stretches/2 && !memcmp(heap, expected, sizeof expected));
+    device.dd_stretch_blits = device.dd_keyed_blits = 0;
     device.track_gdi = diagnostics;
     free(device.gpu);
     device.gpu = NULL;

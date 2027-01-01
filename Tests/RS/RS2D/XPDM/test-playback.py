@@ -106,6 +106,22 @@ def check_ddkeys():
     trace = [b"RS-DD source-key=2\n", b"RS-DD source-key=1\n"]
     check = app["check_dd_keys"]
     assert check(iter(rows), trace) == 3
+    # Reverse the complete four tiles, which have symmetric margins.
+    # This independent reference also catches off-by-one crop endpoints.
+    reflected = [row.copy() for row in rows]
+    for y in range(152):
+        for x in range(256):
+            panel = 2*(y//76) + x//128
+            u = x if panel == 1 else x//128*128 + 127 - x%128
+            v = y if panel == 0 else y//76*76 + 75 - y%76
+            reflected[16+y][3*(16+x):3*(17+x)] = rows[16+v][3*(16+u):3*(17+u)]
+    assert check(iter(reflected), trace, mirror=True) == 3
+    try:
+        check(iter(rows), trace, mirror=True)
+    except SystemExit as error:
+        assert "Incorrect DirectDraw pixel" in str(error)
+    else:
+        raise AssertionError("accepted unreflected pixels")
     # Quantise the complete expected desktop independently of its panel logic.
     packed = [bytearray((c >> 2) * 65 >> 4 if i % 3 == 1 else (c >> 3) * 33 >> 2
                         for i, c in enumerate(row)) for row in rows]
@@ -2227,6 +2243,19 @@ with TemporaryDirectory() as folder:
     assert key.probe_frame == 14000 and key.expect_size == (1024, 768) and not key.rskey_565
     key16 = app["options"]([*window_args, "--rskey-fd", "14000", "--rskey-565", "--llvm-mingw", folder])
     assert key16.rskey_565 and key16.probe_frame == 14000 and key16.expect_size == (640, 480)
+    for mode in ("--rskey-mirror", "--rskey-no-mirror"):
+        reflected = app["options"]([*window_args, "--rskey-fd", "14000", mode, "--rskey-565", "--llvm-mingw", folder])
+        assert reflected.rskey_mirror == (mode == "--rskey-mirror")
+        assert reflected.rskey_no_mirror == (mode == "--rskey-no-mirror")
+    for flags in ([], ["--rskey-mirror"]):
+        args = app["options"]([*window_args, "--rskey-fd", "14000", "--rskey-stretch",
+                               *flags, "--llvm-mingw", folder])
+        assert args.rskey_stretch and args.rskey_mirror == bool(flags)
+    samples = app["dd_positions"]
+    assert samples(5, 4, 7, mirror=False, vertical=False) == [5, 5, 6, 6, 7, 8, 8]
+    assert samples(3, 4, 7, mirror=False, vertical=True) == [3, 3, 4, 5, 5, 6, 6]
+    assert samples(0, 63, 5, mirror=False, vertical=True) == [6, 19, 31, 44, 56]
+    assert samples(0, 63, 5, mirror=True, vertical=False) == [0, 12, 25, 37, 50]
     for display in ("rs-gpu", "npdisp"):
         for name in ("text", "fx", "scale", "lines", "index", "oval", "box"):
             gdi = app["options"](["--disk", str(dummy), "--display", display, "--pci",
@@ -2235,6 +2264,9 @@ with TemporaryDirectory() as folder:
             assert getattr(gdi, f"rs{name}_no_host") and gdi.expect_size == (1024, 768)
     for extras in (["--rstext-no-host"], ["--rstext-fd", "14000", "--keys", "100:0+3"],
                    ["--rskey-fd", "14000"], ["--rskey-fd", "14000", "--display", "npdisp", "--llvm-mingw", folder],
+                   ["--rskey-mirror"], ["--rskey-no-mirror"], ["--rskey-stretch"],
+                   ["--rskey-fd", "14000", "--rskey-stretch", "--rskey-no-mirror", "--display", "rs-gpu", "--llvm-mingw", folder],
+                   ["--rskey-fd", "14000", "--rskey-mirror", "--rskey-no-mirror", "--display", "rs-gpu", "--llvm-mingw", folder],
                    ["--rskey-565"], ["--rskey-565", "--rskey-fd", "14000", "--display", "rs-gpu",
                                      "--llvm-mingw", folder, "--expect-size", "1024x768"],
                    ["--rsscale-fd", "14000", "--rsfx-no-host"],

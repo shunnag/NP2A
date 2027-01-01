@@ -324,7 +324,7 @@ static BOOL window_argb9(const Display *p, PDD_SURFACE_LOCAL s)
 }
 #endif
 
-// Only same-layout unscaled rectangles in this adapter's VRAM.
+// Only native RGB rectangles in this adapter's VRAM.
 // Never follow a DD application address or use a primary's pitch for a
 // different surface. Unknown operations return to the runtime.
 static PDD_SURFACE_GLOBAL video_surface(const Display *p, PDD_SURFACE_LOCAL s, const RECTL *r)
@@ -661,7 +661,7 @@ static BOOL submit_rectangle_locked(Display *p, ND2Rect *q)
 }
 #ifdef RS_XPDM_DDI9
 // Accept one native RGB source key only. Explicit alpha surfaces, colour
-// ranges, destination keys and additional effects stay with DirectDraw.
+// ranges and destination keys stay with DirectDraw.
 static BOOL source_key(const Display *p, PDD_BLTDATA d, DWORD flags, DWORD *value)
 {
     PDD_SURFACE_LOCAL src = d->lpDDSrcSurface, dst = d->lpDDDestSurface;
@@ -691,7 +691,16 @@ static DWORD blt_locked(PDD_BLTDATA d)
     if (!p || p != primary || !p->bits || d->IsClipped) return DDHAL_DRIVER_NOTHANDLED;
     DWORD rop = (format & DDBLT_ROP) ? d->bltFX.dwROP : SRCCOPY;
 #ifdef RS_XPDM_DDI9
-    DWORD key = 0;
+    DWORD key = 0, mirror = 0;
+    if (format & DDBLT_DDFX) {
+        DWORD fx = d->bltFX.dwDDFX;
+        if (!p->dd_mirror || !fx || (fx & ~(DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN)) ||
+            (format & ~(DDBLT_ROP | DDBLT_DDFX | DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE)))
+            return DDHAL_DRIVER_NOTHANDLED;
+        if (fx & DDBLTFX_MIRRORLEFTRIGHT) mirror |= ND2_RECT_MIRROR_X;
+        if (fx & DDBLTFX_MIRRORUPDOWN) mirror |= ND2_RECT_MIRROR_Y;
+        format = (format & ~DDBLT_DDFX) | DDBLT_ROP;
+    }
     BOOL keyed = (format & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE)) != 0;
     if (keyed) {
         if (!source_key(p, d, format, &key)) return DDHAL_DRIVER_NOTHANDLED;
@@ -727,7 +736,14 @@ static DWORD blt_locked(PDD_BLTDATA d)
         // The NT 5 runtime can pass just the ROP3 byte (0xcc0000).
         RECTL s = d->rSrc;
         PDD_SURFACE_GLOBAL source = video_surface(p, d->lpDDSrcSurface, &s);
-        if (!source || s.right - s.left != w || s.bottom - s.top != h) return DDHAL_DRIVER_NOTHANDLED;
+        if (!source) return DDHAL_DRIVER_NOTHANDLED;
+        LONG sw = s.right - s.left, sh = s.bottom - s.top;
+        BOOL stretch = sw != w || sh != h;
+#ifdef RS_XPDM_DDI9
+        if (stretch && !p->dd_stretch) return DDHAL_DRIVER_NOTHANDLED;
+#else
+        if (stretch) return DDHAL_DRIVER_NOTHANDLED;
+#endif
         if (source->fpVidMem == target->fpVidMem) {
             if (source->lPitch != target->lPitch || source->wWidth != target->wWidth ||
                 source->wHeight != target->wHeight)
@@ -738,15 +754,22 @@ static DWORD blt_locked(PDD_BLTDATA d)
         q.operation = ND2_RECT_COPY;
         q.source = plane(source, s);
 #ifdef RS_XPDM_DDI9
-        if (keyed) {
-            q.version = ND2_RECT_KEYED;
-            q.color = key;
-        }
+        if ((mirror || stretch) && source->fpVidMem == target->fpVidMem &&
+            r.left < s.right && s.left < r.right && r.top < s.bottom && s.top < r.bottom)
+            return DDHAL_DRIVER_NOTHANDLED;
+        if (stretch) {
+            q.version = keyed ? ND2_RECT_DD_SCALE_KEYED : ND2_RECT_DD_SCALE;
+            q.operation = ND2_RECT_POINT;
+            q.width |= (DWORD)sw << 16;
+            q.height |= (DWORD)sh << 16;
+        } else if (keyed) q.version = ND2_RECT_KEYED;
+        q.operation |= mirror;
+        q.color = key;
 #endif
         BOOL submitted = submit_rectangle_locked(p, &q);
 #ifdef RS_XPDM_DDI9
-        // Never let a declined keyed request fall through to the raw copy.
-        if (keyed && !submitted) return DDHAL_DRIVER_NOTHANDLED;
+        // The local copy loop only handles unmodified equal-sized rectangles.
+        if ((keyed || mirror || stretch) && !submitted) return DDHAL_DRIVER_NOTHANDLED;
 #endif
         if (!submitted) {
             BOOL backwards = source->fpVidMem == target->fpVidMem &&
@@ -912,6 +935,10 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD dd_features = p->registers[ND2_GPU_FEATURES7 / 4];
     p->dd_source_key = p->ddi9 && nd2_features7(dd_features, ND2_DD_SOURCE_KEY);
     p->dd_submit = p->ddi9 && nd2_features7(dd_features, ND2_DD_SUBMIT);
+    p->dd_stretch = p->ddi9 && nd2_features7(dd_features, ND2_DD_STRETCH);
+    // NT5 can reject combined stretch and reflection when only reflection
+    // is exposed. Leave both with the runtime on an older host.
+    p->dd_mirror = p->dd_stretch && nd2_features7(dd_features, ND2_DD_MIRROR);
     p->depth_textures = p->ddi9 && p->fixed8 && p->d24s8 &&
                         nd2_features7(dd_features, ND2_DEPTH_TEXTURES);
     p->float_shadow = p->depth_textures && p->d32f && nd2_features7(dd_features, ND2_FLOAT_SHADOW);
@@ -988,6 +1015,15 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_3D;
     c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED;
 #ifdef RS_XPDM_DDI9
+    if (p->dd_stretch) {
+        c->dwCaps |= DDCAPS_BLTSTRETCH;
+        c->dwFXCaps |= DDFXCAPS_BLTSHRINKX | DDFXCAPS_BLTSHRINKY |
+                       DDFXCAPS_BLTSHRINKXN | DDFXCAPS_BLTSHRINKYN |
+                       DDFXCAPS_BLTSTRETCHX | DDFXCAPS_BLTSTRETCHY |
+                       DDFXCAPS_BLTSTRETCHXN | DDFXCAPS_BLTSTRETCHYN;
+    }
+    if (p->dd_mirror)
+        c->dwFXCaps |= DDFXCAPS_BLTMIRRORLEFTRIGHT | DDFXCAPS_BLTMIRRORUPDOWN;
     if (p->dd_source_key) {
         c->dwCaps |= DDCAPS_COLORKEY;
         c->dwCKeyCaps |= DDCKEYCAPS_SRCBLT;

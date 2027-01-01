@@ -103,6 +103,8 @@ void nd2_destroy(ND2 *d)
         for (unsigned i = 0; i < sizeof limits / sizeof *limits; ++i)
             if (limits[i].value) fprintf(stderr, "RS-SCALE limit=%s count=%llu\n", limits[i].name,
                                          (unsigned long long)limits[i].value);
+        if (d->dd_stretch_blits)
+            fprintf(stderr, "RS-DD stretch=%llu\n", (unsigned long long)d->dd_stretch_blits);
         if (d->dd_keyed_blits)
             fprintf(stderr, "RS-DD source-key=%llu\n", (unsigned long long)d->dd_keyed_blits);
         for (unsigned i = 1; i < sizeof d->gdi_calls / sizeof d->gdi_calls[0]; ++i) {
@@ -1144,6 +1146,55 @@ static void keyed_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q, bool b
     else copy_keyed(dst, src, q->width, 4, q->color, backwards);
 }
 
+// The caller has validated both crops and ruled out overlap. Reverse
+// whole pixels, keeping the X byte on copies and ignoring it for keys.
+static inline void mirror_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
+                              unsigned step, bool keyed)
+{
+    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu, key = q->color & mask;
+    for (unsigned x = 0; x < q->width; ++x) {
+        uint32_t value = 0;
+        memcpy(&value, src + (q->width - 1 - x) * step, step);
+        if (!keyed || (value & mask) != key) memcpy(dst + x * step, &value, step);
+    }
+}
+
+// The NT5 DirectDraw software blitter and Direct3D do not choose
+// the same pixels. For an enlarged image, a tie selects the lower
+// column but the higher row. For a reduction, round the step from
+// the first sampled pixel. With either reflection flag, both axes
+// start at the left/top edge before reversing the destination.
+static unsigned dd_sample(unsigned pos, unsigned src, unsigned dst,
+                          bool reflected, bool horizontal)
+{
+    if (reflected) return pos * src / dst;
+    if (src < dst) return ((2*pos + 1)*src - horizontal) / (2*dst);
+    return src / (2*dst) + (pos*src + dst/2) / dst;
+}
+
+static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
+                       unsigned sw, unsigned sh, unsigned mirror, bool keyed, unsigned step)
+{
+    // plane_bounds limits both axes to 2048 pixels. Cache the byte
+    // offsets once per rectangle, including non-integral reductions.
+    uint16_t offsets[ND2_GPU_LARGE_EDGE];
+    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu, key = q->color & mask;
+    for (unsigned x = 0; x < q->width; ++x) {
+        unsigned dx = mirror & ND2_RECT_MIRROR_X ? q->width - 1 - x : x;
+        offsets[dx] = (uint16_t)(step * dd_sample(x, sw, q->width, mirror != 0, true));
+    }
+    for (unsigned y = 0; y < q->height; ++y) {
+        unsigned dy = mirror & ND2_RECT_MIRROR_Y ? q->height - 1 - y : y;
+        uint8_t *dst = out + dy * q->target.pitch;
+        const uint8_t *src = in + dd_sample(y, sh, q->height, mirror != 0, false) * q->source.pitch;
+        for (unsigned x = 0; x < q->width; ++x) {
+            uint32_t value = 0;
+            memcpy(&value, src + offsets[x], step);
+            if (!keyed || (value & mask) != key) memcpy(dst + x * step, &value, step);
+        }
+    }
+}
+
 // Validate the whole request before writing. Distinct allocations must
 // not alias, but a scroll within a single surface is well-defined.
 static unsigned dd_rectangle(ND2 *d)
@@ -1155,8 +1206,25 @@ static unsigned dd_rectangle(ND2 *d)
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
     if (q.version == ND2_RECT_DEPTH) return depth_copy(d, &q, w, h);
-    bool keyed = q.version == ND2_RECT_KEYED;
-    if (keyed) {
+    bool stretch = q.version == ND2_RECT_DD_SCALE || q.version == ND2_RECT_DD_SCALE_KEYED;
+    bool keyed = q.version == ND2_RECT_KEYED || q.version == ND2_RECT_DD_SCALE_KEYED;
+    unsigned mirror = q.operation & (ND2_RECT_MIRROR_X | ND2_RECT_MIRROR_Y);
+    unsigned sw = 0, sh = 0;
+    if (stretch) {
+        if (!d->gpu || q.operation != (ND2_RECT_POINT | mirror)) return INVALID;
+        sw = q.width >> 16;
+        sh = q.height >> 16;
+        q.width &= 65535;
+        q.height &= 65535;
+        if (!sw || !sh || (sw == q.width && sh == q.height)) return INVALID;
+        q.operation = ND2_RECT_POINT;
+        q.version = ND2_RECT_VERSION;
+    } else if (mirror) {
+        if (!d->gpu || (!keyed && q.version != ND2_RECT_VERSION) ||
+            q.operation != (ND2_RECT_COPY | mirror)) return INVALID;
+        q.operation = ND2_RECT_COPY;
+    }
+    if (keyed && !stretch) {
         if (!d->gpu || q.operation != ND2_RECT_COPY) return INVALID;
         q.version = ND2_RECT_VERSION;
     }
@@ -1194,22 +1262,43 @@ static unsigned dd_rectangle(ND2 *d)
     unsigned top = dst.base + dst.y * dst.pitch + dst.x * step;
     unsigned end = top + (q.height - 1) * dst.pitch + span;
     uint8_t *ram = (uint8_t *)d->pixels;
-    if (q.operation == ND2_RECT_COPY) {
+    if (stretch) {
+        ND2Rect crop = q;
+        crop.width = sw;
+        crop.height = sh;
+        if (q.width > ND2_GPU_LARGE_EDGE || !plane_bounds(d, &src, &crop, w, h, false)) return INVALID;
+        if (src.base == dst.base) {
+            if (src.pitch != dst.pitch || src.width != dst.width || src.height != dst.height ||
+                (src.x < dst.x + q.width && dst.x < src.x + sw &&
+                 src.y < dst.y + q.height && dst.y < src.y + sh)) return INVALID;
+        } else if (src.base < dst.base + dst.pitch * dst.height &&
+                   dst.base < src.base + src.pitch * src.height) return INVALID;
+        unsigned from = src.base + src.y * src.pitch + src.x * step;
+        if (packed) dd_stretch(ram + top, ram + from, &q, sw, sh, mirror, keyed, 2);
+        else dd_stretch(ram + top, ram + from, &q, sw, sh, mirror, keyed, 4);
+        if (d->track_gdi) ++d->dd_stretch_blits;
+    } else if (q.operation == ND2_RECT_COPY) {
         if (!plane_bounds(d, &src, &q, w, h, texture)) return INVALID;
         if (src.base == dst.base) {
             if (texture || src.pitch != dst.pitch || src.width != dst.width || src.height != dst.height)
                 return INVALID;
+            if (mirror && src.x < dst.x + q.width && dst.x < src.x + q.width &&
+                src.y < dst.y + q.height && dst.y < src.y + q.height) return INVALID;
         } else if (src.base < dst.base + dst.pitch * dst.height &&
                    dst.base < src.base + src.pitch * src.height) return INVALID;
         bool reverse = dst.base == src.base && dst.y > src.y;
         unsigned from = src.base + src.y * src.pitch + src.x * step;
         for (unsigned i = 0; i < q.height; ++i) {
             unsigned y = reverse ? q.height - i - 1 : i;
+            unsigned sy = (mirror & ND2_RECT_MIRROR_Y) ? q.height - y - 1 : y;
             for (unsigned k = 0; k < (paired ? 3u : 1u); ++k) {
                 uint8_t *page = k ? d->banks9->data[k-1] : ram;
                 uint8_t *target = page + top + y * dst.pitch;
-                const uint8_t *source = page + from + y * src.pitch;
-                if (keyed) {
+                const uint8_t *source = page + from + sy * src.pitch;
+                if (mirror & ND2_RECT_MIRROR_X) {
+                    if (packed) mirror_row(target, source, &q, 2, keyed);
+                    else mirror_row(target, source, &q, 4, keyed);
+                } else if (keyed) {
                     keyed_row(target, source, &q, src.base == dst.base && src.y == dst.y && dst.x > src.x);
                 } else if (opaque) {
                     // Both rows are DWORD aligned and the allocations are disjoint.
@@ -1266,7 +1355,7 @@ static unsigned dd_rectangle(ND2 *d)
         }
         nd2_mark_banks9(d->banks9, top, end);
     }
-    if (!fp && d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
+    if (!fp && !mirror && d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
         q.width == w && q.height == h && span == dst.pitch && src.base != dst.base &&
         !src.x && !src.y && src.pitch == span)
         d->display_event(d, ND2_DISPLAY_COPY, src.base);
@@ -1522,7 +1611,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                                            ND2_GLIDE_RAW_Z32 | ND2_D15S1 | ND2_PACKED_SHADOWS |
                                            ND2_FLOAT_DEPTH | ND2_FLOAT_SHADOW |
                                            (oval_enabled(d) ? ND2_OVAL_ROWS | ND2_BOX_STROKE : 0) |
-                                           (d->accelerate ? ND2_DD_SOURCE_KEY | ND2_DD_SUBMIT : 0) |
+                                           (d->accelerate ? ND2_DD_SOURCE_KEY | ND2_DD_SUBMIT |
+                                                            ND2_DD_MIRROR | ND2_DD_STRETCH : 0) |
                                            (d->text ? ND2_TEXT_ADVANCE : 0) : 0;
     case ND2_GPU_FEATURES6: {
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |

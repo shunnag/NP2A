@@ -21,6 +21,10 @@ enum {
     // DirectDraw source colour key. COPY only, equal-sized native RGB
     // rectangles. An older host rejects this version before writing.
     ND2_RECT_KEYED = 0x10007,
+    // DirectDraw POINT only. Source extent is in the high half of
+    // width and height, destination extent in the low half. color is
+    // reserved for an optional native source key. Never use for D3D.
+    ND2_RECT_DD_SCALE = 0x10008, ND2_RECT_DD_SCALE_KEYED = 0x10009,
     // Input FOURCC identifies a packed 4:2:2 source. The destination
     // remains RGB and bits always describes the output pixel.
     ND2_RECT_YUY2 = 0x32595559, ND2_RECT_UYVY = 0x59565955,
@@ -29,6 +33,8 @@ enum {
     // 9x colour only. Repeat a fill or resolved source on both private
     // banks, or copy each bank from its matching multisample source.
     ND2_RECT_REPEAT9 = 0x100, ND2_RECT_PAIR9 = 0x200,
+    // Native disjoint DirectDraw copies only. Reflect the result.
+    ND2_RECT_MIRROR_X = 0x400, ND2_RECT_MIRROR_Y = 0x800,
     ND2_DD_FIRST = 3 * 1024 * 1024, ND2_DD_END = 64 * 1024 * 1024
 };
 
@@ -42,7 +48,7 @@ typedef struct {
 } ND2Plane;
 
 typedef struct {
-    // For a stretch, color contains source width in the low word and
+    // For a Direct3D stretch, color contains source width in the low word and
     // source height in the high word. Plane sizes still bound each crop.
     // For KEYED, color is one RGB565 or X8R8G8B8 source value.
     unsigned version, size, operation, bits, width, height, color;

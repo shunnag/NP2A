@@ -155,7 +155,8 @@ static inline bool nd2_features6(uint32_t value, uint32_t bits)
 enum { ND2_FEATURE_TAG7 = 0x52370000, ND2_DEPTH_TEXTURES = 1, ND2_TEXT_ADVANCE = 2,
        ND2_DD_SOURCE_KEY = 4, ND2_OVAL_ROWS = 8, ND2_BOX_STROKE = 16, ND2_GLIDE_RAW32 = 32,
        ND2_D15S1 = 64, ND2_DD_SUBMIT = 128, ND2_GLIDE_RAW_Z32 = 256, ND2_PACKED_SHADOWS = 512,
-       ND2_FLOAT_DEPTH = 1024, ND2_FLOAT_SHADOW = 2048 };
+       ND2_FLOAT_DEPTH = 1024, ND2_FLOAT_SHADOW = 2048, ND2_DD_MIRROR = 4096,
+       ND2_DD_STRETCH = 8192 };
 
 // RS-GPU only. Keep NPDISP's direct glyph flag in bit zero so that a
 // decoder without the extension rejects the request before painting.
@@ -333,7 +334,7 @@ typedef struct ND2 {
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
     // Host diagnostics only. Never part of the saved state or guest counters.
     bool track_gdi;
-    uint64_t dd_keyed_blits;
+    uint64_t dd_keyed_blits, dd_stretch_blits;
     struct {
         uint64_t xlate, surface, source, mask, adjustment, rop;
         uint64_t blackonwhite, whiteonblack, halftone, other, extent, snapshot;
