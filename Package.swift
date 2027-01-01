@@ -358,6 +358,7 @@ let patchedSources: Set<String> = [
     "nevent.c",
     "pccore.c",
     "sound/beepc.c",
+    "sound/beepg.c",
     "sound/cs4231c.c",
     "sound/cs4231g.c",
     "sound/fmgen/fmgen_fmgen.cpp",

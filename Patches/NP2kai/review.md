@@ -61,6 +61,7 @@ Scripts/patch-upstream --check
 | [0135](0135-wss-play-count.patch) | — | CS4231でDMAとPIOを切り替え、再生カウントが0と1のときのフレーム数と割り込み位置を比べる。 |
 | [0136](0136-wss-interpolate.patch) | — | PCMリングの末尾に1フレームだけ残し、補間に使う終端値と回り込み後の左右を確認する。 |
 | [0178](0178-tms3631-signed-level.patch) | — | 音量 0～15 の全組み合わせで最大 ±1,920 までを比較。整数診断で起動時の負数シフトが出ないことを確認。 |
+| [0192](0192-beep-signed-level.patch) | — | Scripts/test-core-devices。位相、4 段階の音量、左右への加算、無音時のカウンタを確認。 |
 
 ## 起動・ディスク・PCI
 

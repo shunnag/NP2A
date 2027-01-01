@@ -1,0 +1,26 @@
+Subject: sound: multiply signed PC-98 speaker levels instead of shifting
+Upstream-Status: candidate for NP2kai
+
+What: Scale the four-tick sum by volume and 256 using multiplication.
+For volumes 0 through 3 the result lies between -3072 and +3072.
+
+Why: The low phase of the square wave produces negative sums. Left
+shifting them when the BIOS beeps is undefined in C. Preserve the
+existing four samples per output frame and master volume division.
+
+Check: Run test-core-devices for the two CPU builds. Compare the
+accumulated stereo samples and oscillator phase against a tick counter.
+Run the CPU boot workloads with signed shift diagnostics enabled.
+
+--- a/sound/beepg.c
++++ b/sound/beepg.c
+@@ -111,6 +111,7 @@
+ 					samp += (bp->cnt & 0x8000)?1:-1;
+ 					bp->cnt += bp->hz;
+-					samp *= vol;
+-					samp <<= (10 - 2);
++					/* Four bipolar ticks and 2-bit volume give -12..12.
++					 * A negative sample cannot be left-shifted in C. */
++					samp *= vol * 256;
+ 					if(samp > 32767) samp = 0; // XXX: 処理落ち時のノイズ回避 np21w ver0.86 rev42
+ 					if(samp < -32768) samp = 0; // XXX: 処理落ち時のノイズ回避 np21w ver0.86 rev42

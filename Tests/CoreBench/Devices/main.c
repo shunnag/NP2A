@@ -7,6 +7,8 @@
 extern int check_cirrus(void);
 extern int check_artic_ia32(void);
 extern int check_tms_ia32(void);
+extern int check_beep_ia32(void);
+extern int check_beep_i286(void);
 extern int check_tms_i286(void);
 extern int check_artic_i286(void);
 extern int check_gdc_ia32(const char *state);
@@ -99,6 +101,7 @@ int main(int argc, char **argv)
     api->run_frame();
     REQUIRE(check_artic_ia32());
     REQUIRE(check_tms_ia32());
+    REQUIRE(check_beep_ia32());
     REQUIRE(check_gdc_ia32(argv[2]));
     api->terminate();
     api = np2a_core_i286();
@@ -124,6 +127,7 @@ int main(int argc, char **argv)
     api->run_frame();
     REQUIRE(check_artic_i286());
     REQUIRE(check_tms_i286());
+    REQUIRE(check_beep_i286());
     REQUIRE(check_gdc_i286(argv[2]));
     api->terminate();
     if (!pci && !cirrus) {
@@ -137,7 +141,7 @@ int main(int argc, char **argv)
             REQUIRE(!scsi_ipl(np2a_core_i286(), argv[1], argv[5], tab, speeds[i]));
         }
     }
-    printf("PCI=%s Cirrus=%s: ARTIC, GDC, IDE, SCSI boot keys, READ CD, HMA, EMS, paged BIOS transfers, text updates, callbacks, transfer state, HOSTDRV, WSS, i286 steps, FLAGS, i286 LOCK, mouse%s OK\n",
+    printf("PCI=%s Cirrus=%s: ARTIC, GDC, IDE, SCSI boot keys, READ CD, HMA, EMS, paged BIOS transfers, text updates, callbacks, transfer state, HOSTDRV, WSS, beeper, i286 steps, FLAGS, i286 LOCK, mouse%s OK\n",
            argv[3], argv[4], cirrus ? ", scanout and cursors" : "");
     return 0;
 }
