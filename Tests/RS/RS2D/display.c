@@ -489,9 +489,15 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         return ok ? reply : 0;
     }
 #endif
+    BOOL timed_pages = enabled && owner && owner->glide_timing && primary->bpp == 16;
+#ifdef RS_XPDM_DDI9
+    // A desktop copy or an offscreen ARGB texture never flips the
+    // display. Require the opt-in on a fullscreen colour chain.
+    if (enabled && owner && primary->bpp == 32)
+        timed_pages = owner->glide_chain32 && owner->glide_rgba && owner->glide_timing;
+#endif
     if (stipple) {
-        BOOL ok = enabled && primary->registers && primary->bpp == 16 && !primary->lfb_window &&
-                  owner && !owner->failed && owner->glide_timing && owner->glide_stats;
+        BOOL ok = timed_pages && primary->registers && !primary->lfb_window && !owner->failed && owner->glide_stats;
         volatile ULONG *r = ok ? primary->registers : NULL;
         if (ok) ok = (r[ND2_STIPPLE_CONTROL / 4] & ~3u) == ND2_STIPPLE_TAG;
         if (ok && in_size) {
@@ -511,13 +517,6 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         EngReleaseSemaphore(lock);
         return ok ? RS8_GLIDE_STIPPLE_REPLY : 0;
     }
-    BOOL timed_pages = enabled && owner && owner->glide_timing && primary->bpp == 16;
-#ifdef RS_XPDM_DDI9
-    // A desktop copy or an offscreen ARGB texture never flips the
-    // display. Require the opt-in on a fullscreen colour chain.
-    if (enabled && owner && primary->bpp == 32)
-        timed_pages = owner->glide_chain32 && owner->glide_rgba && owner->glide_timing;
-#endif
     if (stats) {
         BOOL stop = escape == RS8_GLIDE_STATS_OFF;
         BOOL ok = timed_pages && primary->registers && (!owner->failed || stop) && (!read_stats || owner->glide_stats) &&

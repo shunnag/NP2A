@@ -98,7 +98,9 @@ static void glide_pixel_stats(enum StatsPath path, bool wide, bool pattern)
         passed += active;
     }
     unsigned tested = pattern ? 13 * (AREA/32) : AREA;
-    assert(passed == (wide ? tested/2 : tested));
+    // Seven of the thirteen set bits lie in even columns. In the
+    // packed test, stencil rejects the six odd bits before the Z test.
+    assert(passed == (wide ? (pattern ? 7 * (AREA/32) : AREA/2) : tested));
     assert(d.stats.chroma == (killed ? tested : 0) && d.stats.alpha == (killed ? tested : 2*tested));
     assert(d.stats.depth == passed && d.stats.output == passed + W*H);
     assert(rs8_stats.replays == replay + (fail || late_error));

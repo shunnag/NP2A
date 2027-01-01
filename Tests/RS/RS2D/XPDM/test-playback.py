@@ -1001,6 +1001,7 @@ with TemporaryDirectory() as folder:
                         ("glide_ss8", (25, 17, 212)), ("glide_ss8a1", (25, 17, 212)),
                         ("glide_ss8a8", (25, 17, 212)),
                         ("glide_rgba", (18, 48, 144)), ("glide_history32", (102, 48, 144)),
+                        ("glide_nostipple32", (18, 48, 144)),
                         ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
@@ -1247,6 +1248,22 @@ with TemporaryDirectory() as folder:
             app["check_raster"](path, 0, renderer, glide=True, glide_stipple=True)
         except SystemExit as error:
             assert not ok and ("Glide stipple" in str(error) or "Incomplete RS8" in str(error))
+        else:
+            assert ok
+    for renderer, metal, direct, reads, ends, draws, ok in (
+        ("metal", 168, 12, 15, 45, 69, True), ("cpu", 0, 180, 15, 45, 69, True),
+        ("metal", 180, 0, 15, 45, 69, False), ("metal", 167, 13, 15, 45, 69, False),
+        ("metal", 168, 12, 14, 45, 69, False), ("cpu", 0, 179, 15, 45, 69, False),
+        ("metal", 168, 12, 15, 44, 69, False), ("cpu", 0, 180, 15, 46, 69, False),
+        ("metal", 168, 12, 15, 45, 68, False), ("cpu", 0, 180, 15, 45, 70, False),
+    ):
+        (path / "log").write_text(f"RS8 Glide counters starts=6 reads={reads}\n"
+                                  f"RS8 ends={ends} draws={draws} batches={57 if metal else 0} "
+                                  f"metal={metal} direct={direct} replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, renderer, glide=True, glide_stipple32=True)
+        except SystemExit:
+            assert not ok
         else:
             assert ok
     tile = [bytearray(381 * 3) for _ in range(47)]
@@ -2690,7 +2707,7 @@ with TemporaryDirectory() as folder:
     old = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                           "--glide-api", "3", "--glide-nohistory32"])
     assert old.glide_mode == "nohistory32" and not old.glide_history32
-    for opt in ("stats32", "nostats32"):
+    for opt in ("stats32", "nostats32", "stipple32", "nostipple32"):
         parsed = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                  "--glide-api", "3", "--glide-" + opt])
         assert parsed.glide_mode == opt and not parsed.glide_stats
@@ -2879,6 +2896,8 @@ with TemporaryDirectory() as folder:
         (["--glide-nohistory32"], b"--glide-nohistory32 requires"),
         (["--glide-stats32"], b"--glide-stats32 requires"),
         (["--glide-nostats32"], b"--glide-nostats32 requires"),
+        (["--glide-stipple32"], b"--glide-stipple32 requires"),
+        (["--glide-nostipple32"], b"--glide-nostipple32 requires"),
         (["--glide-stats"], b"--glide-stats requires"),
         (["--glide-stipple"], b"--glide-stipple requires"),
         (["--glide-front"], b"--glide-front requires"),

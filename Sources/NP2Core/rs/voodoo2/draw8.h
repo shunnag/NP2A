@@ -114,7 +114,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, ND2 *d, const
     r->next = r->third = (RS8Layer){0};
     r->counting = r->clip_tl = r->sprite = false;
     r->perf = !pair && d->counting_pixels ? &d->stats : NULL;
-    r->stipple = r->perf && !r->view[0].xrgb && d->stipple.mode ? &d->stipple : NULL;
+    r->stipple = r->perf && d->stipple.mode ? &d->stipple : NULL;
     r->multiple = NULL;
     r->colors = NULL;
     r->origins = NULL;

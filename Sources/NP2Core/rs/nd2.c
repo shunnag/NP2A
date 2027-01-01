@@ -1510,8 +1510,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_SWAP_CONTROL: return d->recording_swaps ? ND2_HISTORY_START : 0;
     case ND2_SWAP_HISTORY: return d->recording_swaps ? d->history.packed : 0;
-    case ND2_STIPPLE_CONTROL:
-        return d->counting_pixels && d->state.active == ND2_RGB565 ? ND2_STIPPLE_TAG | d->stipple.mode : 0;
+    case ND2_STIPPLE_CONTROL: return d->counting_pixels ? ND2_STIPPLE_TAG | d->stipple.mode : 0;
     case ND2_STIPPLE_DATA: return d->counting_pixels ? d->stipple.word : 0;
     case ND2_STATS_CONTROL: return d->counting_pixels ? ND2_STATS_START : 0;
     case ND2_PIXELS_IN: return d->counting_pixels ? d->stats.input : 0;
@@ -1635,7 +1634,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         break;
     case ND2_STIPPLE_CONTROL:
     case ND2_STIPPLE_DATA:
-        if (!d->counting_pixels || s->active != ND2_RGB565 || d->lfb.window) break;
+        if (!d->counting_pixels || d->lfb.window) break;
         if (offset == ND2_STIPPLE_CONTROL) {
             unsigned mode = value ^ ND2_STIPPLE_TAG;
             if (mode && !nd2_stipple_valid(mode)) break;

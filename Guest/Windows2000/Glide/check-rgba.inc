@@ -159,9 +159,15 @@ static BOOL rgba_screens(HWND window)
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
         step = "RGBA open";
-        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, stats32_test || no_stats32);
+        BOOL depth = stats32_test || no_stats32 || stipple32_test || no_stipple32;
+        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, depth);
         if (!context || !setup3(context) || open(window, modes[i], 0, 0, 0, 0xff, 2, 0) ||
             !grSelectContext(context)) return FALSE;
+        if (stipple32_test && !check_stipple()) return FALSE;
+        if (no_stipple32) {
+            step = "Unsupported ARGB stipple";
+            if (grGetProcAddress("grStippleMode") || grGetProcAddress("grStipplePattern")) return FALSE;
+        }
         if (stats32_test && !counters32()) return FALSE;
         if (no_stats32) {
             step = "Unsupported ARGB counters";

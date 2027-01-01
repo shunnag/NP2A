@@ -8,12 +8,13 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.51 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.51 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.136 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.137 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
+DDI 9 版 0.8.137 では、Glide 3 の[32 ビット画面のステップル](glide-windows.md#32-ビット画面のステップル)を使えます。
 DDI 9 版 0.8.136 では、Glide 3 の[32 ビット画面の画素数](glide-windows.md#32-ビット画面の画素数)を照会できます。
 DDI 9 版 0.8.135 では、Glide 3 の[32 ビット画面の交換履歴](glide-windows.md#32-ビット画面の交換履歴)に対応しました。
 DDI 9版0.8.134では、デスクトップより大きい描画先を作る[ウインドウ表示とサイズ変更](opengl-windows.md#同じ-opengl-アプリで-windows-標準と-mesafx-を比べる)に対応しました。

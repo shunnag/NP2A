@@ -2892,9 +2892,7 @@ static void linear_argb(void)
     }
     put(ND2_STATS_CONTROL, ND2_STATS_START);
     assert(get(ND2_STATS_CONTROL) == ND2_STATS_START);
-    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
-    put(ND2_STIPPLE_DATA, ~0u);
-    assert(!get(ND2_STIPPLE_CONTROL) && !get(ND2_STIPPLE_DATA) && !device.stipple.mode);
+    assert(get(ND2_STIPPLE_CONTROL) == ND2_STIPPLE_TAG && !get(ND2_STIPPLE_DATA));
     assert(bind_linear(q) == ND2_OK);
     assert(nd2_copy_forward(&device, address, (const uint8_t *)line, sizeof line));
     assert(!get(ND2_PIXELS_IN) && get(ND2_CHROMA_FAIL) == 1 && get(ND2_Z_FAIL) == 1 &&
@@ -2905,13 +2903,27 @@ static void linear_argb(void)
     }
     assert(command(ND2_LFB_END) == ND2_OK);
 
+    // The mask runs before the stencil operation and does not change
+    // the counters. A write to the pattern port during the lock is ignored.
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+    put(ND2_STIPPLE_DATA, 0x40000001);
+    z[5] = 0x1234575f;
+    assert(bind_linear(q) == ND2_OK);
+    put(ND2_STIPPLE_DATA, ~0u);
+    nd2_write(&device, address+5*4, 4, 0xff559977);
+    assert(z[5] == 0x1234575f && get(ND2_PIXELS_OUT) == 1 && get(ND2_STIPPLE_DATA) == 0x80000002);
+    nd2_write(&device, address+5*4, 4, 0xff112233);
+    assert(z[5] == 0x12345650 && get(ND2_PIXELS_OUT) == 2 && get(ND2_STIPPLE_DATA) == 5);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG);
+    assert(!get(ND2_STIPPLE_DATA));
     // A covered pixel still passes when RGB is disabled. Check the
     // stencil write and keep both clipped pixels out of the counters.
     q.write_rgb = 0;
     z[5] = 0x1234575f;
     assert(bind_linear(q) == ND2_OK);
     nd2_write(&device, address+5*4, 4, 0xff559977);
-    assert(get(ND2_PIXELS_OUT) == 2 && z[5] == 0x12345650 && rgb[5] == 0x76113233);
+    assert(get(ND2_PIXELS_OUT) == 3 && z[5] == 0x12345650 && rgb[5] == 0x76113233);
     assert(command(ND2_LFB_END) == ND2_OK);
     put(ND2_STATS_CONTROL, ND2_STATS_STOP);
 

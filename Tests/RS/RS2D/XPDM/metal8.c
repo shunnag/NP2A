@@ -1599,6 +1599,7 @@ int main(void)
         glide_pixel_stats(p, false, false);
         glide_pixel_stats(p, false, true);
         glide_pixel_stats(p, true, false);
+        glide_pixel_stats(p, true, true);
     }
     glide_stipple_sequence();
     puts("Glide stipple: pattern, clipped rows, rotate, disabled phase and replay OK");

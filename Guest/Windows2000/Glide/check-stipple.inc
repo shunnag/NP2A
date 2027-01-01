@@ -45,6 +45,29 @@ static unsigned stipple_shift(unsigned x, unsigned y, BOOL z)
     return (STIPPLE_WORD & (0x80000000u >> (bit%32))) ? 0xffff : 0;
 }
 
+static BOOL stipple_tile(unsigned buffer, unsigned (*expected)(unsigned, unsigned, BOOL))
+{
+    if (!stipple32_test) return check_tile(buffer, expected);
+    static DWORD tile[AA_HEIGHT][AA_WIDTH+1];
+    BOOL aux = buffer == AUX_BUFFER;
+    for (unsigned y=0; y<AA_HEIGHT; ++y) tile[y][AA_WIDTH] = 0x17cb1a9f;
+    if (!grLfbReadRegion(buffer,0,0,AA_WIDTH,AA_HEIGHT,sizeof tile[0],tile)) return FALSE;
+    for (unsigned y=0; y<AA_HEIGHT; ++y) {
+        if (tile[y][AA_WIDTH] != 0x17cb1a9f) return FALSE;
+        for (unsigned x=0; x<AA_WIDTH; ++x) {
+            DWORD color = expected(x,y,aux);
+            if (aux) color |= 0x49000000u;
+            else if (color) color = 0x80ffffffu;
+            if (tile[y][x] != color) {
+                failed_x=x; failed_y=y; wanted=color; actual=tile[y][x];
+                return FALSE;
+            }
+            ++samples;
+        }
+    }
+    return TRUE;
+}
+
 static BOOL check_stipple(void)
 {
     if (!grGetProcAddress("grStipplePattern") || !grGetProcAddress("grStippleMode")) {
@@ -64,13 +87,25 @@ static BOOL check_stipple(void)
     saved[state_bytes] = 0x4a;
     grGlideGetState(saved);
     if (saved[state_bytes] != 0x4a || !reset_perf()) return FALSE;
-    grBufferClear(0,0,65535);
+    if (stipple32_test) {
+        // A cleared stencil byte must survive the mask, the LESS test
+        // and the switch of origin. Match ordered_vertex's alpha in LFB.
+        FillExt3 clear = (FillExt3)grGetProcAddress("grBufferClearExt");
+        WriteExt3 write = (WriteExt3)grGetProcAddress("grStencilMaskExt");
+        if (!clear || !write) return FALSE;
+        grEnable(7);
+        write(255);
+        clear(0,0,65535,0x49);
+        grDisable(7);
+        grLfbConstantAlpha(128);
+        grGlideGetState(saved);
+    } else grBufferClear(0,0,65535);
     stipple_rect(0,0,AA_WIDTH,AA_HEIGHT,FALSE);
     stipple_rect(0,0,AA_WIDTH,AA_HEIGHT,FALSE);
     // Exactly 13 bits set per 32 pixels. The second identical
     // rectangle fails LESS only at the positions passing the mask.
-    if (!perf_is(4096,0,832,0,2880) || !check_tile(BACK,stipple_grid) ||
-        !check_tile(AUX_BUFFER,stipple_grid)) return FALSE;
+    if (!perf_is(4096,0,832,0,2880) || !stipple_tile(BACK,stipple_grid) ||
+        !stipple_tile(AUX_BUFFER,stipple_grid)) return FALSE;
 
     step = "Stipple state and origin";
     grStippleMode(0);
@@ -81,7 +116,7 @@ static BOOL check_stipple(void)
     grClipWindow(0,height-AA_HEIGHT,AA_WIDTH,height);
     grBufferClear(0,0,65535);
     stipple_rect(0,0,AA_WIDTH,AA_HEIGHT,TRUE);
-    if (!check_tile(BACK,stipple_grid) || !check_tile(AUX_BUFFER,stipple_grid)) return FALSE;
+    if (!stipple_tile(BACK,stipple_grid) || !stipple_tile(AUX_BUFFER,stipple_grid)) return FALSE;
     grSstOrigin(0);
     grClipWindow(0,0,AA_WIDTH,AA_HEIGHT);
     grDepthMask(FALSE);
@@ -93,7 +128,7 @@ static BOOL check_stipple(void)
     for (unsigned y=0; y<AA_HEIGHT; ++y) for (unsigned x=0; x<AA_WIDTH; ++x)
         aa_pixels[y][x] = 0xffff;
     if (!grLfbWriteRegion(BACK,0,0,0,AA_WIDTH,AA_HEIGHT,TRUE,sizeof aa_pixels[0],aa_pixels)) return FALSE;
-    if (!check_tile(BACK,stipple_grid)) return FALSE;
+    if (!stipple_tile(BACK,stipple_grid)) return FALSE;
 
     step = "Stipple rotate";
     grBufferClear(0,0,65535);
@@ -113,7 +148,7 @@ static BOOL check_stipple(void)
     if (!grLfbWriteRegion(BACK,0,10,0,9,1,TRUE,sizeof white,white)) return FALSE;
     grStippleMode(1);
     if (!grLfbWriteRegion(BACK,0,11,0,AA_WIDTH,1,TRUE,sizeof white,white)) return FALSE;
-    if (!check_tile(BACK,stipple_shift)) return FALSE;
+    if (!stipple_tile(BACK,stipple_shift)) return FALSE;
     grGlideSetState(stipple_initial);
     return TRUE;
 }
