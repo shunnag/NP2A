@@ -142,9 +142,6 @@ def export(parts, work):
         # screenshots, which are not part of either opt-in code patch.
         paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
                       "Scripts/export-core-patch",
-                      "Scripts/test-core-devices", "Scripts/test-np21w-review", "Scripts/review-np21w",
-                      "Scripts/bump-upstream", "Docs/ja/maintenance.md", "Docs/en/maintenance.md",
-                      "Docs/ja/performance.md", "Docs/en/performance.md",
                       "Scripts/report-rs", "Scripts/report-rs-gpu", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
         paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",
@@ -166,16 +163,23 @@ def export(parts, work):
                                      "Tests/NP2KitTests/SeamlessWheelTests.swift",
                                      "Tests/NP2KitTests/LibraryTests.swift"))
         take(paths)
-        # Keep the normal app's input fixes without pulling in RS preferences,
-        # the seamless wheel or the standalone launcher. The keyboard tests
-        # exercise both the AppKit view and its controller even in core.
+        # These files come from reviewed main commits. Once the release
+        # catches up they already exist in the base index. Restore from
+        # that commit directly to preserve the executable bits on tools.
         git("merge-base", "--is-ancestor", SHARED_TIP, tip)
-        if "settings" in parts:
-            for path in ("Docs/ja/guide.md", "Docs/en/guide.md"):
-                stage(path, read(path, SHARED_TIP))
-        else:
-            for path in ("Sources/NP2Kit/Input/InputController.swift", "Sources/NP2Kit/Presentation/ScreenView+AppKit.swift"):
-                stage(path, read(path, SHARED_TIP))
+        if SHARED_TIP != BASE:
+            git("merge-base", "--is-ancestor", BASE, SHARED_TIP)
+            shared = ["Scripts/test-core-devices", "Scripts/test-np21w-review", "Scripts/review-np21w",
+                      "Scripts/bump-upstream", "Docs/ja/maintenance.md", "Docs/en/maintenance.md",
+                      "Docs/ja/performance.md", "Docs/en/performance.md"]
+            if "settings" in parts:
+                shared.extend(("App/macOS/Diagnostics.swift", "Docs/ja/guide.md", "Docs/en/guide.md",
+                               "Docs/ja/testing.md", "Docs/en/testing.md"))
+            else:
+                # Keep main input handling without the RS preferences or seamless wheel.
+                shared.extend(("Sources/NP2Kit/Input/InputController.swift",
+                               "Sources/NP2Kit/Presentation/ScreenView+AppKit.swift"))
+            git("restore", "--staged", "--source=" + SHARED_TIP, "--", *shared)
         # An opt-in core must not silently move a user's library, change the
         # release configuration, grant entitlements, or replace the normal CPU.
         switch = b'let withRS = Context.environment["NP2A_RS"] != "0"'
@@ -193,8 +197,7 @@ def export(parts, work):
                   "App/macOS/Settings/DisplayPane.swift", "App/macOS/Settings/DrivesPane.swift",
                   "App/macOS/Settings/InputPane.swift",
                   "App/macOS/Settings/DevicesPane.swift",
-                  "App/macOS/QuickStartView.swift", "App/macOS/Diagnostics.swift",
-                  "Docs/ja/testing.md", "Docs/en/testing.md"})
+                  "App/macOS/QuickStartView.swift"})
             commands = "App/macOS/AppCommands.swift"
             stage(commands, replace(read(commands), b"NP2A-RS", b"NP2A", 2))
             model = "App/macOS/AppModel.swift"
