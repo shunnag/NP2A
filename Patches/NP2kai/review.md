@@ -84,6 +84,12 @@ Scripts/patch-upstream --check
 | [0142](0142-scsi-boot-keys.patch) | — | SCSIのみで起動しTabで選択画面に入る。IDE・SASIを併用した場合に待ち時間が重ならないか確認する。 |
 | [0144](0144-hostdrv-dos3-create.patch) | — | DOS 3でファイルを作成し、返されたハンドルを閉じずに書き込み、先頭へ戻して読み出す。 |
 | [0165](0165-boot-keyboard-event.patch) | 0142 | 0142 の上で、キーボードより先に表示イベントが来る条件と、転送がない条件を比較。SENSE 後は待たない。 |
+| [0202](0202-bios-disk-verify.patch) | — | AH=01h と 21h を使い、2 番目のセクタでの失敗、再試行回数、ES:BP の内容を確かめる。 |
+| [0203](0203-bios-disk-read-retry.patch) | 0202 | AH=06h と 26h で 2 セクタ目だけを失敗させ、読み取り順と残るデータを比較する。 |
+| [0204](0204-bios-disk-addresses.patch) | — | 255 ヘッドの IDE で DH または DL に FFh を渡し、次の位置を読み書きしないことを確認する。 |
+| [0205](0205-bios-scsi-sense-heads.patch) | — | AH=84h の DH と CX を確認し、AH=24h で変更した設定が上書きされないことも調べる。 |
+| [0206](0206-disk-image-transfer-range.patch) | — | 固定 VHD の末尾で 512 と 513 バイトを比較。範囲外の初期化でも画像を伸ばさないことを確認する。 |
+| [0207](0207-disk-image-geometry.patch) | — | HDI と NHD の開始位置、他形式のセクタ総数、サイズ値の境界を照合する。 |
 
 ## 画面・入力
 

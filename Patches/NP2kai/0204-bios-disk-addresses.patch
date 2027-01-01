@@ -1,0 +1,68 @@
+Subject: bios: keep fixed-disk CHS coordinates within the advertised geometry
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Restrict the 255x255 translation to IDE, check both 8-bit
+indices, the resulting sector and transfer granularity. Skip the
+Win9x register calculation on missing geometry. Widen the byte
+count used to classify SASI-like IDE images before multiplication.
+
+Why: Sector FFh aliased the next track and head FFh the next
+cylinder. SCSI used IDE coordinates on a large image despite
+advertising the native ones. Zero-byte transfers made no progress.
+
+Check: Compare the last valid address with invalid adjacent CHS on
+a logical disk over the IDE translation limit. Exercise a 33-sector
+geometry whose capacity is greater than 4 GiB.
+
+--- a/bios/sxsibios.c
++++ b/bios/sxsibios.c
+@@ -35,8 +35,9 @@
+   pos = 0;
+   if (CPU_AL & 0x80) {
+ #if defined(SUPPORT_IDEIO_48BIT)
+-    if (sxsi->totals > 65535 * 16 * 255) {
+-      if (CPU_CX >= sxsi->totals / 255 / 255) {
++    if (type == SXSIBIOS_IDE && sxsi->totals > 65535 * 16 * 255) {
++      if (CPU_CX >= sxsi->totals / 255 / 255 ||
++          CPU_DH == 255 || CPU_DL == 255) {
+         ret = 0xd0;
+       }
+       pos = ((FILEPOS)(CPU_CX * 255) + CPU_DH) * 255 + CPU_DL;
+@@ -66,7 +67,8 @@
+   }
+ 
+   *ppos = pos;
+-  if (sxsi->size > SXSIBIOS_WORKSIZE) {
++  if (!sxsi->size || sxsi->size > SXSIBIOS_WORKSIZE ||
++      pos < 0 || pos >= sxsi->totals) {
+     ret = 0xd0;
+   }
+   return (ret);
+@@ -165,7 +167,7 @@
+     }
+   }
+ #ifdef SUPPORT_IDEIO
+-  if ((oldAL & 0xf0) == 0x80) {
++  if ((oldAL & 0xf0) == 0x80 && sxsi->sectors && sxsi->surfaces) {
+ #if defined(BIOS_IO_EMULATION) && defined(CPUCORE_IA32)
+ 		if (CPU_STAT_PM && CPU_STAT_VM86 && biosioemu.enable && biosioemu.active) {
+ #if defined(SUPPORT_IDEIO_48BIT)
+@@ -396,7 +398,7 @@
+   if (type == SXSIBIOS_SASI) {
+     return ((REG8)(sxsi->mediatype & 7));
+   } else {
+-    unsigned long lbasize;
++    UINT64 lbasize;
+     if (CPU_AH == 0x84) {
+ #if defined(SUPPORT_IDEIO_48BIT)
+       if (sxsi->totals > 65535 * 16 * 255) {
+@@ -416,7 +418,8 @@
+     }
+     if (sxsi->sectors == 33 && sxsi->surfaces <= 8) {
+       // SASIっぽい
+-      lbasize = sxsi->cylinders * sxsi->surfaces * sxsi->sectors * sxsi->size;
++      lbasize = (UINT64)sxsi->cylinders * sxsi->surfaces *
++                sxsi->sectors * sxsi->size;
+       if (lbasize < 10475520)
+         return 0; // 10MB未満　4*33*310
+       else if (lbasize < 15713280)

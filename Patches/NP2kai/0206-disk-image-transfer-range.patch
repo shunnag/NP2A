@@ -1,0 +1,63 @@
+Subject: fdd: respect the full request length on a flat disk
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Check the last sector touched by byte-count reads, writes
+and whole-track formats. Compare against the remaining sectors
+before seeking. Preserve partial-sector transfers within the disk.
+
+Why: Checking just the first LBA let a multi-sector request read
+or replace a trailing record such as the footer of a fixed VHD.
+Track format could also extend an image by a partial track.
+
+Check: On a private fixed VHD with 32 sectors, request the final
+512 bytes, then 513. The second request must leave both disk and
+caller buffer intact. Compare the footer after a rejected format.
+
+--- a/fdd/sxsihdd.c
++++ b/fdd/sxsihdd.c
+@@ -39,6 +39,17 @@
+ 	}
+ }
+ 
++/* A controller may submit several sectors at once. Keep the
++ * complete transfer inside this disk, including on fixed VHDs
++ * with a footer immediately after the last data sector. */
++static BOOL hdd_in_range(SXSIDEV sxsi, FILEPOS pos, UINT bytes) {
++
++	if (!sxsi->size || (pos < 0) || (pos >= sxsi->totals)) {
++		return(FALSE);
++	}
++	return(!bytes || (bytes - 1) / sxsi->size < (UINT64)(sxsi->totals - pos));
++}
++
+ static REG8 hdd_read(SXSIDEV sxsi, FILEPOS pos, UINT8 *buf, UINT size) {
+ 
+ 	FILEH	fh;
+@@ -48,7 +59,7 @@
+ 	if (sxsi_prepare(sxsi) != SUCCESS) {
+ 		return(0x60);
+ 	}
+-	if ((pos < 0) || (pos >= sxsi->totals)) {
++	if (!hdd_in_range(sxsi, pos, size)) {
+ 		return(0x40);
+ 	}
+ 	pos = pos * sxsi->size + sxsi->headersize;
+@@ -78,7 +89,7 @@
+ 	if (sxsi_prepare(sxsi) != SUCCESS) {
+ 		return(0x60);
+ 	}
+-	if ((pos < 0) || (pos >= sxsi->totals)) {
++	if (!hdd_in_range(sxsi, pos, size)) {
+ 		return(0x40);
+ 	}
+ 	pos = pos * sxsi->size + sxsi->headersize;
+@@ -111,7 +122,8 @@
+ 	if (sxsi_prepare(sxsi) != SUCCESS) {
+ 		return(0x60);
+ 	}
+-	if ((pos < 0) || (pos >= sxsi->totals)) {
++	if (!sxsi->sectors ||
++		!hdd_in_range(sxsi, pos, (UINT)sxsi->sectors * sxsi->size)) {
+ 		return(0x40);
+ 	}
+ 	pos = pos * sxsi->size + sxsi->headersize;

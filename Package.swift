@@ -294,6 +294,7 @@ let patchedSources: Set<String> = [
     "diskimage/cd/cdd_iso.c",
     "fdd/diskdrv.c",
     "fdd/newdisk.c",
+    "fdd/sxsihdd.c",
     "font/font.c",
     "font/fontmake.c",
     "font/fontpc98.c",

@@ -1,0 +1,97 @@
+Subject: fdd: validate image geometry before deriving the sector count
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Compute CHS totals after checking the fields, preserve the
+explicit sector counts of HDD and raw RaSCSI media, and require
+non-overlapping HDI and NHD headers and a representable sector size.
+
+Why: A 65536-byte sector became zero when assigned to the 16-bit
+device field. Overlapping headers let a write to LBA zero replace
+the geometry itself. Do not require sparse images to be prefilled.
+
+Check: Mount HDI, NHD, THD, SLH, HDD, HDN and HDS test images and
+reject inconsistent fields without changing the mounted disk.
+
+--- a/fdd/sxsihdd.c
++++ b/fdd/sxsihdd.c
+@@ -190,12 +190,13 @@
+ 		cylinders = LOADINTELWORD(thd.cylinders);
+ 		sectors = 33;
+ 		size = 256;
+-		totals = (FILEPOS)cylinders * sectors * surfaces;
++		totals = 0;		/* derive from validated CHS below */
+ 	}
+ 	else if ((iftype == SXSIDRV_SASI || iftype == SXSIDRV_SCSI) && (!file_cmpname(ext, str_nhd))) {
+ 		NHDHDR nhd;						// T98Next HDD (IDE)
+ 		if ((file_read(fh, &nhd, sizeof(nhd)) != sizeof(nhd)) ||
+-			(memcmp(nhd.sig, sig_nhd, 15))) {
++			(memcmp(nhd.sig, sig_nhd, 15)) ||
++			(LOADINTELDWORD(nhd.headersize) < sizeof(nhd))) {
+ 			goto sxsiope_err2;
+ 		}
+ 		headersize = LOADINTELDWORD(nhd.headersize);
+@@ -203,11 +204,12 @@
+ 		cylinders = LOADINTELDWORD(nhd.cylinders);
+ 		sectors = LOADINTELWORD(nhd.sectors);
+ 		size = LOADINTELWORD(nhd.sectorsize);
+-		totals = (FILEPOS)cylinders * sectors * surfaces;
++		totals = 0;		/* derive from validated CHS below */
+ 	}
+ 	else if ((iftype == SXSIDRV_SASI || iftype == SXSIDRV_SCSI) && (!file_cmpname(ext, str_hdi))) {
+ 		HDIHDR hdi;						// ANEX86 HDD (SASI) thanx Mamiya
+-		if (file_read(fh, &hdi, sizeof(hdi)) != sizeof(hdi)) {
++		if ((file_read(fh, &hdi, sizeof(hdi)) != sizeof(hdi)) ||
++			(LOADINTELDWORD(hdi.headersize) < sizeof(hdi))) {
+ 			goto sxsiope_err2;
+ 		}
+ 		headersize = LOADINTELDWORD(hdi.headersize);
+@@ -215,7 +217,7 @@
+ 		cylinders = LOADINTELDWORD(hdi.cylinders);
+ 		sectors = LOADINTELDWORD(hdi.sectors);
+ 		size = LOADINTELDWORD(hdi.sectorsize);
+-		totals = (FILEPOS)cylinders * sectors * surfaces;
++		totals = 0;		/* derive from validated CHS below */
+ 	}
+ 	else if ((iftype == SXSIDRV_SCSI) && (!file_cmpname(ext, str_hdd))) {
+ 		VHDHDR vhd;						// Virtual98 HDD (SCSI)
+@@ -229,6 +231,9 @@
+ 		sectors = vhd.sectors;
+ 		size = LOADINTELWORD(vhd.sectorsize);
+ 		totals = (SINT32)LOADINTELDWORD(vhd.totals);
++		if (totals <= 0) {
++			goto sxsiope_err2;
++		}
+ 	}
+ 	else if ((iftype == SXSIDRV_SCSI) && (!file_cmpname(ext, str_hdn))) {
+ 		// RaSCSI flat disk image for NEC PC-9801-55
+@@ -267,7 +272,7 @@
+ 		cylinders = LOADINTELDWORD(slh.cylinders);
+ 		sectors = LOADINTELDWORD(slh.sectors);
+ 		size = LOADINTELDWORD(slh.sectorsize);
+-		totals = (FILEPOS)cylinders * sectors * surfaces;
++		totals = 0;		/* derive from validated CHS below */
+ 	}
+ #ifdef SUPPORT_VPCVHD
+ 	else if ((iftype == SXSIDRV_SASI || iftype == SXSIDRV_SCSI) && (!file_cmpname(ext, str_vhd))) {
+@@ -287,9 +292,20 @@
+ 	if ((surfaces == 0) || (surfaces >= 256) ||
+ 		(cylinders == 0) || (cylinders >= 65536) ||
+ 		(sectors == 0) || (sectors >= 256) ||
+-		(size == 0) || ((size & (size - 1)) != 0)) {
++		(size == 0) || (size > 0xffff) || ((size & (size - 1)) != 0)) {
+ 		goto sxsiope_err2;
+ 	}
++	if (!totals) {
++		totals = (FILEPOS)((UINT64)cylinders * sectors * surfaces);
++	}
++	if (totals <= 0) {
++		goto sxsiope_err2;
++	}
++#if !defined(SUPPORT_LARGE_HDD)
++	if ((UINT64)totals * size + headersize > 0x7fffffff) {
++		goto sxsiope_err2;
++	}
++#endif
+ 	if (iftype == SXSIDRV_SCSI) {
+ 		if (!(size & 0x700)) {			// not 256,512,1024
+ 			goto sxsiope_err2;

@@ -1,0 +1,48 @@
+Subject: bios: retry a failed fixed-disk READ unless disabled
+Upstream-Status: candidate for NP2kai and NP21/W after 0202
+Depends-on: 0202-bios-disk-verify
+
+What: Use the same sector read for VERIFY and READ on IDE and
+SCSI. Only retry selected media errors on a hard disk. Do not
+repeat writes. The VM86 I/O hand-off remains in the caller.
+
+Why: AH=06h behaved like AH=26h. A transient error stopped the
+transfer, even with retries enabled. See NEC PC-9800 Technical Data
+Book BIOS (1992), pp. 278, 280-281.
+
+Check: Fail the second of three sectors, then return good data.
+Compare AH=06h and 26h, including the number of attempted reads,
+earlier sectors and bytes after the fault.
+
+--- a/bios/sxsibios.c
++++ b/bios/sxsibios.c
+@@ -72,8 +72,9 @@
+   return (ret);
+ }
+ 
+-/* A retry is a read of the same sector. No memory transfer or
+- * pointer advance on a failed attempt. Bit 5 disables retries. */
++/* READ and VERIFY retry the same sector, never advancing or
++ * transferring failed data. Bit 5 disables retries. Do not apply
++ * this policy to CD reads or to writes. */
+ static REG8 sxsibios_read_sector(SXSIDEV sxsi, FILEPOS pos,
+                                  UINT8 *work, UINT bytes) {
+   UINT retries;
+@@ -210,7 +211,7 @@
+     addr = (CPU_ES << 4) + CPU_BP;
+     while (size) {
+       r = MIN(size, sxsi->size);
+-      ret = sxsi_read(sxsi_unittbl[CPU_AL & 0x3], pos, work, r);
++      ret = sxsibios_read_sector(sxsi, pos, work, r);
+       if (ret >= 0x20) {
+         break;
+       }
+@@ -312,7 +313,7 @@
+     addr = (CPU_ES << 4) + CPU_BP;
+     while (size) {
+       r = MIN(size, sxsi->size);
+-      ret = sxsi_read(CPU_AL, pos, work, r);
++      ret = sxsibios_read_sector(sxsi, pos, work, r);
+       if (ret >= 0x20) {
+         break;
+       }

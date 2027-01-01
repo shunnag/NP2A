@@ -84,6 +84,12 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0199](0199-gdc-character-fill.patch) | rev108β8 | GCHRD の背景の置換、傾斜、拡大、奇数行の後の位置 | `io/gdc_pset.c` `bios/bios18.c` | `test-core-devices` |
 | [0200](0200-gdc-tile-words.patch) | rev108β8 | 横置き文字の端のマスク、左右反転、全倍率とプレーンのまたぎ | `io/gdc_pset.c` | `test-core-devices` |
 | [0201](0201-gdc-figure-bits.patch) | rev108β8 | 単一ビットの MASK で枠と円弧を描くときの番地、待ち時間 | `io/gdc_pset.c` | `test-core-devices` |
+| [0202](0202-bios-disk-verify.patch) | rev108β8 | 固定ディスクの VERIFY。媒体なし、末尾、読取失敗を返すか | `bios/bios1b.c` `fdd/sxsi.c` | `test-core-devices` |
+| [0203](0203-bios-disk-read-retry.patch) | rev108β8 | AH=06h と 26h の区別。0202 と共通の再試行処理 | `bios/bios1b.c` `fdd/sxsi.c` | `test-core-devices` |
+| [0204](0204-bios-disk-addresses.patch) | rev108β8 | IDE の変換範囲と SCSI の直接指定、33 セクタの容量 | `cbus/ideio.c` | `test-core-devices` |
+| [0205](0205-bios-scsi-sense-heads.patch) | rev108β8 | 16 ヘッドと拡張シリンダの重なり、AH=24h による設定 | `fdd/newdisk.c` | `test-core-devices` |
+| [0206](0206-disk-image-transfer-range.patch) | rev108β8 | 画像末尾をまたぐ複数セクタと固定 VHD の末尾の保護 | `cbus/scsiio.c` `fdd/hdd_vhd.h` | `test-core-devices` |
+| [0207](0207-disk-image-geometry.patch) | rev108β8 | CHS の検査順、HDI と NHD のヘッダ長、セクタ長の表現範囲 | `fdd/sxsihdd.h` `fdd/newdisk.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -106,6 +112,8 @@ Kai が 0154 相当を取り込んだときは、残る V30 の処理を新し�
 
 0179～0187 は [x87 の再現例](../../Docs/upstream-reports/22-x87-instructions.md)で照合します。β8 の丸めと部分剰余には重なる処理があります。Kai が別の方法で実装したときも、結果の下位ビット、状態語、例外時の書き込みとスタックを比較します。
 
+0202～0207 は [固定ディスクの再現手順](../../Docs/upstream-reports/26-fixed-disk.md) で確認します。β8 でも VERIFY は成功を返すだけです。Kai が読み取りを実装した場合は、再試行の指定とバッファの保持も確認します。
+
 ### 新しい NP21/W が出たら
 
 配布物の中にあるソース ZIP を版ごとに別の名前で保存し、次のように比較します。
@@ -119,7 +127,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 59 件中 37 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 65 件中 37 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -129,6 +137,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 
 ```sh
 Scripts/review-np21w --simulate 0117 0142 0144
+Scripts/review-np21w --simulate 0117 0142 0165 0202 0203 0204 0205 0206 0207
 Scripts/review-np21w --simulate 0025
 Scripts/review-np21w --simulate 0025 0153
 Scripts/review-np21w --simulate 0154

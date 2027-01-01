@@ -36,8 +36,9 @@ static REG8 sxsi_pos(UINT type, SXSIDEV sxsi, FILEPOS *ppos) {
   pos = 0;
   if (CPU_AL & 0x80) {
 #if defined(SUPPORT_IDEIO_48BIT)
-    if (sxsi->totals > 65535 * 16 * 255) {
-      if (CPU_CX >= sxsi->totals / 255 / 255) {
+    if (type == SXSIBIOS_IDE && sxsi->totals > 65535 * 16 * 255) {
+      if (CPU_CX >= sxsi->totals / 255 / 255 ||
+          CPU_DH == 255 || CPU_DL == 255) {
         ret = 0xd0;
       }
       pos = ((FILEPOS)(CPU_CX * 255) + CPU_DH) * 255 + CPU_DL;
@@ -67,10 +68,68 @@ static REG8 sxsi_pos(UINT type, SXSIDEV sxsi, FILEPOS *ppos) {
   }
 
   *ppos = pos;
-  if (sxsi->size > SXSIBIOS_WORKSIZE) {
+  if (!sxsi->size || sxsi->size > SXSIBIOS_WORKSIZE ||
+      pos < 0 || pos >= sxsi->totals) {
     ret = 0xd0;
   }
   return (ret);
+}
+
+/* READ and VERIFY retry the same sector, never advancing or
+ * transferring failed data. Bit 5 disables retries. Do not apply
+ * this policy to CD reads or to writes. */
+static REG8 sxsibios_read_sector(SXSIDEV sxsi, FILEPOS pos,
+                                 UINT8 *work, UINT bytes) {
+  UINT retries;
+  REG8 ret;
+
+  retries = (CPU_AH & 0x20) || sxsi->devtype != SXSIDEV_HDD ? 0 : 8;
+  for (;;) {
+    ret = sxsi_read(sxsi->drv, pos, work, bytes);
+    if (ret < 0x40 || ret == 0x78 || (ret >= 0x80 && ret < 0xa0) ||
+        (ret & 0xf0) == 0xd0 || !retries) {
+      return ret;
+    }
+    --retries;
+  }
+}
+
+/* INT 1Bh, AH=01h/21h. VERIFY reads the selected medium without
+ * transferring anything to ES:BP. BX=0 denotes 64 KiB as in READ. */
+static REG8 sxsibios_verify(UINT type, SXSIDEV sxsi) {
+
+  FILEPOS pos;
+  UINT remaining;
+  UINT bytes;
+  REG8 status;
+  REG8 ret;
+  UINT8 work[SXSIBIOS_WORKSIZE];
+
+  if (!(sxsi->flag & SXSIFLAG_READY)) {
+    return 0x60;
+  }
+  if (!sxsi->size || sxsi->size > sizeof(work)) {
+    return 0xd0;
+  }
+  remaining = CPU_BX ? CPU_BX : 0x10000;
+  if (sxsi_pos(type, sxsi, &pos) || pos < 0 || pos >= sxsi->totals ||
+      (remaining - 1) / sxsi->size >= sxsi->totals - pos) {
+    return 0x78;
+  }
+  status = 0;
+  do {
+    bytes = MIN(remaining, sxsi->size);
+    ret = sxsibios_read_sector(sxsi, pos, work, bytes);
+    if (ret >= 0x20) {
+      return ret;
+    }
+    if (ret) {
+      status = ret;
+    }
+    remaining -= bytes;
+    ++pos;
+  } while (remaining);
+  return status;
 }
 
 static REG8 sasibios_write(UINT type, SXSIDEV sxsi) {
@@ -155,7 +214,7 @@ static REG8 sasibios_read(UINT type, SXSIDEV sxsi) {
     addr = (CPU_ES << 4) + CPU_BP;
     while (size) {
       r = MIN(size, sxsi->size);
-      ret = sxsi_read(sxsi_unittbl[CPU_AL & 0x3], pos, work, r);
+      ret = sxsibios_read_sector(sxsi, pos, work, r);
       if (ret >= 0x20) {
         break;
       }
@@ -166,7 +225,7 @@ static REG8 sasibios_read(UINT type, SXSIDEV sxsi) {
     }
   }
 #ifdef SUPPORT_IDEIO
-  if ((oldAL & 0xf0) == 0x80) {
+  if ((oldAL & 0xf0) == 0x80 && sxsi->sectors && sxsi->surfaces) {
 #if defined(BIOS_IO_EMULATION) && defined(CPUCORE_IA32)
 		if (CPU_STAT_PM && CPU_STAT_VM86 && biosioemu.enable && biosioemu.active) {
 #if defined(SUPPORT_IDEIO_48BIT)
@@ -257,7 +316,7 @@ static REG8 scsibios_read(UINT type, SXSIDEV sxsi) {
     addr = (CPU_ES << 4) + CPU_BP;
     while (size) {
       r = MIN(size, sxsi->size);
-      ret = sxsi_read(CPU_AL, pos, work, r);
+      ret = sxsibios_read_sector(sxsi, pos, work, r);
       if (ret >= 0x20) {
         break;
       }
@@ -397,7 +456,7 @@ static REG8 sasibios_sense(UINT type, SXSIDEV sxsi) {
   if (type == SXSIBIOS_SASI) {
     return ((REG8)(sxsi->mediatype & 7));
   } else {
-    unsigned long lbasize;
+    UINT64 lbasize;
     if (CPU_AH == 0x84) {
 #if defined(SUPPORT_IDEIO_48BIT)
       if (sxsi->totals > 65535 * 16 * 255) {
@@ -417,7 +476,8 @@ static REG8 sasibios_sense(UINT type, SXSIDEV sxsi) {
     }
     if (sxsi->sectors == 33 && sxsi->surfaces <= 8) {
       // SASIっぽい
-      lbasize = sxsi->cylinders * sxsi->surfaces * sxsi->sectors * sxsi->size;
+      lbasize = (UINT64)sxsi->cylinders * sxsi->surfaces *
+                sxsi->sectors * sxsi->size;
       if (lbasize < 10475520)
         return 0; // 10MB未満　4*33*310
       else if (lbasize < 15713280)
@@ -438,7 +498,7 @@ static REG8 sasibios_sense(UINT type, SXSIDEV sxsi) {
 
 static const SXSIFUNC sasifunc[16] = {
     sxsibios_failed,   // SASI 0:
-    sxsibios_succeed,  // SASI 1: ベリファイ
+    sxsibios_verify,   // SASI 1: ベリファイ
     sxsibios_failed,   // SASI 2:
     sasibios_init,     // SASI 3: イニシャライズ
     sasibios_sense,    // SASI 4: センス
@@ -518,14 +578,10 @@ REG8 sasibios_operate(void) {
 
 #if defined(SUPPORT_SCSI)
 
-static void scsibios_set(REG8 drv, REG8 sectors, REG8 surfaces, REG16 cylinders,
-                         REG16 size, BOOL hwsec) {
+static void scsibios_pack(UINT8 *scsiinf, REG8 sectors, REG8 surfaces,
+                          REG16 cylinders, REG16 size, BOOL hwsec) {
 
-  UINT8 *scsiinf;
   UINT16 inf;
-
-  scsiinf = mem + 0x00460 + ((drv & 7) * 4);
-  inf = 0;
 
   inf = (UINT16)(cylinders & 0xfff);
   if (cylinders >= 0x1000) {
@@ -543,6 +599,13 @@ static void scsibios_set(REG8 drv, REG8 sectors, REG8 surfaces, REG16 cylinders,
   scsiinf[0] = (UINT8)sectors;
   scsiinf[1] = (UINT8)surfaces;
   STOREINTELWORD(scsiinf + 2, inf);
+}
+
+static void scsibios_set(REG8 drv, REG8 sectors, REG8 surfaces, REG16 cylinders,
+                         REG16 size, BOOL hwsec) {
+
+  scsibios_pack(mem + 0x00460 + ((drv & 7) * 4), sectors, surfaces, cylinders,
+                size, hwsec);
 }
 
 static REG8 scsibios_init(UINT type, SXSIDEV sxsi) {
@@ -575,10 +638,24 @@ static REG8 scsibios_sense(UINT type, SXSIDEV sxsi) {
     CPU_BX = (scsiinf[3] & 0x80) ? 2 : 1;
   } else if (CPU_AH == 0x84) {
     CPU_DL = scsiinf[0];
-    CPU_DH = scsiinf[1] & 0x0f;
+    CPU_DH = scsiinf[1];
     CPU_CX = scsiinf[2] + ((scsiinf[3] & 0xf) << 8);
     if (scsiinf[3] & 0x40) {
+      CPU_DH &= 0x0f;
       CPU_CX += (scsiinf[1] & 0xf0) << 8;
+      /* The high nibble cannot carry both extended cylinders and
+       * >=16 heads. Recover the native geometry only for an unchanged
+       * hardware entry. Honour AH=24h and guest edits to the table. */
+      if ((scsiinf[3] & 0x80) && (sxsi->flag & SXSIFLAG_READY) &&
+          sxsi->surfaces >= 16 && sxsi->cylinders >= 0x1000) {
+        UINT8 image[4];
+        scsibios_pack(image, sxsi->sectors, sxsi->surfaces, sxsi->cylinders,
+                      sxsi->size, TRUE);
+        if (!memcmp(scsiinf, image, sizeof(image))) {
+          CPU_DH = sxsi->surfaces;
+          CPU_CX = sxsi->cylinders;
+        }
+      }
     }
     CPU_BX = 256 << ((scsiinf[3] >> 4) & 3);
   }
@@ -606,7 +683,7 @@ static REG8 scsibios_chginf(UINT type, SXSIDEV sxsi) {
 
 static const SXSIFUNC scsifunc[16] = {
     sxsibios_failed,   // SCSI 0:
-    sxsibios_succeed,  // SCSI 1: ベリファイ
+    sxsibios_verify,   // SCSI 1: ベリファイ
     sxsibios_failed,   // SCSI 2:
     scsibios_init,     // SCSI 3: イニシャライズ
     scsibios_sense,    // SCSI 4: センス

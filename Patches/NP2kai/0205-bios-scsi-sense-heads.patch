@@ -1,0 +1,76 @@
+Subject: bios: do not report zero heads on 16-head SCSI disks
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Reuse the existing packing for the four-byte BIOS entry.
+Decode all eight head bits unless its cylinder extension is set.
+For a hardware entry with both fields overflowing, return native
+heads and cylinders only when the entry matches the attached disk.
+
+Why: AH=84h masked the head field to four bits unconditionally.
+Images produced by newdisk can have 16 heads. Extended cylinders
+also overlap the high nibble, changing some cylinder counts.
+
+Check: Query 16 heads below and above 4096 cylinders. Compare an
+AH=24h override and a manually edited BIOS entry. Raw table layout,
+saved state and the four configured SCSI units must remain intact.
+
+--- a/bios/sxsibios.c
++++ b/bios/sxsibios.c
+@@ -500,14 +500,10 @@
+ 
+ #if defined(SUPPORT_SCSI)
+ 
+-static void scsibios_set(REG8 drv, REG8 sectors, REG8 surfaces, REG16 cylinders,
+-                         REG16 size, BOOL hwsec) {
+-
+-  UINT8 *scsiinf;
++static void scsibios_pack(UINT8 *scsiinf, REG8 sectors, REG8 surfaces,
++                          REG16 cylinders, REG16 size, BOOL hwsec) {
++
+   UINT16 inf;
+-
+-  scsiinf = mem + 0x00460 + ((drv & 7) * 4);
+-  inf = 0;
+ 
+   inf = (UINT16)(cylinders & 0xfff);
+   if (cylinders >= 0x1000) {
+@@ -525,6 +521,13 @@
+   scsiinf[0] = (UINT8)sectors;
+   scsiinf[1] = (UINT8)surfaces;
+   STOREINTELWORD(scsiinf + 2, inf);
++}
++
++static void scsibios_set(REG8 drv, REG8 sectors, REG8 surfaces, REG16 cylinders,
++                         REG16 size, BOOL hwsec) {
++
++  scsibios_pack(mem + 0x00460 + ((drv & 7) * 4), sectors, surfaces, cylinders,
++                size, hwsec);
+ }
+ 
+ static REG8 scsibios_init(UINT type, SXSIDEV sxsi) {
+@@ -557,10 +560,24 @@
+     CPU_BX = (scsiinf[3] & 0x80) ? 2 : 1;
+   } else if (CPU_AH == 0x84) {
+     CPU_DL = scsiinf[0];
+-    CPU_DH = scsiinf[1] & 0x0f;
++    CPU_DH = scsiinf[1];
+     CPU_CX = scsiinf[2] + ((scsiinf[3] & 0xf) << 8);
+     if (scsiinf[3] & 0x40) {
++      CPU_DH &= 0x0f;
+       CPU_CX += (scsiinf[1] & 0xf0) << 8;
++      /* The high nibble cannot carry both extended cylinders and
++       * >=16 heads. Recover the native geometry only for an unchanged
++       * hardware entry. Honour AH=24h and guest edits to the table. */
++      if ((scsiinf[3] & 0x80) && (sxsi->flag & SXSIFLAG_READY) &&
++          sxsi->surfaces >= 16 && sxsi->cylinders >= 0x1000) {
++        UINT8 image[4];
++        scsibios_pack(image, sxsi->sectors, sxsi->surfaces, sxsi->cylinders,
++                      sxsi->size, TRUE);
++        if (!memcmp(scsiinf, image, sizeof(image))) {
++          CPU_DH = sxsi->surfaces;
++          CPU_CX = sxsi->cylinders;
++        }
++      }
+     }
+     CPU_BX = 256 << ((scsiinf[3] >> 4) & 3);
+   }

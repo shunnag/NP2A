@@ -175,6 +175,12 @@
 | [0199](0199-gdc-character-fill.patch) · [解説](0199-gdc-character-fill.md) | バグ修正 | 文字パターンの置き換えで残る背景と、拡大描画後の位置を修正 | Clear background bits in GCHRD replace mode and advance through zoomed tiles |
 | [0200](0200-gdc-tile-words.patch) · [解説](0200-gdc-tile-words.md) | 高速化 | 横方向の文字や模様を 16 ドット単位でまとめて描画 | Batch horizontal GCHRD output by destination word on plain VRAM |
 | [0201](0201-gdc-figure-bits.patch) · [解説](0201-gdc-figure-bits.md) | 高速化 | 枠線や円弧で次の画素の番地を求める処理を短縮 | Share the linear single-bit path across lines, rectangles and arcs |
+| [0202](0202-bios-disk-verify.patch) · [解説](0202-bios-disk-verify.md) | バグ修正 | 固定ディスクの VERIFY で未接続、範囲外、読み取り失敗を通知 | Read the requested fixed-disk sectors for INT 1Bh VERIFY |
+| [0203](0203-bios-disk-read-retry.patch) · [解説](0203-bios-disk-read-retry.md) | バグ修正 | 読み取りの再試行指定を反映し、失敗したセクタから再開 | Distinguish retries on AH=06h from one attempt on AH=26h |
+| [0204](0204-bios-disk-addresses.patch) · [解説](0204-bios-disk-addresses.md) | バグ修正 | 大容量 IDE の無効な番地が次のトラックに重なる問題と容量判定を修正 | Reject aliased IDE positions and retain the advertised SCSI geometry |
+| [0205](0205-bios-scsi-sense-heads.patch) · [解説](0205-bios-scsi-sense-heads.md) | バグ修正 | 16 ヘッドの SCSI 画像でヘッド数が 0 と通知される問題を修正 | Report SCSI head counts without truncating 16 heads to zero |
+| [0206](0206-disk-image-transfer-range.patch) · [解説](0206-disk-image-transfer-range.md) | バグ修正 | 複数セクタの読み書きやトラック初期化が画像の末尾を越えないように修正 | Check a full transfer before reading or writing a disk image |
+| [0207](0207-disk-image-geometry.patch) · [解説](0207-disk-image-geometry.md) | バグ修正 | ディスク画像の構成を確認してから容量を計算し、ヘッダの重なりを検出 | Validate image geometry before computing CHS capacity |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

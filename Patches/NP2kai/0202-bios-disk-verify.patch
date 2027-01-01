@@ -1,0 +1,98 @@
+Subject: bios: check the fixed disk for INT 1Bh VERIFY
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Read the requested sectors into private storage, preserving
+ES:BP and guest memory. Use the active physical unit, check the end
+of the request, honour the retry bit and return the device error.
+
+Why: VERIFY shared the no-op handler with RETRACT. Even missing
+media or an unreadable second sector looked successful. See NEC
+PC-9800 Technical Data Book BIOS (1992), pp. 232, 277-278, 281 and 288.
+
+Check: Verify two good sectors through both CHS and relative addresses,
+then inject a read error on the second. Inspect AH, CF, dispatch order
+and the unchanged destination. Repeat with AH=21h and BX=0.
+
+--- a/bios/sxsibios.c
++++ b/bios/sxsibios.c
+@@ -70,6 +70,62 @@
+     ret = 0xd0;
+   }
+   return (ret);
++}
++
++/* A retry is a read of the same sector. No memory transfer or
++ * pointer advance on a failed attempt. Bit 5 disables retries. */
++static REG8 sxsibios_read_sector(SXSIDEV sxsi, FILEPOS pos,
++                                 UINT8 *work, UINT bytes) {
++  UINT retries;
++  REG8 ret;
++
++  retries = (CPU_AH & 0x20) || sxsi->devtype != SXSIDEV_HDD ? 0 : 8;
++  for (;;) {
++    ret = sxsi_read(sxsi->drv, pos, work, bytes);
++    if (ret < 0x40 || ret == 0x78 || (ret >= 0x80 && ret < 0xa0) ||
++        (ret & 0xf0) == 0xd0 || !retries) {
++      return ret;
++    }
++    --retries;
++  }
++}
++
++/* INT 1Bh, AH=01h/21h. VERIFY reads the selected medium without
++ * transferring anything to ES:BP. BX=0 denotes 64 KiB as in READ. */
++static REG8 sxsibios_verify(UINT type, SXSIDEV sxsi) {
++
++  FILEPOS pos;
++  UINT remaining;
++  UINT bytes;
++  REG8 status;
++  REG8 ret;
++  UINT8 work[SXSIBIOS_WORKSIZE];
++
++  if (!(sxsi->flag & SXSIFLAG_READY)) {
++    return 0x60;
++  }
++  if (!sxsi->size || sxsi->size > sizeof(work)) {
++    return 0xd0;
++  }
++  remaining = CPU_BX ? CPU_BX : 0x10000;
++  if (sxsi_pos(type, sxsi, &pos) || pos < 0 || pos >= sxsi->totals ||
++      (remaining - 1) / sxsi->size >= sxsi->totals - pos) {
++    return 0x78;
++  }
++  status = 0;
++  do {
++    bytes = MIN(remaining, sxsi->size);
++    ret = sxsibios_read_sector(sxsi, pos, work, bytes);
++    if (ret >= 0x20) {
++      return ret;
++    }
++    if (ret) {
++      status = ret;
++    }
++    remaining -= bytes;
++    ++pos;
++  } while (remaining);
++  return status;
+ }
+ 
+ static REG8 sasibios_write(UINT type, SXSIDEV sxsi) {
+@@ -437,7 +493,7 @@
+ 
+ static const SXSIFUNC sasifunc[16] = {
+     sxsibios_failed,   // SASI 0:
+-    sxsibios_succeed,  // SASI 1: ベリファイ
++    sxsibios_verify,   // SASI 1: ベリファイ
+     sxsibios_failed,   // SASI 2:
+     sasibios_init,     // SASI 3: イニシャライズ
+     sasibios_sense,    // SASI 4: センス
+@@ -588,7 +644,7 @@
+ 
+ static const SXSIFUNC scsifunc[16] = {
+     sxsibios_failed,   // SCSI 0:
+-    sxsibios_succeed,  // SCSI 1: ベリファイ
++    sxsibios_verify,   // SCSI 1: ベリファイ
+     sxsibios_failed,   // SCSI 2:
+     scsibios_init,     // SCSI 3: イニシャライズ
+     scsibios_sense,    // SCSI 4: センス

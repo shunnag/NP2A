@@ -14,6 +14,51 @@ bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
 tests = bench["TEST"] / "Devices"
 
 
+def disk_images(folder):
+    """Private media only. Keep each fixed VHD footer intact across both runs."""
+    for name in ("ia32", "i286"):
+        root = folder / name
+        root.mkdir()
+        size = 32 * 512
+        raw = bytes((i*23 + (i >> 8)) & 255 for i in range(size))
+        footer = bytearray(512)
+        struct.pack_into(">8sIIQ", footer, 0, b"conectix", 2, 0x10000, 0xffffffffffffffff)
+        struct.pack_into(">QQHBBI", footer, 40, size, size, 2, 2, 8, 2)
+        struct.pack_into(">I", footer, 64, 0xffffffff - sum(footer))
+        (root / "test.vhd").write_bytes(raw + footer)
+        (root / "test.thd").write_bytes(struct.pack("<H254x", 1))
+        (root / "test.slh").write_bytes(struct.pack("<4s8xIIII484x", b"HDIM", 512, 2, 2, 8))
+        for ext in ["hdn", "hds"]:
+            (root / f"test.{ext}").write_bytes(bytes(512 * 401))
+        for label, total in [("test", 31), ("zero", 0)]:
+            header = struct.pack("<8s134xHBBHI68x", b"VHD1.00", 256, 8, 2, 2, total)
+            (root / f"{label}.hdd").write_bytes(header)
+        for label, offset in [("test", 512), ("overlap", 256)]:
+            header = struct.pack("<16s256xIIHHH226x", b"T98HDDIMAGE.R0", offset, 2, 2, 8, 512)
+            (root / f"{label}.nhd").write_bytes(header)
+        for label, offset, sector in [("test", 4096, 512), ("overlap", 16, 512),
+                                      ("wide", 4096, 65536), ("large", 4096, 32768)]:
+            header = struct.pack("<8I", 0, 0, offset, 32*sector, sector, 8, 2, 2)
+            (root / f"{label}.hdi").write_bytes(header + bytes(4096-len(header)) + raw)
+        # Keep a deliberately short backing file for testing read errors.
+        (root / "short.hdi").write_bytes((root / "test.hdi").read_bytes()[:-512])
+
+
+def check_disk_images(folder):
+    for name in ("ia32", "i286"):
+        root = folder / name
+        vhd = (root / "test.vhd").read_bytes()
+        hdi = (root / "test.hdi").read_bytes()
+        raw = bytes((i*23 + (i >> 8)) & 255 for i in range(32*512))
+        expected = raw[:512] + bytes([0xa6])*513 + raw[1025:24*512] + bytes([0xe5])*(8*512)
+        if vhd[:-512] != expected or hdi[4096:] != expected:
+            raise SystemExit(f"Unexpected sector data on {name}")
+        footer = vhd[-512:]
+        if (footer[:8] != b"conectix" or
+                int.from_bytes(footer[64:68], "big") != 0xffffffff-sum(footer[:64]+footer[68:])):
+            raise SystemExit(f"Fixed VHD footer changed on {name}")
+
+
 def edc(block):
     # CD-ROM error detection code independent of the core lookup table.
     value = 0
@@ -70,6 +115,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
     # Inspect private device types in a temporary build only.
     for path, test in (("patched/bios/sxsibios.c", "ide.inc"),
                        ("patched/bios/sxsibios.c", "atapi.inc"),
+                       ("patched/bios/sxsibios.c", "fixeddisk.inc"),
                        ("patched/generic/hostdrv.c", "hostdrv.inc"),
                        ("patched/sound/cs4231c.c", "wss.inc"),
                        ("patched/i386c/cpumem.c", "hma.inc"),
@@ -157,7 +203,9 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
         shares = [machine / name for name in ("share-ia32", "share-i286")]
         for share in shares:
             share.mkdir()
+        disk_images(machine)
         subprocess.run([exe, machine, machine / "test.s0", pci, cirrus, disk, roms], check=True)
+        check_disk_images(machine)
         if (roms / "font.tmp").read_bytes() != blank:
             raise SystemExit("The legacy font cache changed")
         for share in shares:
