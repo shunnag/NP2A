@@ -1,0 +1,22 @@
+Subject: ia32: notify RS after the CPU and timestamp counter reset
+Upstream-Status: port-specific
+
+What: Reset the other CPUs, cached translations and workers after
+CPU_SHUT and the restoration of the current TSC credit in 0104.
+
+Why: Keep the credit for the original, possibly shortened time slice.
+The ordinary PC-9821 and the RS bootstrap CPU must see the same reset.
+Apply this part of 0058 last so the shared 0104 patch stays unmodified.
+
+--- a/pccore.c
++++ b/pccore.c
+@@ -1981,6 +1981,9 @@
+       /* CPU_SHUT cleared the MSR. Restore this slice's outstanding credit. */
+       CPU_MSR_TSC = baseclk;
+ #endif
++#if defined(NP2A_RS)
++      rs_mp_shutdown_reset();
++#endif
+     }
+ #if defined(SUPPORT_IA32_HAXM)
+     if (np2hax.enable) {

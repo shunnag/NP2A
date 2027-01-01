@@ -474,6 +474,18 @@ cpu_memorywrite_f(UINT32 paddr, const REG80 *value)
 
 #include <i386c/ia32/cpu_mem.mcr>
 
+#if defined(NP2A_RS)
+#include <rs_real.h>
+
+static inline UINT32 rs_real_address(int seg, UINT32 offset, UINT length, UINT32 addr)
+{
+	if (!rs_real_span(seg, offset, length)) {
+		EXCEPTION(CHOOSE_EXCEPTION(seg), 0);
+	}
+	return addr;
+}
+#endif
+
 static void MEMCALL
 cpu_vmemorywrite_prepare_common(int idx, UINT32 offset, UINT length, UINT32 paddr[2], UINT *remain)
 {
@@ -489,6 +501,9 @@ cpu_vmemorywrite_prepare_common(int idx, UINT32 offset, UINT length, UINT32 padd
 	addr = sdp->u.seg.segbase + offset;
 
 	if (!CPU_STAT_PM) {
+#if defined(NP2A_RS)
+		rs_real_address(idx, offset, length, addr);
+#endif
 		paddr[0] = addr;
 		if (remain != NULL) {
 			*remain = length;
@@ -534,6 +549,16 @@ range_failure:
 err:
 	EXCEPTION(exc, 0);
 }
+
+#if defined(NP2A_RS)
+void MEMCALL
+cpu_rs_prepare_q(int idx, UINT32 offset)
+{
+	UINT32 paddr[2];
+
+	cpu_vmemorywrite_prepare_common(idx, offset, 8, paddr, NULL);
+}
+#endif
 
 void MEMCALL
 cpu_vmemorywrite_prepare_b(int idx, UINT32 offset, UINT32 *paddr)
@@ -609,6 +634,9 @@ cpu_vmemory_get_direct_host_ptr(int idx, UINT32 offset, UINT leng, int ucrw)
 	addr = sdp->u.seg.segbase + offset;
 
 	if (!CPU_STAT_PM) {
+#if defined(NP2A_RS)
+		if (!rs_real_span(idx, offset, leng)) return NULL;
+#endif
 		return cpu_lmemory_get_direct_host_ptr(addr, leng, ucrw);
 	}
 
@@ -697,6 +725,20 @@ static inline void cpu_memorywrite_d(UINT32 addr, UINT32 value)
 }
 #endif
 
+#if defined(NP2A_RS)
+/* The real-mode arms of cpu_mem.mcr use the physical operations
+ * below. Apply the check there only, before an RMW callback can
+ * mutate flags. The protected-mode arms use cpu_lmemory instead.
+ * Limit the substitutions to these seven macro expansions. */
+#define cpu_memoryread_b(a) cpu_memoryread_b(rs_real_address(idx, offset, 1, (a)))
+#define cpu_memorywrite_b(a, v) cpu_memorywrite_b(rs_real_address(idx, offset, 1, (a)), (v))
+#define cpu_memoryread_w(a) cpu_memoryread_w(rs_real_address(idx, offset, 2, (a)))
+#define cpu_memorywrite_w(a, v) cpu_memorywrite_w(rs_real_address(idx, offset, 2, (a)), (v))
+#define cpu_memoryread_d(a) cpu_memoryread_d(rs_real_address(idx, offset, 4, (a)))
+#define cpu_memorywrite_d(a, v) cpu_memorywrite_d(rs_real_address(idx, offset, 4, (a)), (v))
+#define cpu_memoryread_q(a) cpu_memoryread_q(rs_real_address(idx, offset, 8, (a)))
+#define cpu_memorywrite_q(a, v) cpu_memorywrite_q(rs_real_address(idx, offset, 8, (a)), (v))
+#endif
 DECLARE_VIRTUAL_ADDRESS_MEMORY_RW_FUNCTIONS(b, UINT8, 1)
 DECLARE_VIRTUAL_ADDRESS_MEMORY_RMW_FUNCTIONS(b, UINT8, 1)
 DECLARE_VIRTUAL_ADDRESS_MEMORY_RW_FUNCTIONS(w, UINT16, 2)
@@ -704,6 +746,16 @@ DECLARE_VIRTUAL_ADDRESS_MEMORY_RMW_FUNCTIONS(w, UINT16, 2)
 DECLARE_VIRTUAL_ADDRESS_MEMORY_RW_FUNCTIONS(d, UINT32, 4)
 DECLARE_VIRTUAL_ADDRESS_MEMORY_RMW_FUNCTIONS(d, UINT32, 4)
 DECLARE_VIRTUAL_ADDRESS_MEMORY_RW_FUNCTIONS(q, UINT64, 8)
+#if defined(NP2A_RS)
+#undef cpu_memoryread_b
+#undef cpu_memorywrite_b
+#undef cpu_memoryread_w
+#undef cpu_memorywrite_w
+#undef cpu_memoryread_d
+#undef cpu_memorywrite_d
+#undef cpu_memoryread_q
+#undef cpu_memorywrite_q
+#endif
 
 REG80 MEMCALL
 cpu_vmemoryread_f(int idx, UINT32 offset)
@@ -717,8 +769,12 @@ cpu_vmemoryread_f(int idx, UINT32 offset)
 	sdp = &CPU_STAT_SREG(idx);
 	addr = sdp->u.seg.segbase + offset;
 
-	if (!CPU_STAT_PM)
+	if (!CPU_STAT_PM) {
+#if defined(NP2A_RS)
+		rs_real_address(idx, offset, 10, addr);
+#endif
 		return cpu_memoryread_f(addr);
+	}
 
 	if (!SEG_IS_VALID(sdp)) {
 		exc = GP_EXCEPTION;
@@ -757,6 +813,9 @@ cpu_vmemorywrite_f(int idx, UINT32 offset, const REG80 *value)
 	addr = sdp->u.seg.segbase + offset;
 
 	if (!CPU_STAT_PM) {
+#if defined(NP2A_RS)
+		rs_real_address(idx, offset, 10, addr);
+#endif
 		cpu_memorywrite_f(addr, value);
 		return;
 	}

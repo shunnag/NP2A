@@ -3442,8 +3442,7 @@ void cirrus_linear_writeb(void *opaque, target_phys_addr_t addr,
 /* The MMIO window may be enabled while the entire write is still in
  * ordinary packed VRAM. Keep wrapping writes, planar modes, expansion
  * and transfers to the blitter on the byte path. */
-static int cirrus_packed_write(CirrusVGAState *s, target_phys_addr_t addr,
-                              uint32_t_ val, unsigned width)
+static int cirrus_packed_span(CirrusVGAState *s, target_phys_addr_t addr, unsigned width)
 {
 #ifdef TARGET_WORDS_BIGENDIAN
     return 0;
@@ -3451,8 +3450,6 @@ static int cirrus_packed_write(CirrusVGAState *s, target_phys_addr_t addr,
     unsigned mask = s->cirrus_addr_mask;
     unsigned a = addr & mask;
     unsigned ext = s->gr[0x0b];
-    uint8_t *p;
-    unsigned i;
     if ((mask & (mask + 1)) || mask - a < width - 1 ||
         !(s->sr[4] & 8) || s->cirrus_srcptr != s->cirrus_srcptr_end ||
         (ext & 2) || (ext & 0x14) == 0x14 ||
@@ -3460,6 +3457,35 @@ static int cirrus_packed_write(CirrusVGAState *s, target_phys_addr_t addr,
         return 0;
     if ((s->sr[0x17] & 0x44) == 0x44 && a + (width - 1) >= s->linear_mmio_mask)
         return 0;
+    return 1;
+#endif
+}
+
+#if defined(NP2A_RS)
+/* VRAM is allocated separately from RAM. No guest or device can
+ * observe the copied span before the end of this CPU slice. */
+int cirrus_rs_pixels(UINT32 addr, const UINT8 *src, UINT bytes)
+{
+    CirrusVGAState *s = (CirrusVGAState *)cirrusvga_opaque;
+    unsigned a = addr & s->cirrus_addr_mask;
+    unsigned i;
+    if (s->device_id == CIRRUS_ID_CLGD5446 || !cirrus_packed_span(s, addr, bytes))
+        return 0;
+    memcpy(s->vram_ptr + a, src, bytes);
+    for (i = 0; i < bytes; ++i)
+        cpu_physical_memory_set_dirty(s->vram_offset + a + i);
+    cirrusvga_updated = 1;
+    return 1;
+}
+#endif
+
+static int cirrus_packed_write(CirrusVGAState *s, target_phys_addr_t addr,
+                              uint32_t_ val, unsigned width)
+{
+    unsigned a = addr & s->cirrus_addr_mask;
+    uint8_t *p;
+    unsigned i;
+    if (!cirrus_packed_span(s, addr, width)) return 0;
     p = s->vram_ptr + a;
     p[0] = (uint8_t)val;
     p[1] = (uint8_t)(val >> 8);
@@ -3471,7 +3497,6 @@ static int cirrus_packed_write(CirrusVGAState *s, target_phys_addr_t addr,
         cpu_physical_memory_set_dirty(s->vram_offset + a + i);
     cirrusvga_updated = 1;
     return 1;
-#endif
 }
 
 void cirrus_linear_writew(void *opaque, target_phys_addr_t addr,

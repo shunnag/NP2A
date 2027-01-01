@@ -3,6 +3,7 @@
 # Scripts/patch-upstream checks new lines when applying the diffs, then
 # verifies the generated copies byte for byte.
 Patches/NP2kai/*.patch -text -whitespace
+Patches/NP21W/*.patch -text -whitespace
 Patches/NP2kai/retired/*.patch -text -whitespace
 Sources/NP2Core/patched/** -text -whitespace
 Patches/NP2kai/build/*.patch -text -whitespace
@@ -11,3 +12,7 @@ Sources/NP2Core/ymfm/np2_ssg.h -text
 Sources/NP2Core/ymfm/np2_operators.h -text
 Sources/NP2Core/port/dot16.h text eol=lf linguist-generated=true
 Notices/NP2A-Dot-16.txt text eol=lf
+
+# Keep the measurements byte-for-byte consistent with their SHA-256 lists.
+Docs/RS/measurements/** -text
+Docs/RS/experiments/*.diff -text -whitespace

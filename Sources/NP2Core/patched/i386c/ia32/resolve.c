@@ -27,6 +27,9 @@
 #include <ia32/cpu.h>
 #include <i386c/ia32/ia32.mcr>
 
+#if defined(NP2A_RS)
+#include <rs_real.h>
+#endif
 
 UINT32 (*calc_ea_dst_tbl[0x100])(void);
 UINT32 (*calc_ea32_dst_tbl[0x100])(void);
@@ -366,6 +369,10 @@ ea32_sib(void)
 	}
 	if (idx != 4)
 		dst += CPU_REGS_DWORD(idx) << scale;
+#if defined(NP2A_RS)
+	else if (scale && base != 5 && rs_386())
+		dst <<= scale;
+#endif
 	return dst;
 }
 
@@ -460,6 +467,10 @@ ea32_sib_disp8(void)
 	}
 	if (idx != 4)
 		adrs += CPU_REGS_DWORD(idx) << scale;
+#if defined(NP2A_RS)
+	else if (scale && rs_386())
+		return (CPU_REGS_DWORD(base) << scale) + adrs;
+#endif
 	return CPU_REGS_DWORD(base) + adrs;
 }
 
@@ -558,6 +569,10 @@ ea32_sib_disp32(void)
 	}
 	if (idx != 4)
 		adrs += CPU_REGS_DWORD(idx) << scale;
+#if defined(NP2A_RS)
+	else if (scale && rs_386())
+		return (CPU_REGS_DWORD(base) << scale) + adrs;
+#endif
 	return CPU_REGS_DWORD(base) + adrs;
 }
 

@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""Build an RS3D Windows 2000 guest disk. Uses no 3dfx driver or SDK.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/Voodoo2"
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+
+
+def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, desktop16=False, ddkey=False, ddi9=False, tide=False, relief=False):
+    if sum(map(bool, (d3d7, d3d8, d3d9, desktop16, ddkey, tide, relief))) > 1 or (hold_last and not (d3d8 or d3d9)):
+        raise ValueError("select one floppy, hold_last is for Direct3D 8 or 9 only")
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32"
+    if not (sdk / "include/ddk/ntddk.h").is_file():
+        raise SystemExit("Pass the root of LLVM-MinGW with x86 DDK headers.")
+    flags = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
+             "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-Oz",
+             "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
+             "-DNTDDI_VERSION=0x05000000"]
+    link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+            "/osversion:5.00", "/timestamp:0", "/release"]
+    files = {}
+    programs = (("RSHAL.EXE", "d3d7/demo.c"),) if d3d7 else (
+        ("RS3D.SYS", "rs3d.c"), ("RSDEMO.EXE", "demo.c"),
+        ("RSDX7.EXE", "dxdemo.c"), ("RSTEX.EXE", "texdemo.c"))
+    if d3d8 or d3d9:
+        version = 9 if d3d9 else 8
+        if d3d8 and (ddi9 or hold_last):
+            # The normal DDI 8 floppy keeps the existing RSDX8 binary.
+            flags.append("-DRS8_DDI9")
+        if hold_last:
+            flags.append(f"-DRS{version}_HOLD_LAST")
+        programs = ((f"RSDX{version}.EXE", f"d3d{version}/demo.c"),)
+    if tide or relief:
+        # #embed keeps the HLSL in the EXE without installing a compiler or assets.
+        flags.append("-std=c23")
+        programs = (("RELIEF.EXE", "d3d9/relief.c"),) if relief else (("TIDE.EXE", "d3d9/tide.c"),)
+    if desktop16:
+        # Test-only disk. Never include the unattended mode change with
+        # drivers or with the interactive guest utilities.
+        programs = (("MODE16.EXE", ROOT / "Tests/RS/RS2D/XPDM/desktop16.c"),)
+    if ddkey:
+        programs = (("RSKEY.EXE", ROOT / "Tests/RS/RS2D/XPDM/ddkey.c"),)
+    for name, src in programs:
+        kernel = name.endswith(".SYS")
+        extra = []
+        if kernel:
+            extra = ["-isystem", sdk / "include/ddk", "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
+            mode = ["/subsystem:native,5.00", "/entry:DriverEntry@8", "/driver", "/safeseh:no"]
+            libs = ["ntoskrnl", "hal"]
+            allowed = {"ntoskrnl.exe", "hal.dll"}
+        else:
+            mode = ["/subsystem:windows,5.00", "/entry:start"]
+            libs = ["kernel32", "user32", "setupapi"]
+            if d3d8 or d3d9 or desktop16 or tide or relief:
+                libs = ["kernel32", "user32"]
+            elif d3d7 or ddkey:
+                libs = ["kernel32", "user32", "gdi32", "ddraw", "dxguid"]
+            elif name == "RSDX7.EXE":
+                libs += ["ddraw", "dxguid"]
+            allowed = {n + ".dll" for n in libs if n != "dxguid"}
+        obj, exe = tmp / (name + ".obj"), tmp / name
+        subprocess.run([*flags, *extra, "-c", SOURCE / src, "-o", obj], check=True)
+        subprocess.run([*link, *mode, "/out:" + str(exe), obj,
+                        *(sdk / f"lib/lib{lib}.a" for lib in libs)], check=True)
+        imports = subprocess.check_output([tools / "llvm-readobj", "--coff-imports", exe], text=True)
+        deps = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", imports, re.M)}
+        if not deps or deps - allowed:
+            raise SystemExit(f"{name} unexpected imports {sorted(deps)}")
+        files[name] = exe.read_bytes()
+    if d3d8 or d3d9 or desktop16 or ddkey or tide or relief:
+        return files
+    docs = (("README.TXT", "d3d7/readme-ja.txt", "cp932"),) if d3d7 else (
+        ("RS3D.INF", "RS3D.INF", "ascii"), ("README.TXT", "readme-ja.txt", "cp932"))
+    for name, src, codec in docs:
+        files[name] = (SOURCE / src).read_text().replace("\n", "\r\n").encode(codec)
+    return files
+
+
+def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_ddi8=False,
+                vertex_shader=False, pixel_shader=False, rs_gpu=False, ddi9=False):
+    # Build the same display / PCI pair as --save-d3d7-hdi, without its
+    # unattended lab executable. The guest program always asks the user.
+    xpdm = runpy.run_path(str(ROOT / "Scripts/test-rs-xpdm"))
+    xpdm["inputs"](headers, work / "sdk")
+    files = xpdm["driver_files"](work, llvm, work / "sdk", 2, 12, guest=True, interactive=True,
+                                 direct3d8=d3d8, hardware_tl=hardware_tl, native_ddi8=native_ddi8,
+                                 vertex_shader=vertex_shader, pixel_shader=pixel_shader, rs_gpu=rs_gpu, ddi9=ddi9)
+    expected = {"RS3D.SYS", "RS3D.INF", "RS2D.SYS", "RS2D.INF", "RS2D.DLL", "RSSETUP.EXE"}
+    if rs_gpu:
+        expected -= {"RS3D.SYS", "RS3D.INF"}
+    if set(files) != expected:
+        raise SystemExit("Unexpected setup file list")
+    if d3d8:
+        files.update(build(work, llvm, d3d8=True, ddi9=ddi9))
+        guide = "setup-tl-ja.txt" if hardware_tl else "setup-ja.txt"
+        docs = (SOURCE / "d3d8" / guide).read_text()
+        if rs_gpu:
+            version = xpdm["GPU_DDI9_VERSION" if ddi9 else "GPU_VERSION"]
+            docs = (SOURCE / "d3d8/setup-gpu-ja.txt").read_text().replace("@VERSION@", version)
+            if ddi9:
+                files.update(build(work, llvm, d3d9=True))
+                docs = docs.replace("DirectX 8.1b", "DirectX 9.0c")
+                docs += ("\nDDI 9 実験版（頂点・ピクセルシェーダー 2.0）\n"
+                         "DDI 9 対応の NP2A-RS が必要です。旧版では DDI 8 に戻ります。\n"
+                         "A:\\RSDX8.EXE /dxttail  横長と縦長のDXT1～5で8×2、2×8の境界補間と1×1までの縮小を検査（ソフトウェア頂点処理は /swdxttail）\n"
+                         "A:\\RSDX8.EXE /channels  輝度、アルファ、圧縮なしの RGB など7形式を検査\n"
+                         "A:\\RSDX9.EXE         ハードウェア頂点処理\n"
+                         "A:\\RSDX9.EXE /sw     ソフトウェア頂点処理\n"
+                         "A:\\RSDX9.EXE /polygon 三角形の線・点・塗りつぶしと表裏を検査\n"
+                         "A:\\RSDX9.EXE /polygonsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /lineaa 線のアンチエイリアス、テクスチャ縮小、透明度と奥行きを検査\n"
+                         "A:\\RSDX9.EXE /lineaasw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /lines  線分と折れ線の終点と奥行きを検査\n"
+                         "A:\\RSDX9.EXE /linessw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /lockz  深度バッファの直接転送と比較（DDI 8 も可）\n"
+                         "A:\\RSDX9.EXE /lockzsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /d32f  32ビット浮動小数点深度の部分ロックと隣接する値の比較（/d32fsw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /nod32f  未対応環境で D32F が選べず D16 が使えることを検査\n"
+                         "A:\\RSDX9.EXE /d24fs8  20e4 深度とステンシルの部分消去、複製、比較（/d24fs8sw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /nod24fs8  未対応環境で D24FS8 が選べず D24X8 が使えることを検査\n"
+                         "A:\\RSDX9.EXE /zcopy  深度とステンシルの一括転送、2倍・4倍の各サンプル（DDI 9 版 0.8.102、ソフトウェア頂点処理は /zcopysw）\n"
+                         "A:\\RSDX9.EXE /zcopy1 D15S1の一括転送、2倍・4倍の各サンプル（DDI 9 版 0.8.139、ソフトウェア頂点処理は /zcopy1sw）\n"
+                         "A:\\RSDX9.EXE /zcopy9 5形式の深度面で9サンプルを両方向に転送（対応Mac版、ソフトウェア頂点処理は /zcopy9sw）\n"
+                         "A:\\RSDX9.EXE /zcopy24f  D24FS8 の 2・4・9 サンプルを両方向に転送（0.8.152 と対応 Mac 版）。1 サンプルのみの環境では /noaa24f\n"
+                         "A:\\RSDX9.EXE /zcopy32   D32 の 1・2・4・9 サンプルを両方向に転送（0.8.153 と対応 Mac 版）。旧環境では /nod32 で D24X8 を確認\n"
+                         "A:\\RSDX9.EXE /texcopy  通常・動的テクスチャとキューブ6面の各ミップから転送（DDI 9 版 0.8.103、対応Mac版、ソフトウェア頂点処理は /texcopysw）\n"
+                         "A:\\RSDX9.EXE /square  1024×1024の画面外描画と深度・ステンシル（DDI 9 版 0.8.106、ソフトウェア頂点処理は /squaresw）\n"
+                         "A:\\RSDX9.EXE /shadow  R32F の 2048 角 2 枚と 512 角のキューブ 6 面、D24S8（DDI 9 版 0.8.123、対応 Mac 版、拡張メモリ、ソフトウェア頂点処理は /shadowsw）\n"
+                         "A:\\RSDX9.EXE /pcf  4 種の深度テクスチャ、投影と比較後の 4 点補間（DDI 9 版 0.8.126、対応 Mac 版、ソフトウェア頂点処理は /pcfsw）\n"
+                         "A:\\RSDX9.EXE /pcfpacked  D15S1 と D24X4S4 の影を検査。未対応時は /nopcfpacked\n"
+                         "A:\\RSDX9.EXE /pcf32f  D32F の影で 1/8 前後の深度を比較（0.8.147 と対応 Mac 版）。未対応時は /nopcf32f\n"
+                         "A:\\RSDX9.EXE /pcf24f  D24FS8 の影で 1/8 付近と最小の深度を比較（0.8.151 と対応 Mac 版）。未対応時は /nopcf24f\n"
+                         "A:\\RSDX9.EXE /pcf32   D32 の影で隣り合う深度と最小の整数値を比較（0.8.154 と対応 Mac 版）。未対応時は /nopcf32\n"
+                         "A:\\RSDX9.EXE /pcfvs  シェーダーモデル 3 で D16 と D24 の影を同時に投影（DDI 9 版 0.8.126、対応 Mac 版、ソフトウェア頂点処理は /pcfvssw）\n"
+                         "A:\\RSDX9.EXE /rtmip  通常テクスチャとキューブ6面の各ミップを描画先に指定（DDI 9 版 0.8.104、ソフトウェア頂点処理は /rtmipsw）\n"
+                         "A:\\RSDX9.EXE /palette   頂点ごとに行列番号を選ぶ変形を検査（DDI 8 も可）\n"
+                         "A:\\RSDX9.EXE /palettesw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /texargs 3入力の乗算加算、線形補間、一時保存を検査（ソフトウェア頂点処理は /texargssw）\n"
+                         "A:\\RSDX9.EXE /premod 次の段のテクスチャによる色とアルファの事前乗算を検査（ソフトウェア頂点処理は /premodsw）\n"
+                         "A:\\RSDX9.EXE /texblend 色と透明度の合成9種類を検査（ソフトウェア頂点処理は /texblendsw）\n"
+                         "A:\\RSDX9.EXE /tween   2 組の位置と法線の補間を検査（対応本体が必要）\n"
+                         "A:\\RSDX9.EXE /tweensw 位置・法線を両方指定してソフトウェア頂点処理を検査\n"
+                         "A:\\RSDX9.EXE /d24x4s4  4 ビットステンシルの全演算、両面、深度面の切り替えを検査（/d24x4s4sw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /d15s1    1 ビットステンシルの全演算、両面、深度面の切り替えを検査（/d15s1sw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /nod15s1  旧ホストで D15S1 が選べず、D24S8 は使えることを検査\n"
+                         "A:\\RSDX9.EXE /d24x8  ステンシルのない 24 ビット深度の精度と部分消去を検査（DDI 9）\n"
+                         "A:\\RSDX9.EXE /d24x8sw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX8.EXE /aa9    9 サンプルの輪郭、深度、書き込みマスクを検査（/swaa9 でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /aa9    同じ試験を Direct3D 9 で実行（/aa9sw でソフトウェア頂点処理）\n"
+                         "  Mac 側の legacy 設定では /aa9legacy（ソフトウェア頂点処理は /swaa9legacy、Direct3D 9 は /aa9legacysw）\n"
+                         "A:\\RSDX8.EXE /aas4   D24X4S4 の 2 倍と 4 倍のステンシルを検査（/swaas4 でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /aas4   同じ試験と NONMASKABLE の 2 段階の検査（/aas4sw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX8.EXE /aas1   D15S1 の 2 倍と 4 倍のステンシルを検査（/swaas1 でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /aas1   同じ試験と NONMASKABLE の 2 段階の検査（/aas1sw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /aax8   D24X8 の 2 倍と 4 倍の深度を検査（/aax8sw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /aatex 2 倍と 4 倍で透明部分の切り抜きと重ね描きの深度を検査（/aatexsw でソフトウェア頂点処理）\n"
+                         "A:\\RSDX9.EXE /aa  全画面の 2 倍と 4 倍、深度、マスク、表示を検査（DDI 8 も可）\n"
+                         "A:\\RSDX9.EXE /aasw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /chain 全画面 2〜4 枚の順序と色、2 倍と 4 倍での切り替え\n"
+                         "A:\\RSDX9.EXE /chainsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /modes  全 14 解像度の 16/32 ビット色を検査（対応本体が必要）\n"
+                         "A:\\RSDX9.EXE /modessw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /resolve 画面外の部分塗り、描画先の切り替え、サンプルの合成と転送（DDI 9）\n"
+                         "A:\\RSDX9.EXE /resolvesw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /raster   基本24画面と走査線・垂直同期を検査（DDI 8 も可）\n"
+                         "A:\\RSDX9.EXE /rastersw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ddi9   動的テクスチャ、描画範囲、頂点と索引の更新\n"
+                         "A:\\RSDX9.EXE /ddi9sw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /surface   描画先の切替、部分転送、拡大と読み戻しも検査\n"
+                         "A:\\RSDX9.EXE /surfacesw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ps13     ピクセルシェーダー 1.2 と 1.3 の深度も検査\n"
+                         "A:\\RSDX9.EXE /ps13sw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ps14     1.4 の2段階の計算、深度と6枚のテクスチャも検査\n"
+                         "A:\\RSDX9.EXE /ps14sw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ps14c7   /ps14 で使わない定数に非有限値を設定（対応する Mac 版が必要、ソフトウェア頂点処理は /ps14c7sw）\n"
+                         "A:\\RSDX9.EXE /vs20     頂点シェーダー 2.0、8本の入力、霧と反射色も検査\n"
+                         "A:\\RSDX9.EXE /vs20sw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /npot     11x7 と 8x4 の管理テクスチャ、縮小段と継ぎ目も検査\n"
+                         "A:\\RSDX9.EXE /npotsw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ps20     ピクセルシェーダー 2.0、投影、奥行き、霧も検査\n"
+                         "A:\\RSDX9.EXE /ps20sw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /output   色の書き込み制限、深度だけの描画、合成も検査\n"
+                         "A:\\RSDX9.EXE /outputsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /mesh     同じ面を異なるシェーダーで重ねる深度試験も実行\n"
+                         "A:\\RSDX9.EXE /meshsw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /bias     深度バイアスと定数による色の合成も検査\n"
+                         "A:\\RSDX9.EXE /biassw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /stencil  D24S8で8種の演算とD16への切り替えも検査\n"
+                         "A:\\RSDX9.EXE /stencilsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /rtt      描画したテクスチャの再利用とアルファも検査\n"
+                         "A:\\RSDX9.EXE /rttsw    同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /alpha    色とアルファを別々に合成する機能も検査\n"
+                         "A:\\RSDX9.EXE /alphasw  同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /twoside  表と裏で異なるステンシル演算も検査\n"
+                         "A:\\RSDX9.EXE /twosidesw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /address  テクスチャ反転、境界色と補間も検査\n"
+                         "A:\\RSDX9.EXE /addresssw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /bumpmip  2・3・4・6段のバンプ処理とミップレベルを検査（ソフトウェア頂点処理は /bumpmipsw）\n"
+                         "A:\\RSDX9.EXE /sprite   変換済みスプライトの寸法・テクスチャ・深度を検査（ソフトウェア頂点処理は /spritesw）\n"
+                         "A:\\RSDX9.EXE /psmip    ps_1_x の行列変換後と連続読み出しの縮小段を検査（ソフトウェア頂点処理は /psmipsw）\n"
+                         "A:\\RSDX9.EXE /viewport 画面切り替え後の描画範囲、深度範囲とシザーを検査（ソフトウェア頂点処理は /viewportsw）\n"
+                         "A:\\RSDX9.EXE /cubenpot 1辺13画素の立方体の縮小と12画素のDXT1～5の部分更新を検査（ソフトウェア頂点処理は /cubenpotsw）\n"
+                         "A:\\RSDX9.EXE /volnpot 11×7×19の立体画像の端と12×20×9の21形式を検査（ソフトウェア頂点処理は /volnpotsw）\n"
+                         "A:\\RSDX9.EXE /yuv     YUY2とUYVYからRGB、ARGBへの変換、拡大と縮小を検査（ソフトウェア頂点処理は /yuvsw）\n"
+                         "A:\\RSDX9.EXE /yuvtex  YUY2・UYVYのテクスチャ、補間、縮小段と部分更新（ソフトウェア頂点処理は /yuvtexsw）\n"
+                         "A:\\RSDX9.EXE /rgbpair RGBG・GRGB の固定機能と PS 1.1～3.0（ソフトウェア頂点処理は /rgbpairsw）\n"
+                         "A:\\RSDX9.EXE /srgbtex RGB・輝度17形式のsRGB変換、補間とアルファ（ソフトウェア頂点処理は /srgbtexsw）\n"
+                         "A:\\RSDX9.EXE /p8      P8とA8P8で色表の切り替え、透明度、補間、ミップ、PS2を検査（ソフトウェア頂点処理は /p8sw）\n"
+                         "A:\\RSDX9.EXE /cx      CxV8U8の符号と補間後の法線、キューブ、ボリューム、ミップを検査（ソフトウェア頂点処理は /cxsw）\n"
+                         "A:\\RSDX9.EXE /snorm   10、16ビットの符号付きテクスチャの符号、下位ビット、アルファを検査（ソフトウェア頂点処理は /snormsw）\n"
+                         "A:\\RSDX9.EXE /unorm   10、16ビットの正規化テクスチャ4形式の色とアルファを検査（ソフトウェア頂点処理は /unormsw）\n"
+                         "A:\\RSDX9.EXE /channels  10形式の色とアルファを別々に検査\n"
+                         "A:\\RSDX9.EXE /channelssw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /srgb  RGB の変換、補間、半透明合成とクリアを検査\n"
+                         "A:\\RSDX9.EXE /srgbsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /lod   正負の LOD 補正、補間とミップレベルの制限を検査\n"
+                         "A:\\RSDX9.EXE /lodsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /aniso   縦、横、斜めの異方性フィルタと補間を検査\n"
+                         "A:\\RSDX9.EXE /anisosw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /wrap テクスチャ座標の継ぎ目をまたぐ補間（ソフトウェア頂点処理は /wrapsw）\n"
+                         "A:\\RSDX9.EXE /wrapfallback 旧ホストでの通常の補間（同 /wrapfallbacksw）\n"
+                         "A:\\RSDX9.EXE /fixed8 固定機能で7段と8段のテクスチャ合成（同 /fixed8sw）\n"
+                         "A:\\RSDX9.EXE /fixeduv 固定機能で省略した座標と1・2・3・8段の合成（同 /fixeduvsw）\n"
+                         "A:\\RSDX9.EXE /fixed6 旧版との組み合わせで5段と6段の合成（同 /fixed6sw）\n"
+                         "A:\\RSDX9.EXE /wrap3 シェーダーの座標8〜15の補間（ソフトウェア頂点処理は /wrap3sw）\n"
+                         "A:\\RSDX9.EXE /wrap3fallback 旧ホストでの座標8〜15（同 /wrap3fallbacksw）\n"
+                         "A:\\RSDX9.EXE /volaniso ボリュームの異方性フィルタ（ソフトウェア頂点処理は /volanisosw）\n"
+                         "A:\\RSDX9.EXE /volfallback 旧ホストでの線形補間への切り替え（同 /volfallbacksw）\n"
+                         "A:\\RSDX9.EXE /cubeaniso 立方体の異方性フィルタと縮小画像の自動生成（ソフトウェア頂点処理は /cubeanisosw）\n"
+                         "A:\\RSDX9.EXE /scanout   走査線、垂直帰線と画面切り替えの間隔も検査\n"
+                         "A:\\RSDX9.EXE /scanoutsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /clip      ユーザークリップ平面6枚と状態の復元も検査\n"
+                         "A:\\RSDX9.EXE /clipsw    同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /formats   9種類の頂点形式をシェーダー1.1と2.0で検査\n"
+                         "A:\\RSDX9.EXE /formatssw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /index32    32 ビットの頂点番号と負の基点を照合（DDI 9 版 0.8.108、ソフトウェア頂点処理は /index32sw）\n"
+                         "A:\\RSDX9.EXE /index32up  32 ビットの頂点番号をメモリから直接渡し、描画後のバッファ解除を確認（ソフトウェア頂点処理は /index32upsw）\n"
+                         "A:\\RSDX9.EXE /chanvs     頂点シェーダーで輝度・アルファ・RGB 10形式の点・線形フィルタを照合（DDI 9 版 0.8.113、ソフトウェア頂点処理は /chanvssw）\n"
+                         "A:\\RSDX9.EXE /bumpvs     頂点シェーダーで符号付き UV 5 形式の点・線形フィルタを照合（DDI 9 版 0.8.158、ソフトウェア頂点処理は /bumpvssw）\n"
+                         "A:\\RSDX9.EXE /bumpcube   符号付き UV 5 形式のキューブ全 6 面を頂点・ピクセルシェーダーで照合（DDI 9 版 0.8.159、ソフトウェア頂点処理は /bumpcubesw）\n"
+                         "A:\\RSDX9.EXE /bumpvol    符号付き UV 5 形式の奥行き方向の補間を頂点・ピクセルシェーダーで照合（DDI 9 版 0.8.160、ソフトウェア頂点処理は /bumpvolsw）\n"
+                         "A:\\RSDX9.EXE /normvs     頂点シェーダーで正規化7形式の点・線形フィルタを照合（DDI 9 版 0.8.111、ソフトウェア頂点処理は /normvssw）\n"
+                         "A:\\RSDX9.EXE /unormrt    10・16ビット正規化形式への同時描画、拡大と塗りつぶしを照合（DDI 9 版 0.8.110、ソフトウェア頂点処理は /unormrtsw）\n"
+                         "A:\\RSDX9.EXE /xrgb       XRGB と ARGB 間の部分転送、拡大と透明度を照合（DDI 9 版 0.8.109、ソフトウェア頂点処理は /xrgbsw）\n"
+                         "A:\\RSDX9.EXE /timestamp  描画完了時刻、周波数、計測区間を照合（DDI 9 版 0.8.107、ソフトウェア頂点処理は /timestampsw）\n"
+                         "A:\\RSDX9.EXE /event     シーンの内外で描画完了を確認し、分割応答も検査\n"
+                         "A:\\RSDX9.EXE /eventsw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /occlusion 重なるシーンの可視画素数と、色を書かない場合を検査\n"
+                         "A:\\RSDX9.EXE /occlusionsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /mrt 4 枚の同時描画、個別の書き込みマスクと合成を検査\n"
+                         "A:\\RSDX9.EXE /mrtsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /volume 立体テクスチャの転送と描画、部分更新を確認\n"
+                         "A:\\RSDX9.EXE /volumesw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /autogen ミップマップの自動生成と立方体の各面を確認\n"
+                         "A:\\RSDX9.EXE /autogensw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /volfmt 立体テクスチャ 21 形式の色、透明度と各縮小段階を確認\n"
+                         "A:\\RSDX9.EXE /volfmtsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /blocks DXT1～5 の平面と立方体の部分更新、3×2 の平面の色と透明度を確認\n"
+                         "A:\\RSDX9.EXE /blockssw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /vs2x 頂点ごとの条件分岐、書き込み条件とループ脱出を検査\n"
+                         "A:\\RSDX9.EXE /vs2xsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ps2b ピクセルシェーダー 2b の命令数、一時レジスタと深度を検査\n"
+                         "A:\\RSDX9.EXE /ps2bsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ps2a ピクセルシェーダー 2a の条件付き実行、勾配と依存読み出しを検査\n"
+                         "A:\\RSDX9.EXE /ps2asw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /psflow ピクセル単位の計算で使う分岐、繰り返し、呼び出しを検査\n"
+                         "A:\\RSDX9.EXE /psflowsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /psdynamic 画素ごとの分岐、途中退出と合流後の差分を検査\n"
+                         "A:\\RSDX9.EXE /psdynamicsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /shared 頂点の入力位置の共有、重なり、逆順と複数ストリームを検査\n"
+                         "A:\\RSDX9.EXE /sharedsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /inst   索引付き描画で頂点列を共有して位置と色を切り替える試験\n"
+                         "A:\\RSDX9.EXE /instsw ソフトウェア頂点処理で索引ありと索引なしの両方を検査\n")
+        elif native_ddi8:
+            setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
+            revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"
+            setup = setup.replace("Direct3D 8 TL", "Direct3D 8 DDI").replace("0.5.11", revision)
+            capability = "頂点シェーダー 1.1 の実験版です。ピクセルシェーダーは非対応です。" if vertex_shader else "シェーダーは非対応です。"
+            if pixel_shader:
+                capability = "頂点シェーダー 1.1 とピクセルシェーダー 1.1、キューブマップの実験版です。"
+                updates = updates.replace("0.5.10 まで)", "0.5.10 まで) / Direct3D 8 DDI (0.6.0、0.6.1)")
+            elif vertex_shader:
+                updates = updates.replace("0.5.10 まで)", "0.5.10 まで) / Direct3D 8 DDI (0.6.0)")
+            docs = ("DirectX 8.1b 用の実験版です。固定機能と 1 ストリームの FVF に対応します。\n"
+                    f"{capability}必ず検証用の複製で試してください。\n\n"
+                    + setup + "以前の自作ドライバを更新する場合" + updates.replace("0.5.10", "0.5.11"))
+    else:
+        demo = build(work, llvm, d3d7=True)
+        files["RSHAL.EXE"] = demo["RSHAL.EXE"]
+        files["TILES.TXT"] = demo["README.TXT"]
+        docs = (SOURCE / "d3d7/setup-ja.txt").read_text()
+    files["README.TXT"] = docs.replace("\n", "\r\n").encode("cp932")
+    return files
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", required=True, type=Path)
+    p.add_argument("--output", required=True, type=Path, help="new, blank .hdm path")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--tide", action="store_true",
+                      help="build the Tide Shader Model 3.0 demo disk without a driver or runtime")
+    mode.add_argument("--relief", action="store_true",
+                      help="build the Relief SM2 and SM3 parallax demo disk without a driver or runtime")
+    mode.add_argument("--d3d9", action="store_true",
+                      help="build only the Direct3D 9 HAL test disk, without any runtime or driver")
+    mode.add_argument("--d3d7", action="store_true",
+                      help="build only the Direct3D 7 demo FD for the experimental RS2D + RS3D pair")
+    mode.add_argument("--d3d7-setup", action="store_true",
+                      help="build the interactive Windows 2000 driver setup disk, including the demo")
+    mode.add_argument("--d3d8-setup", action="store_true",
+                      help="build the experimental Direct3D 8 setup and test, without Microsoft files")
+    p.add_argument("--transform-and-lighting", action="store_true",
+                   help="enable fixed-function T&L and three texture stages in the RS Direct3D 8 driver")
+    mode.add_argument("--rs-gpu", action="store_true",
+                      help="build an integrated NPDISP and Direct3D 8.1 driver without PCI boards")
+    mode.add_argument("--rs-gpu-ddi9", action="store_true",
+                      help="build the experimental RS-GPU DDI 9 driver and Direct3D 8 and 9 tests")
+    p.add_argument("--pixel-shader", action="store_true",
+                   help="experimental ps_1_1 and cube maps (includes --vertex-shader)")
+    p.add_argument("--vertex-shader", action="store_true",
+                   help="experimental vs_1_1 interpreter (includes --native-ddi8)")
+    p.add_argument("--native-ddi8", action="store_true",
+                   help="experiment with the NT5 Direct3D 8 stream interface (includes T&L)")
+    p.add_argument("--ddi-headers", type=Path, help="directory with the three verified NT5 DDI headers")
+    args = p.parse_args()
+    if args.rs_gpu_ddi9:
+        args.rs_gpu = True
+    if args.rs_gpu:
+        args.d3d8_setup = args.pixel_shader = True
+    if args.pixel_shader:
+        args.vertex_shader = True
+    if args.vertex_shader:
+        args.native_ddi8 = True
+    if args.native_ddi8:
+        if not args.d3d8_setup:
+            p.error("--native-ddi8 requires --d3d8-setup")
+        args.transform_and_lighting = True
+    if args.transform_and_lighting and not args.d3d8_setup:
+        p.error("--transform-and-lighting requires --d3d8-setup")
+    if (args.d3d7_setup or args.d3d8_setup) != bool(args.ddi_headers):
+        p.error("supply --ddi-headers with --rs-gpu, --rs-gpu-ddi9, --d3d7-setup or --d3d8-setup only")
+    if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
+        p.error("--output must be an unused .hdm filename")
+    with tempfile.TemporaryDirectory(prefix="rs3d-") as work:
+        if args.d3d7_setup or args.d3d8_setup:
+            files = setup_files(Path(work), args.llvm_mingw.resolve(), args.ddi_headers.resolve(),
+                                d3d8=args.d3d8_setup, hardware_tl=args.transform_and_lighting,
+                                native_ddi8=args.native_ddi8, vertex_shader=args.vertex_shader,
+                                pixel_shader=args.pixel_shader, rs_gpu=args.rs_gpu, ddi9=args.rs_gpu_ddi9)
+        else:
+            files = build(Path(work), args.llvm_mingw.resolve(), d3d7=args.d3d7, d3d9=args.d3d9,
+                          tide=args.tide, relief=args.relief)
+        for name, blob in files.items():
+            print(f"{name} {len(blob)} bytes  SHA-256 {hashlib.sha256(blob).hexdigest()}")
+        data = MEDIA["floppy"](files)
+        if MEDIA["read_disk"](data) != files:
+            raise SystemExit("Unexpected floppy contents")
+        with args.output.open("xb") as stream:
+            stream.write(data)
+        print(f"{args.output}  SHA-256 {hashlib.sha256(data).hexdigest()}")
+
+
+if __name__ == "__main__":
+    main()

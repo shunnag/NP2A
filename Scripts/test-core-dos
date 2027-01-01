@@ -364,6 +364,7 @@ def main():
     p.add_argument("--capture-areas", type=Path, help="save the verified G98 shapes frame as a PNG")
     p.add_argument("--output", type=Path, help="create a standalone DOS executable without overwriting a file")
     p.add_argument("--kit", type=Path, help="create a ZIP with a COM file and DOS-readable instructions")
+    p.add_argument("--rs", action="store_true", help="run DOS checks with the RS core enabled")
     p.add_argument("--freedos", type=Path, help="FreeDOS(98) 20220123 fd98_2hd.img")
     p.add_argument("--freedos-hdi", type=Path, help="FreeDOS(98) 20220123 FD98_HD_250M.hdi")
     p.add_argument("--multiplier", type=int, action="append",
@@ -420,7 +421,7 @@ def main():
             p.error(f"unexpected FreeDOS(98) image size: {path}")
     with tempfile.TemporaryDirectory(prefix="np2a-dos-") as tmp:
         project = Path(tmp) / "build"
-        manifest = BENCH["prepare_project"](project, False)
+        manifest = BENCH["prepare_project"](project, False, rs=options.rs)
         (project / "Bench").mkdir()
         shutil.copy2(DOS / "main.c", project / "Bench")
         exe = BENCH["compile_bench"](project, manifest)

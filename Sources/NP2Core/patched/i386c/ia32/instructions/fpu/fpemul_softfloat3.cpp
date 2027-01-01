@@ -420,7 +420,8 @@ static INLINE void FPU_FLD_I16_EA(UINT32 addr) {
 }
 
 
-static void FPU_ST80(UINT32 addr, UINT reg)
+template<typename Address>
+static void FPU_ST80(Address addr, UINT reg)
 {
 	REG80 value = { 0 };
 	memcpy(value.b, FPU_STAT.reg[reg].b, sizeof(value.b));
@@ -488,7 +489,8 @@ static INLINE bool FPU_RealCarry(sw_extFloat80_t x, UINT64 bits, bool wide) {
 	return bits > chopped;
 }
 
-static void FPU_StoreRealGeneral(UINT32 addr, UINT bytes, bool pop) {
+template<typename Address>
+static void FPU_StoreRealGeneral(Address addr, UINT bytes, bool pop) {
 	const bool empty = FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty;
 	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
 	const UINT exp = x.signExp & 0x7fff;
@@ -555,13 +557,14 @@ static INLINE bool FPU_StoreCarry(UINT64 chopped, UINT64 tail, bool negative, UI
 	return tail && rc == (negative ? ROUND_Down : ROUND_Up);
 }
 
-static INLINE void FPU_StoreRounded(UINT64 tail, bool carry, bool pop) {
+static INLINE void FPU_StoreRounded(UINT32, UINT64 tail, bool carry, bool pop) {
 	if (pop) FPU_pop();
 	FPU_StoreStatus((tail ? FP_PE_FLAG : 0) | (carry ? FP_C1_FLAG : 0));
 }
 #endif
 
-static INLINE void FPU_StoreReal(UINT32 addr, UINT bytes, bool pop) {
+template<typename Address>
+static INLINE void FPU_StoreReal(Address addr, UINT bytes, bool pop) {
 #ifdef NP2A_USE_X87_MATH
 	if (bytes != 10) {
 		const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
@@ -581,7 +584,7 @@ static INLINE void FPU_StoreReal(UINT32 addr, UINT bytes, bool pop) {
 				(((UINT64)biased << places) + chopped + carry);
 			if (wide) fpu_memorywrite_q(addr, result);
 			else fpu_memorywrite_d(addr, (UINT32)result);
-			FPU_StoreRounded(tail, carry, pop);
+			FPU_StoreRounded(addr, tail, carry, pop);
 			return;
 		}
 	}
@@ -589,7 +592,8 @@ static INLINE void FPU_StoreReal(UINT32 addr, UINT bytes, bool pop) {
 	FPU_StoreRealGeneral(addr, bytes, pop);
 }
 
-static void FPU_StoreIntegerGeneral(UINT32 addr, UINT bytes, bool truncate, bool pop) {
+template<typename Address>
+static void FPU_StoreIntegerGeneral(Address addr, UINT bytes, bool truncate, bool pop) {
 	UINT16 flags;
 	const SINT64 value = FPU_RoundInteger(bytes, truncate, &flags);
 	if (!(flags & ~FPU_CTRLWORD & FP_IE_FLAG)) {
@@ -601,7 +605,8 @@ static void FPU_StoreIntegerGeneral(UINT32 addr, UINT bytes, bool truncate, bool
 	FPU_StoreStatus(flags);
 }
 
-static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool pop) {
+template<typename Address>
+static INLINE void FPU_StoreInteger(Address addr, UINT bytes, bool truncate, bool pop) {
 #ifdef NP2A_USE_X87_MATH
 	/* Leave space for a sign bit and a possible rounding carry. */
 	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
@@ -616,7 +621,7 @@ static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool
 		if (bytes == 2) fpu_memorywrite_w(addr, (UINT16)value);
 		else if (bytes == 4) fpu_memorywrite_d(addr, (UINT32)value);
 		else fpu_memorywrite_q(addr, value);
-		FPU_StoreRounded(tail, carry, pop);
+		FPU_StoreRounded(addr, tail, carry, pop);
 		return;
 	}
 #endif
@@ -1177,6 +1182,19 @@ static void FPU_FRNDINT(void) {
 	FPU_STAT.reg[FPU_STAT_TOP].d = floatx80_round_to_int(FPU_STAT.reg[FPU_STAT_TOP].d);
 	FPU_SoftFloatEnd();
 }
+#if defined(NP2A_RS)
+extern "C" void rs_x87_trig(unsigned modrm)
+{
+	switch (modrm) {
+	case 0xf2: FPU_FPTAN(); break;
+	case 0xf3: FPU_FPATAN(); break;
+	case 0xfb: FPU_FSINCOS(); break;
+	case 0xfe: FPU_FSIN(); break;
+	case 0xff: FPU_FCOS(); break;
+	}
+}
+#endif
+
 static void FPU_F2XM1(void) {
 	FPU_STAT.reg[FPU_STAT_TOP].d = c_double_to_floatx80(pow(2.0, floatx80_to_c_double(FPU_STAT.reg[FPU_STAT_TOP].d)) - 1);
 }
@@ -1355,6 +1373,39 @@ static INLINE bool FPU_Compare(UINT st, UINT other, bool quiet, bool integer) {
 		FPU_STATUSWORD = (FPU_STATUSWORD & ~(FP_C3_FLAG | FP_C2_FLAG | FP_C0_FLAG)) | cc;
 	return true;
 }
+
+#if defined(NP2A_RS)
+/* RS has already checked the complete RAM span. Adapt only the writes
+ * so the conversion, stack update and status remain the x87 core's.
+ * Hidden friends participate only for this destination type. */
+struct RSX87Ram {
+	UINT8 *p;
+	friend void fpu_memorywrite_w(RSX87Ram a, UINT16 v) { memcpy(a.p, &v, 2); }
+	friend void fpu_memorywrite_d(RSX87Ram a, UINT32 v) { memcpy(a.p, &v, 4); }
+	friend void fpu_memorywrite_q(RSX87Ram a, UINT64 v) { memcpy(a.p, &v, 8); }
+	friend void fpu_memorywrite_f(RSX87Ram a, REG80 *v) { memcpy(a.p, v->b, 10); }
+#ifdef NP2A_USE_X87_MATH
+	/* Match the RS arithmetic scratch flags as well as the guest's
+	 * sticky word. The original address path needs no scratch update. */
+	friend void FPU_StoreRounded(RSX87Ram, UINT64 tail, bool carry, bool pop) {
+		if (tail) softfloat_exceptionFlags |= softfloat_flag_inexact;
+		FPU_StoreRounded(0, tail, carry, pop);
+	}
+#endif
+};
+
+extern "C" void rs_x87_store_ram(UINT8 *p, unsigned bytes, unsigned integer, unsigned pop) {
+	const unsigned prior = integer ? 0 : softfloat_exceptionFlags;
+	softfloat_exceptionFlags = 0;
+	if (integer) FPU_StoreInteger(RSX87Ram{p}, bytes, false, pop != 0);
+	else FPU_StoreReal(RSX87Ram{p}, bytes, pop != 0);
+	softfloat_exceptionFlags |= prior;
+}
+
+extern "C" int rs_x87_compare(unsigned left, unsigned right, unsigned quiet) {
+	return FPU_Compare(left, right, quiet != 0, false);
+}
+#endif
 
 static INLINE bool FPU_FCOM(UINT st, UINT other) {
 	return FPU_Compare(st, other, false, false);

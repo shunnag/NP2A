@@ -564,6 +564,7 @@ def store_boundary_rows(cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--asan", action="store_true", help="also enable AddressSanitizer")
+    parser.add_argument("--rs", action="store_true", help="check the fully patched core with RS off and on")
     options = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     bench = runpy.run_path(str(root / "Scripts/benchmark-core"))
@@ -581,10 +582,13 @@ def main():
     store_boundary_rows(cases)
     ok = True
     with tempfile.TemporaryDirectory(prefix="np2a-x87-ops-") as tmp:
-        for reference, name in [(False,"optimized"),(True,"reference")]:
+        variants = [(False, "optimized"), (True, "reference")]
+        if options.rs:
+            variants = [(False, "optimized"), (False, "rs")]
+        for reference, name in variants:
             machine = Path(tmp) / (name+"-machine")
             machine.mkdir()
-            exe = bench["build"](Path(tmp)/name, reference, options.asan, harness)
+            exe = bench["build"](Path(tmp)/name, reference, options.asan, harness, rs=name == "rs")
             ok &= cases.test(exe, machine, name)
     if not ok:
         raise SystemExit("x87 instruction mismatch")

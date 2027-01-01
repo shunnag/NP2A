@@ -1,0 +1,20 @@
+Subject: rs: clock Voodoo2 swaps on the GDC sync pulse
+Upstream-Status: port integration
+
+Patch 0163 splits the blank interval into three events. Notify the optional
+boards from the pulse edge before IRQ 2, including modes with no front
+porch. A call at each event would shorten pending swap intervals.
+Keep 0163 unmodified so that NP2A and RS use the same timing patch.
+
+--- a/pccore.c
++++ b/pccore.c
+@@ -1683,6 +1683,9 @@
+ static void gdc_start_pulse(void) {
+   GDC_PHASE = GDC_PULSE;
+   gdc.vsync = 0x20;
++#if defined(NP2A_RS)
++  if (rs_v2_count) rs_v2_retrace();
++#endif
+   if (gdc.vsyncint) {
+     gdc.vsyncint = 0;
+     pic_setirq(2);

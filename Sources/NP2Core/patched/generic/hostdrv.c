@@ -1990,6 +1990,12 @@ void hostdrv_reset(void) {
 // ---- for np2sysp
 
 void hostdrv_mount(const void *arg1, long arg2) {
+#if defined(NP2A_RS)
+	if (np2cfg.hdrvntenable) {
+		np2sysp_outstr(OEMTEXT("ng"), 0);
+		return;
+	}
+#endif
 
 	if ((np2cfg.hdrvroot[0] == '\0') || (!np2cfg.hdrvenable) || (hostdrv.stat.is_mount)) {
 		np2sysp_outstr(OEMTEXT("ng"), 0);
@@ -2021,6 +2027,9 @@ void hostdrv_intr(const void *arg1, long arg2) {
 	intrst.is_chardev = (CPU_FLAG & C_FLAG) == 0;
 	CPU_FLAG &= ~(C_FLAG | Z_FLAG);				// not fcb / chain
 	
+#if defined(NP2A_RS)
+	if (np2cfg.hdrvntenable) return;
+#endif
 	if (!np2cfg.hdrvenable) {
 		return;
 	}
@@ -2205,6 +2214,10 @@ int hostdrv_sfload(STFLAGH sfh, const SFENTRY *tbl) {
 	listarray_clr(hostdrv.fhdl);
 	listarray_clr(hostdrv.flist);
 
+#if defined(NP2A_RS)
+	/* Do not reopen DOS handles during a read-only NT session. */
+	if (np2cfg.hdrvntenable) return STATFLAG_FAILURE;
+#endif
 	ret = statflag_read(sfh, &sfhdrv, sizeof(sfhdrv));
 	if (sfhdrv.stat > sizeof(hostdrv.stat)) {
 		void* dummy;

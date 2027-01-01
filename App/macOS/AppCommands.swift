@@ -14,7 +14,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("About NP2A") { AboutPanel.show() }
+            Button("About NP2A-RS") { AboutPanel.show() }
             #if NP2A_SPARKLE
             if let updates = model.updates {
                 CheckForUpdatesButton(updates: updates)
@@ -60,6 +60,17 @@ struct AppCommands: Commands {
             Button("Paste as Keystrokes") { model.pasteText() }
                 .keyboardShortcut("v", modifiers: [.command, .option])
                 .disabled(!model.isRunning)
+            if let endpoint = model.session.textTransfer {
+                Divider()
+                if endpoint.ready {
+                    Button("Send Clipboard Text to Windows") { model.sendClipboardText(endpoint) }
+                        .disabled(!model.isRunning || endpoint.pending)
+                    Button("Copy Text from Windows") { model.receiveClipboardText(endpoint) }
+                        .disabled(!model.isRunning || !endpoint.hasText)
+                } else {
+                    Button("Start NPCLIP in Windows…") { model.showTextInstructions() }
+                }
+            }
         }
         CommandGroup(before: .toolbar) {
             Button("Actual Size") { zoom(1) }
@@ -184,7 +195,7 @@ struct AppCommands: Commands {
             }
         }
         CommandGroup(replacing: .help) {
-            Button("NP2A Help") { openWindow(id: SceneID.help) }
+            Button("NP2A-RS Help") { openWindow(id: SceneID.help) }
                 .keyboardShortcut("/", modifiers: [.command, .shift])
             Divider()
             Button("Acknowledgements") { openWindow(id: SceneID.acknowledgements) }

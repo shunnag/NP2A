@@ -1,0 +1,115 @@
+Subject: rs: share x87 stores and comparisons with the IA-32 core
+Upstream-Status: local RS integration, after 0067, 0180, 0182, 0183, 0187 and 0188
+
+What: Accept either a guest address or a verified span of ordinary RAM
+in the store helpers. Keep the original conversions, exception ordering,
+and pops. Let RS use the same ordered and unordered comparison rules.
+
+Why: A direct store that copies only the converted bits loses the inexact
+flag and the rounding carry. This also affects snapshots and FNSTSW.
+No alternate device or page-fault path is added to the common core.
+
+Check: Compare x87-mem, x87-int and x87-dot at every frame, and exercise
+exception masks, NaNs, empty registers and signed ties with test-core-x87-ops.
+
+--- a/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
++++ b/i386c/ia32/instructions/fpu/fpemul_softfloat3.cpp
+@@ -421,5 +421,6 @@
+ 
+ 
+-static void FPU_ST80(UINT32 addr, UINT reg)
++template<typename Address>
++static void FPU_ST80(Address addr, UINT reg)
+ {
+ 	REG80 value = { 0 };
+@@ -489,5 +490,6 @@
+ }
+ 
+-static void FPU_StoreRealGeneral(UINT32 addr, UINT bytes, bool pop) {
++template<typename Address>
++static void FPU_StoreRealGeneral(Address addr, UINT bytes, bool pop) {
+ 	const bool empty = FPU_STAT.tag[FPU_STAT_TOP] == TAG_Empty;
+ 	const sw_extFloat80_t x = FPU_STAT.reg[FPU_STAT_TOP].d;
+@@ -556,5 +558,5 @@
+ }
+ 
+-static INLINE void FPU_StoreRounded(UINT64 tail, bool carry, bool pop) {
++static INLINE void FPU_StoreRounded(UINT32, UINT64 tail, bool carry, bool pop) {
+ 	if (pop) FPU_pop();
+ 	FPU_StoreStatus((tail ? FP_PE_FLAG : 0) | (carry ? FP_C1_FLAG : 0));
+@@ -562,5 +564,6 @@
+ #endif
+ 
+-static INLINE void FPU_StoreReal(UINT32 addr, UINT bytes, bool pop) {
++template<typename Address>
++static INLINE void FPU_StoreReal(Address addr, UINT bytes, bool pop) {
+ #ifdef NP2A_USE_X87_MATH
+ 	if (bytes != 10) {
+@@ -582,5 +585,5 @@
+ 			if (wide) fpu_memorywrite_q(addr, result);
+ 			else fpu_memorywrite_d(addr, (UINT32)result);
+-			FPU_StoreRounded(tail, carry, pop);
++			FPU_StoreRounded(addr, tail, carry, pop);
+ 			return;
+ 		}
+@@ -590,5 +593,6 @@
+ }
+ 
+-static void FPU_StoreIntegerGeneral(UINT32 addr, UINT bytes, bool truncate, bool pop) {
++template<typename Address>
++static void FPU_StoreIntegerGeneral(Address addr, UINT bytes, bool truncate, bool pop) {
+ 	UINT16 flags;
+ 	const SINT64 value = FPU_RoundInteger(bytes, truncate, &flags);
+@@ -602,5 +606,6 @@
+ }
+ 
+-static INLINE void FPU_StoreInteger(UINT32 addr, UINT bytes, bool truncate, bool pop) {
++template<typename Address>
++static INLINE void FPU_StoreInteger(Address addr, UINT bytes, bool truncate, bool pop) {
+ #ifdef NP2A_USE_X87_MATH
+ 	/* Leave space for a sign bit and a possible rounding carry. */
+@@ -617,5 +622,5 @@
+ 		else if (bytes == 4) fpu_memorywrite_d(addr, (UINT32)value);
+ 		else fpu_memorywrite_q(addr, value);
+-		FPU_StoreRounded(tail, carry, pop);
++		FPU_StoreRounded(addr, tail, carry, pop);
+ 		return;
+ 	}
+@@ -1370,4 +1375,37 @@
+ }
+ 
++#if defined(NP2A_RS)
++/* RS has already checked the complete RAM span. Adapt only the writes
++ * so the conversion, stack update and status remain the x87 core's.
++ * Hidden friends participate only for this destination type. */
++struct RSX87Ram {
++	UINT8 *p;
++	friend void fpu_memorywrite_w(RSX87Ram a, UINT16 v) { memcpy(a.p, &v, 2); }
++	friend void fpu_memorywrite_d(RSX87Ram a, UINT32 v) { memcpy(a.p, &v, 4); }
++	friend void fpu_memorywrite_q(RSX87Ram a, UINT64 v) { memcpy(a.p, &v, 8); }
++	friend void fpu_memorywrite_f(RSX87Ram a, REG80 *v) { memcpy(a.p, v->b, 10); }
++#ifdef NP2A_USE_X87_MATH
++	/* Match the RS arithmetic scratch flags as well as the guest's
++	 * sticky word. The original address path needs no scratch update. */
++	friend void FPU_StoreRounded(RSX87Ram, UINT64 tail, bool carry, bool pop) {
++		if (tail) softfloat_exceptionFlags |= softfloat_flag_inexact;
++		FPU_StoreRounded(0, tail, carry, pop);
++	}
++#endif
++};
++
++extern "C" void rs_x87_store_ram(UINT8 *p, unsigned bytes, unsigned integer, unsigned pop) {
++	const unsigned prior = integer ? 0 : softfloat_exceptionFlags;
++	softfloat_exceptionFlags = 0;
++	if (integer) FPU_StoreInteger(RSX87Ram{p}, bytes, false, pop != 0);
++	else FPU_StoreReal(RSX87Ram{p}, bytes, pop != 0);
++	softfloat_exceptionFlags |= prior;
++}
++
++extern "C" int rs_x87_compare(unsigned left, unsigned right, unsigned quiet) {
++	return FPU_Compare(left, right, quiet != 0, false);
++}
++#endif
++
+ static INLINE bool FPU_FCOM(UINT st, UINT other) {
+ 	return FPU_Compare(st, other, false, false);

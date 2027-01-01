@@ -80,6 +80,10 @@ static void load_registers(const uint32_t *r)
 	SS_BASE = CPU_SS << 4;
 #if defined(CPUCORE_IA32)
 	CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = 0;
+	/* The board can reach the rig's trailing HLT within the last
+	 * slice. A new record starts a different CPU, not an interrupt
+	 * to the parked one. This applies to normal dispatch too. */
+	CPU_STAT_HLT = 0;
 	CPU_STATSAVE.cpu_inst_default.op_32 = 0;
 	CPU_STATSAVE.cpu_inst_default.as_32 = 0;
 	CPU_FS = r[14];
@@ -98,8 +102,45 @@ static void load_registers(const uint32_t *r)
 #endif
 }
 
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+/* While replaying an isolated instruction, reads see the open bus and
+ * writes are absorbed. Track count, DX, width and direction, including
+ * any premature access before the first failing INS or OUTS element. */
+static unsigned fault_active, io_kind, io_port, io_count, io_data;
+int vectors_io(unsigned port, unsigned kind, unsigned data)
+{
+	if (!fault_active) return 0;
+	if (port != io_port || (io_kind && kind != io_kind)) io_kind = 15;
+	else io_kind = kind;
+	io_count++;
+	if (kind & 8) io_data = (io_data ^ data) * 16777619u;
+	return 1;
+}
+
+/* Stop after the first fault has pushed its real-mode frame. The
+ * normal board loop can already be executing the handler on return.
+ * Match the Darwin jump-buffer API of the pinned exception.c. */
+static uint32_t fault_step(void)
+{
+	CPU_IDTR_BASE = 0;
+	CPU_IDTR_LIMIT = 0x3ff;
+	CPU_STAT_EXCEPTION_COUNTER_CLEAR();
+	CPU_STATSAVE.cpu_stat.backout_sp = 0;
+	for (unsigned i = 0; i < 6; i++) CPU_STAT_SREG(i).u.seg.limit = 0xffff;
+	switch (_setjmp(exec_1step_jmpbuf)) {
+	case 0:
+		exec_1step();
+		return 256; /* ordinary return, including an explicit INT */
+	case 1:
+		return CPU_STAT_PREV_EXCEPTION;
+	default:
+		return 257; /* triple fault or CPU panic */
+	}
+}
+#endif
+
 #if defined(CPUCORE_IA32)
-__attribute__((visibility("default"))) int vectors_ia32(void)
+__attribute__((visibility("default"))) int vectors_ia32(int extended)
 {
 #else
 __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
@@ -114,6 +155,10 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 	extern int vectors_i286_ram(int v30);
 	if (!full_flags || vectors_i286_ram(v30)) return 1;
 	static UINT8 expected[0x110000];
+#elif defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+	extern int vectors_ram_bus(void);
+	if (!extended || vectors_ram_bus()) return 1;
+	static UINT8 expected[0x110000];
 #else
 	static UINT8 expected[0xa0000];
 #endif
@@ -127,6 +172,16 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 #if !defined(CPUCORE_IA32)
 		/* In the V30 FLAGS recordings IF varies and TF starts clear. */
 		if (v30 && full_flags) I286_FLAG = (UINT16)(r[9] & ~O_FLAG);
+#elif defined(NP2A_VECTOR_RAM)
+		fault_active = extended == 2;
+		io_count = io_kind = 0;
+		io_port = r[20] & 65535;
+		io_data = 2166136261u;
+		if (fault_active) {
+			/* Include the rig's IF and task-switched state. */
+			CPU_EFLAG |= r[9] & I_FLAG;
+			CPU_CR0 = (CPU_CR0 & ~CPU_CR0_TS) | ((r[20] & 0x10000) ? CPU_CR0_TS : 0);
+		}
 #endif
 		for (uint32_t i = 0; i < r[18]; i++) {
 			uint32_t data;
@@ -147,6 +202,36 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 			int budget = restarts ? 1 : (int)r[16];
 			CPU_REMCLOCK = budget;
 #if defined(CPUCORE_IA32)
+#if defined(NP2A_VECTOR_RAM)
+			if (extended == 2) {
+				clocks = fault_step(); /* vector replaces cycle count */
+				/* The injected HLT can follow a second execution of
+				 * a branch into itself. Only allow the two recorded
+				 * instruction forms, and at most one extra step. */
+				if (clocks == 256 && CPU_CS == r[10] &&
+				    (((r[20] & 0x20000) && CPU_EIP == r[8]) ||
+				     ((r[20] & 0x40000) && CPU_EIP == r[8] + 1))) {
+					clocks = fault_step();
+					break;
+				}
+				/* The rig appends a HLT. When the tested instruction
+				 * ends at FFFF, the subsequent fetch itself faults.
+				 * Only perform that fetch with a proven out-of-limit
+				 * EIP, never execute a sentinel or a branch target. */
+				if (clocks == 256 && CPU_CS == r[10] && CPU_EIP == 0x10000 &&
+				    CPU_STAT_CS_LIMIT == 0xffff) {
+					clocks = fault_step();
+					break;
+				}
+				if (clocks != 256 || CPU_CS != r[10]) break;
+				/* A repeated string can make progress before the
+				 * fault. Resume only if still at this instruction. */
+				/* A missed fault on a long string must be reported
+				 * without executing billions of excess iterations. */
+				if (++restarts > 65536) break;
+				continue;
+			}
+#endif
 			CPU_EXEC();
 #else
 			if (v30 && r[17] == 2) {
@@ -175,6 +260,9 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 			if (++restarts > 65537) return 1;
 		} while (r[17] == 1 && CPU_EIP == r[8]);
 
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+		if (fault_active) r[20] = 0;
+#endif
 		if (port_reads != (r[20] >> 16) ||
 		    (port_reads && port_number != ((r[20] >> 8) & 255))) {
 			fprintf(stderr, "Unexpected port read at IP %x\n", r[8]);
@@ -185,6 +273,7 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 		UINT overflow = CPU_OV;
 #else
 		UINT overflow = I286_OV;
+		const int extended = full_flags;
 #endif
 		UINT flags = (CPU_FLAG & 0x4d5) | (overflow ? 0x800 : 0);
 #if !defined(CPUCORE_IA32)
@@ -193,27 +282,45 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 		uint32_t result[] = {
 			CPU_EAX, CPU_EBX, CPU_ECX, CPU_EDX, CPU_ESI, CPU_EDI, CPU_EBP, CPU_ESP,
 			CPU_EIP, flags,
-#if !defined(CPUCORE_IA32)
+#if defined(CPUCORE_IA32)
+			CPU_CS, CPU_DS, CPU_ES, CPU_SS, CPU_FS, CPU_GS,
+#else
 			CPU_CS, CPU_DS, CPU_ES, CPU_SS,
 #endif
 			clocks
 		};
 		size_t values = sizeof(result);
-#if !defined(CPUCORE_IA32)
-		if (!full_flags) {
+		if (!extended) {
 			result[10] = clocks;
 			values = 11 * sizeof(uint32_t);
 		}
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+		if (fault_active) result[9] |= CPU_FLAG & I_FLAG;
 #endif
 		if (!fwrite(result, values, 1, stdout)) return 1;
-		/* Compare the entire conventional RAM window, including addresses
+#if defined(CPUCORE_IA32) && defined(NP2A_VECTOR_RAM)
+		if (fault_active) {
+			uint32_t io[] = {
+				(io_count << 4) | io_kind, io_data,
+				!!CPU_STAT_HLT | ((CPU_CR0 & CPU_CR0_TS) ? 2u : 0u)
+			};
+			fault_active = 0;
+			if (!fwrite(&io, sizeof(io), 1, stdout)) return 1;
+		}
+#endif
+		/* Compare the entire selected RAM window, including addresses
 		 * where the recording did not expect any write. Return every
 		 * discrepancy so a shared mismatch cannot mask a new one. */
 		if (memcmp(mem, expected, sizeof(expected))) {
-			for (uint32_t addr = 0; addr < sizeof(expected); addr++) {
-				if (mem[addr] == expected[addr]) continue;
-				uint32_t diff = (addr << 8) | mem[addr];
-				if (!fwrite(&diff, sizeof(diff), 1, stdout)) return 1;
+			enum { page = 4096 };
+			_Static_assert(sizeof(expected) % page == 0, "use whole pages");
+			for (uint32_t pos = 0; pos < sizeof(expected); pos += page) {
+				if (!memcmp(mem + pos, expected + pos, page)) continue;
+				for (uint32_t addr = pos; addr < pos + page; addr++) {
+					if (mem[addr] == expected[addr]) continue;
+					uint32_t diff = (addr << 8) | mem[addr];
+					if (!fwrite(&diff, sizeof(diff), 1, stdout)) return 1;
+				}
 			}
 		}
 		const uint32_t end = UINT32_MAX;

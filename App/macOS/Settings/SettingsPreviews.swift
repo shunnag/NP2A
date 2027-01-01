@@ -15,7 +15,7 @@ import SwiftUI
 private func previewModel(_ kind: CoreKind = .pc9821,
                           _ change: (inout MachineSettings) -> Void = { _ in }) -> AppModel {
     let model = AppModel(preview: true, machineType: kind)
-    var settings = MachineSettings(kind: kind)
+    var settings = CoreCatalog(kind).appDefaults
     change(&settings)
     model.settingsEditor.load(settings)
     return model
