@@ -1,0 +1,37 @@
+N98 1   PC-9800 DOS 検証プログラム
+Copyright (c) 2027 shunnag  MIT License
+
+実行例
+  N98                   CPU、メモリ、GDC の同期を検査
+  N98 > RESULT.TXT       画面出力を保存 (同名の出力先は上書き)
+  N98 /F /G /W           下記オプションを組み合わせる
+
+PC-98 の DOS で実行してください。通常はオプションを付けずに始めます。
+N98 自体は既定ではファイルを書きません。DOS や ROM は含みません。
+  /F  動作する 80287 以降の x87 があるときだけ指定します。
+  /W  DOS 3 以降。現在のディレクトリに N98TEST.TMP を新規作成し、
+      64 KiB を書き、閉じて再度開き、照合後に削除します。
+      同名ファイルがあると失敗します。書き込み用の作業ディスクで
+      試してください。強制終了した場合はファイルが残り得ます。
+  /G  640 x 400 ドットの標準プレーン画面に切り替えます。画面外の
+      青プレーン 8 バイトで GDC を検査します。画面モードと一部の
+      描画設定は元に戻りません。テキスト DOS から実行してください。
+  /X  /G に加えて uPD72020 の WMASK を検査します。実機は対応機種
+      に限ります。最後に書き込み保護を解除し、通常の形式に戻します。
+
+出力は 16 進数です。t は ARTIC (307200 Hz) の経過カウントです。
+N/A は計時できない場合です。約 54.6 秒で一周します。
+SYNC の high は 8 周期中に垂直同期が立っていた合計カウントです。
+SCAN の H と V は 8000h 回のうち該当ビットが立っていた回数です。
+左 4 桁が 60h、右 4 桁が A0h です。読み取りの位相で変わります。
+正常終了 0、検査の不一致または I/O エラー 1、引数やメモリ不足 2。
+比較の際は機種、CPU、GDC と周波数、画面モード、DOS、常駐ソフト、
+ディスクの種類、オプションと出力全体を記録してください。
+
+N98 without options runs read-only CPU, RAM and display timing probes.
+Use /F only with a working 287 or newer x87. /W writes, checks and
+removes a new 64 KiB N98TEST.TMP in the current DOS directory.
+/G changes video mode to planar 640 x 400 and tests off-screen VRAM.
+/X also changes the uPD72020 write mask. Display settings may persist.
+Times are hexadecimal 307200 Hz ARTIC ticks. See the full guide at
+https://github.com/shunnag/NP2A/blob/main/Docs/en/dos.md

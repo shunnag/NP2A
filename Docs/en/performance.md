@@ -4,6 +4,10 @@
 
 NP2A reduces the time the Mac needs to perform the same work while preserving the guest clock and display refresh schedule. Normal builds include the patched sources. No settings changes are needed.
 
+## Comparing DOS with a physical PC-98
+
+[Running N98](dos.md) explains how to compare CPU, x87, memory, disk and GDC results using the same DOS executable on each system.
+
 ## Changes in build 14
 
 - During PC-9821 startup, `RDTSC` could wrap from near the 64-bit limit to zero. [0104](../../Patches/NP2kai/0104-ia32-reset-tsc.patch) restores the time already charged through the next event when the CPU resets.

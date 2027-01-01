@@ -153,7 +153,8 @@ def boot_image(name, *, opna=None):
     return assemble(source, flags, opna)
 
 
-def assemble(source, flags=(), opna=None):
+def assemble_text(source, flags=()):
+    """Return only self-contained machine code, without an implicit linker."""
     obj = subprocess.check_output(["xcrun", "clang", "-target", "i386-none-elf", *flags,
                                    "-c", source, "-o", "-"])
     if obj[:6] != b"\x7fELF\x01\x01":
@@ -167,14 +168,20 @@ def assemble(source, flags=(), opna=None):
 
     names = section(headers[strings])
     sections = {names[h[0]:].split(b"\0", 1)[0]: section(h) for h in headers}
-    code = sections[b".text"]
+    if any(s.startswith(b".rel") for s in sections):
+        raise ValueError(f"{source.name}: unexpected relocation")
+    return sections[b".text"]
+
+
+def assemble(source, flags=(), opna=None):
+    code = assemble_text(source, flags)
     if opna:
         if len(code) != 0x80:
             raise ValueError("OPNA register table moved")
         for reg, data in opna:
             code += struct.pack("<HBB", 0x18c if reg >= 0x100 else 0x188, reg & 255, data)
-    if any(s.startswith(b".rel") for s in sections) or not 0 < len(code) <= 1024:
-        raise ValueError(f"{source.name}: boot sector has relocations or an invalid size")
+    if not 0 < len(code) <= 1024:
+        raise ValueError(f"{source.name}: boot sector has an invalid size")
     return code.ljust(77 * 2 * 8 * 1024, b"\0")
 
 

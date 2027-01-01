@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Build N98.COM or check it on private copies of pinned FreeDOS(98) images.
+
+Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import itertools
+from pathlib import Path
+import re
+import runpy
+import shutil
+import struct
+import subprocess
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+DOS = BENCH["TEST"] / "DOS"
+KEEP = b"N98 must preserve this existing DOS file.\r\n"
+
+
+def install(disk, hdi, program, arguments, v30=False, collision=False):
+    """Only called on fresh copies of the two exact 20220123 FreeDOS(98) images."""
+    # PC-98 HDI header plus one 8 x 17 x 512-byte cylinder before the volume.
+    base = 0x12000 if hdi else 0
+    with disk.open("r+b") as f:
+        f.seek(base)
+        boot = f.read(512)
+        sector, block, reserved, copies, entries, total, _, size = struct.unpack_from("<HBHBHHBH", boot, 11)
+        if not total:
+            total = struct.unpack_from("<I", boot, 32)[0]
+        cluster = block * sector
+        fat0 = base + reserved * sector
+        root = fat0 + copies * size * sector
+        data = root + entries * 32
+        limit = (base + total * sector - data) // cluster + 2
+        f.seek(fat0)
+        fat = bytearray(f.read(size * sector))
+        if copies != 2 or f.read(len(fat)) != fat:
+            raise ValueError("FAT copies disagree")
+        listing = bytearray(f.read(entries * 32))
+
+        def link(c, target=None):
+            off = 2 * c if hdi else c + c // 2
+            shift = 0 if hdi or not c % 2 else 4
+            mask = 0xffff if hdi else 0xfff
+            word, = struct.unpack_from("<H", fat, off)
+            if target is not None:
+                word = (word & ~(mask << shift)) | ((target & mask) << shift)
+                struct.pack_into("<H", fat, off, word)
+            return (word >> shift) & mask
+
+        def replace(name, body):
+            # Each batch/config file has just one allocated cluster.
+            pos = next(i for i in range(0, len(listing), 32) if listing[i:i+11] == name)
+            c, = struct.unpack_from("<H", listing, pos + 26)
+            if len(body) > cluster or not 2 <= c < limit or link(c) < (0xfff8 if hdi else 0xff8):
+                raise ValueError("unexpected file layout")
+            f.seek(data + (c - 2) * cluster)
+            f.write(body)
+            struct.pack_into("<I", listing, pos + 28, len(body))
+
+        replace(b"AUTOEXECBAT", b"@echo off\r\nN98 " + arguments.encode("ascii") +
+                b"\r\nif errorlevel 1 echo N98:BAD\r\necho N98:DONE\r\n")
+        if v30:  # Keep 286-only XMS code out of this 8086-compatible boot.
+            replace(b"FDCONFIGSYS", b"FILES=20\r\nBUFFERS=6\r\n")
+        pos = next(i for i in range(0, len(listing), 32) if listing[i] == 0)
+        count = (len(program) + cluster - 1) // cluster
+        required = count + int(collision)
+        if pos + 32 * (1 + int(collision)) > len(listing):
+            raise ValueError("root directory full")
+        free = [c for c in range(2, limit) if not link(c)][:required]
+        if not count or len(free) < required:
+            raise ValueError("program does not fit")
+        for i, c in enumerate(free[:count]):
+            link(c, free[i + 1] if i + 1 < count else 0xffff)
+            f.seek(data + (c - 2) * cluster)
+            f.write(program[i * cluster:(i + 1) * cluster])
+        listing[pos:pos+32] = bytes(32)
+        listing[pos:pos+12] = b"N98     COM\x20"
+        struct.pack_into("<HHI", listing, pos + 24, 0x5e21, free[0], len(program))
+        marker = None
+        if collision:
+            # A pre-existing name must cause DOS create-new to fail. Verify
+            # its directory entry and payload after shutdown.
+            link(free[-1], 0xffff)
+            marker = data + (free[-1] - 2) * cluster
+            f.seek(marker)
+            f.write(KEEP)
+            listing[pos+32:pos+64] = bytes(32)
+            listing[pos+32:pos+44] = b"N98TEST TMP\x20"
+            struct.pack_into("<HHI", listing, pos + 32 + 24, 0x5e21, free[-1], len(KEEP))
+        f.seek(fat0)
+        f.write(fat)
+        f.write(fat)
+        f.write(listing)
+        return root, len(listing), marker, listing[pos+32:pos+64]
+
+
+def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, collision=False):
+    hdi = bus != "fd"
+    disk = directory / ("boot.hdi" if hdi else "boot.hdm")
+    # APFS clone where possible, ordinary private copy across volumes.
+    if subprocess.run(["cp", "-c", source, disk], stderr=subprocess.DEVNULL).returncode:
+        shutil.copyfile(source, disk)
+    if disk.samefile(source) or BENCH["disk_hash"](disk) != BENCH["SYSTEMS"]["freedos_hdi" if hdi else "freedos"]:
+        raise ValueError("expected an unmodified FreeDOS(98) 20220123 image")
+    disk.chmod(0o600)
+    args = "/W" if collision else "/W /G /X" + (" /F" if cpu == "ia32" else "")
+    offset, length, marker, expected_entry = install(disk, hdi, program, args, cpu == "v30", collision)
+    cmd = [exe, cpu, directory, disk, bus, chip, clock, str(multiplier)]
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
+    with disk.open("rb") as f:
+        f.seek(offset)
+        root = f.read(length)
+        if marker is not None:
+            f.seek(marker)
+            if expected_entry not in (root[i:i+32] for i in range(0, length, 32)) or f.read(len(KEEP)) != KEEP:
+                raise SystemExit(f"existing file was modified on {bus}")
+    names = [root[i:i+11] for i in range(0, len(root), 32)]
+    if names.count(b"N98TEST TMP") != int(collision):
+        raise SystemExit(f"Unexpected change to the temporary DOS file on {bus}")
+    if collision:
+        if (r.returncode != 1 or "FILE check failed" not in r.stdout or
+                "N98:FAIL" not in r.stdout or "N98:BAD" not in r.stdout or "N98:DONE" not in r.stdout):
+            raise SystemExit(f"create-new guard did not run:\n{r.stdout}")
+        print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
+        return
+    expected = [
+        "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "FILE 64KiB write+close+read+compare=OK",
+        "SYNC 54D.2=" + ("04" if clock == "5" else "00") + " changes=6060",
+        "FIFO CSRR=0101 EAD=7EC000 masks=00083CC3", "WDAT R/X/C/S=BDDB99998118BDDB",
+        "DRAW line=FF1F00FC", "WDAT burst=FFFFFFFF00009999", "RDAT=9966A55A",
+        "WMASK word+line=" + ("3CC33C0300C0" if chip == "72020" else "FFFFFF1F00FC"),
+        "N98:OK", "N98:DONE",
+    ]
+    if cpu == "ia32":
+        expected.append("FPU round+add=000200036001")
+    missing = [s for s in expected if s not in r.stdout]
+    if r.returncode or missing or ("FPU round+add=" in r.stdout) != (cpu == "ia32"):
+        raise SystemExit(f"{cmd[1:]}: missing {missing}, exit {r.returncode}\n{r.stdout}")
+    rows = r.stdout.partition("N98:BEGIN")[2].partition("N98:OK")[0].splitlines()
+    ticks = {m[1]: int(m[2], 16) for line in rows
+             if (m := re.fullmatch(r"([A-Z]+) .* t=([A-F0-9]{6})", line))}
+    # Ranges apply only to the built-in BIOS, 24 kHz, and these two
+    # emulated boards. Never reject a real PC's timing in the COM file.
+    if not (42000 <= ticks.get("SYNC", 0) <= 45000 and 3500 <= ticks.get("WDAT", 0) <= 4100):
+        raise SystemExit(f"Unexpected 8-frame or masked transfer time\n{r.stdout}")
+    pulse = re.search(r"changes=6060 high=([0-9A-F]{4}) ", r.stdout)
+    scan = re.search(r"SCAN n=8000 H=([0-9A-F]{8}) V=([0-9A-F]{8}) ", r.stdout)
+    if not pulse or not scan or not (700 <= int(pulse[1], 16) <= 900):
+        raise SystemExit(f"Unexpected vertical sync width\n{r.stdout}")
+    hm, hs, vm, vs = (int(pair[i:i+4], 16) for pair in scan.groups() for i in (0, 4))
+    # SCAN is a fixed number of samples, not a whole number of frames.
+    if not (7600 <= hm <= 8500 and 7600 <= hs <= 8500 and 200 <= vm <= 1000 and 200 <= vs <= 1000):
+        raise SystemExit(f"Unexpected horizontal or vertical status counts\n{r.stdout}")
+    needed = {"CPU", "RAM", "FILE", "SYNC", "SCAN", "WDAT"}
+    if cpu == "ia32":
+        needed.add("FPU")
+    if not needed.issubset(ticks) or not all(ticks.values()):
+        raise SystemExit(f"Missing ARTIC measurement\n{r.stdout}")
+    print(r.stdout.splitlines()[0], *(f"{key}={val}" for key, val in ticks.items()),
+          f"high={int(pulse[1], 16)} H={hm}/{hs} V={vm}/{vs}", flush=True)
+
+
+def write_kit(path, program):
+    """Produce the same small 8.3 archive each time, with DOS text line endings."""
+    files = {"N98.COM": program}
+    for src, name, encoding in ((DOS / "readme.txt", "README.TXT", "cp932"),
+                                (ROOT / "LICENSE", "COPYING.TXT", "ascii")):
+        files[name] = src.read_text(encoding="utf-8").replace("\n", "\r\n").encode(encoding)
+    files["SHA256.TXT"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\r\n"
+                                  for name, data in files.items()).encode("ascii")
+    with zipfile.ZipFile(path, "x", allowZip64=False) as archive:
+        for name, data in files.items():
+            info = zipfile.ZipInfo(name, (2027, 1, 1, 0, 0, 0))
+            info.create_system = 0
+            info.external_attr = 0x20
+            archive.writestr(info, data)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=Path, help="create a standalone N98.COM without overwriting a file")
+    p.add_argument("--kit", type=Path, help="create a ZIP with N98.COM and DOS-readable instructions")
+    p.add_argument("--freedos", type=Path, help="FreeDOS(98) 20220123 fd98_2hd.img")
+    p.add_argument("--freedos-hdi", type=Path, help="FreeDOS(98) 20220123 FD98_HD_250M.hdi")
+    p.add_argument("--multiplier", type=int, action="append",
+                   help="guest CPU multiplier (1-96, default 8, repeatable)")
+    options = p.parse_args()
+    multipliers = options.multiplier or [8]
+    if not all(1 <= m <= 96 for m in multipliers):
+        p.error("--multiplier must be 1-96")
+    media = {}
+    if options.freedos:
+        media["fd"] = options.freedos.resolve(strict=True)
+    if options.freedos_hdi:
+        media["hdd"] = media["scsi"] = options.freedos_hdi.resolve(strict=True)
+    if not options.output and not options.kit and not media:
+        p.error("provide --output, --kit, --freedos or --freedos-hdi")
+    program = BENCH["assemble_text"](DOS / "n98.S")
+    if not 0 < len(program) <= 32768:
+        raise ValueError("N98.COM must leave room for buffers and the stack")
+    print(f"N98.COM: {len(program)} bytes, SHA-256 {hashlib.sha256(program).hexdigest()}", flush=True)
+    if options.output:
+        with options.output.open("xb") as output:
+            output.write(program)
+    if options.kit:
+        write_kit(options.kit, program)
+    if not media:
+        return
+    for path in set(media.values()):
+        if not path.is_file() or path.stat().st_size not in (1261568, 262168576):
+            p.error(f"unexpected FreeDOS(98) image size: {path}")
+    with tempfile.TemporaryDirectory(prefix="np2a-dos-") as tmp:
+        project = Path(tmp) / "build"
+        manifest = BENCH["prepare_project"](project, False)
+        (project / "Bench").mkdir()
+        shutil.copy2(DOS / "main.c", project / "Bench")
+        exe = BENCH["compile_bench"](project, manifest)
+        cases = itertools.product(("ia32", "i286", "v30"), media, ("7220", "72020"), ("2.5", "5"), multipliers)
+        for cpu, bus, chip, clock, multiplier in cases:
+            with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                run(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier, program)
+        for bus in media:
+            with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                run(exe, Path(folder), media[bus], "ia32", bus, "7220", "2.5", 8, program, collision=True)
+    print(f"{12 * len(media) * len(multipliers)} DOS configurations OK. Guest times are decimal ARTIC ticks.")
+
+
+if __name__ == "__main__":
+    main()

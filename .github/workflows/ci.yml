@@ -121,6 +121,7 @@ jobs:
       - name: Check devices, MMX, SSE, x87, clock limits and CPU resets
         run: |
           Scripts/test-core-devices
+          Scripts/test-core-dos --kit "$RUNNER_TEMP/N98.zip"
           Scripts/test-core-sse
           Scripts/test-core-pcmp
           Scripts/test-core-x87
