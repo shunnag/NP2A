@@ -207,8 +207,13 @@ static BOOL bind_linear(unsigned format, unsigned origin, Mapping2 *out, BOOL ra
         p.version = raw ? ND2_LFB_RAW1555 : ND2_LFB_1555;
         if (!raw) p.dither |= (s->aux_alpha & 3) << 2;
     }
-    if (g.rgba) {
-        if (raw || !g.wide_pixel || !nd2_lfb_rgb_factor(s->src) || !nd2_lfb_rgb_factor(s->dst))
+    if (g.rgba && raw) {
+        if (!g.wide_pixel || !g.prefog || aux || format > 5 || g.locked_z) return FALSE;
+        p.version = ND2_LFB_RAW32;
+        p.write_rgb = 15;
+        p.wide = (ND2Lfb32){.alpha_func=7, .rgb_src=4, .alpha_src=4};
+    } else if (g.rgba) {
+        if (!g.wide_pixel || !nd2_lfb_rgb_factor(s->src) || !nd2_lfb_rgb_factor(s->dst))
             return FALSE;
         const Pixel3 *t = &s->pixel;
         bytes = nd2_lfb_size32(format);

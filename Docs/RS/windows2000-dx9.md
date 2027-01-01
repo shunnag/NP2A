@@ -40,8 +40,9 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.137の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.51が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.138の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.51が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
+0.8.138 では、Glide 3 の[32 ビット画面の直接書き込み](glide-windows.md#32-ビット画面の直接書き込み)で、同じ色の再書き込みも数えます。
 0.8.137 では、Glide 3 の[32 ビット画面のステップル](glide-windows.md#32-ビット画面のステップル)を使えます。
 0.8.136 では、Glide 3 の[32 ビット画面の画素数](glide-windows.md#32-ビット画面の画素数)を照会できます。
 0.8.135 では、Glide 3 の[32 ビット画面の交換履歴](glide-windows.md#32-ビット画面の交換履歴)を取得できます。

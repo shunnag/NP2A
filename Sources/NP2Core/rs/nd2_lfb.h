@@ -17,6 +17,7 @@ enum {
     ND2_LFB_RAW = 0x4c460301,
     ND2_LFB_ARGB_QUERY = 0x52534c41, ND2_LFB_ARGB = 0x4c460401,
     ND2_LFB_1555 = 0x4c460501, ND2_LFB_RAW1555 = 0x4c460601,
+    ND2_LFB_RAW32 = 0x4c460701,
     ND2_LFB_H5 = 0x48450000,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
@@ -232,6 +233,22 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
            (r >= rgb || limit <= p->color) && (r >= z_end || limit <= p->z);
 }
 
+// The fallback mapping in the Glide DLL and the host aperture must
+// expose identical bytes before the first store.
+static inline uint32_t nd2_lfb_encode_argb(uint32_t pixel, unsigned layout, unsigned format)
+{
+    if (format >= 4) {
+        uint32_t v = pixel;
+        if (layout & 1) v = (v & 0xff00ff00u) | ((v & 255) << 16) | ((v >> 16) & 255);
+        if (format == 4) v &= 0xffffff;
+        if (layout & 2) v = (v << 8) | (v >> 24);
+        return nd2_lfb_shuffle32(v, layout);
+    }
+    if (format == 2 && !(pixel & 0x80000000u)) format = 1;
+    uint16_t c = (uint16_t)(((pixel >> 8) & 0xf800u) | ((pixel >> 5) & 0x7e0u) | ((pixel >> 3) & 31));
+    return nd2_lfb_encode16(c, layout, format);
+}
+
 static inline unsigned nd2_lfb_size32(unsigned format)
 {
     return format == 8 ? 4 : nd2_lfb_size(format);
@@ -276,7 +293,16 @@ static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned heig
     enum { HEAP = 3 * 1024 * 1024 };
     const ND2Lfb32 *a = &p->wide;
     unsigned bytes = nd2_lfb_size32(p->format);
-    if (p->version != ND2_LFB_ARGB || !bytes || p->layout > 15 || p->origin > 1 ||
+    if (p->version == ND2_LFB_RAW32) {
+        // Only complete colour pages. Never interpret a depth or
+        // combined lock as a simple colour write, even after restore.
+        if (p->format > 5 || p->write_rgb != 15 || p->left || p->top ||
+            p->right != width || p->bottom != height || p->mode || p->write_z ||
+            p->chroma || p->fog || p->dither || a->stencil || a->alpha_func != 7 ||
+            a->rgb_src != 4 || a->alpha_src != 4 || a->rgb_dst || a->alpha_dst ||
+            a->rgb_op || a->alpha_op) return 0;
+    } else if (p->version != ND2_LFB_ARGB) return 0;
+    if (!bytes || p->layout > 15 || p->origin > 1 ||
         !width || width > 1024 || (width & 1) || !height || height > 768 ||
         p->width != width || p->height != height || p->left > width || p->right > width ||
         p->top > height || p->bottom > height || p->alpha > 255 || p->depth > 0xffffff ||

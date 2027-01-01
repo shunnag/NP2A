@@ -33,6 +33,24 @@ static void nd2_lfb_seed(ND2 *d, const ND2Lfb *p)
         uint8_t *out = vram + p->window + row * p->stride;
         const uint8_t *color = vram + p->color + y * p->pitch;
         const uint8_t *z = vram + p->z + y * p->z_pitch;
+        if (p->version == ND2_LFB_RAW32) {
+            unsigned size = nd2_lfb_size32(fmt);
+            if (fmt == 5 && !layout) {
+                memcpy(out, color, 4 * p->width);
+                continue;
+            }
+            for (unsigned x = 0; x < p->width; ++x) {
+                uint32_t c;
+                memcpy(&c, color + 4*x, 4);
+                uint32_t value = nd2_lfb_encode_argb(c, layout, fmt);
+                if (size == 4) memcpy(out + 4*x, &value, 4);
+                else {
+                    uint16_t v = (uint16_t)value;
+                    memcpy(out + 2*(x ^ swap), &v, 2);
+                }
+            }
+            continue;
+        }
         if ((fmt == (five ? 2 : 0) && !layout) || (fmt == 15 && !(layout & 12))) {
             memcpy(out, fmt == 15 ? z : color, 2 * p->width);
             continue;
@@ -116,7 +134,8 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
 {
     const ND2Lfb *p = &d->lfb;
     if (!nd2_lfb_overlap(p, off, end)) return;
-    const bool wide = p->version == ND2_LFB_ARGB;
+    const bool raw32 = p->version == ND2_LFB_RAW32;
+    const bool wide = p->version == ND2_LFB_ARGB || raw32;
     const unsigned size = wide ? nd2_lfb_size32(p->format) : nd2_lfb_size(p->format);
     const unsigned exchange = size == 2 && (!!(p->layout & 4) != !!(p->layout & 8));
     unsigned stride = nd2_lfb_stride(p);
@@ -141,6 +160,15 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
                 memcpy(&value, vram + base + i*4, 4);
                 if (p->layout & 4) value = __builtin_bswap32(value);
                 if (p->layout & 8) value = (value >> 16) | (value << 16);
+            }
+            if (raw32) {
+                ND2LfbSample s = nd2_lfb_decode32(p, value);
+                uint32_t c = s.rgb | (s.alpha << 24);
+                unsigned at = color + x*4;
+                memcpy(vram + at, &c, 4);
+                touched(d, at, at + 4);
+                nd2_lfb_count(d, ND2_LFB_PASS);
+                continue;
             }
             if (d->stipple.mode && p->version != ND2_LFB_RAW && p->version != ND2_LFB_RAW1555) {
                 ND2Stipple *mask = &d->stipple;
@@ -204,7 +232,8 @@ static unsigned nd2_lfb_command(ND2 *d, unsigned op)
         !nd2_request(d, &next, sizeof next) ||
         !nd2_lfb_active_valid(d, &d->state, d->scan_base, d->argb1555, &next)) return ND2_INVALID;
     nd2_sync(d);
-    if (next.version == ND2_LFB_RAW || next.version == ND2_LFB_RAW1555) nd2_lfb_seed(d, &next);
+    if (next.version == ND2_LFB_RAW || next.version == ND2_LFB_RAW1555 ||
+        next.version == ND2_LFB_RAW32) nd2_lfb_seed(d, &next);
     d->lfb = next;
     return ND2_OK;
 }

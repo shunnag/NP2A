@@ -128,6 +128,77 @@ static BOOL unavailable32(void)
     return TRUE;
 }
 
+// Each initial word is red in one of four byte layouts. Copy it twice
+// to its neighbour, then write it back in place. A shadow diff cannot
+// distinguish either repeated store from an untouched pixel.
+static BOOL raw_colours32(void)
+{
+    enum { N = SIDE*SIDE };
+    static const unsigned formats[] = {5, 4, 0, 1, 2};
+    static const unsigned layouts[] = {0, 5, 10, 15};
+    static const DWORD rgb[] = {0xc1ff0000, 0x55271639, 0x1bc0a527};
+    unsigned writes = 0;
+    grLfbConstantAlpha(0x80);
+    grStipplePattern(0);
+    grStippleMode(1);
+    for (unsigned f=0; f<5; ++f) {
+        unsigned fmt = formats[f];
+        unsigned bytes = fmt < 4 ? 2 : 4;
+        for (unsigned j=0; j<8; ++j) {
+            step = "ARGB raw seed";
+            grLfbWriteColorFormat(0);
+            grLfbWriteColorSwizzle(FALSE,FALSE);
+            if (!grLfbWriteRegion(BACK, 4, 4, 5, 3, 1, FALSE, 12, rgb)) return FALSE;
+            unsigned layout = layouts[j/2], origin = j & 1, red;
+            if (bytes == 2) {
+                red = layout & 1 ? 31 : fmt ? 0x7c00 : 0xf800;
+                if (fmt && (layout & 2)) red = (red << 1) | (fmt == 2);
+                else if (fmt == 2) red |= 0x8000;
+                if (layout & 4) red = __builtin_bswap16((WORD)red);
+            } else {
+                red = layout & 1 ? 255 : 0xff0000;
+                if (fmt == 5) red |= 0xc1000000;
+                if (layout & 2) red = (red << 8) | (red >> 24);
+                if (layout & 8) red = (red << 16) | (red >> 16);
+                if (layout & 4) red = __builtin_bswap32(red);
+            }
+            grLfbWriteColorFormat(layout & 3);
+            grLfbWriteColorSwizzle(!!(layout & 4), !!(layout & 8));
+            Mapping2 m = {.size = sizeof m};
+            if (!grLfbLock(WRITE_BUFFER, BACK, fmt, origin, FALSE, &m) ||
+                m.format != fmt || m.stride < bytes*width || m.origin != origin || !unavailable32()) return FALSE;
+            BYTE *ptr = (BYTE *)m.pixels + m.stride * (origin ? width*3/4-5 : 4) + bytes*4;
+            if (bytes == 2) {
+                volatile WORD *p = (volatile WORD *)ptr;
+                unsigned x = !!(layout & 4) ^ !!(layout & 8);
+                actual = p[x];
+                p[x^1] = (WORD)red;
+                p[x^1] = (WORD)red;
+                p[x] = (WORD)red;
+            } else {
+                volatile DWORD *p = (volatile DWORD *)ptr;
+                actual = p[0];
+                p[1] = red;
+                p[1] = red;
+                p[0] = red;
+            }
+            if (!grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
+            if (actual != red) {
+                wanted = red; failed_x = fmt; failed_y = layout;
+                return FALSE;
+            }
+            step = "ARGB raw writes";
+            DWORD color = fmt == 5 ? rgb[0] : fmt == 2 ? 0xffff0000 : 0x80ff0000;
+            if (!rgba_pixel(BACK,4,4,color) || !rgba_pixel(BACK,5,4,color) ||
+                !rgba_pixel(BACK,6,4,rgb[2])) return FALSE;
+            if (no_raw32) return unavailable32();
+            writes += 6;
+        }
+        if (!perf_is(6*N,N+1,N+1,N+1,4*N+4+writes)) return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL counters32(void)
 {
     enum { N = SIDE*SIDE };
@@ -190,15 +261,17 @@ static BOOL counters32(void)
     if (!grLfbWriteRegion(BACK, 4, 4, 5, 3, 1, FALSE, 12, row) ||
         !perf_is(6*N,N+1,N+1,N+1,4*N+4)) return FALSE;
 
-    // An ordinary raw pointer can be written twice at the same address.
-    // A region size or a comparison at unlock cannot count these writes.
-    step = "ARGB raw lock";
+    if ((raw32_test || no_raw32) && !raw_colours32()) return FALSE;
+    // The auxiliary surface still uses staging. Do not publish a
+    // partial result after an unobservable write, even on a new host.
+    step = "ARGB raw depth lock";
     Mapping2 m = {.size = sizeof m};
-    if (!grLfbLock(WRITE_BUFFER, BACK, 5, 0, FALSE, &m)) return FALSE;
+    grLfbWriteColorSwizzle(FALSE, FALSE);
+    if (!grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, FALSE, &m)) return FALSE;
     volatile DWORD *p = m.pixels;
-    p[0] = row[2];
-    p[0] = row[2];
-    if (!grLfbUnlock(WRITE_BUFFER, BACK) || !unavailable32() || !reset_perf() ||
+    p[0] = 0x12345600;
+    p[0] = 0x12345600;
+    if (!grLfbUnlock(WRITE_BUFFER, AUX_BUFFER) || !unavailable32() || !reset_perf() ||
         !perf_is(0,0,0,0,0)) return FALSE;
     grGlideSetState(initial);
     return TRUE;

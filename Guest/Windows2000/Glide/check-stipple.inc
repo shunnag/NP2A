@@ -1,8 +1,6 @@
 // Glide 3. Check pattern selection at physical screen coordinates,
 // order-dependent rotation and restart of the programmed pattern.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-API(void, grStippleMode, unsigned);
-API(void, grStipplePattern, DWORD);
 static BYTE stipple_initial[512];
 
 static void stipple_rect(unsigned x, unsigned y, unsigned w, unsigned h, BOOL lower)

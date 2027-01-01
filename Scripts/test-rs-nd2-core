@@ -520,11 +520,15 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     # Exercise an active lock with and without a gamma ramp. Check
     # offsets and compare modes even on images with a valid checksum.
     for mode in ("565-lfb", "565-lfb-ramp", "565-lfb-read", "565-lfb-read-ramp",
-                 "565-1555-lfb", "565-1555-lfb-ramp", "xrgb-lfb", "xrgb-lfb-ramp"):
-        extra = 768 if "-ramp" in mode else 0
+                 "565-1555-lfb", "565-1555-lfb-ramp", "xrgb-lfb", "xrgb-lfb-ramp",
+                 "xrgb-lfb-raw", "xrgb-lfb-raw-ramp"):
+        raw = "-raw" in mode
+        extra = (768 if "-ramp" in mode else 0) + (20 if raw else 0)
         wide, paired = mode.startswith("xrgb"), "-read" in mode
         written = 0x700008 if wide else 0x600004 if paired else 0x500004
-        version = 0x4c460401 if wide else 0x4c460101 if paired else 0x4c460501 if "-1555" in mode else 0x4c460001
+        version = 0x4c460101 if paired else 0x4c460501 if "-1555" in mode else 0x4c460001
+        if wide:
+            version = 0x4c460701 if raw else 0x4c460401
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
@@ -543,7 +547,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
             invalid(mode + "-wrong-layout", b)
         invalid(mode + "-crc", data[:lock+180] + bytes([data[lock+180] ^ 1]) + data[lock+181:])
-        if not extra:
+        if "-ramp" not in mode:
             prefix = crc32c(data[start:lock])
             fields = [(0, 0), (1, 0x300000), (2, 0x500000 if paired else 256),
                       (3, 7 if wide else 8), (6, 1024), (10, 0x700000 if wide else 0x500000),
@@ -554,13 +558,16 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             if wide:
                 fields.extend([(17, 0x1000000), (21, 16), (24, 8), (25, 8 << 16),
                                (26, 10 << 8), (27, 2 << 24)])
+            if raw:
+                fields.extend([(3, 8), (4, 16), (12, 1), (18, 1), (20, 1), (21, 7),
+                               (26, 1 << 8), (27, 4 | (1 << 24))])
             for field, value in fields:
                 b = bytearray(data)
                 struct.pack_into("<I", b, lock + 4 * field, value)
                 struct.pack_into("<I", b, checksum, crc32c(b[lock:checksum], prefix) ^ 0xffffffff)
-                invalid(f"{mode}-{field}", b)
+                invalid(f"{mode}-{field}-{value}", b)
         run(f"restore-{mode}", malformed=bad)
-        print(f"NPDISP {mode} mid-blend resume and {len(bad)} invalid images OK", flush=True)
+        print(f"NPDISP {mode} mid-lock resume and {len(bad)} invalid images OK", flush=True)
 
     disk = base / "data.hdi"
     with disk.open("xb") as image:

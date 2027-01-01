@@ -2786,6 +2786,86 @@ static void linear_1555(void)
     assert(command(ND2_1555_OFF) == ND2_OK);
 }
 
+static void raw_argb(ND2Lfb p, uint32_t *rgb, uint32_t *z)
+{
+    assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_GLIDE_RAW32));
+    assert(!nd2_features7(ND2_FEATURE_TAG7 | 31, ND2_GLIDE_RAW32));
+    unsigned address = ND2_BASE + p.window;
+    p.version = ND2_LFB_RAW32;
+    p.mode = p.write_z = 0;
+    p.wide = (ND2Lfb32){.alpha_func=7, .rgb_src=4, .alpha_src=4};
+    unsigned saved = rgb[0] = 0xc1ff0000;
+    for (unsigned i = 0; i < 17; ++i) {
+        ND2Lfb q = p;
+        switch (i) {
+        case 0: q.format = 12; break;
+        case 1: q.format = 8; break;
+        case 2: q.format = 15; break;
+        case 3: q.format = 3; break;
+        case 4: q.write_rgb = 7; break;
+        case 5: q.write_z = 1; break;
+        case 6: q.mode = 1; break;
+        case 7: q.left = 1; break;
+        case 8: --q.bottom; break;
+        case 9: q.chroma = 1; break;
+        case 10: q.fog = 1; break;
+        case 11: q.dither = 1; break;
+        case 12: q.wide.stencil = 1; break;
+        case 13: q.wide.alpha_func = 2; break;
+        case 14: q.wide.rgb_src = 1; break;
+        case 15: q.wide.alpha_dst = 1; break;
+        case 16: q.wide.rgb_op = 1; break;
+        }
+        assert(!nd2_lfb_active_valid(&device, &device.state, 0, false, &q));
+        assert(bind_linear(q) == ND2_INVALID && !device.lfb.window && rgb[0] == saved);
+    }
+    put(ND2_STATS_CONTROL, ND2_STATS_START);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+    put(ND2_STIPPLE_DATA, 1);
+    unsigned writes = 0;
+    for (unsigned i = 0; i < 5; ++i) for (unsigned origin = 0; origin < 2; ++origin)
+    for (unsigned layout = 0; layout < 16; ++layout) {
+        p.layout = layout;
+        p.origin = origin;
+        p.format = i < 3 ? i : i + 1;
+        unsigned size = i < 3 ? 2 : 4;
+        unsigned swap = size == 2 && (!!(layout & 4) != !!(layout & 8));
+        unsigned dst = address + (origin ? p.height-1 : 0)*p.stride;
+        rgb[0] = saved;
+        rgb[1] = 0x55271639;
+        rgb[2] = 0x1bc0a527;
+        z[0] = z[1] = 0xa9738c54;
+        unsigned red = layout & 1 ? 0xff : 0xff0000;
+        if (size == 2) {
+            red = layout & 1 ? 31 : i ? 0x7c00 : 0xf800;
+            if (i && (layout & 2)) red = (red << 1) | (i == 2);
+            else if (i == 2) red |= 0x8000;
+            if (layout & 4) red = __builtin_bswap16((uint16_t)red);
+        } else {
+            if (i == 4) red |= 0xc1000000;
+            if (layout & 2) red = (red << 8) | (red >> 24);
+            if (layout & 8) red = (red << 16) | (red >> 16);
+            if (layout & 4) red = __builtin_bswap32(red);
+        }
+        assert(bind_linear(p) == ND2_OK);
+        assert(nd2_read(&device, dst + swap*size, size) == red);
+        assert(get(ND2_PIXELS_OUT) == writes && rgb[1] == 0x55271639);
+        unsigned at = dst + (swap ^ 1)*size;
+        nd2_write(&device, at, size, red);
+        nd2_write(&device, at, size, red);
+        writes += 2;
+        assert(command(ND2_LFB_END) == ND2_OK);
+        assert(rgb[0] == saved && rgb[2] == 0x1bc0a527);
+        assert(rgb[1] == (i == 4 ? saved : i == 2 ? 0xffff0000 : 0x80ff0000));
+        assert(z[0] == 0xa9738c54 && z[1] == z[0] && get(ND2_STIPPLE_DATA) == 1);
+        assert(!get(ND2_PIXELS_IN) && !get(ND2_ALPHA_FAIL) && !get(ND2_CHROMA_FAIL) &&
+               !get(ND2_Z_FAIL) && get(ND2_PIXELS_OUT) == writes);
+    }
+    put(ND2_STATS_CONTROL, ND2_STATS_STOP);
+    assert(writes == 320);
+    puts("RS-GPU ARGB raw colour locks: 160 initial mappings, 320 stores, 17 invalid requests OK");
+}
+
 static void linear_argb(void)
 {
     enum { W = 640, H = 480, WIN = 16 << 20, RGB = 4 << 20, Z = 8 << 20 };
@@ -2854,6 +2934,8 @@ static void linear_argb(void)
         assert(!nd2_lfb_active_valid(&device, &device.state, 0, false, &q));
         assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
     }
+
+    raw_argb(p, rgb, z);
 
     // Repeat identical stores with different strides. A second blend
     // must see the first result, including the wrapped stencil byte.

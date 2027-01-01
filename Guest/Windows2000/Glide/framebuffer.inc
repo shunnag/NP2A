@@ -254,6 +254,16 @@ static BOOL lock_surface(unsigned type, unsigned buffer, unsigned format, unsign
         g.stats_incomplete = g.pixel_stats;
     }
     if (g.rgba) {
+        // Monitor stores only for colour locks. Preserve the ordinary
+        // mapping if the display, target or scratch texture is unsuitable.
+        if (mode == WRITE_BUFFER && buffer != AUX_BUFFER && format <= 5 &&
+            g.pixel_stats && !g.stats_incomplete) {
+            if (linear_begin(format, origin, out, TRUE)) return TRUE;
+            if (g.lost) {
+                unlock_surface();
+                return FALSE;
+            }
+        }
         unsigned layout = mode == WRITE_BUFFER ? g.state.lfb : 0;
         *out = (Mapping2){sizeof *out, g.rect.pBits, g.rect.Pitch, format, origin};
         if (mode == WRITE_BUFFER) g.stats_incomplete = g.pixel_stats;

@@ -699,7 +699,8 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_ss4=False, glide_ss4a1=False, glide_ss4a8=False,
                  glide_ss8=False, glide_ss8a1=False, glide_ss8a8=False, glide_argb1555=False, glide_blend16=False,
                  glide_rgba=False, glide_history32=False, glide_stats32=False, glide_nostats32=False,
-                 glide_stipple32=False, glide_nostipple32=False, glide_pixel=False, glide_prefog=False,
+                 glide_stipple32=False, glide_nostipple32=False, glide_raw32=False,
+                 glide_pixel=False, glide_prefog=False,
                  glide_aux32=False, glide_pipe32=False,
                  glide_uma=False, glide_big=False, glide_combine=False, glide_buffer=False, glide_tall=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False, mesafx_rgba=False, mesafx_large=False, mesafx_fog=False, mesafx_blend=False, mesafx_window=False,
@@ -867,11 +868,13 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # The twelve stipple triangles form seven draw calls per mode,
         # followed by sixteen clipped quads from the RGBA probe.
         frames, per_frame, calls = 3, 60, 23
-    elif glide_stats32:
+    elif glide_stats32 or glide_raw32:
         # Each mode reads five fields at six checkpoints. The raw lock
         # invalidates one interval locally. Its failed queries must not
         # reach the host. Two resets follow the initial activation.
-        require(glide and stats == [(b"9", b"90")], "Incomplete Glide 3 ARGB counters")
+        # Raw colour locks add five checkpoints per context.
+        reads = b"165" if glide_raw32 else b"90"
+        require(glide and stats == [(b"9", reads)], "Incomplete Glide 3 ARGB counters")
         require((ends, draws) == (24, 66), "Incomplete Glide 3 ARGB counter draws")
         frames, per_frame, calls = 3, 60, 22
     elif glide_rgba or glide_history32 or glide_nostats32 or glide_nostipple32:
@@ -3177,7 +3180,7 @@ def playback(args, binary, path, cpu_profile=None):
                     dxt=args.glide_dxt, video=args.glide_video,
                     rgba=(args.glide_rgba or args.glide_history32 or args.glide_nohistory32 or
                           args.glide_stats32 or args.glide_nostats32 or
-                          args.glide_stipple32 or args.glide_nostipple32),
+                          args.glide_stipple32 or args.glide_nostipple32 or args.glide_raw32 or args.glide_noraw32),
                     pixel=args.glide_pixel,
                     argb1555=args.glide_argb1555, blend16=args.glide_blend16, ss2=args.glide_ss2, ss2a1=args.glide_ss2a1,
                     ss2a8=args.glide_ss2a8, ss4=args.glide_ss4, ss4a1=args.glide_ss4a1, ss4a8=args.glide_ss4a8,
@@ -3196,7 +3199,8 @@ def playback(args, binary, path, cpu_profile=None):
                      glide_pointcast=args.glide_pointcast, glide_fxt1=args.glide_fxt1, glide_dxt=args.glide_dxt,
                      glide_video=args.glide_video, glide_rgba=args.glide_rgba or args.glide_nohistory32,
                      glide_history32=args.glide_history32,
-                     glide_stats32=args.glide_stats32, glide_nostats32=args.glide_nostats32,
+                     glide_stats32=args.glide_stats32 or args.glide_noraw32, glide_nostats32=args.glide_nostats32,
+                     glide_raw32=args.glide_raw32,
                      glide_stipple32=args.glide_stipple32, glide_nostipple32=args.glide_nostipple32,
                      glide_pixel=args.glide_pixel,
                      glide_argb1555=args.glide_argb1555, glide_blend16=args.glide_blend16,
@@ -3447,6 +3451,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-nostipple32", action="store_true", help="check Glide 3 ARGB8888 without stipple")
     p.add_argument("--glide-stats", action="store_true", help="check Glide pixel counter reads and resets")
     p.add_argument("--glide-stats32", action="store_true", help="check Glide 3 ARGB8888 and D24S8 pixel counters")
+    p.add_argument("--glide-raw32", action="store_true", help="check repeated stores in five raw colour formats on Glide 3 ARGB8888")
+    p.add_argument("--glide-noraw32", action="store_true", help="check Glide 3 counters without raw lock support")
     p.add_argument("--glide-nostats32", action="store_true", help="check Glide 3 ARGB8888 without pixel counters")
     p.add_argument("--glide-history", action="store_true", help="check Glide 3 vertical retraces between completed swaps")
     p.add_argument("--glide-history32", action="store_true", help="check Glide 3 ARGB8888 swap history and colour masks")
@@ -3575,20 +3581,10 @@ def options(argv=None, *, training=False):
     # Mirror includes pair, and pair includes key. Each of the other
     # switches selects a distinct guest command and expected image.
     args.glide_mode = "mirror" if args.glide_mirror else "pair" if args.glide_pair else "key" if args.glide_key else ""
-    if args.glide_stipple32 and args.glide_api != 3:
-        p.error("--glide-stipple32 requires --glide-api 3")
-    if args.glide_nostipple32 and args.glide_api != 3:
-        p.error("--glide-nostipple32 requires --glide-api 3")
-    if args.glide_stipple and args.glide_api != 3:
-        p.error("--glide-stipple requires --glide-api 3")
-    if args.glide_stats32 and args.glide_api != 3:
-        p.error("--glide-stats32 requires --glide-api 3")
-    if args.glide_nostats32 and args.glide_api != 3:
-        p.error("--glide-nostats32 requires --glide-api 3")
-    if args.glide_history32 and args.glide_api != 3:
-        p.error("--glide-history32 requires --glide-api 3")
-    if args.glide_nohistory32 and args.glide_api != 3:
-        p.error("--glide-nohistory32 requires --glide-api 3")
+    for suffix in ("stipple", "history32", "nohistory32", "stats32", "nostats32",
+                   "stipple32", "nostipple32", "raw32", "noraw32"):
+        if getattr(args, "glide_" + suffix) and args.glide_api != 3:
+            p.error(f"--glide-{suffix} requires --glide-api 3")
     if args.glide_history and args.glide_api != 3:
         p.error("--glide-history requires --glide-api 3")
     if args.glide_texchroma and args.glide_api != 3:
@@ -3647,7 +3643,7 @@ def options(argv=None, *, training=False):
                  "argb1555", "blend16", "rgba", "pixel", "prefog", "aux32", "pipe32", "buffer",
                  "nobuffer", "tall", "notall", "uma", "big", "combine", "nocombine", "range", "texchroma",
                  "legacy", "scanout", "history", "history32", "nohistory32",
-                 "stats", "stats32", "nostats32", "stipple", "stipple32", "nostipple32",
+                 "stats", "stats32", "nostats32", "stipple", "stipple32", "nostipple32", "raw32", "noraw32",
                  "restore", "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:

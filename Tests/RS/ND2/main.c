@@ -16,7 +16,7 @@ extern int nd2_shape_test(int clear);
 extern int nd2_draw_test(int phase);
 extern int nd2_output_test(int enabled, int restored);
 extern int nd2_vram_test(unsigned step);
-extern int nd2_lfb_test(int resume, int paired);
+extern int nd2_lfb_test(int resume, int paired, int raw);
 extern int nd2_planes_test(unsigned count, int layout, int resume);
 extern int nd2_banks_test(int present, int resume);
 extern int storage_test(int phase);
@@ -245,6 +245,7 @@ int main(int argc, char **argv)
         int stipple = strstr(argv[2], "-stipple") != NULL;
         int linear = strstr(argv[2], "-lfb") != NULL;
         int paired = strstr(argv[2], "-read") != NULL;
+        int raw = strstr(argv[2], "-raw") != NULL;
         int layout = strstr(argv[2], "-large") ? 2 : strstr(argv[2], "-tall") != NULL;
         int banks = strstr(argv[2], "-eight") ? 8 :
                     strstr(argv[2], "-quad") ? 4 :
@@ -266,7 +267,7 @@ int main(int argc, char **argv)
             if (history) REQUIRE(nd2_draw_test(7));
             if (stats) REQUIRE(nd2_draw_test(9));
             if (stipple) REQUIRE(nd2_draw_test(11));
-            if (linear) REQUIRE(nd2_lfb_test(0, paired));
+            if (linear) REQUIRE(nd2_lfb_test(0, paired, raw));
             if (planes) REQUIRE(nd2_planes_test(planes, layout, 0));
             if (banks) REQUIRE(nd2_banks_test(banks, 0));
             if (overlay) REQUIRE(nd2_shape_test(2));
@@ -307,7 +308,7 @@ int main(int argc, char **argv)
                 if (history) REQUIRE(nd2_draw_test(8));
                 if (stipple) REQUIRE(nd2_draw_test(12));
                 if (stats) REQUIRE(nd2_draw_test(10));
-                if (linear) REQUIRE(nd2_lfb_test(1, paired));
+                if (linear) REQUIRE(nd2_lfb_test(1, paired, raw));
                 if (planes) REQUIRE(nd2_planes_test(planes, layout, 1));
                 if (planes) REQUIRE(nd2_banks_test(banks, 1));
             } else {

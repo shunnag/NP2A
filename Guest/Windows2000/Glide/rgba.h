@@ -29,14 +29,7 @@ static inline uint32_t lfb_rgba_decode(uint32_t src, unsigned layout, unsigned f
 // quantizes neighbouring pixels when it is unlocked.
 static inline uint32_t lfb_rgba_encode(uint32_t pixel, unsigned layout, unsigned format)
 {
-    if (format >= 4) {
-        uint32_t v = pack_color(layout & 1, pixel);
-        if (format == 4) v &= 0xffffff;
-        if (layout & 2) v = (v << 8) | (v >> 24);
-        return lfb_shuffle32(v, layout);
-    }
-    if (format == 2 && !(pixel & 0x80000000u)) format = 1;
-    return lfb_encode16(pixel565(pixel), layout, format);
+    return nd2_lfb_encode_argb(pixel, layout, format);
 }
 
 // H5 reads expose stencil in the most significant byte. Z32 writes

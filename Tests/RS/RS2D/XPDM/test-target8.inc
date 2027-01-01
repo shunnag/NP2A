@@ -151,6 +151,17 @@ static void test_lfb9(void)
     assert(BEGIN9() && p.z == depth && p.z_pitch == 2592);
     assert(!BEGIN9());
     p = base;
+    p.version = ND2_LFB_RAW32;
+    p.format = 5;
+    p.write_rgb = 15;
+    p.mode = p.write_z = 0;
+    p.wide = (ND2Lfb32){.alpha_func=7, .rgb_src=4, .alpha_src=4};
+    assert(BEGIN9() && p.z == depth && p.z_pitch == 2592);
+    assert(!BEGIN9());
+    p.z = p.z_pitch = 0;
+    p.color += 4;
+    assert(!BEGIN9());
+    p = base;
     p.color = 0;
     assert(!BEGIN9());
     p = base;
