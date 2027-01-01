@@ -13,8 +13,9 @@ int main(int argc, char **argv)
 {
 	if (argc != 3) return 2;
 	int ia32 = !strcmp(argv[1], "80386");
-	int v30 = !strcmp(argv[1], "v20") || !strcmp(argv[1], "v30");
-	int full_flags = !strcmp(argv[1], "80286-flags");
+	int v30_flags = !strcmp(argv[1], "v30-flags");
+	int v30 = v30_flags || !strcmp(argv[1], "v20") || !strcmp(argv[1], "v30");
+	int full_flags = v30_flags || !strcmp(argv[1], "80286-flags");
 	if (!ia32 && !v30 && !full_flags && strcmp(argv[1], "80286")) return 2;
 	const np2a_core_api *api = ia32 ? np2a_core_ia32() : np2a_core_i286();
 	np2a_config config;

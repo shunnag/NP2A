@@ -32,6 +32,14 @@ DIGESTS = {
 }
 I286_FLAGS = ("9C", "9D", "9E", "9F", "CF")
 I286_FLAGS_DIGEST = "b4e0aec219c5d48e4b13c3005872f1be8d29e774088792e79779489590e26357"
+V30_FLAGS = (*I286_FLAGS, "CC", "CD", "CE", "INT.90", "NMI.90")
+V30_EVENTS = {"INT.90.json.gz": 0xff, "NMI.90.json.gz": 2}
+V30_FLAGS_DIGEST = "1f576b5d40d43a89853e1930ff278910c03e8c0e0a2bb30b83a4e9fa161c18cd"
+# Filenames, aggregate digest, all records, records in conventional RAM.
+FLAGS_DATA = {
+    "80286": (I286_FLAGS, I286_FLAGS_DIGEST, 25000, 9711),
+    "v30": (V30_FLAGS, V30_FLAGS_DIGEST, 4400, 1896),
+}
 ORDER = "ax bx cx dx si di bp sp ip fl cs ds es ss fs gs".split()
 R16 = "ax bx cx dx cs ss ds es sp bp si di ip fl".split()
 R32 = "cr0 cr3 ax bx cx dx si di bp sp cs ds es fs gs ss ip fl dr6 dr7".split()
@@ -80,13 +88,17 @@ def files(cpu):
     return names
 
 
-def corpus(directory, cpu, download, *, i286_flags=False):
+def corpus(directory, cpu, download, *, full_flags=False):
     folder, _, revision = DATA[cpu]
     paths = {}
     digest = hashlib.sha256()
     repository = "wickerwaka/nuV30" if cpu == "v30" else f"SingleStepTests/{cpu}"
     suffix = ".json.gz" if cpu == "v30" else ".MOO.gz"
-    names = I286_FLAGS if i286_flags else files(cpu)
+    if full_flags:
+        names, expected_digest = FLAGS_DATA[cpu][:2]
+    else:
+        names = files(cpu)
+        expected_digest = DIGESTS[cpu]
     for name in names:
         path = directory / cpu / folder / (name + suffix)
         if not path.exists() and download:
@@ -99,7 +111,7 @@ def corpus(directory, cpu, download, *, i286_flags=False):
             raise SystemExit(f"Missing {path}. Supply the pinned files or use --download")
         digest.update(name.encode() + hashlib.sha256(path.read_bytes()).digest())
         paths[name] = path
-    if digest.hexdigest() != (I286_FLAGS_DIGEST if i286_flags else DIGESTS[cpu]):
+    if digest.hexdigest() != expected_digest:
         raise SystemExit(f"{cpu}: unexpected data. See the revisions in Docs/en/performance.md")
     return paths
 
@@ -172,27 +184,48 @@ def moo_records(path, cpu, counts):
 def v30_records(path, cpu, counts):
     """nuV30 v0.1 records architectural IP even with a primed prefetch queue."""
     rows = json.loads(gzip.decompress(path.read_bytes()))
-    if len(rows) != 500:
+    event = V30_EVENTS.get(path.name)
+    if len(rows) != (200 if event else 500):
         raise ValueError(f"Invalid V30 test count in {path}")
     for row in rows:
         counts["total"] += 1
+        if event and row["evt"]["pin"] != int(event == 2):
+            raise ValueError(f"Unexpected interrupt signal in {path}")
         start, end = row["initial"], row["final"]
         a = dict(start["regs"])
         b = {**a, **end["regs"]}
         for regs16 in (a, b):
             regs16["fl"] = regs16.pop("flags")
-        yield a, b, dict(start["ram"]), dict(end["ram"]), bytes(row["bytes"]), 0xcd5, row.get("iord", 0xffff)
+        code = bytes(row["bytes"])
+        if event:
+            # These rows name one opcode, but the rig runs a NOP stream.
+            # Count first-byte queue pops before the acknowledge/stack
+            # write. A prefetched byte need not have been executed.
+            popped = []
+            for cycle in row["cycles"]:
+                if cycle[7] in ("INTA", "MEMW"):
+                    break
+                if cycle[9] == "F":
+                    popped.append(cycle[10])
+            else:
+                raise ValueError(f"No interrupt entry in {path}")
+            if code != b"\x90" or not 1 <= len(popped) <= 3 or any(op != 0x90 for op in popped):
+                raise ValueError(f"Unexpected V30 instruction stream in {path}")
+            code = bytes(popped)
+        yield a, b, dict(start["ram"]), dict(end["ram"]), code, 0xcd5, row.get("iord", 0xffff)
 
 
-def encode(path, cpu, op, *, ram_bus=False, i286_flags=False):
+def encode(path, cpu, op, *, ram_bus=False, full_flags=False):
     """Keep non-faulting tests inside the selected RAM window. Preserve original segments and offsets."""
     wide = cpu == "80386"
     records = v30_records if cpu == "v30" else moo_records
-    checked = ORDER[:14 if i286_flags else 10]
+    checked = ORDER[:14 if full_flags else 10]
     expected = []
     payload = bytearray()
     counts = Counter()
-    limit = 0x110000 if ram_bus else 0xa0000
+    limit = 0xa0000
+    if ram_bus:
+        limit = 0x100000 if cpu == "v30" else 0x110000
     for a, b, before, after, code, file_mask, iord in records(path, cpu, counts):
         if max(max(before, default=0), max(after, default=0)) >= limit:
             counts["mapping"] += 1
@@ -241,14 +274,23 @@ def encode(path, cpu, op, *, ram_bus=False, i286_flags=False):
         # drives a word on the bus, with the upper byte at odd addresses.
         port = code[i + 1] if op == 0xe4 else None
         request = 0
+        # Replay the observed instruction boundary without timing the pin.
+        # The high byte gives the NOP count. The low byte gives the vector.
+        if full_flags and cpu == "v30" and path.name in V30_EVENTS:
+            request = V30_EVENTS[path.name]
+            if ((request == 0xff and not (a["fl"] & 0x200))
+                    or ((a["sp"] - b["sp"]) & 0xffff) != 6
+                    or any(request * 4 + j not in before for j in range(4))):
+                raise ValueError(f"Unexpected interrupt boundary in {path}")
+            request |= len(code) << 8
         if port is not None:
             value = (iord >> (8 * (port & 1))) & 255
             request = 0x10000 | (port << 8) | value
         payload += struct.pack("<21I", *words, budget, repeat, len(before), len(after), request)
         payload += struct.pack(f"<{len(before)}I", *((k << 8) | v for k, v in before.items()))
         payload += struct.pack(f"<{len(after)}I", *((k << 8) | v for k, v in after.items()))
-        if i286_flags:
-            # These five real-mode files define the entire FLAGS image.
+        if full_flags:
+            # Compare all 16 bits, including reserved bits.
             mask = 0xffff
         b["fl"] &= mask
         undefined_sib = False
@@ -314,7 +356,7 @@ COLUMNS = ("total", "mapping", "exceptions", "fetch", "prefix_limit", "nec_rep",
            "undefined_sib", "different_sib")
 
 
-def compare(cpu, paths, binaries, base, *, ram_bus=False, i286_flags=False):
+def compare(cpu, paths, binaries, base, *, ram_bus=False, full_flags=False):
     base.mkdir()
     settings = "[NP2A]" if cpu == "80386" else "[NP2A.PC9801]"
     if cpu in ("v20", "v30"):
@@ -327,8 +369,8 @@ def compare(cpu, paths, binaries, base, *, ram_bus=False, i286_flags=False):
         # (83.2). A full byte can be the opcode after a prefix (26.8B).
         opcode = name[:-2] if name[-2] == "." else name
         blob, expected, counts = encode(path, cpu, int(opcode[-2:], 16),
-                                        ram_bus=ram_bus, i286_flags=i286_flags)
-        model = "80286-flags" if i286_flags else cpu
+                                        ram_bus=ram_bus, full_flags=full_flags)
+        model = cpu + "-flags" if full_flags else cpu
         outputs = [subprocess.check_output([exe, model, base], input=blob, timeout=90) for exe in binaries]
         check(f"{cpu}/{name}", outputs, expected, counts)
         report.append("\t".join([cpu, name] + [str(counts[k]) for k in COLUMNS]))
@@ -336,8 +378,10 @@ def compare(cpu, paths, binaries, base, *, ram_bus=False, i286_flags=False):
     n = total["tested"]
     if not n or n + sum(total[k] for k in COLUMNS[1:6]) != total["total"]:
         raise ValueError("Incomplete test accounting")
-    if i286_flags and (total["total"] != 25000 or n != (25000 if ram_bus else 9711)):
-        raise ValueError("Check 80286 FLAGS coverage against the five pinned files")
+    if full_flags:
+        count, conventional = FLAGS_DATA[cpu][2:]
+        if total["total"] != count or n != (count if ram_bus else conventional):
+            raise ValueError(f"Check {cpu} FLAGS coverage against the pinned files")
     print(f"{cpu}: {n} identical executions, {n - total['different']} match recorded results, "
           f"{total['different']} differences shared by both builds", flush=True)
     return report, total["different"]
@@ -378,25 +422,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True, help="directory containing the pinned CPU datasets")
     parser.add_argument("--cpu", choices=DATA, action="append", help="v20 uses the V30 core for common instructions")
-    parser.add_argument("--i286-flags", action="store_true",
-                        help="check guest-visible FLAGS with the 80286 PUSHF, POPF, SAHF, LAHF and IRET files")
+    flags = parser.add_mutually_exclusive_group()
+    flags.add_argument("--i286-flags", action="store_true",
+                       help="check guest-visible FLAGS with the 80286 PUSHF, POPF, SAHF, LAHF and IRET files")
+    flags.add_argument("--v30-flags", action="store_true",
+                       help="check V30 native FLAGS including software, external and non-maskable interrupts")
     parser.add_argument("--download", action="store_true", help="fetch missing test files from the pinned revisions")
     parser.add_argument("--report", type=Path, help="create a per-opcode TSV")
     parser.add_argument("--ram-bus", action="store_true",
-                        help="map RAM through 10FFFFh with --i286-flags")
+                        help="use the test RAM map with --i286-flags or --v30-flags")
     parser.add_argument("--strict", action="store_true", help="also fail on inherited hardware discrepancies")
     options = parser.parse_args()
-    if options.i286_flags:
-        if options.cpu and options.cpu != ["80286"]:
-            parser.error("--i286-flags selects only the 80286 dataset")
-        options.cpu = ["80286"]
-    if options.ram_bus and not options.i286_flags:
-        parser.error("--ram-bus requires --i286-flags")
+    full_flags = options.i286_flags or options.v30_flags
+    if full_flags:
+        selected = "v30" if options.v30_flags else "80286"
+        if options.cpu and options.cpu != [selected]:
+            parser.error(f"this FLAGS test selects only the {selected} dataset")
+        options.cpu = [selected]
+    if options.ram_bus and not full_flags:
+        parser.error("--ram-bus requires --i286-flags or --v30-flags")
     if sys.byteorder != "little":
         parser.error("the vector test harness requires a little-endian Mac")
     if options.report and options.report.exists():
         parser.error(f"report already exists: {options.report}")
-    paths = {cpu: corpus(options.data, cpu, options.download, i286_flags=options.i286_flags)
+    paths = {cpu: corpus(options.data, cpu, options.download, full_flags=full_flags)
              for cpu in dict.fromkeys(options.cpu or DATA)}
     subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
     rows = ["\t".join(("dataset", "opcode", *COLUMNS))]
@@ -411,7 +460,7 @@ def main():
         binaries = [build("before"), build("after")]
         for cpu, data in paths.items():
             result, count = compare(cpu, data, binaries, directory / cpu,
-                                    ram_bus=options.ram_bus, i286_flags=options.i286_flags)
+                                    ram_bus=options.ram_bus, full_flags=full_flags)
             rows.extend(result)
             differences += count
     if options.report:

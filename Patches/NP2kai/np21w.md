@@ -38,6 +38,7 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0144](0144-hostdrv-dos3-create.patch) | rev108β6 | 移植。DOS 3 の作成直後の書き込みと読み取り専用で開いた場合 | `generic/hostdrv.h` | `test-core-devices` |
 | [0153](0153-i286-trap-boundaries.patch) | rev108β8 | 0025 に追加。80286 の SS 読み込み、次が HLT のときの IP、POPF と IRET の TF 解除 | `i286c/i286c.h` `i286c/i286c_0f.c` | `test-core-devices` |
 | [0154](0154-i286-visible-flags.patch) | rev108β8 | 80286 の予約ビットを AH とスタックで照合。V30 の専用処理を保つ | `i286c/i286c.mcr` `i286c/v30patch.c` | `test-core-devices` |
+| [0155](0155-v30-visible-flags.patch) | rev108β8 | 0154 に追加。V30 の AH とスタックの値を実機記録と照合。β8 では共通の SAHF と LAHF も確認 | `i286c/i286c.mcr` `i286c/i286c_mn.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -54,6 +55,10 @@ V30 の動作を確認して必要な差分を残します。
 β8 は共通マクロで、Kai 向けの差分では C の呼び出し側で値を整えています。
 Kai がマクロだけを変更した場合も、割り込みで積む値まで確認します。
 
+0155 は [V30 の実機記録](../../Docs/upstream-reports/18-v30-visible-flags.md)を基にした修正です。
+β8 は V30 の SAHF と LAHF を共通の命令表から呼び出し、Kai は専用の関数を使います。
+Kai が 0154 相当を取り込んだときは、残る V30 の処理を新しい実装に合わせて見直します。
+
 ### 新しい NP21/W が出たら
 
 配布物の中にあるソース ZIP を版ごとに別の名前で保存し、次のように比較します。
@@ -67,7 +72,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 13 件中 10 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 14 件中 11 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -81,6 +86,8 @@ Scripts/review-np21w --simulate 0025
 Scripts/review-np21w --simulate 0025 0153
 Scripts/review-np21w --simulate 0154
 Scripts/review-np21w --simulate 0025 0153 0154
+Scripts/review-np21w --simulate 0154 0155
+Scripts/review-np21w --simulate 0025 0153 0154 0155
 ```
 
 0153 では、関数の追加位置が 0012 の適用箇所と重なると、通常の順で成功しても

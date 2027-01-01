@@ -22,8 +22,7 @@
 			I286_REMCLOCK = 1;									\
 		}
 
-#define REAL_V30FLAG	(UINT16)((I286_FLAG & 0x7ff) + \
-											(I286_OV?O_FLAG:0) + 0xf000)
+UINT16 i286c_visible_flags(UINT16 value);
 
 typedef struct {
 	UINT	opnum;
@@ -212,20 +211,15 @@ I286FN v30mov_seg_ea(void) {				// 8E:	mov		segrem, EA
 
 I286FN v30_pushf(void) {					// 9C:	pushf
 
-	REGPUSH(REAL_V30FLAG, 3)
+	REGPUSH(i286c_visible_flags(REAL_FLAGREG), 3)
 }
 
 I286FN v30_popf(void) {						// 9D:	popf
 
 	I286_WORKCLOCK(5);
 	REGPOP0(I286_FLAG)
-#if defined(VAEG_FIX)
-	I286_FLAG |= 0xf002;
-#else
-	I286_FLAG |= 0xf000;
-#endif
 	I286_OV = I286_FLAG & O_FLAG;
-	I286_FLAG &= (0xfff ^ O_FLAG);
+	I286_FLAG = i286c_visible_flags(I286_FLAG) & (0xfff ^ O_FLAG);
 #if defined(VAEG_FIX)
 	I286_TRAP = ((I286_FLAG & 0x100) == 0x100);
 #else
@@ -237,13 +231,13 @@ I286FN v30_popf(void) {						// 9D:	popf
 I286FN v30_sahf(void) {						// 9E:	sahf
 
 	I286_WORKCLOCK(2);
-	I286_FLAGL = (I286_AH | 0xf002);	// V30(=8086) + SZ0A0P1C
+	I286_FLAGL = (UINT8)i286c_visible_flags(I286_AH);
 }
 
 I286FN v30_lahf(void) {						// 9F:	lahf
 
 	I286_WORKCLOCK(2);
-	I286_AH = (I286_FLAGL | 0xf002);	// V30(=8086) + SZ0A0P1C
+	I286_AH = (UINT8)i286c_visible_flags(I286_FLAGL);
 }
 
 I286FN v30shift_ea8_data8(void) {			// C0:	shift	EA8, DATA8
@@ -354,9 +348,8 @@ I286FN v30_iret(void) {						// CF:	iret
 	REGPOP0(I286_IP)
 	REGPOP0(I286_CS)
 	REGPOP0(flag)
-	flag |= 0xf002;				// V30と286の唯一の差分
 	I286_OV = flag & O_FLAG;
-	I286_FLAG = (flag & (0xfff ^ O_FLAG));
+	I286_FLAG = i286c_visible_flags((UINT16)flag) & (0xfff ^ O_FLAG);
 	I286_TRAP = ((flag & 0x100) == 0x100);
 	CS_BASE = I286_CS << 4;
 	I286_WORKCLOCK(31);

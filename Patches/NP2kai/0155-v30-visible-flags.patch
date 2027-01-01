@@ -1,0 +1,103 @@
+Subject: i286c: expose the native V30 PSW on reads and interrupt entry
+Upstream-Status: local (compared with Neko Project 21/W rev108 beta 8)
+
+What: Extend the guest FLAGS formatter from 0154 for native V30
+operation. Share the low-byte mask and set the upper nibble for
+both PUSHF and interrupt frames. Preserve the separate overflow
+latch, existing cycle counts and trap decisions.
+
+Why: With AH=28h, SAHF then LAHF returns 2Ah. A following interrupt
+saves a word with bits 15:12 clear, even though PUSHF sets them.
+Recordings of the NEC uPD70116C-8 show AH=02h for those input
+status bits and F in the high nibble of the saved PSW. This does
+not implement 8080 emulation mode or change interrupt timing.
+
+Test: Scripts/test-core-devices and Scripts/test-core-vectors
+--v30-flags --ram-bus --strict with the pinned nuV30 recordings.
+
+--- a/i286c/i286c.c
++++ b/i286c/i286c.c
+@@ -23,10 +23,10 @@
+ 
+ 	I286CORE	i286core;
+ 
+-/* Only format guest-visible values. The V30 keeps its own rules. */
++/* Format the native V30 or real-mode 286 word at the guest boundary. */
+ UINT16 i286c_visible_flags(UINT16 value) {
+ 
+-	return (CPU_TYPE & CPUTYPE_V30) ? value : (UINT16)((value & 0x0fd5) | 2);
++	return (UINT16)((value & 0x0fd5) | ((CPU_TYPE & CPUTYPE_V30) ? 0xf002 : 2));
+ }
+ 
+ const UINT8 iflags[512] = {					// Z_FLAG, S_FLAG, P_FLAG
+@@ -305,7 +305,7 @@
+ 	if (op == 0xf4) {							// hlt
+ 		I286_IP++;
+ 	}
+-	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))						// ここV30で辻褄が合わない
++	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))
+ 	REGPUSH0(I286_CS)
+ 	REGPUSH0(I286_IP)
+ 
+--- a/i286c/v30patch.c
++++ b/i286c/v30patch.c
+@@ -22,8 +22,7 @@
+ 			I286_REMCLOCK = 1;									\
+ 		}
+ 
+-#define REAL_V30FLAG	(UINT16)((I286_FLAG & 0x7ff) + \
+-											(I286_OV?O_FLAG:0) + 0xf000)
++UINT16 i286c_visible_flags(UINT16 value);
+ 
+ typedef struct {
+ 	UINT	opnum;
+@@ -212,20 +211,15 @@
+ 
+ I286FN v30_pushf(void) {					// 9C:	pushf
+ 
+-	REGPUSH(REAL_V30FLAG, 3)
++	REGPUSH(i286c_visible_flags(REAL_FLAGREG), 3)
+ }
+ 
+ I286FN v30_popf(void) {						// 9D:	popf
+ 
+ 	I286_WORKCLOCK(5);
+ 	REGPOP0(I286_FLAG)
+-#if defined(VAEG_FIX)
+-	I286_FLAG |= 0xf002;
+-#else
+-	I286_FLAG |= 0xf000;
+-#endif
+ 	I286_OV = I286_FLAG & O_FLAG;
+-	I286_FLAG &= (0xfff ^ O_FLAG);
++	I286_FLAG = i286c_visible_flags(I286_FLAG) & (0xfff ^ O_FLAG);
+ #if defined(VAEG_FIX)
+ 	I286_TRAP = ((I286_FLAG & 0x100) == 0x100);
+ #else
+@@ -237,13 +231,13 @@
+ I286FN v30_sahf(void) {						// 9E:	sahf
+ 
+ 	I286_WORKCLOCK(2);
+-	I286_FLAGL = (I286_AH | 0xf002);	// V30(=8086) + SZ0A0P1C
++	I286_FLAGL = (UINT8)i286c_visible_flags(I286_AH);
+ }
+ 
+ I286FN v30_lahf(void) {						// 9F:	lahf
+ 
+ 	I286_WORKCLOCK(2);
+-	I286_AH = (I286_FLAGL | 0xf002);	// V30(=8086) + SZ0A0P1C
++	I286_AH = (UINT8)i286c_visible_flags(I286_FLAGL);
+ }
+ 
+ I286FN v30shift_ea8_data8(void) {			// C0:	shift	EA8, DATA8
+@@ -354,9 +348,8 @@
+ 	REGPOP0(I286_IP)
+ 	REGPOP0(I286_CS)
+ 	REGPOP0(flag)
+-	flag |= 0xf002;				// V30と286の唯一の差分
+ 	I286_OV = flag & O_FLAG;
+-	I286_FLAG = (flag & (0xfff ^ O_FLAG));
++	I286_FLAG = i286c_visible_flags((UINT16)flag) & (0xfff ^ O_FLAG);
+ 	I286_TRAP = ((flag & 0x100) == 0x100);
+ 	CS_BASE = I286_CS << 4;
+ 	I286_WORKCLOCK(31);

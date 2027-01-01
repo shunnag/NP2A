@@ -292,6 +292,15 @@ Scripts/test-core-vectors --data out/cpu-vectors --download --i286-flags --stric
 Scripts/test-core-vectors --data out/cpu-vectors --i286-flags --ram-bus --strict
 ```
 
+The [native V30 PSW check](../upstream-reports/18-v30-visible-flags.md) adds INT 3, INT, INTO, external interrupts and NMI to those five instructions.
+The PC-98 map admits 1,896 records. A test-only 1 MiB RAM map admits all 4,400.
+For external interrupts and NMI, replay the one to three NOPs consumed from the instruction queue and check registers and stack on entry. The test omits pin timing.
+
+```sh
+Scripts/test-core-vectors --data out/cpu-vectors --download --v30-flags --strict
+Scripts/test-core-vectors --data out/cpu-vectors --v30-flags --ram-bus --strict
+```
+
 ## Testing with operating systems
 
 These optional tests use `fd98_2hd.img` from the [FreeDOS(98) 2HD archive](https://bauxite.sakura.ne.jp/software/dos/freedos.htm) `fd98_2hd144_20220123.zip` and `fd1232-pc98.img` from [ELKS 0.9.2](https://github.com/ghaerr/elks/releases/tag/v0.9.2). The [ELKS PC-98 guide](https://tyama501.github.io/elks98doc/) describes the supported machines and disk formats. Neither image is included in the repository.

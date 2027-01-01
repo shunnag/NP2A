@@ -31,14 +31,27 @@ static UINT IOINPCALL input_byte(UINT port)
 /* Read what guest software sees, including the reserved bits. Run
  * PUSHF on a private stack, then restore both the CPU and the word
  * before inspecting any changes made by the original instruction. */
-static UINT16 guest_flags(void)
+static UINT16 guest_flags(int v30)
 {
 	I286STAT saved = i286core.s;
 	UINT16 word = LOADINTELWORD(mem + 0x10000);
 	I286_SS = 0x1000;
 	SS_FIX = SS_BASE = 0x10000;
 	I286_SP = 2;
-	i286op[0x9c]();
+	if (v30) {
+		/* V30 has a private opcode table. Dispatch its actual PUSHF
+		 * with the existing overflow latch and no pending trap. */
+		UINT8 byte = mem[0x10010];
+		mem[0x10010] = 0x9c;
+		I286_CS = 0x1001;
+		CS_BASE = 0x10010;
+		I286_IP = I286_TRAP = I286_PREFIX = 0;
+		I286_REMCLOCK = 1;
+		v30c();
+		mem[0x10010] = byte;
+	} else {
+		i286op[0x9c]();
+	}
 	UINT16 flags = LOADINTELWORD(mem + 0x10000);
 	STOREINTELWORD(mem + 0x10000, word);
 	i286core.s = saved;
@@ -98,8 +111,8 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 	/* Sixteen registers followed by the initial cycle budget, repeat
 	 * flag, RAM list sizes and optional input request (1:port:byte). */
 #if !defined(CPUCORE_IA32) && defined(NP2A_VECTOR_I286_RAM)
-	extern int vectors_i286_ram(void);
-	if (!full_flags || vectors_i286_ram()) return 1;
+	extern int vectors_i286_ram(int v30);
+	if (!full_flags || vectors_i286_ram(v30)) return 1;
 	static UINT8 expected[0x110000];
 #else
 	static UINT8 expected[0xa0000];
@@ -111,6 +124,10 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 		port_reads = 0;
 		port_value = r[20] & 255;
 		load_registers(r);
+#if !defined(CPUCORE_IA32)
+		/* In the V30 FLAGS recordings IF varies and TF starts clear. */
+		if (v30 && full_flags) I286_FLAG = (UINT16)(r[9] & ~O_FLAG);
+#endif
 		for (uint32_t i = 0; i < r[18]; i++) {
 			uint32_t data;
 			if (!fread(&data, sizeof(data), 1, stdin) || (data >> 8) >= sizeof(expected)) return 1;
@@ -132,8 +149,22 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 #if defined(CPUCORE_IA32)
 			CPU_EXEC();
 #else
-			if (v30) v30c();
-			else i286c();
+			if (v30) {
+				v30c();
+				if (full_flags && r[20]) {
+					/* External-event inputs encode a NOP count and a
+					 * vector. One NOP has already run in the core. */
+					unsigned nops = r[20] >> 8;
+					REG8 vector = (REG8)r[20];
+					if (!nops || nops > 3 || (vector != 2 && vector != 0xff)) return 1;
+					for (unsigned i = 1; i < nops; ++i) {
+						clocks += budget - CPU_REMCLOCK;
+						CPU_REMCLOCK = budget;
+						v30c();
+					}
+					i286c_interrupt(vector);
+				}
+			} else i286c();
 #endif
 			clocks += budget - CPU_REMCLOCK;
 			if (++restarts > 65537) return 1;
@@ -152,7 +183,7 @@ __attribute__((visibility("default"))) int vectors_i286(int v30, int full_flags)
 #endif
 		UINT flags = (CPU_FLAG & 0x4d5) | (overflow ? 0x800 : 0);
 #if !defined(CPUCORE_IA32)
-		if (full_flags) flags = guest_flags();
+		if (full_flags) flags = guest_flags(v30);
 #endif
 		uint32_t result[] = {
 			CPU_EAX, CPU_EBX, CPU_ECX, CPU_EDX, CPU_ESI, CPU_EDI, CPU_EBP, CPU_ESP,

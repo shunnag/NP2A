@@ -128,6 +128,7 @@
 | [0152](0152-optional-rom-load-events.patch) · [解説](0152-optional-rom-load-events.md) | 機能追加 | リセットで実際に読み込んだ外部 ROM とフォントを種類ごとに記録 | Report the external ROM groups read at reset and the origin of font banks |
 | [0153](0153-i286-trap-boundaries.patch) · [解説](0153-i286-trap-boundaries.md) | バグ修正 | 80286 で SS 読み込み後の停止を遅らせ、HLT 前後の戻り番地と TF 解除時の最終ステップを修正 | Correct 80286 single-step delivery around SS, HLT and TF changes |
 | [0154](0154-i286-visible-flags.patch) · [解説](0154-i286-visible-flags.md) | バグ修正 | 80286 の FLAGS を読み出すときと割り込みで保存するときの予約ビットを修正 | Correct reserved bits in 80286 FLAGS reads and interrupt frames |
+| [0155](0155-v30-visible-flags.patch) · [解説](0155-v30-visible-flags.md) | バグ修正 | V30 でフラグを読み戻したときと割り込みで保存したときの予約ビットを修正 | Correct reserved bits in native V30 flag reads and interrupt frames |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

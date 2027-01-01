@@ -293,6 +293,15 @@ Scripts/test-core-vectors --data out/cpu-vectors --download --i286-flags --stric
 Scripts/test-core-vectors --data out/cpu-vectors --i286-flags --ram-bus --strict
 ```
 
+[V30 のフラグ保存](../upstream-reports/18-v30-visible-flags.md)は、同じ5命令に加え、INT 3、INT、INTO、外部割り込みと NMI を調べます。
+通常のメモリ配置で1,896件、試験用の1 MiBのRAMで全4,400件を照合します。
+外部割り込みと NMI は、実機のキューから読み出した NOP の数（1～3 個）を再現し、割り込み時のレジスタとスタックを照合します。信号を検出するタイミングは測りません。
+
+```sh
+Scripts/test-core-vectors --data out/cpu-vectors --download --v30-flags --strict
+Scripts/test-core-vectors --data out/cpu-vectors --v30-flags --ram-bus --strict
+```
+
 ## OSを起動して比較する
 
 追加試験には、[FreeDOS(98)の2HD版](https://bauxite.sakura.ne.jp/software/dos/freedos.htm)の `fd98_2hd144_20220123.zip` から取り出した `fd98_2hd.img` と、[ELKS 0.9.2のPC-98版](https://github.com/ghaerr/elks/releases/tag/v0.9.2)の `fd1232-pc98.img` を使います。[ELKSの対応機種とイメージの説明](https://tyama501.github.io/elks98doc/)も参照できます。どちらもリポジトリには含めていません。

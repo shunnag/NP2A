@@ -23,10 +23,10 @@
 
 	I286CORE	i286core;
 
-/* Only format guest-visible values. The V30 keeps its own rules. */
+/* Format the native V30 or real-mode 286 word at the guest boundary. */
 UINT16 i286c_visible_flags(UINT16 value) {
 
-	return (CPU_TYPE & CPUTYPE_V30) ? value : (UINT16)((value & 0x0fd5) | 2);
+	return (UINT16)((value & 0x0fd5) | ((CPU_TYPE & CPUTYPE_V30) ? 0xf002 : 2));
 }
 
 const UINT8 iflags[512] = {					// Z_FLAG, S_FLAG, P_FLAG
@@ -305,7 +305,7 @@ const UINT8	*ptr;
 	if (op == 0xf4) {							// hlt
 		I286_IP++;
 	}
-	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))						// ここV30で辻褄が合わない
+	REGPUSH0(i286c_visible_flags(REAL_FLAGREG))
 	REGPUSH0(I286_CS)
 	REGPUSH0(I286_IP)
 
