@@ -407,6 +407,16 @@ void gdc_work(int id) {
 				item->para[item->ptr] = data;
 				(*dispflag) |= gdc_dirtyflag[id][item->ptr];
 			}
+			/* RESET and SYNC load PITCH from active words per line.
+			 * Even a repeated AW replaces a later explicit PITCH.
+			 * PH, where available, comes from parameter 5. */
+			if (item->ptr == GDC_SYNC + 1) {
+				UINT8 pitch = (UINT8)(data + 2);
+				if (item->para[GDC_PITCH] != pitch) {
+					item->para[GDC_PITCH] = pitch;
+					(*dispflag) |= gdc_dirtyflag[id][GDC_PITCH];
+				}
+			}
 			(item->ptr)++;
 			(item->rcv)--;
 			if (!item->rcv && item->cmd == CMD_CSRW) {

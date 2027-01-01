@@ -60,14 +60,34 @@ static int check_scanout(void)
     for (unsigned advanced = 0; advanced < 2; advanced++)
     for (unsigned ph = 0; ph < 4; ph++)
     for (unsigned fast = 0; fast < 2; fast++)
+    for (unsigned sync = 0; sync < 2; sync++)
     for (unsigned i = 0; i < NELEMENTS(lower); i++) {
+        if (sync && (lower[i] & 1)) continue; /* AW must be even. */
         unsigned pitch = lower[i] + (advanced && (ph & 1) ? 256 : 0);
         unsigned cells = (lower[i] & 254) + (advanced && (ph & 2) ? 256 : 0);
         unsigned step = fast ? pitch & ~1u : pitch * 2;
         np2cfg.uPD72020 = advanced;
-        gdc.m.para[GDC_SYNC + 4] = (ph & 2) ? 0x47 : 7;
-        gdc.s.para[GDC_SYNC + 4] = (ph & 1) ? 0xc3 : 0x83;
-        gdc.s.para[GDC_PITCH] = gdc.m.para[GDC_PITCH] = lower[i];
+        if (sync) {
+            /* Feed the same pixel checks from the command ports. No
+               explicit PITCH follows SYNC on either controller. */
+            for (unsigned slave = 0; slave < 2; slave++) {
+                const UINT8 *params = slave ? defsyncs24 : defsyncm24;
+                unsigned high = !!(ph & (slave ? 1 : 2));
+                ctl_cmd(slave, 0x47);
+                ctl_param(slave, 96);
+                ctl_cmd(slave, 0x0f);
+                for (unsigned n = 0; n < 8; n++) {
+                    unsigned v = n == 1 ? lower[i] - 2 : params[n];
+                    if (n == 4 && high) v |= 0x40;
+                    ctl_param(slave, v);
+                }
+                (void)ctl_status(slave);
+            }
+        } else {
+            gdc.m.para[GDC_SYNC + 4] = (ph & 2) ? 0x47 : 7;
+            gdc.s.para[GDC_SYNC + 4] = (ph & 1) ? 0xc3 : 0x83;
+            gdc.s.para[GDC_PITCH] = gdc.m.para[GDC_PITCH] = lower[i];
+        }
         gdc.clock = fast ? 128 : 0;
         STOREINTELWORD(gdc.s.para + GDC_SCROLL + 2, (fast << 14) | (SCAN_ROWS << 4));
         for (unsigned page = 0; page < 2; page++)

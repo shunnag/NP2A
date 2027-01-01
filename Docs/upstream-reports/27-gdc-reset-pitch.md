@@ -52,6 +52,50 @@ The existing even-address alignment and choice of units per mode remain.
 [0212](../../Patches/NP2kai/0212-gdc-master-pitch-redraw.patch) is a
 separate one-entry fix for the master dirty table.
 
+## Active width and pitch
+
+[0226](../../Patches/NP2kai/0226-gdc-sync-pitch.patch) handles a second way
+of loading PITCH. See [NEC's µPD7220A diagram, p. 3-14](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=113)
+and [Pitch Specification, p. 3-17](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=116).
+The programmed active width is two less than the width in words.
+Both RESET and SYNC load the pitch. Use the low byte of AW + 2.
+On the 72020, parameter 5 supplies PH as before. The exact time of
+the update in a truncated command is an emulation choice.
+
+Reproduce this on the test ports in [controller.inc](../../Tests/CoreBench/Devices/controller.inc).
+Select the master or the slave. Write `47h 60h` (pitch 96), then
+a full SYNC with parameter 2 equal to 38 and PH clear. Repeat both
+commands. The old core retained 96. Both runs should now give 40,
+even though the second SYNC supplies no new timing values.
+Check that a later PITCH still overrides the width. An opcode
+alone or just the first parameter leaves the low byte intact.
+The test also checks the next address and VRAM after WDAT, RDAT
+and FIGD without sending PITCH after RESET.
+
+[display.inc](../../Tests/CoreBench/Devices/display.inc) drives the same
+pattern via direct registers and via SYNC on both command ports.
+Counting mismatches against the address formula in the latter path
+gave the following totals. The builds differed only by 0226.
+Each row counts samples in internal buffers across the test grid.
+It includes off-screen cells and repeated draws.
+
+| Buffer | Samples | Before | After |
+| --- | ---: | ---: | ---: |
+| Planar | 2,293,760 | 1,007,724 | 0 |
+| PC-9821 extended | 3,440,640 | 2,949,120 | 0 |
+| Text | 4,587,520 | 3,356,672 | 0 |
+| Attribute-coloured graphics | 4,587,520 | 2,830,768 | 0 |
+
+The grid uses widths 40, 80, 126, 128 and 254, two GDC models,
+both clock settings, all four combinations of PH, full and incremental
+redraw, and both pages where available. Treat the high bits and stress
+widths as register tests. Do not send the synthetic timings to a monitor.
+
+The hunk applies and reverses by itself on NP2kai `5939e0c6` and,
+after converting the patch to LF, on NP21/W rev108β8. Both trees
+already handle SYNC. For RESET with timing bytes, include 0208 and
+its prerequisites. For master pitch invalidation, include 0212.
+
 ## DGD and vertical steps
 
 [NEC, µPD7220A, pp. 3-17–18](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=116)
