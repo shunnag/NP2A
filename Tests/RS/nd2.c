@@ -1932,7 +1932,7 @@ static void texture_rectangles(unsigned bits)
 
 // Compare keyed copies against an untouched snapshot, including overlapping
 // horizontal shifts on the same scanline and unaligned RGB565 crops.
-static void dd_source_keys(unsigned bits)
+static void dd_color_keys(unsigned bits, bool dest)
 {
     enum { COLS = 75, ROW = 304, ROWS = 16, N = ROW*ROWS };
     const unsigned widths[] = {1, 3, 4, 5, 7, 8, 9, 11, 15, 16, 17, 31, 32, 33, 65};
@@ -1944,18 +1944,26 @@ static void dd_source_keys(unsigned bits)
         unsigned v = (x+2*y)%3 ? y*COLS+x : key;
         if (bits == 32) v |= ((x*17+y*73)&255) << 24;
         memcpy(before + y*ROW + x*step, &v, step);
+        unsigned d = (x+3*y)%4 ? v ^ 0x241 : key;
+        if (bits == 32) d ^= 0xb6000000;
+        memcpy(before + N + y*ROW + x*step, &d, step);
     }
     ND2Plane view = {ND2_DD_FIRST, ROW, COLS, ROWS, 5, 5};
-    ND2Rect q = {ND2_RECT_KEYED, sizeof q, ND2_RECT_COPY, bits, 11, 6, key|0xff000000u, view, view};
+    unsigned kind = dest ? ND2_RECT_DEST_KEYED : ND2_RECT_KEYED;
+    unsigned scale = dest ? ND2_RECT_DD_SCALE_DEST : ND2_RECT_DD_SCALE_KEYED;
+    ND2Rect q = {kind, sizeof q, ND2_RECT_COPY, bits, 11, 6, key|0xff000000u, view, view};
     assert(!device.gpu && rectangle(q) == ND2_INVALID);
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SUBMIT));
     put(ND2_RECT_SUBMIT, TARGET);
     assert(get(0x34) == PACKET && get(0x3c) == ND2_INVALID);
     bool diagnostics = device.track_gdi;
     device.track_gdi = true;
-    device.dd_keyed_blits = 0;
+    uint64_t *copies = dest ? &device.dd_dest_blits : &device.dd_keyed_blits;
+    *copies = 0;
     device.gpu = calloc(1, ND2_GPU_BYTES);
     assert(device.gpu && nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY | ND2_DD_SUBMIT));
+    assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_DD_DEST_KEY));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | 63, ND2_DD_DEST_KEY));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 127, ND2_DD_SUBMIT));
     assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_MIRROR));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 4095, ND2_DD_MIRROR));
@@ -1967,12 +1975,13 @@ static void dd_source_keys(unsigned bits)
     nd2_write(&device, port - 1, 4, PACKET << 8);
     nd2_write(&device, port + 1, 4, PACKET);
     assert(!get(ND2_RECT_SUBMIT) && get(0x34) == PACKET && get(0x3c) == ND2_INVALID);
-    assert(!device.dd_keyed_blits);
+    assert(!*copies);
     blocked = ND2_PAGE;
     assert(submit_rect(q) == ND2_INVALID);
     blocked = UINT32_MAX;
     device.accelerate = false;
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY));
+    assert(!nd2_features8(get(ND2_GPU_FEATURES8), ND2_DD_DEST_KEY));
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_MIRROR));
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_STRETCH));
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SUBMIT));
@@ -1988,8 +1997,9 @@ static void dd_source_keys(unsigned bits)
                 memcpy(expected, before, sizeof before);
                 for (unsigned j = 0; j < q.height; ++j) for (unsigned i = 0; i < q.width; ++i) {
                     const uint8_t *p = before + (5+j)*ROW + (5+i)*step;
-                    if (reference_texel(p,step == 2 ? 2 : 3) != key)
-                        memcpy(expected + separate*N + (y+j)*ROW + (x+i)*step, p, step);
+                    unsigned at = separate*N + (y+j)*ROW + (x+i)*step;
+                    bool hit = reference_texel(dest ? before + at : p, step == 2 ? 2 : 3) == key;
+                    if (hit == dest) memcpy(expected + at, p, step);
                 }
                 assert(rectangle(q) == ND2_OK && !memcmp(heap,expected,sizeof expected));
                 memcpy(heap, before, sizeof before);
@@ -2015,11 +2025,11 @@ static void dd_source_keys(unsigned bits)
     REJECT_KEY(bits, 48-bits);
 #undef REJECT_KEY
     assert(device.texture_epoch == 29);
-    assert(device.dd_keyed_blits == 2 * 2 * 11 * 11 * (sizeof widths / sizeof *widths));
+    assert(*copies == 2 * 2 * 11 * 11 * (sizeof widths / sizeof *widths));
     // Reflect just the crop. Cover odd pitches relative to the crop,
     // X bytes, both submission paths and the last pixel of the last row.
     for (unsigned dir = 1; dir < 4; ++dir) for (unsigned keyed = 0; keyed < 2; ++keyed) {
-        q.version = keyed ? ND2_RECT_KEYED : ND2_RECT_VERSION;
+        q.version = keyed ? kind : ND2_RECT_VERSION;
         q.operation = ND2_RECT_COPY | (dir & 1 ? ND2_RECT_MIRROR_X : 0) | (dir & 2 ? ND2_RECT_MIRROR_Y : 0);
         for (unsigned n = 0; n < sizeof widths / sizeof *widths; ++n) {
             q.width = widths[n];
@@ -2031,10 +2041,11 @@ static void dd_source_keys(unsigned bits)
             memcpy(expected, before, sizeof before);
             for (unsigned j = 0; j < q.height; ++j) for (unsigned i = 0; i < q.width; ++i) {
                 const uint8_t *p = before + (5+j)*ROW + (5+i)*step;
-                if (keyed && reference_texel(p, step == 2 ? 2 : 3) == key) continue;
                 unsigned tx = q.target.x + (dir & 1 ? q.width-1-i : i);
                 unsigned ty = q.target.y + (dir & 2 ? q.height-1-j : j);
-                memcpy(expected + N + ty*ROW + tx*step, p, step);
+                unsigned at = N + ty*ROW + tx*step;
+                bool hit = reference_texel(dest ? before + at : p, step == 2 ? 2 : 3) == key;
+                if (!keyed || hit == dest) memcpy(expected + at, p, step);
             }
             memcpy(heap, before, sizeof before);
             assert(rectangle(q) == ND2_OK && !memcmp(heap, expected, sizeof expected));
@@ -2059,7 +2070,7 @@ static void dd_source_keys(unsigned bits)
         {8, 3, {1,4,6}, {1,4,6}},
         {11, 11, {0,1,2,3,4,5,6,7,8,9,10}, {0,1,2,3,4,5,6,7,8,9,10}},
     };
-    device.dd_stretch_blits = device.dd_keyed_blits = 0;
+    device.dd_stretch_blits = *copies = 0;
     unsigned stretches = 0;
     for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; ++i)
     for (unsigned j = 0; j < sizeof sizes / sizeof *sizes; ++j) {
@@ -2070,7 +2081,7 @@ static void dd_source_keys(unsigned bits)
         q.source = view;
         for (unsigned dir = 0; dir < 4; ++dir) for (unsigned keyed = 0; keyed < 2; ++keyed)
         for (unsigned separate = 0; separate < 2; ++separate) {
-            q.version = keyed ? ND2_RECT_DD_SCALE_KEYED : ND2_RECT_DD_SCALE;
+            q.version = keyed ? scale : ND2_RECT_DD_SCALE;
             q.operation = ND2_RECT_POINT | (dir & 1 ? ND2_RECT_MIRROR_X : 0) | (dir & 2 ? ND2_RECT_MIRROR_Y : 0);
             q.target = view;
             q.target.base += separate*N;
@@ -2081,10 +2092,11 @@ static void dd_source_keys(unsigned bits)
                 unsigned sx = dir ? x*a->s/a->d : a->x[x];
                 unsigned sy = dir ? y*b->s/b->d : b->y[y];
                 const uint8_t *p = before + (5+sy)*ROW + (5+sx)*step;
-                if (keyed && reference_texel(p, step == 2 ? 2 : 3) == key) continue;
                 unsigned tx = q.target.x + (dir & 1 ? a->d-1-x : x);
                 unsigned ty = q.target.y + (dir & 2 ? b->d-1-y : y);
-                memcpy(expected + separate*N + ty*ROW + tx*step, p, step);
+                unsigned at = separate*N + ty*ROW + tx*step;
+                bool hit = reference_texel(dest ? before + at : p, step == 2 ? 2 : 3) == key;
+                if (!keyed || hit == dest) memcpy(expected + at, p, step);
             }
             memcpy(heap, before, sizeof before);
             assert(rectangle(q) == ND2_OK && !memcmp(heap, expected, sizeof expected));
@@ -2093,8 +2105,8 @@ static void dd_source_keys(unsigned bits)
             stretches += 2;
         }
     }
-    assert(device.dd_stretch_blits == stretches && device.dd_keyed_blits == stretches/2);
-    q.version = ND2_RECT_DD_SCALE_KEYED;
+    assert(device.dd_stretch_blits == stretches && *copies == stretches/2);
+    q.version = scale;
     q.operation = ND2_RECT_POINT;
     q.width = (7u<<16) | 11u;
     q.height = (8u<<16) | 9u;
@@ -2116,8 +2128,9 @@ static void dd_source_keys(unsigned bits)
     REJECT_SCALE(bits, 48-bits);
 #undef REJECT_SCALE
     assert(device.texture_epoch == 19 && device.dd_stretch_blits == stretches);
-    assert(device.dd_keyed_blits == stretches/2 && !memcmp(heap, expected, sizeof expected));
-    device.dd_stretch_blits = device.dd_keyed_blits = 0;
+    assert(*copies == stretches/2 && !memcmp(heap, expected, sizeof expected));
+    device.dd_stretch_blits = *copies = 0;
+    assert(!device.dd_keyed_blits && !device.dd_dest_blits);
     device.track_gdi = diagnostics;
     free(device.gpu);
     device.gpu = NULL;
@@ -2143,7 +2156,8 @@ static void dd_rectangles(unsigned bits)
     fp_rectangles();
     depth_rectangles();
     texture_rectangles(bits);
-    dd_source_keys(bits);
+    dd_color_keys(bits, false);
+    dd_color_keys(bits, true);
     device.written = 0;
     enum { ROW = 96, ROWS = 16, N = ROW * ROWS };
     uint8_t reference[N], before[N];
@@ -2196,6 +2210,17 @@ static void dd_rectangles(unsigned bits)
     assert(events[ND2_DISPLAY_MODE] == 1 && !events[ND2_DISPLAY_COPY]);
     ND2Rect full = {ND2_RECT_VERSION, sizeof q, ND2_RECT_COPY, bits, w, h, 0,
                     {0, w*bytes, w, h, 0, 0}, {ND2_DD_FIRST, w*bytes, w, h, 0, 0}};
+    // A full-size keyed copy may keep every destination pixel. Do not
+    // consume a pending whole-frame presentation on either kind of key.
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu);
+    full.version = ND2_RECT_KEYED;
+    assert(rectangle(full) == ND2_OK && !events[ND2_DISPLAY_COPY]);
+    full.version = ND2_RECT_DEST_KEYED;
+    assert(rectangle(full) == ND2_OK && !events[ND2_DISPLAY_COPY]);
+    free(device.gpu);
+    device.gpu = NULL;
+    full.version = ND2_RECT_VERSION;
     assert(rectangle(full) == ND2_OK && events[ND2_DISPLAY_COPY] == 1);
     full.height--;
     assert(rectangle(full) == ND2_OK && events[ND2_DISPLAY_COPY] == 1);

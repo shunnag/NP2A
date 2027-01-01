@@ -91,21 +91,36 @@ check_wgl()
 
 def check_ddkeys():
     rows = [bytearray(272*3) for _ in range(168)]
+    dest = [row.copy() for row in rows]
     for y in range(152):
         for x in range(256):
             u, v = x % 128, y % 76
             panel = 2*(y//76) + x//128
             colour = 0x203447
+            cell_at_dest = (x//7 + y//4) % 3
+            background = (0xd925af, 0x23d89a, colour)[cell_at_dest]
             if 4 <= u < 124 and 4 <= v < 72:
                 cell = ((u+1)//5 + (v-1)//3) % 5
                 source = 0xd925af if not cell else 0x23d89a if cell == 1 else 0x520000 | (u+1)<<8 | (v-1)
                 if (panel < 2 and cell != 0) or (panel == 2 and cell != 1) or panel == 3:
                     colour = source
+                if panel == 3 or cell_at_dest == (1 if panel == 2 else 0):
+                    background = source
             k = 3*(16+x)
+            dest[16+y][k:k+3] = background.to_bytes(3, "little")
             rows[16+y][k:k+3] = colour.to_bytes(3, "little")
     trace = [b"RS-DD source-key=2\n", b"RS-DD source-key=1\n"]
     check = app["check_dd_keys"]
     assert check(iter(rows), trace) == 3
+    dest_trace = [b"RS-DD dest-key=3\n"]
+    assert check(iter(dest), dest_trace, dest=True) == 3
+    for image, log in ((dest, trace), (rows, dest_trace), (dest, [b"RS-DD dest-key=2\n"])):
+        try:
+            check(iter(image), log, dest=True)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("accepted a wrong destination key or counter")
     # Reverse the complete four tiles, which have symmetric margins.
     # This independent reference also catches off-by-one crop endpoints.
     reflected = [row.copy() for row in rows]

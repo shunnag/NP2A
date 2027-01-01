@@ -681,23 +681,38 @@ static BOOL submit_rectangle_locked(Display *p, ND2Rect *q)
     return status == 1;
 }
 #ifdef RS_XPDM_DDI9
-// Accept one native RGB source key only. Explicit alpha surfaces, colour
-// ranges and destination keys stay with DirectDraw.
-static BOOL source_key(const Display *p, PDD_BLTDATA d, DWORD flags, DWORD *value)
+// A destination key admits matching RGB pixels. A source key skips
+// matches. Leave colour ranges and combined keys to DirectDraw.
+enum { DD_SRC_KEYS = DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE,
+       DD_DST_KEYS = DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE };
+
+static BOOL blt_key(const Display *p, PDD_BLTDATA d, DWORD flags, DWORD *value)
 {
     PDD_SURFACE_LOCAL src = d->lpDDSrcSurface, dst = d->lpDDDestSurface;
-    if (!p->dd_source_key || !src || !dst || !src->lpGbl || !dst->lpGbl ||
-        (flags & ~(DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE | DDBLT_ROP))) return FALSE;
+    if (!src || !dst || !src->lpGbl || !dst->lpGbl ||
+        (flags & ~(DD_SRC_KEYS | DD_DST_KEYS | DDBLT_ROP))) return FALSE;
     if (((src->dwFlags & DDRAWISURF_HASPIXELFORMAT) && src->lpGbl->ddpfSurface.dwFlags != DDPF_RGB) ||
         ((dst->dwFlags & DDRAWISURF_HASPIXELFORMAT) && dst->lpGbl->ddpfSurface.dwFlags != DDPF_RGB))
         return FALSE;
     DDCOLORKEY key;
-    if (flags & DDBLT_KEYSRCOVERRIDE) {
-        if (flags & DDBLT_KEYSRC) return FALSE;
-        key = d->bltFX.ddckSrcColorkey;
-    } else {
-        if (!(src->dwFlags & DDRAWISURF_HASCKEYSRCBLT)) return FALSE;
+    switch (flags & (DD_SRC_KEYS | DD_DST_KEYS)) {
+    case DDBLT_KEYSRC:
+        if (!p->dd_source_key || !(src->dwFlags & DDRAWISURF_HASCKEYSRCBLT)) return FALSE;
         key = src->ddckCKSrcBlt;
+        break;
+    case DDBLT_KEYSRCOVERRIDE:
+        if (!p->dd_source_key) return FALSE;
+        key = d->bltFX.ddckSrcColorkey;
+        break;
+    case DDBLT_KEYDEST:
+        if (!p->dd_dest_key) return FALSE;
+        key = dst->ddckCKDestBlt;
+        break;
+    case DDBLT_KEYDESTOVERRIDE:
+        if (!p->dd_dest_key) return FALSE;
+        key = d->bltFX.ddckDestColorkey;
+        break;
+    default: return FALSE;
     }
     DWORD mask = p->bpp == 16 ? 0xffffu : 0xffffffu;
     *value = key.dwColorSpaceLowValue & mask;
@@ -716,15 +731,16 @@ static DWORD blt_locked(PDD_BLTDATA d)
     if (format & DDBLT_DDFX) {
         DWORD fx = d->bltFX.dwDDFX;
         if (!p->dd_mirror || !fx || (fx & ~(DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN)) ||
-            (format & ~(DDBLT_ROP | DDBLT_DDFX | DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE)))
+            (format & ~(DDBLT_ROP | DDBLT_DDFX | DD_SRC_KEYS | DD_DST_KEYS)))
             return DDHAL_DRIVER_NOTHANDLED;
         if (fx & DDBLTFX_MIRRORLEFTRIGHT) mirror |= ND2_RECT_MIRROR_X;
         if (fx & DDBLTFX_MIRRORUPDOWN) mirror |= ND2_RECT_MIRROR_Y;
         format = (format & ~DDBLT_DDFX) | DDBLT_ROP;
     }
-    BOOL keyed = (format & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE)) != 0;
+    BOOL dest_key = (format & DD_DST_KEYS) != 0;
+    BOOL keyed = dest_key || (format & DD_SRC_KEYS);
     if (keyed) {
-        if (!source_key(p, d, format, &key)) return DDHAL_DRIVER_NOTHANDLED;
+        if (!blt_key(p, d, format, &key)) return DDHAL_DRIVER_NOTHANDLED;
         format = DDBLT_ROP;
     }
 #endif
@@ -779,11 +795,11 @@ static DWORD blt_locked(PDD_BLTDATA d)
             r.left < s.right && s.left < r.right && r.top < s.bottom && s.top < r.bottom)
             return DDHAL_DRIVER_NOTHANDLED;
         if (stretch) {
-            q.version = keyed ? ND2_RECT_DD_SCALE_KEYED : ND2_RECT_DD_SCALE;
+            q.version = dest_key ? ND2_RECT_DD_SCALE_DEST : keyed ? ND2_RECT_DD_SCALE_KEYED : ND2_RECT_DD_SCALE;
             q.operation = ND2_RECT_POINT;
             q.width |= (DWORD)sw << 16;
             q.height |= (DWORD)sh << 16;
-        } else if (keyed) q.version = ND2_RECT_KEYED;
+        } else if (keyed) q.version = dest_key ? ND2_RECT_DEST_KEYED : ND2_RECT_KEYED;
         q.operation |= mirror;
         q.color = key;
 #endif
@@ -961,6 +977,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
                 nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_FIXED8);
     DWORD dd_features = p->registers[ND2_GPU_FEATURES7 / 4];
     p->dd_source_key = p->ddi9 && nd2_features7(dd_features, ND2_DD_SOURCE_KEY);
+    p->dd_dest_key = p->dd_source_key && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_DD_DEST_KEY);
     p->dd_submit = p->ddi9 && nd2_features7(dd_features, ND2_DD_SUBMIT);
     p->dd_stretch = p->ddi9 && nd2_features7(dd_features, ND2_DD_STRETCH);
     // NT5 can reject combined stretch and reflection when only reflection
@@ -1061,6 +1078,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     if (p->dd_source_key) {
         c->dwCaps |= DDCAPS_COLORKEY;
         c->dwCKeyCaps |= DDCKEYCAPS_SRCBLT;
+        if (p->dd_dest_key) c->dwCKeyCaps |= DDCKEYCAPS_DESTBLT;
     }
 #endif
 #ifdef RS_XPDM_GPU

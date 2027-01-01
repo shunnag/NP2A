@@ -1,9 +1,11 @@
-/* DirectDraw 7 source keys on a private desktop. Uses the system runtime,
+/* DirectDraw 7 RGB keys on a private desktop. Uses the system runtime,
  * video surfaces and a real primary blit. /565 selects 640x480 RGB565
  * for the lifetime of this probe. The default stays on the desktop.
  * /mirror or /mirror565 checks the two DirectDraw reflection flags.
  * /scale and /scalemirror check sizing with or without reflection.
- * Append 565 to either for the 16-bit mode.
+ * Append 565 for 16-bit mode. Prefix the mode with dest for a
+ * destination key, e.g. /dest or /destscalemirror565.
+ * /nodest requires the older caps and runs the source-key test.
  * Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -15,7 +17,7 @@ enum { W = 256, H = 152, SW = 136, SH = 76, A = 0xd925af, B = 0x23d89a, BG = 0x2
 static IDirectDraw7 *dd;
 static IDirectDrawSurface7 *primary, *src, *dst;
 static HWND window;
-static BOOL packed, mirror, noMirror, scale;
+static BOOL packed, mirror, noMirror, scale, destKey, noDest;
 
 // Crops and output sizes include odd ratios, integer ties and a
 // stretch in one direction with a reduction in the other.
@@ -88,6 +90,13 @@ static DWORD pixel(unsigned x, unsigned y)
     return 0x520000u | (x << 8) | y;
 }
 
+static DWORD background(unsigned x, unsigned y)
+{
+    if (!destKey) return BG;
+    unsigned cell = (x/7 + y/4) % 3;
+    return cell == 0 ? A : cell == 1 ? B : BG;
+}
+
 static void create(IDirectDrawSurface7 **out, DWORD w, DWORD h, unsigned step)
 {
     static DDSURFACEDESC2 info;
@@ -122,13 +131,14 @@ static void visit(IDirectDrawSurface7 *surface, unsigned step, BOOL check)
             for (unsigned x = 0; x < w; ++x) {
                 if (!check) {
                     // Deliberately vary X. Matching depends on RGB alone.
-                    DWORD p = surface == src ? pixel(x,y) | (((x*19+y*11)&255u)<<24) : BG;
+                    DWORD p = surface == src ? pixel(x,y) : background(x,y);
+                    if (surface == src || destKey) p |= ((x*19+y*11)&255u)<<24;
                     if (packed) ((WORD *)row)[x] = (WORD)encode(p);
                     else ((DWORD *)row)[x] = p;
                     continue;
                 }
                 unsigned i = x%128, j = y%76, panel = x/128 + 2*(y/76);
-                DWORD want = encode(BG);
+                DWORD want = encode(background(x,y));
                 unsigned dw = scale ? sizes[panel].w : 120, dh = scale ? sizes[panel].h : 68;
                 if (i >= 4 && i < 4+dw && j >= 4 && j < 4+dh) {
                     unsigned u = mirror && panel != 1 ? dw-1-(i-4) : i-4;
@@ -136,7 +146,8 @@ static void visit(IDirectDrawSurface7 *surface, unsigned step, BOOL check)
                     unsigned sx = 5 + (scale ? selected(u,sizes[panel].sw,dw,TRUE) : u);
                     unsigned sy = 3 + (scale ? selected(v,sizes[panel].sh,dh,FALSE) : v);
                     DWORD colour = encode(pixel(sx,sy));
-                    if (panel == 3 || colour != encode(panel == 2 ? B : A)) want = colour;
+                    DWORD key = encode(panel == 2 ? B : A);
+                    if (panel == 3 || (destKey ? want == key : colour != key)) want = colour;
                 }
                 DWORD actual = packed ? ((WORD *)row)[x] : ((DWORD *)row)[x] & 0xffffffu;
                 if (actual != want) valid = FALSE;
@@ -150,16 +161,21 @@ static void visit(IDirectDrawSurface7 *surface, unsigned step, BOOL check)
 void start(void)
 {
     for (const char *arg = GetCommandLineA(); *arg; ++arg) {
-        if (*arg != ' ') continue;
-        if (!lstrcmpiA(arg+1, "/565")) packed = TRUE;
-        if (!lstrcmpiA(arg+1, "/scale")) scale = TRUE;
-        if (!lstrcmpiA(arg+1, "/scale565")) scale = packed = TRUE;
-        if (!lstrcmpiA(arg+1, "/scalemirror")) scale = mirror = TRUE;
-        if (!lstrcmpiA(arg+1, "/scalemirror565")) scale = mirror = packed = TRUE;
-        if (!lstrcmpiA(arg+1, "/mirror")) mirror = TRUE;
-        if (!lstrcmpiA(arg+1, "/mirror565")) mirror = packed = TRUE;
-        if (!lstrcmpiA(arg+1, "/nomirror")) noMirror = TRUE;
-        if (!lstrcmpiA(arg+1, "/nomirror565")) noMirror = packed = TRUE;
+        if (*arg != ' ' || arg[1] != '/') continue;
+        const char *mode = arg + 2;
+        char prefix[5];
+        lstrcpynA(prefix, mode, sizeof prefix);
+        if (!lstrcmpiA(prefix, "dest")) { destKey = TRUE; mode += 4; }
+        if (!lstrcmpiA(mode, "nodest")) noDest = TRUE;
+        if (!lstrcmpiA(mode, "565")) packed = TRUE;
+        if (!lstrcmpiA(mode, "scale")) scale = TRUE;
+        if (!lstrcmpiA(mode, "scale565")) scale = packed = TRUE;
+        if (!lstrcmpiA(mode, "scalemirror")) scale = mirror = TRUE;
+        if (!lstrcmpiA(mode, "scalemirror565")) scale = mirror = packed = TRUE;
+        if (!lstrcmpiA(mode, "mirror")) mirror = TRUE;
+        if (!lstrcmpiA(mode, "mirror565")) mirror = packed = TRUE;
+        if (!lstrcmpiA(mode, "nomirror")) noMirror = TRUE;
+        if (!lstrcmpiA(mode, "nomirror565")) noMirror = packed = TRUE;
     }
     WNDCLASSA cls = {.lpfnWndProc = procedure, .hInstance = GetModuleHandleA(NULL),
                      .lpszClassName = "RSKey", .hCursor = LoadCursorA(NULL, IDC_ARROW)};
@@ -181,6 +197,8 @@ void start(void)
     TRY(4, IDirectDraw7_GetCaps(dd, &caps, NULL));
     if (!(caps.dwCaps & DDCAPS_COLORKEY) || !(caps.dwCKeyCaps & DDCKEYCAPS_SRCBLT))
         fail(5, caps.dwCKeyCaps);
+    if ((destKey && !(caps.dwCKeyCaps & DDCKEYCAPS_DESTBLT)) ||
+        (noDest && (caps.dwCKeyCaps & DDCKEYCAPS_DESTBLT))) fail(32, caps.dwCKeyCaps);
     DWORD axes = DDFXCAPS_BLTMIRRORLEFTRIGHT | DDFXCAPS_BLTMIRRORUPDOWN;
     if ((mirror && (caps.dwFXCaps & axes) != axes) || (noMirror && (caps.dwFXCaps & axes)))
         fail(30, caps.dwFXCaps);
@@ -194,7 +212,9 @@ void start(void)
     visit(src,10,FALSE);
     visit(dst,13,FALSE);
     DDCOLORKEY key = {encode(A), encode(A)}, query;
-    TRY(16, IDirectDrawSurface7_SetColorKey(src, DDCKEY_SRCBLT, &key));
+    IDirectDrawSurface7 *keyed = destKey ? dst : src;
+    DWORD which = destKey ? DDCKEY_DESTBLT : DDCKEY_SRCBLT;
+    TRY(16, IDirectDrawSurface7_SetColorKey(keyed, which, &key));
     static DDBLTFX fx;
     fx.dwSize = sizeof fx;
     for (unsigned n = 0; n < 4; ++n) {
@@ -203,7 +223,8 @@ void start(void)
         RECT crop = {5, 3, 5+(LONG)(scale ? s->sw : 120), 3+(LONG)(scale ? s->sh : 68)};
         RECT area = {x, y, x+(LONG)(scale ? s->w : 120), y+(LONG)(scale ? s->h : 68)};
         if (n == 1 && !mirror && !scale) {
-            TRY(18, IDirectDrawSurface7_BltFast(dst,x,y,src,&crop,DDBLTFAST_WAIT|DDBLTFAST_SRCCOLORKEY));
+            DWORD fast = destKey ? DDBLTFAST_DESTCOLORKEY : DDBLTFAST_SRCCOLORKEY;
+            TRY(18, IDirectDrawSurface7_BltFast(dst,x,y,src,&crop,DDBLTFAST_WAIT|fast));
             continue;
         }
         DWORD flags = DDBLT_WAIT;
@@ -211,14 +232,15 @@ void start(void)
             flags |= DDBLT_DDFX;
             fx.dwDDFX = (n != 1 ? DDBLTFX_MIRRORLEFTRIGHT : 0) | (n ? DDBLTFX_MIRRORUPDOWN : 0);
         }
-        if (n < 2) flags |= DDBLT_KEYSRC;
+        if (n < 2) flags |= destKey ? DDBLT_KEYDEST : DDBLT_KEYSRC;
         if (n == 2) {
-            flags |= DDBLT_KEYSRCOVERRIDE;
-            fx.ddckSrcColorkey.dwColorSpaceLowValue = fx.ddckSrcColorkey.dwColorSpaceHighValue = encode(B);
+            flags |= destKey ? DDBLT_KEYDESTOVERRIDE : DDBLT_KEYSRCOVERRIDE;
+            DDCOLORKEY *once = destKey ? &fx.ddckDestColorkey : &fx.ddckSrcColorkey;
+            once->dwColorSpaceLowValue = once->dwColorSpaceHighValue = encode(B);
         }
         TRY(n == 3 ? 22 : 17+n, IDirectDrawSurface7_Blt(dst,&area,src,&crop,flags,mirror || n == 2 ? &fx : NULL));
         if (n == 2) {
-            TRY(20, IDirectDrawSurface7_GetColorKey(src, DDCKEY_SRCBLT, &query));
+            TRY(20, IDirectDrawSurface7_GetColorKey(keyed, which, &query));
             if (query.dwColorSpaceLowValue != encode(A)) fail(21, query.dwColorSpaceLowValue);
         }
     }

@@ -170,7 +170,7 @@ static inline bool nd2_features7(uint32_t value, uint32_t bits)
 
 enum { ND2_FEATURE_TAG8 = 0x52380000, ND2_D24FS8_MS = 1, ND2_D32 = 2,
        ND2_D32_SHADOW = 4, ND2_GLIDE_WINDOW_PIPE = 8, ND2_GLIDE_WINDOW565 = 16,
-       ND2_SIGNED_VOLUMES = 32 };
+       ND2_SIGNED_VOLUMES = 32, ND2_DD_DEST_KEY = 64 };
 
 static inline bool nd2_features8(uint32_t value, uint32_t bits)
 {
@@ -343,7 +343,7 @@ typedef struct ND2 {
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
     // Host diagnostics only. Never part of the saved state or guest counters.
     bool track_gdi;
-    uint64_t dd_keyed_blits, dd_stretch_blits;
+    uint64_t dd_keyed_blits, dd_dest_blits, dd_stretch_blits;
     struct {
         uint64_t xlate, surface, source, mask, adjustment, rop;
         uint64_t blackonwhite, whiteonblack, halftone, other, extent, snapshot;

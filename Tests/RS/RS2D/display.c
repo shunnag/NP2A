@@ -38,7 +38,7 @@ typedef struct {
     BOOL volume_anisotropy, wrap_sm3, fixed8, packed_rgb, srgb_channels, front8888, glide_z24, glide_prefog;
     BOOL d24x4s4, d15s1, d32f, d32, d24fs8, d24fs8_ms;
     DWORD shadow_depths; // bit per SURFACE_* shared by caps, allocation and sampling
-    BOOL dd_source_key, dd_submit, dd_mirror, dd_stretch;
+    BOOL dd_source_key, dd_dest_key, dd_submit, dd_mirror, dd_stretch;
     ULONG videoBytes;
 #endif
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;

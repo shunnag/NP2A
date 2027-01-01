@@ -525,7 +525,7 @@ def dd_positions(origin, source, dest, *, mirror, vertical):
     return result
 
 
-def check_dd_keys(rows, stream, *, rgb565=False, mirror=False, stretch=False):
+def check_dd_keys(rows, stream, *, rgb565=False, mirror=False, stretch=False, dest=False):
     def bgr(rgb):
         if not rgb565:
             return rgb.to_bytes(3, "little")
@@ -538,6 +538,11 @@ def check_dd_keys(rows, stream, *, rgb565=False, mirror=False, stretch=False):
     window = [row[48:816] for i, row in enumerate(rows) if 16 <= i < 168]
     require(len(window) == 152 and all(len(r) == 768 for r in window), "Incomplete RSKEY window")
     expected = [bytearray(bgr(0x203447) * 256) for _ in window]
+    if dest:
+        stripe = [bgr(0xd925af), bgr(0x23d89a), bgr(0x203447)]
+        for y, row in enumerate(expected):
+            for x in range(256):
+                row[3*x:3*x+3] = stripe[(x//7 + y//4) % 3]
     panels = ((4, 4, 0xd925af), (132, 4, 0xd925af), (4, 80, 0x23d89a), (132, 80, None))
     sizes = ((54, 34, 119, 67), (131, 73, 120, 68), (60, 72, 120, 68), (120, 68, 80, 43))
     for (left, top, key), size in zip(panels, sizes):
@@ -552,11 +557,16 @@ def check_dd_keys(rows, stream, *, rgb565=False, mirror=False, stretch=False):
             for dx, x in enumerate(columns, left):
                 phase = (x//5 + y//3) % 5
                 colour = (0xd925af, 0x23d89a)[phase] if phase < 2 else (0x520000 + 256*x + y)
-                if key is None or bgr(colour) != bgr(key):
-                    expected[dy][3*dx:3*dx+3] = bgr(colour)
+                if key is not None:
+                    old = expected[dy][3*dx:3*dx+3]
+                    if (dest and old != bgr(key)) or (not dest and bgr(colour) == bgr(key)):
+                        continue
+                expected[dy][3*dx:3*dx+3] = bgr(colour)
     commands = scaled = 0
+    kind = "dest-key" if dest else "source-key"
+    pattern = re.compile(b"RS-DD " + kind.encode() + rb"=([0-9]{1,20})\n?")
     for line in stream:
-        if m := re.fullmatch(rb"RS-DD source-key=([0-9]{1,20})\n?", line):
+        if m := pattern.fullmatch(line):
             commands += int(m[1])
         if m := re.fullmatch(rb"RS-DD stretch=([0-9]{1,20})\n?", line):
             scaled += int(m[1])
@@ -567,8 +577,8 @@ def check_dd_keys(rows, stream, *, rgb565=False, mirror=False, stretch=False):
         actual = got[offset:offset+3][::-1].hex()
         colour = want[offset:offset+3][::-1].hex()
         raise SystemExit(f"Incorrect DirectDraw pixel at ({16+offset//3}, {16+y}): "
-                         f"#{actual}, expected #{colour} after {commands} host source-key copies")
-    require(commands >= 3, f"Only {commands} DirectDraw source-key commands reached the host")
+                         f"#{actual}, expected #{colour} after {commands} host {kind} copies")
+    require(commands >= 3, f"Only {commands} DirectDraw {kind} commands reached the host")
     if stretch:
         require(scaled >= 4, f"Only {scaled} DirectDraw stretches reached the host")
     return commands
@@ -2984,6 +2994,10 @@ def playback(args, binary, path, cpu_profile=None):
     elif args.rskey_fd:
         effect = "mirror" if args.rskey_mirror else "nomirror" if args.rskey_no_mirror else ""
         mode = ("scale" if args.rskey_stretch else "") + effect + ("565" if args.rskey_565 else "")
+        if args.rskey_dest:
+            mode = "dest" + mode
+        elif args.rskey_no_dest:
+            mode = "nodest"
         cmd += ["--keys", launch(frame, "a", "rskey.exe" + (" /" + mode if mode else ""))]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
@@ -3441,8 +3455,10 @@ def playback(args, binary, path, cpu_profile=None):
         capture = result / f"frame-{args.frames:06d}.png"
         with (path / "log").open("rb") as stream:
             commands = check_dd_keys(screen_rows(capture, *args.expect_size), stream,
-                                     rgb565=args.rskey_565, mirror=args.rskey_mirror, stretch=args.rskey_stretch)
-        print(f"RSKEY: 38,912 guest and 38,912 visible pixels match, {commands} host source-key copies")
+                                     rgb565=args.rskey_565, mirror=args.rskey_mirror,
+                                     stretch=args.rskey_stretch, dest=args.rskey_dest)
+        kind = "dest-key" if args.rskey_dest else "source-key"
+        print(f"RSKEY: 38,912 guest and 38,912 visible pixels match, {commands} host {kind} copies")
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -3724,6 +3740,9 @@ def options(argv=None, *, training=False):
     axes = p.add_mutually_exclusive_group()
     axes.add_argument("--rskey-mirror", action="store_true", help="reflect DirectDraw crops horizontally and vertically")
     axes.add_argument("--rskey-no-mirror", action="store_true", help="require older caps and run the ordinary source keys")
+    key_mode = p.add_mutually_exclusive_group()
+    key_mode.add_argument("--rskey-dest", action="store_true", help="write only where the destination RGB matches")
+    key_mode.add_argument("--rskey-no-dest", action="store_true", help="require older caps and verify source keys")
     p.add_argument("--rskey-stretch", action="store_true", help="check DirectDraw stretch blits with four ratios")
     p.add_argument("--rskey-565", action="store_true", help="run --rskey-fd in exclusive 640x480 RGB565 mode")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
@@ -3805,8 +3824,13 @@ def options(argv=None, *, training=False):
     p.add_argument("--rshal-png", type=Path, help="optional private 1024x768 screenshot, including the desktop")
     p.add_argument("--llvm-mingw", type=Path, help="cross compiler for the Direct3D demonstration")
     args = p.parse_args(argv)
-    if (args.rskey_565 or args.rskey_mirror or args.rskey_no_mirror or args.rskey_stretch) and args.rskey_fd is None:
-        p.error("--rskey-565, --rskey-mirror, --rskey-no-mirror and --rskey-stretch require --rskey-fd")
+    effects = args.rskey_565 or args.rskey_mirror or args.rskey_no_mirror or args.rskey_stretch
+    if (effects or args.rskey_dest or args.rskey_no_dest) and args.rskey_fd is None:
+        p.error("DirectDraw key options require --rskey-fd")
+    if args.rskey_no_dest and effects:
+        p.error("--rskey-no-dest checks a plain source key at desktop depth")
+    if args.rskey_dest and args.rskey_no_mirror:
+        p.error("--rskey-dest requires current driver caps")
     if args.rskey_stretch and args.rskey_no_mirror:
         p.error("--rskey-stretch requires new caps and cannot be used with --rskey-no-mirror")
     if args.playback_timeout is not None and not 1 <= args.playback_timeout <= 0xffffffff:

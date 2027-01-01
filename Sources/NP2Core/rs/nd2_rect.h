@@ -25,6 +25,9 @@ enum {
     // width and height, destination extent in the low half. color is
     // reserved for an optional native source key. Never use for D3D.
     ND2_RECT_DD_SCALE = 0x10008, ND2_RECT_DD_SCALE_KEYED = 0x10009,
+    // Compare the destination before writing, including for reflections.
+    // Use a distinct version so older hosts never treat it as a source key.
+    ND2_RECT_DEST_KEYED = 0x1000a, ND2_RECT_DD_SCALE_DEST = 0x1000b,
     // Input FOURCC identifies a packed 4:2:2 source. The destination
     // remains RGB and bits always describes the output pixel.
     ND2_RECT_YUY2 = 0x32595559, ND2_RECT_UYVY = 0x59565955,
@@ -50,7 +53,7 @@ typedef struct {
 typedef struct {
     // For a Direct3D stretch, color contains source width in the low word and
     // source height in the high word. Plane sizes still bound each crop.
-    // For KEYED, color is one RGB565 or X8R8G8B8 source value.
+    // For keyed DirectDraw copies, color is one RGB565 or X8R8G8B8 value.
     unsigned version, size, operation, bits, width, height, color;
     ND2Plane target, source;
 } ND2Rect;

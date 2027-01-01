@@ -107,6 +107,8 @@ void nd2_destroy(ND2 *d)
             fprintf(stderr, "RS-DD stretch=%llu\n", (unsigned long long)d->dd_stretch_blits);
         if (d->dd_keyed_blits)
             fprintf(stderr, "RS-DD source-key=%llu\n", (unsigned long long)d->dd_keyed_blits);
+        if (d->dd_dest_blits)
+            fprintf(stderr, "RS-DD dest-key=%llu\n", (unsigned long long)d->dd_dest_blits);
         for (unsigned i = 1; i < sizeof d->gdi_calls / sizeof d->gdi_calls[0]; ++i) {
             if (d->gdi_calls[i].accepted || d->gdi_calls[i].declined)
                 fprintf(stderr, "RS-GDI op=%u accepted=%llu declined=%llu\n", i,
@@ -1134,11 +1136,26 @@ static unsigned depth_copy(ND2 *d, const ND2Rect *q, unsigned w, unsigned h)
     return OK;
 }
 
-// DirectDraw compares only the RGB bits, including for a key whose high
-// byte differs from the source. Copy the entire pixel on a miss. As with
-// memmove, a rightward shift within a row must consume the last pixel first.
+// A source key protects matching pixels. A destination key permits
+// writes only on a match. Test RGB and copy the entire source pixel.
+enum { DD_PLAIN, DD_SOURCE_KEY, DD_DEST_KEY };
+
+static inline void dd_pixel(uint8_t *dst, const uint8_t *src, unsigned step,
+                            unsigned mode, uint32_t mask, uint32_t key)
+{
+    if (mode == DD_DEST_KEY) {
+        uint32_t old = 0;
+        memcpy(&old, dst, step);
+        if ((old & mask) != key) return;
+    }
+    uint32_t value = 0;
+    memcpy(&value, src, step);
+    if (mode != DD_SOURCE_KEY || (value & mask) != key) memcpy(dst, &value, step);
+}
+
+// A rightward shift within one row must consume the last pixel first.
 static inline void copy_keyed(uint8_t *dst, const uint8_t *src, unsigned count,
-                              unsigned step, uint32_t color, bool backwards)
+                              unsigned step, uint32_t color, bool backwards, unsigned mode)
 {
     uint32_t mask = step == 2 ? 0xffffu : 0xffffffu, key = color & mask;
     unsigned i = 0;
@@ -1150,40 +1167,36 @@ static inline void copy_keyed(uint8_t *dst, const uint8_t *src, unsigned count,
         unsigned offset = (backwards ? count - i - lanes : i) * step;
         uint8x16_t s = vld1q_u8(src + offset);
         uint8x16_t d = vld1q_u8(dst + offset);
-        uint8x16_t keep;
+        uint8x16_t test = mode == DD_DEST_KEY ? d : s, match;
         if (step == 2) {
-            keep = vreinterpretq_u8_u16(vceqq_u16(vreinterpretq_u16_u8(s), vdupq_n_u16((uint16_t)key)));
+            match = vreinterpretq_u8_u16(vceqq_u16(vreinterpretq_u16_u8(test), vdupq_n_u16((uint16_t)key)));
         } else {
-            uint32x4_t rgb = vandq_u32(vreinterpretq_u32_u8(s), vdupq_n_u32(mask));
-            keep = vreinterpretq_u8_u32(vceqq_u32(rgb, vdupq_n_u32(key)));
+            uint32x4_t rgb = vandq_u32(vreinterpretq_u32_u8(test), vdupq_n_u32(mask));
+            match = vreinterpretq_u8_u32(vceqq_u32(rgb, vdupq_n_u32(key)));
         }
-        vst1q_u8(dst + offset, vbslq_u8(keep, d, s));
+        vst1q_u8(dst + offset, mode == DD_DEST_KEY ? vbslq_u8(match, s, d) : vbslq_u8(match, d, s));
     }
 #endif
     for (; i < count; ++i) {
         unsigned offset = (backwards ? count - i - 1 : i) * step;
-        uint32_t value = 0;
-        memcpy(&value, src + offset, step);
-        if ((value & mask) != key) memcpy(dst + offset, &value, step);
+        dd_pixel(dst + offset, src + offset, step, mode, mask, key);
     }
 }
 
-static void keyed_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q, bool backwards)
+static void keyed_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q, bool backwards, unsigned mode)
 {
-    if (q->bits == 16) copy_keyed(dst, src, q->width, 2, q->color, backwards);
-    else copy_keyed(dst, src, q->width, 4, q->color, backwards);
+    if (q->bits == 16) copy_keyed(dst, src, q->width, 2, q->color, backwards, mode);
+    else copy_keyed(dst, src, q->width, 4, q->color, backwards, mode);
 }
 
 // The caller has validated both crops and ruled out overlap. Reverse
 // whole pixels, keeping the X byte on copies and ignoring it for keys.
 static inline void mirror_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
-                              unsigned step, bool keyed)
+                              unsigned step, unsigned mode)
 {
     uint32_t mask = step == 2 ? 0xffffu : 0xffffffu, key = q->color & mask;
     for (unsigned x = 0; x < q->width; ++x) {
-        uint32_t value = 0;
-        memcpy(&value, src + (q->width - 1 - x) * step, step);
-        if (!keyed || (value & mask) != key) memcpy(dst + x * step, &value, step);
+        dd_pixel(dst + x * step, src + (q->width - 1 - x) * step, step, mode, mask, key);
     }
 }
 
@@ -1201,7 +1214,7 @@ static unsigned dd_sample(unsigned pos, unsigned src, unsigned dst,
 }
 
 static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
-                       unsigned sw, unsigned sh, unsigned mirror, bool keyed, unsigned step)
+                       unsigned sw, unsigned sh, unsigned mirror, unsigned mode, unsigned step)
 {
     // plane_bounds limits both axes to 2048 pixels. Cache the byte
     // offsets once per rectangle, including non-integral reductions.
@@ -1216,9 +1229,7 @@ static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
         uint8_t *dst = out + dy * q->target.pitch;
         const uint8_t *src = in + dd_sample(y, sh, q->height, mirror != 0, false) * q->source.pitch;
         for (unsigned x = 0; x < q->width; ++x) {
-            uint32_t value = 0;
-            memcpy(&value, src + offsets[x], step);
-            if (!keyed || (value & mask) != key) memcpy(dst + x * step, &value, step);
+            dd_pixel(dst + x * step, src + offsets[x], step, mode, mask, key);
         }
     }
 }
@@ -1234,8 +1245,11 @@ static unsigned dd_rectangle(ND2 *d)
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
     if (q.version == ND2_RECT_DEPTH) return depth_copy(d, &q, w, h);
-    bool stretch = q.version == ND2_RECT_DD_SCALE || q.version == ND2_RECT_DD_SCALE_KEYED;
-    bool keyed = q.version == ND2_RECT_KEYED || q.version == ND2_RECT_DD_SCALE_KEYED;
+    bool stretch = q.version == ND2_RECT_DD_SCALE || q.version == ND2_RECT_DD_SCALE_KEYED ||
+                   q.version == ND2_RECT_DD_SCALE_DEST;
+    unsigned keyed = DD_PLAIN;
+    if (q.version == ND2_RECT_KEYED || q.version == ND2_RECT_DD_SCALE_KEYED) keyed = DD_SOURCE_KEY;
+    if (q.version == ND2_RECT_DEST_KEYED || q.version == ND2_RECT_DD_SCALE_DEST) keyed = DD_DEST_KEY;
     unsigned mirror = q.operation & (ND2_RECT_MIRROR_X | ND2_RECT_MIRROR_Y);
     unsigned sw = 0, sh = 0;
     if (stretch) {
@@ -1327,7 +1341,7 @@ static unsigned dd_rectangle(ND2 *d)
                     if (packed) mirror_row(target, source, &q, 2, keyed);
                     else mirror_row(target, source, &q, 4, keyed);
                 } else if (keyed) {
-                    keyed_row(target, source, &q, src.base == dst.base && src.y == dst.y && dst.x > src.x);
+                    keyed_row(target, source, &q, src.base == dst.base && src.y == dst.y && dst.x > src.x, keyed);
                 } else if (opaque) {
                     // Both rows are DWORD aligned and the allocations are disjoint.
                     const uint32_t *in = (const uint32_t *)source;
@@ -1383,11 +1397,14 @@ static unsigned dd_rectangle(ND2 *d)
         }
         nd2_mark_banks9(d->banks9, top, end);
     }
-    if (!fp && !mirror && d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
+    if (!fp && !mirror && !keyed && d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
         q.width == w && q.height == h && span == dst.pitch && src.base != dst.base &&
         !src.x && !src.y && src.pitch == span)
         d->display_event(d, ND2_DISPLAY_COPY, src.base);
-    if (keyed && d->track_gdi) ++d->dd_keyed_blits;
+    if (keyed && d->track_gdi) {
+        if (keyed == DD_DEST_KEY) ++d->dd_dest_blits;
+        else ++d->dd_keyed_blits;
+    }
     // An off-screen DirectDraw allocation may also contain texels.
     d->texture_epoch = 0;
     if (!fp && end > d->scan_base && top < d->scan_base + w*h*step) touched(d, top, end);
@@ -1637,6 +1654,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES |
+                                           (d->accelerate ? ND2_DD_DEST_KEY : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_D24FS8_MS : 0) : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |
                                            ND2_GLIDE_RAW_Z32 | ND2_D15S1 | ND2_PACKED_SHADOWS |
