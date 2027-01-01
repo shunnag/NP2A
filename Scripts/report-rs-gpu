@@ -699,14 +699,16 @@ def window_gaps(missing, publications, journal):
     return gaps
 
 
-def delivery(first, last, journal):
-    """Keep GPU completion and actual window display in separate time domains."""
-    submitted = [i for i in range(first, last + 1) if i in journal]
-    events = [journal[i] for i in submitted]
-    frames = last - first + 1
-    window = events[0]["window"] if events else None
-    shown = [i for i in submitted if journal[i].get("presented")]
-    times = [journal[b]["presented"] - journal[a]["presented"] for a, b in zip(shown, shown[1:])]
+def display_timing(frames, journal, recovered):
+    """Measure successive distinct GPU images in display-clock time."""
+    shown, stamps = [], []
+    for i in frames:
+        if i in journal:
+            ns = recovered.get(i) or journal[i].get("presented")
+            if ns:
+                shown.append(i)
+                stamps.append(ns)
+    times = [b - a for a, b in zip(stamps, stamps[1:])]
     for i, delta in enumerate(times):
         if delta <= 0:
             count = sum(t <= 0 for t in times)
@@ -715,19 +717,9 @@ def delivery(first, last, journal):
                 f"first at frames {shown[i]} to {shown[i+1]} (delta={delta} ns)")
     peak = times.index(max(times)) if times else None
     ordered = sorted(times)
-    # Submission and completion both use DispatchTime. presentedTime
-    # belongs to the display clock and never enters this subtraction.
-    latency = sorted(e["complete"] - e["queue"] for e in events if e.get("complete"))
-    complete = len(latency)
-    failed = sum(e.get("complete") == 0 for e in events)
     misses = sum(t * 60 > 1_000_000_000 for t in times)
     return {
-        "surface": "window" if window else "detached" if events else "none",
-        "rendered": frames, "submitted": len(events), "not_submitted": frames - len(events),
-        "completed": complete, "failed": failed, "pending": len(events) - complete - failed,
-        "shown": len(shown), "skipped": sum(e.get("presented") == 0 for e in events),
-        "queue_to_complete_p95_ms": latency[(95*complete-1)//100] / 1e6 if complete else None,
-        "display_pending": sum("presented" not in e for e in events) if window else None,
+        "shown": len(shown),
         "display_intervals": len(times),
         "display_late_60": misses if times else None,
         "display_p95_ms": ordered[(95*len(times)-1)//100] / 1e6 if times else None,
@@ -735,7 +727,31 @@ def delivery(first, last, journal):
         "display_worst_from": shown[peak] if times else None,
         "display_worst_at": shown[peak+1] if times else None,
         "display_average_fps": len(times) * 1e9 / sum(times) if times else None,
-        "all_shown_at_60": bool(window and times and complete == frames == len(shown) and not misses),
+    }
+
+
+def delivery(first, last, journal):
+    """Keep GPU completion and actual window display in separate time domains."""
+    submitted = [i for i in range(first, last + 1) if i in journal]
+    events = [journal[i] for i in submitted]
+    frames = last - first + 1
+    window = events[0]["window"] if events else None
+    timing = display_timing(submitted, journal, {})
+    # Submission and completion both use DispatchTime. presentedTime
+    # belongs to the display clock and never enters this subtraction.
+    latency = sorted(e["complete"] - e["queue"] for e in events if e.get("complete"))
+    complete = len(latency)
+    failed = sum(e.get("complete") == 0 for e in events)
+    return {
+        "surface": "window" if window else "detached" if events else "none",
+        "rendered": frames, "submitted": len(events), "not_submitted": frames - len(events),
+        "completed": complete, "failed": failed, "pending": len(events) - complete - failed,
+        "skipped": sum(e.get("presented") == 0 for e in events),
+        "queue_to_complete_p95_ms": latency[(95*complete-1)//100] / 1e6 if complete else None,
+        "display_pending": sum("presented" not in e for e in events) if window else None,
+        **timing,
+        "all_shown_at_60": bool(window and timing["display_intervals"] and
+                                complete == frames == timing["shown"] and not timing["display_late_60"]),
     }
 
 
@@ -787,9 +803,9 @@ def main():
     parser.add_argument("--delivery", action="store_true",
                         help="compare timed flips to Mac submissions, completions and window presentation")
     parser.add_argument("--window-log", type=Path, metavar="BLACK.json",
-                        help="count retries and describe gaps using the matching window --black-log")
+                        help="include retries in window timing, coverage and gaps with the matching --black-log")
     parser.add_argument("--require-display-60", action="store_true",
-                        help="also require a successful, timely on-screen presentation for every measured frame")
+                        help="require a timely first on-screen presentation for every measured frame")
     args = parser.parse_args()
     if args.window_log:
         args.delivery = True
@@ -850,6 +866,7 @@ def main():
                     section["window_coverage"] = window_coverage(first, last, journal, recovered,
                                                                  missing=missing)
                     section["window_gaps"] = window_gaps(missing, publications, journal)
+                    section["window_timing"] = display_timing(range(first, last + 1), journal, recovered)
     except (OSError, EOFError, zlib.error, ValueError, KeyError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))

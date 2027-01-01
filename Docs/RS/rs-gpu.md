@@ -1803,6 +1803,11 @@ Scripts/report-rs-gpu --window-log black.json gpu.log
 - `shown` は初回の表示を確認した `first_shown` と、初回の時刻が 0 で後から同じ画像を表示した `recovered` の合計です。
 - `unconfirmed` は初回送信の記録がない `not_submitted`、時刻が 0 のままの `skipped`、初回の通知がない `pending` の合計です。
 
+`window_timing` は `window_coverage.shown` と同じ画像を使い、表示通知の時刻から平均 fps、95 パーセンタイル、最長間隔を求めます。
+再送で初めて表示できた画像にはその時刻を使い、デスクトップの再送は除きます。対象の画像が 2 枚未満の区間では、平均と間隔の統計は `null` です。
+たとえば 5、15、25 ms の 3 枚で中央の 1 枚だけが再送なら、初回だけの `delivery` では 20 ms が 1 区間、`window_timing` では 10 ms が 2 区間です。
+`--require-display-60` の判定では、引き続きすべての画像に初回の表示通知を要求します。
+
 `window_gaps` は表示を確認できなかった画像の連続回数 `runs` と、最長の並び `longest_run` を示します。
 
 - `black` と `nonblack` は元画像の全黒とそれ以外の枚数です。画像の記録がないものは `no_source` に分けます。

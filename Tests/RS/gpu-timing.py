@@ -503,6 +503,20 @@ with TemporaryDirectory() as tmp:
     assert subprocess.run([*view, "--require-display-60"], stdout=subprocess.DEVNULL).returncode == 1
     subset = json.loads(subprocess.check_output([*view, "--first", "2", "--black-pages"]))
     assert subset["window_coverage"]["shown"] == 2 and subset["black_pages"]["intervals"] == 0
+    # The first draw spans 20 ms, but the retry delivers one more distinct
+    # source in that interval. Desktop retries have no GPU frame number.
+    assert joined["delivery"]["display_average_fps"] == 50
+    assert joined["window_timing"] == dict(
+        shown=3, display_intervals=2, display_late_60=0, display_average_fps=100,
+        display_p95_ms=10.00033, display_worst_ms=10.00033, display_worst_from=1, display_worst_at=2)
+    part = subset["window_timing"]
+    assert part["shown"] == 2 and part["display_intervals"] == 1
+    assert part["display_worst_from"] == 2 and part["display_worst_at"] == 3
+    assert part["display_worst_ms"] == 9.99967
+    for journal, recoveries, n in [({}, {}, 0), ({2: {"presented": 0}}, {2: 4}, 1)]:
+        t = report["display_timing"](range(1, 4), journal, recoveries)
+        assert t["shown"] == n and t["display_intervals"] == 0
+        assert all(v is None for k, v in t.items() if k not in ("shown", "display_intervals"))
     assert report["window_coverage"](1, 4, {1: {"presented": 99}, 2: {"presented": 0}, 3: {}}, {}) == dict(
         first_shown=1, shown=1, recovered=0, skipped=1, pending=1, not_submitted=1, unconfirmed=3)
     # Recovery closes the gap. Without it a skipped source lasts only
@@ -510,7 +524,9 @@ with TemporaryDirectory() as tmp:
     assert joined["window_gaps"] == dict(runs=0, longest_run=None, black=0, nonblack=0, no_source=0,
                                           no_successor=0, next_before_queue=0, longest_source=None)
     companion.write_text(json.dumps(dict(history, window=dict(draws=6, recovered_sources=[desktop]))))
-    missed = json.loads(subprocess.check_output(view))["window_gaps"]
+    first_only = json.loads(subprocess.check_output(view))
+    missed = first_only["window_gaps"]
+    assert first_only["window_timing"] == {k: first_only["delivery"][k] for k in joined["window_timing"]}
     assert missed == dict(runs=1, longest_run=dict(first=2, last=2, frames=1), black=0, nonblack=1,
                           no_source=0, no_successor=0, next_before_queue=0,
                           longest_source=dict(frame=2, ns=10_000_000))
