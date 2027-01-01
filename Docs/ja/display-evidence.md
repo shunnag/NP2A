@@ -48,6 +48,7 @@ NP2A 0.86.104.260905.24 の表示関係を対象にしています。この検�
 | 0161、0164 | [ステータスの同期と帰線の区別](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107)、[VH による切り替え](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=113) | 描画待ちの桁あふれと走査時間の丸めを修正。コマンドごとの処理時間と CPU の待ち時間の実測は残っています。 |
 | 0193–0194、0197–0201 | [FIGS の初期値と線の判定式](https://www.bitsavers.org/components/nec/uPD7220/uPD7220-uPD7220A_User_Manual_Dec85.pdf#page=38)、[図形の指定](https://www.bitsavers.org/components/nec/uPD7220/uPD7220-uPD7220A_User_Manual_Dec85.pdf#page=44) | [短い斜線と次の点](../upstream-reports/24-gdc-figures.md)を `N98 /L` で確認。[矩形・円弧・文字](../upstream-reports/25-gdc-areas.md)は座標から別計算。特殊な円弧の終点や複数ビットのマスクは要実測です。 |
 | 0208、0210–0212 | [μPD7220A の RESET と行幅の上位ビット PH](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=112)、[μPD72020 との互換性](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=141) | [行幅の試験](../upstream-reports/27-gdc-reset-pitch.md)で描画と表示を区別。PH を描画の縦送りにも使うこと、機種ごとのリセット配線は実機未確認です。 |
+| [0226](../../Patches/NP2kai/0226-gdc-sync-pitch.md) | [NEC の μPD7220A 資料 3-14 頁](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=113)で第2引数は表示幅から 2 を引いた値です。[同 3-17 頁](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=116)は RESET と SYNC でも行幅が設定されると明記しています。 | PITCH を 96 にした後で表示幅を 40 にすると、行幅が 40 に戻ります。[入出力と画素の検査](../upstream-reports/27-gdc-reset-pitch.md#active-width-and-pitch)で確認。第2引数までで中断した場合の反映時期は実機未照合です。 |
 | 0213–0214、0220–0223 | [NEC の文字属性とカーソル](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=182)、[合成例](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=190) | [カーソルの形](../upstream-reports/28-text-cursor.md)や[文字・色の変更](../upstream-reports/30-attribute-scanout.md)直後の再描画を検査。単色合成の色別のしきい値や文字表示を切った場合は未確定です。 |
 
 ## EGC の先読み
@@ -75,6 +76,25 @@ NP2A 0.86.104.260905.24 の表示関係を対象にしています。この検�
 NP2A の先頭は CLEAR だけが `0000`、ほかは `09A0` でした。後続は全試行で `FFFF FFFF FFFF 00F0 FFFF` です。最初に 16 画素進むと 52 画素が残り、4 番目は 4 画素だけが書き換わります。4 点を 1 点ずつ 4 回書くと仮定した場合は 1 番目に現れます。
 
 この位置は 5 ワードで一周するため、後続の値だけでは 0 回と 5 回などを区別できません。実機でこの手順を試した記録は未取得です。実機での `N98:OK` は BUS の値の一致を保証しません。Mac 側でのみ NP2A の予測と比較します。
+
+## DGD と縦送り
+
+[NEC の μPD7220A 資料 3-17〜18 頁](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=116)は、FIGS 第3引数のビット6を文字・図形混在モードの描画用 GD と説明しています。[『PC-9801 Bible』146 頁](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=148)での表記は VECTW の DGD です。表示領域の設定とは別のビットです。
+
+- **他機種の実測**　[Epson QX-10 の報告](https://github.com/mamedev/mame/pull/12943)では、混在モード、PITCH 80 の WDAT で縦送りが半分になる説明と整合します。
+- **PC-98 の互換性情報**　[Windows 3.0A の時計](https://github.com/86Box/86Box/issues/9348)に対し、[86Box](https://github.com/86Box/86Box/pull/9353)と[MAME](https://github.com/mamedev/mame/pull/17094)で同じ作者が図形モードの点描画にも半分の縦送りを採用しました。[ePC-9801 の 2023年1月24日付の記録](https://takeda-toshiya.my.coocan.jp/pc9801/index.html)では、ほかの変更も同時に入っています。いずれも PC-98 実機での命令別の測定値ではありません。
+
+第9版の [`N98 /H`](../../Tests/CoreBench/DOS/dgd.inc) で、DGD を 0 と 1 にした結果を左右に並べます。[実行条件](dos.md)に従い、`SYNC 54D.2` と `DGD` の4行を残します。標準の図形モードで BIOS が設定した PITCH を使います。
+
+| 行 | 記録する値 |
+| --- | --- |
+| FIGD・GCHRD | 縦の2点。青プレーンの開始位置と、そこから 20、40、80 ワード先の順に4語。 |
+| WDAT | 2語を下向きに書いた後の同じ4か所。 |
+| RDAT | 読み出した2語。先頭は `8181`。次が `4242`、`2424`、`1818` なら縦送りは順に 20、40、80。 |
+
+`@` の後は次のアドレス6桁とマスク4桁、`+` の後は4か所以外で書き換わった語数です。RDAT は入力全体の変化を数えます。開始位置は `007F40`。2回進んで `007F68`、`007F90`、`007FE0` なら、1回あたり順に 20、40、80 ワードです。観測値は DOS 側の合否に含めません。PC-98 実機での照合は未実施です。
+
+NP2A の内蔵 BIOS では、4 命令とも DGD の両側が同じです。2.5 MHz なら次のアドレスは `007F90`、5 MHz なら `007FE0` でした。3 CPU、3 媒体、2 GDC、2 クロック、3 倍率の 108 条件で照合しました。エミュレータ内だけで開始位置を 1 ワードずらすと、8 試行のうち変更した試行だけで差を検出しました。
 
 ## 実機と照合したい結果
 

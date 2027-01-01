@@ -104,6 +104,60 @@ static int check_ctl_fifo(unsigned slave)
     return 1;
 }
 
+/* PITCH is a separate register. A later RESET/SYNC can supply the
+   same AW as before and still have to undo an explicit PITCH. */
+static int check_sync_pitch(unsigned slave, unsigned advanced)
+{
+    GDCDATA item = slave ? &gdc.s : &gdc.m;
+    GDCDATA other = slave ? &gdc.m : &gdc.s;
+    UINT8 *disp = slave ? &gdcs.grphdisp : &gdcs.textdisp;
+    unsigned dirty = slave ? GDCSCRN_ALLDRAW2 : GDCSCRN_ALLDRAW;
+    const UINT8 commands[] = {0, 0x0e, 0x0f, 1, 9};
+    const UINT8 widths[] = {40, 80, 128, 254};
+    const UINT8 timing[] = {3, 0x11, 0x83, 7, 0x90, 0x65};
+    for (unsigned i = 0; i < NELEMENTS(commands); i++) {
+        if (i >= 3 && !advanced) continue;
+        for (unsigned j = 0; j < NELEMENTS(widths); j++) {
+            unsigned width = widths[j];
+            unsigned high = advanced && (j & 1) ? 256 : 0;
+            unsigned cmd = commands[i];
+            unsigned keep = GDC_PITCH_WORDS(other->para);
+            for (unsigned again = 0; again < 2; again++) {
+                ctl_cmd(slave, 0x47);
+                ctl_param(slave, 96);
+                (void)ctl_status(slave);
+                ctl_cmd(slave, cmd);
+                ctl_param(slave, slave ? 2 : 0x20);
+                (void)ctl_status(slave);
+                GDC_TEST(item->para[GDC_PITCH] == 96);
+                *disp = 0;
+                ctl_param(slave, width - 2);
+                (void)ctl_status(slave);
+                GDC_TEST(item->para[GDC_PITCH] == width);
+                GDC_TEST((*disp & dirty) == dirty);
+                for (unsigned n = 0; n < sizeof timing; n++)
+                    ctl_param(slave, timing[n] | (n == 2 && (j & 1) ? 0x40 : 0));
+                (void)ctl_status(slave);
+                GDC_TEST(GDC_PITCH_WORDS(item->para) == high + width);
+                GDC_TEST(GDC_PITCH_WORDS(other->para) == keep);
+            }
+            /* A later explicit PITCH replaces only the low byte.
+               Zero or one parameter of a new list leaves that byte alone. */
+            ctl_cmd(slave, 0x47);
+            ctl_param(slave, 0xfe);
+            (void)ctl_status(slave);
+            for (unsigned n = 0; n < 2; n++) {
+                ctl_cmd(slave, cmd);
+                if (n) ctl_param(slave, 2);
+                ctl_cmd(slave, 0x6b);
+                GDC_TEST(GDC_PITCH_WORDS(item->para) == high + 254);
+                GDC_TEST(GDC_PITCH_WORDS(other->para) == keep);
+            }
+        }
+    }
+    return 1;
+}
+
 static int check_vertical_pitch(unsigned advanced)
 {
     const UINT8 lower[] = {0, 1, 40, 80, 127, 128, 254, 255};
@@ -113,9 +167,10 @@ static int check_vertical_pitch(unsigned advanced)
         for (unsigned i = 0; i < 8; i++)
             ctl_param(1, sync[i] | ((i == 4 && ph) ? 0x40 : 0));
         ctl_cmd(1, 0x6b);
-        for (unsigned i = 0; i < NELEMENTS(lower); i++)
+        /* First use the width from RESET, before any PITCH command. */
+        for (unsigned i = 0; i <= NELEMENTS(lower); i++)
         for (unsigned cross = 0; cross < 2; cross++) {
-            unsigned step = lower[i] + (advanced && ph ? 256 : 0);
+            unsigned step = (i ? lower[i-1] : 40) + (advanced && ph ? 256 : 0);
             unsigned start = cross ? 0x7fff : 0x4040;
             unsigned end = start + 2*step;
             UINT8 *a = mem + VRAM_B + 2*(start & 0x3fff);
@@ -123,8 +178,10 @@ static int check_vertical_pitch(unsigned advanced)
             unsigned save_a = LOADINTELWORD(a), save_b = LOADINTELWORD(b);
             STOREINTELWORD(a, 0);
             STOREINTELWORD(b, 0);
-            ctl_cmd(1, 0x47);
-            ctl_param(1, lower[i]);
+            if (i) {
+                ctl_cmd(1, 0x47);
+                ctl_param(1, lower[i-1]);
+            }
             cursor_at(start, 0);
             load_mask(0xffff);
             transfer(0, 1, 0x20);
@@ -193,6 +250,7 @@ static int check_controller(void)
             GDC_TEST(check_resets(slave, advanced));
             GDC_TEST(check_ctl_fifo(slave));
             GDC_TEST(check_pitch_redraw(slave));
+            GDC_TEST(check_sync_pitch(slave, advanced));
         }
         GDC_TEST(check_vertical_pitch(advanced));
     }

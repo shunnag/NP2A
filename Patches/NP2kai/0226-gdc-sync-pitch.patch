@@ -1,0 +1,33 @@
+Subject: io/gdc: load pitch when accepting the active width of a scan line
+Upstream-Status: candidate for NP2kai and NP21/W rev108 beta 8
+
+What: Copy AW + 2 into the low byte of PITCH on parameter 2 of
+SYNC or RESET. Use the ordinary pitch redraw flags on a change.
+The master and slave retain their own widths.
+
+Why: NEC's uPD7220A data book (1989, pp. 3-14, 3-17) describes
+both ways of programming PITCH. Checking only changed parameters
+misses an identical SYNC after setting a wider virtual screen.
+
+Check: Write PITCH=96 then issue SYNC with AW=38. Expect 40
+words. Repeat the pair, then verify that a later explicit PITCH
+wins. With parameterised RESET support, test its aliases too.
+
+--- a/io/gdc.c
++++ b/io/gdc.c
+@@ -407,5 +407,15 @@
+ 				item->para[item->ptr] = data;
+ 				(*dispflag) |= gdc_dirtyflag[id][item->ptr];
+ 			}
++			/* RESET and SYNC load PITCH from active words per line.
++			 * Even a repeated AW replaces a later explicit PITCH.
++			 * PH, where available, comes from parameter 5. */
++			if (item->ptr == GDC_SYNC + 1) {
++				UINT8 pitch = (UINT8)(data + 2);
++				if (item->para[GDC_PITCH] != pitch) {
++					item->para[GDC_PITCH] = pitch;
++					(*dispflag) |= gdc_dirtyflag[id][GDC_PITCH];
++				}
++			}
+ 			(item->ptr)++;
+ 			(item->rcv)--;

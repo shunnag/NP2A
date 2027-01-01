@@ -133,7 +133,7 @@ Scripts/patch-upstream --check
 | [0201](0201-gdc-figure-bits.patch) | 0157 0158 0159 0160 0194 0197 0198 0199 0200 | 単一ビットと複数ビットの MASK を使い分け、枠と円弧の位置と書き込み結果を比べる。 |
 | [0208](0208-gdc-reset-parameters.patch) | 0157 0158 0159 0160 | 60h と A0h の待ち状態を比べながら、RESET と 8 バイトの設定、START を片側ずつ送る。 |
 | [0209](0209-gdc-input-fifo.patch) | 0157 0158 0159 0160 0208 | PRAM を 15 と 16 バイト送り、満杯と空のビット、後続の読み出しを両ポートで照合する。 |
-| [0210](0210-gdc-drawing-pitch.patch) | 0157 0158 0159 0160 0194 | PITCH=40 で PH を変え、READ、WRITE、FIGD の後の EAD が 40 または 296 ずつ進むことを確認する。 |
+| [0210](0210-gdc-drawing-pitch.patch) | 0157 0158 0159 0160 0194 | PITCH=40 で PH を変え、READ、WRITE、FIGD の後の EAD が 40 または 296 ずつ進むことを確認する。 [N98 第9版の DGD 観測](../../Docs/upstream-reports/27-gdc-reset-pitch.md#dgd-and-vertical-steps)は PH と別に扱う。 |
 | [0211](0211-gdc-display-pitch.patch) | 0157 0158 0159 0160 0194 0210 | 128 ワードの行幅と PH を使う行幅で、通常・拡張画面、40・80 桁の文字および属性合成の表示を照合する。 |
 | [0212](0212-gdc-master-pitch-redraw.patch) | — | 62h と 60h から文字の行幅を変更し、変更時だけ文字側の再描画フラグが立つことを確認する。 |
 | [0213](0213-text-wide-underline.patch) | — | 40 桁モードで内部描画領域の最終文字に下線を引き、8 色と隣接セルへの境界を照合する。 |
@@ -142,6 +142,7 @@ Scripts/patch-upstream --check
 | [0221](0221-gdc-text-mode-redraw.patch) | — | ポート 68h の 05h・04h と 01h・00h で、TRAM に触れずに文字幅と縦線が切り替わることを確認する。 |
 | [0222](0222-gdc-attribute-pages.patch) | — | 属性合成で表裏を一度表示し、属性だけを変えてから切り替える。緑の選択ビットだけを変えた場合も両画面で確認する。 |
 | [0223](0223-gdc-text-output-mix.patch) | 0157 0158 0159 0160 0208 | 文字側の STOP・START、RESET と BIOS の 0Dh・0Ch の後に、属性色の表示を両画面で全描画と比較する。 |
+| [0226](0226-gdc-sync-pitch.patch) | — | [行幅の再設定](../../Docs/upstream-reports/27-gdc-reset-pitch.md#active-width-and-pitch)。PITCH が 96 のときに SYNC の第2引数へ 38 を書き、同じ再設定を繰り返しても 40 に戻ることを確認。RESET の検査には 0208、文字側の再描画には 0212 を使用。 |
 
 ## タイマ・クロック
 

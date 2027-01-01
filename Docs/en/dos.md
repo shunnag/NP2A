@@ -23,6 +23,7 @@ N98 > RUN01.TXT
 | `/G` | Uses BIOS INT 18h to select planar 640×400. Tests eight off-screen bytes of the blue plane and restores their contents, the cursor address and mask on normal completion. **Video mode and some drawing settings persist.** |
 | `/X` | Includes `/G` and tests the μPD72020 write mask. Use only on compatible hardware. Leaves the mask open and normal addressing enabled. |
 | `/L` | Includes `/G`. Draws a partial line, adds a dot without repositioning and replaces a pending command. Saves and restores the last 768 bytes of the blue plane. |
+| `/H` | New in N98 9. Adds [four DGD comparisons](../upstream-reports/27-gdc-reset-pitch.md#dgd-and-vertical-steps) to `/G`. Start in standard text DOS with the charger off. Restores and checks the last 768 blue bytes. Resets zoom and leaves drawing settings changed. |
 | `/C` | **For a PC-9821 with 16 colours, EGC and 09A0h readback.** Includes `/G`, then tests the mode lock and plane protection. Restores one off-screen word per plane and leaves the charger off. The tile data and plane mask persist. |
 | `/E` | New in N98 8. **Same hardware and starting state as `/C`.** Tests CPU word transfers through the EGC. Running `/E` alone skips `/G`. Restores and rechecks 32 bytes per plane beyond 640×400 and leaves the charger off. EGC register settings persist. |
 | `/B` | New in N98 8. Includes `/C` and shares its prerequisites. Compares CPU and GDC writes in extended mode. Saves and restores the same 32 bytes per plane as `/E`. EGC register settings persist. |
