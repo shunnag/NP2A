@@ -75,6 +75,53 @@ command and logical operation. A separate test uses the BIOS line
 helper across a byte boundary. For the register and GDC read path,
 see [PC-9801 Bible, pp. 448 and 464](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=466).
 
+## CPU word transfers
+
+[ReC98](https://rec98.nmlgc.net/blog/2023-03-05) reports a hardware difference from T98-Next
+when the source bit offset exceeds the destination offset. The first
+read provides too few pixels for the first write. An extra read at
+the start of each row supplies the missing bits.
+
+Run [N98 8 with /E](../en/dos.md) separately from /C. In standard
+planar text DOS on a supported PC-9821, start with CG off and Ex clear.
+The [probe](../../Tests/CoreBench/DOS/egc.inc) uses aligned words at
+7E00h–7E1Fh on all four planes, saves and checks the restored data,
+and leaves EGC register settings in place. Its CPU reads select the
+source for ROP F0h. It issues no GDC drawing commands.
+
+* Set 04ACh to 0036h and 04AEh to 28 decimal for a 29-pixel copy.
+  Without prefetch, the first read supplies 10 of the 13 pixels needed.
+  NP2A leaves the blue destination unchanged at C35Ah.
+* Prefetch one word before each pair of read/write operations on two
+  rows. Do not touch the ports between rows. NP2A gives 694B 2ACF and
+  BD44 13F8 on blue. The test checks every word on all four planes.
+* Exchange the offsets and copy 23 pixels without prefetch. This
+  checks the partial masks at both ends.
+
+These values still need comparison on a physical machine. They leave
+the number of EGC shifts per GDC write open.
+
+## Observing GDC writes in extended mode
+
+[Run N98 8 /B](../en/dos.md) under the same conditions as /C. It includes
+/C. The [probe](../../Tests/CoreBench/DOS/bus.inc) sets both bit offsets
+to zero, selects the bus as the source, and requests 68 pixels. Each
+trial starts with 5A39h on all planes and zeros in the next five words.
+Use a CPU write of 09A0h as a control. Compare a FIGD SET and each WDAT
+operation with MASK=9005h. These select four pixels. Without a VRAM
+read or a change to EGC registers, write FFFFh to five successive words
+using the CPU. Read all planes after disabling CG. Restore and check
+the original words.
+
+NP2A gives 0000h for CLEAR and 09A0h otherwise. After a single 16-pixel
+write the remaining 52 pixels take three full words and four bits of
+the fourth. The five follow-up words are FFFF FFFF FFFF 00F0 FFFF.
+Four independent writes instead would leave only the first word
+partial. The position repeats every five writes. Record the initial
+word too. The DOS program reports all six observations without grading
+them. The host runner checks NP2A's predictions. A physical result for
+this exact sequence is still needed.
+
 ## EGC selection
 
 Start in compatible mode on a PC-9821 with EGC and mode readback.

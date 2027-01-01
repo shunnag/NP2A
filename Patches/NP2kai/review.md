@@ -98,7 +98,7 @@ Scripts/patch-upstream --check
 
 ## 画面・入力
 
-[EGC・GDC の実機情報と修正の根拠](../../Docs/ja/display-evidence.md)には、実測された機種差、仕様書の該当箇所と実機で確かめたい点をまとめました。実機での `/C` は [N98 第7版以降](../../Docs/ja/dos.md)を使います。
+[EGC・GDC の実機情報と修正の根拠](../../Docs/ja/display-evidence.md)には、実測された機種差、仕様書の該当箇所と実機で確かめたい点をまとめました。実機での `/C` は [N98 第7版以降](../../Docs/ja/dos.md)を使います。第8版の `/E` は CPU の先読み、[`/B`](../../Docs/upstream-reports/24-gdc-figures.md#observing-gdc-writes-in-extended-mode) は GDC の書き込みと後続 5 ワードを記録します。
 
 [VRAMの差分を分ける](../../Docs/upstream-reports/8-vram-access.md) · [移植版との比較](../../Scripts/test-core-patch)。画面の最終色に加えて、次のフレームへ残る更新範囲とウェイトも比較します。
 
@@ -124,7 +124,7 @@ Scripts/patch-upstream --check
 | [0191](0191-ia32-bios-text-writes.patch) | — | Scripts/test-core-devices。文字と属性のバイト、更新印、メモリスイッチを照合。 |
 | [0193](0193-gdc-figure-defaults.patch) | — | VECTW の全項目を設定した後、描画せずに方向だけ再指定し、省略した各項目を見る。 |
 | [0194](0194-gdc-line-steps.patch) | 0157 0158 0159 0160 | DC だけを短くした線と途中から描く線を全 8 方向で調べ、CSRR の 5 バイトも比較する。 |
-| [0195](0195-gdc-charger-planes.patch) | 0157 0158 0159 0160 0194 | 7Ch の下位 4 ビットを変え、互換モード 2 種類の描画と WDAT、EGC 拡張の切り替えを確かめる。 |
+| [0195](0195-gdc-charger-planes.patch) | 0157 0158 0159 0160 0194 | 7Ch の下位 4 ビットを変え、互換モード 2 種類の描画と WDAT、EGC 拡張の切り替えを確かめる。`N98 /B` で FIGD と WDAT の境界を CPU の結果と比べる。 |
 | [0196](0196-egc-mode-gate.patch) | — | N98 第7版の /C で 09A0h のモードが 0、1、1、0 と変わるか確認する。拡張解除の前に 04A0h を FFF0h にする。 |
 | [0197](0197-gdc-rectangle-path.patch) | 0157 0158 0159 0160 0194 | DC=3、D=8、D2=26 の反転枠で四隅が残るか確かめ、行幅と方向を変えて繰り返す。 |
 | [0198](0198-gdc-arc-radius.patch) | 0157 0158 0159 0160 0194 0197 | D=7、D2=14、DC=6、DM=1 の円弧で 6 点を確認し、位置を指定し直さずに続く点を打つ。 |

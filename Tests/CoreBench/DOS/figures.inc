@@ -126,8 +126,8 @@ follow_dot: .space 5
 line_samples: .space 10
 do_figures: .byte 0
 
-/* /C for a PC-9821 with EGC, 16 colours and flip-flop readback.
- * Use one word per plane, outside 640 x 400. No DOS calls until
+/* /C, /B and /E require EGC, 16 colours and flip-flop readback.
+ * Use VRAM outside 640 x 400. No DOS calls until
  * the charger has been turned off and the old words restored. */
 charger:
 	/* Start in compatible, planar mode. Do not discard a program's
@@ -157,6 +157,24 @@ charger:
 	movb OFF(mode_bits), %al
 	call hex_byte
 	jmp newline
+1:	cmpb $0, OFF(do_egc)
+	je 1f
+	call egc_transfer
+	call charge_reset
+	popfw
+	jmp egc_report
+1:	cmpb $0, OFF(do_bus)
+	je 1f
+	call bus_probe
+	jnc 1f
+	call charge_reset
+	popfw
+	cmpb $0, OFF(egc_restore_error)
+	je 2f
+	movb $1, OFF(failed)
+	say egc_restore_bad
+	jmp newline
+2:	jmp gdc_error
 1:	popfw
 	pushw %es
 	movw $OFF(charge_save), %di
@@ -207,7 +225,11 @@ charge_restore:
 	say rmw_label
 	movw $OFF(charge_rmw), %si
 	call charge_result
-	jmp newline
+	call newline
+	cmpb $0, OFF(do_bus)
+	je 1f
+	jmp bus_report
+1:	ret
 
 charge_result:
 	movw $4, %cx
@@ -274,8 +296,8 @@ charge_rmw: .space 8
 was_analog: .byte 0
 do_charger: .byte 0
 gate_msg: .ascii "CHG gate=$"
-no_ff2: .ascii "/C needs planar PC-9821, compatible EGC mode and 09A0h.\r\n$"
-gate_bad: .ascii "09A0/EGC check failed, no VRAM writes by /C. gate=$"
+no_ff2: .ascii "/C /B /E need planar PC-9821, compatible EGC mode and 09A0h.\r\n$"
+gate_bad: .ascii "09A0/EGC check failed, no charger transfer. gate=$"
 tdw_label: .ascii " TDW=$"
 rmw_label: .ascii " RMW=$"
 

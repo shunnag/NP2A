@@ -20,6 +20,33 @@ ROOT = Path(__file__).resolve().parents[1]
 BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 DOS = BENCH["TEST"] / "DOS"
 KEEP = b"N98 must preserve this existing DOS file.\r\n"
+EGC_RESULT = "EGC first=C35A rows=694B2ACFBD4413F8 ctrl=2D5A3CA7"
+
+# Host expectations only. /B deliberately reports observations on real machines.
+BUS_RESULTS = [f"BUS {op}={'0000' if op == 'CLR' else '09A0'}FFFFFFFFFFFF00F0FFFF"
+               for op in ("CPU", "FIG", "REP", "XOR", "CLR", "SET")]
+
+
+def check_egc_vectors(program):
+    """Check the table in the assembled COM using display-order pixels."""
+    keys = (0, 0xb6d9, 0x683e, 0xed2a)
+    words = (0x6db1, 0xe539, 0x1e43, 0x971c, 0x02bf, 0x8d64, 0x8abe, 0xc35a,
+             0xc35a, 0xe471, 0xc35a, 0xe471, 0xc35a, 0xe471, 0x12dc, 0x6f30)
+    table = bytearray(struct.pack("<20H", *keys, *words))
+    for key in keys:
+        initial = struct.pack("<16H", *(v ^ key for v in words))
+        plane = bytearray(initial)
+        # A single read supplies only 10 of the required 13 pixels, so
+        # word 7 must retain its seed. Model the three complete copies.
+        for src, sad, dst, dad, width in [(0, 6, 8, 3, 29), (3, 6, 10, 3, 29), (0, 3, 12, 6, 23)]:
+            for pixel in range(width):
+                x, y = 16 * src + sad + pixel, 16 * dst + dad + pixel
+                value = (initial[x // 8] >> (7 - x % 8)) & 1
+                bit = 0x80 >> (y % 8)
+                plane[y // 8] = (plane[y // 8] & ~bit) | (bit if value else 0)
+        table.extend(plane)
+    if program.count(table) != 1:
+        raise ValueError("N98 /E vectors disagree with the pixel copy")
 
 
 def install(disk, hdi, program, arguments, v30=False, collision=False, name=b"N98"):
@@ -272,7 +299,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         short=False):
     disk = clone(directory, source, bus)
     hdi = bus != "fd"
-    args = "/W" if collision else "/W /G /X /L" + (" /P /C" if cpu == "ia32" else "")
+    args = "/W" if collision else "/W /G /X /L" + (" /P /C /E" if cpu == "ia32" else "")
     if not collision:
         args += " /D" if hdi else " /R"
     if readonly is not None:
@@ -318,19 +345,24 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         return
     if readonly is not None:
         invalid = "?" in args
-        unsupported = not invalid and "C" in args.upper() and cpu != "ia32"
+        unsupported = not invalid and any(k in args.upper() for k in "CBE") and cpu != "ia32"
         ok = ("N98:DONE" in r.stdout and r.returncode == int(invalid or unsupported)
               and ("N98:BAD" in r.stdout) == (invalid or unsupported)
               and ("N98:OK" in r.stdout) != (invalid or unsupported)
-              and ("/C needs planar" in r.stdout) == unsupported
+              and ("/C /B /E need planar" in r.stdout) == unsupported
               and ("N98:BEGIN" in r.stdout) != invalid and "FILE " not in r.stdout)
         if not invalid:
             ok &= shift_line in r.stdout
             ok &= (disk_line in r.stdout) == ("D" in args.upper())
             ok &= (floppy_line in r.stdout) == ("R" in args.upper())
-            ok &= ("CHG gate=06" in r.stdout) == ("C" in args.upper() and not unsupported)
+            ok &= ("CHG gate=06" in r.stdout) == (any(k in args.upper() for k in "CB") and not unsupported)
+            buses = [line for line in r.stdout.splitlines() if line.startswith("BUS ")]
+            ok &= buses == (BUS_RESULTS if "B" in args.upper() and not unsupported else [])
+            ok &= ("EGC first=" in r.stdout) == ("E" in args.upper() and not unsupported)
+            if "EGC first=" in r.stdout:
+                ok &= r.stdout.count(EGC_RESULT) == 1
             for label, flags in [("387 rem=", "P"), ("FPU round+add=", "FP"),
-                                 ("WDAT R/X/C/S=", "GXLC"), ("DDA dots=", "L"),
+                                 ("WDAT R/X/C/S=", "GXLCB"), ("DDA dots=", "L"),
                                  ("WMASK word+line=", "X")]:
                 ok &= (label in r.stdout) == any(k in args.upper() for k in flags)
         if not ok or before != BENCH["disk_hash"](disk):
@@ -343,7 +375,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
         return
     expected = [
-        "N98:BEGIN  PC-98 DOS 7 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "N98:BEGIN  PC-98 DOS 8 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
         "ALU product=FFFEA070 DAA+DAS=3458 PUSH SP delta=" + ("0002" if cpu == "v30" else "0000"),
         shift_line,
         "SEEK 16 cross-tag + EOF=OK",
@@ -357,7 +389,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
     ]
     expected.append(disk_line if hdi else floppy_line)
     if cpu == "ia32":
-        expected.extend(["CHG gate=06 TDW=C35AB1B10303F0F0 RMW=425AC35A431AC2DA",
+        expected.extend([EGC_RESULT, "CHG gate=06 TDW=C35AB1B10303F0F0 RMW=425AC35A431AC2DA",
                          "FPU round+add=000200036001",
                          "387 rem=42000100 ext=00190003 scale=00100004",
                          "387 BCD=80123456789012345677 PI low=C234C235"])
@@ -468,6 +500,7 @@ def main():
         name = "G98"
     else:
         program = BENCH["assemble_text"](DOS / "n98.S")
+        check_egc_vectors(program)
         if not 0 < len(program) <= 32768:
             raise ValueError("N98.COM must leave room for buffers and the stack")
         name = "N98"
@@ -555,6 +588,13 @@ def main():
         for cpu, bus, chip, clock, multiplier in cases:
             with tempfile.TemporaryDirectory(dir=tmp) as folder:
                 run(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier, program)
+            # Keep raw bus traces on the 25-line DOS screen. Exercise the
+            # extended transfers and the compatible charger on the same boot.
+            if cpu == "ia32":
+                with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                    run(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier,
+                        program, readonly="/E /B")
+        print(f"{4 * len(media) * len(multipliers)} EGC bus checks left the test disks unchanged")
         for bus in media:
             with tempfile.TemporaryDirectory(dir=tmp) as folder:
                 run(exe, Path(folder), media[bus], "ia32", bus, "7220", "2.5", 8, program, collision=True)
@@ -572,10 +612,10 @@ def main():
         # file. Exercise the historical /F independently of the new /P.
         bus = next(iter(media))
         for cpu in ("ia32", "i286", "v30"):
-            for args in ["", "/g", "/X", "/l", "/c", "/W /?"] + (["/F", "/p"] if cpu == "ia32" else []):
+            for args in ["", "/g", "/X", "/l", "/c", "/e", "/b", "/E /C", "/W /E /B /?"] + (["/F", "/p"] if cpu == "ia32" else []):
                 with tempfile.TemporaryDirectory(dir=tmp) as folder:
                     run(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8, program, readonly=args)
-        print(f"{bus}: 20 option checks left the entire test disk unchanged")
+        print(f"{bus}: 29 option checks left the entire test disk unchanged")
     print(f"{12 * len(media) * len(multipliers)} DOS configurations OK. Guest times are decimal ARTIC ticks.")
 
 
