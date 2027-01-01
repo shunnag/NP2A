@@ -129,7 +129,9 @@ def imports(tmp, apis):
 def desktop_tools(tmp, *, timing=False, display_probe=None):
     apis = DESKTOP_APIS
     if display_probe == "oval":
-        apis = {**apis, "gdi32": {**apis["gdi32"], "ExtCreatePen": 20, "SetROP2": 8}}
+        apis = {**apis, "gdi32": {**apis["gdi32"], "ExtCreatePen": 20, "SetROP2": 8,
+                                 "SetGraphicsMode": 8, "SetArcDirection": 8,
+                                 "SetWorldTransform": 8}}
     if display_probe == "box":
         apis = {**apis, "gdi32": {**apis["gdi32"], "Rectangle": 20,
                                 "Polygon": 12, "Polyline": 12, "SetROP2": 8}}

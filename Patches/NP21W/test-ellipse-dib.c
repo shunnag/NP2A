@@ -1,5 +1,6 @@
 /* Compare an unhooked 32-bit DIB with the visible desktop in Windows 2000.
- * Same sizes and sequence as NP2A-RS's RSOVAL, with a standalone report.
+ * The default reproduces the original 768-ellipse run. Build with
+ * ELLIPSE_TRANSFORMS for the RSOVAL winding and reflected-axis cases.
  * Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -38,21 +39,38 @@ static void release(Image image)
         fail(3);
 }
 
-enum { groups = 8, repeats = 6, stages = groups*repeats*2, shapes = 12, large = 4,
+#ifdef ELLIPSE_TRANSFORMS
+enum { groups = 16, repeats = 24 };
+#else
+enum { groups = 8, repeats = 6 };
+#endif
+enum { stages = groups*repeats*2, shapes = 12, large = 4,
        calls = groups*repeats*(shapes+large) };
 
 static void paint(HDC dc, unsigned stage)
 {
-    unsigned style = (stage/repeats)%groups, split = stage%repeats;
-    static const int widths[groups] = {1, 0, 1, 3, 8, 1, 1, 2};
+    unsigned style = (stage/repeats)%groups, split = stage%6, mode = (stage%repeats)/6;
+    static const int widths[16] = {1, 0, 1, 3, 8, 1, 1, 2, 2, 3, 8, 3, 3, 1, 1, 1};
     unsigned colour = (0xc38531 + split*0x531197) & 0xffffff;
-    HBRUSH brush = style == 6 ? GetStockObject(NULL_BRUSH) : CreateSolidBrush(style == 5 ? colour : 0x235ad6);
-    HPEN pen = CreatePen(style == 2 ? PS_NULL : PS_SOLID, widths[style], colour);
+    int hollow = style == 6 || (style >= 8 && style <= 11) || style == 13;
+    HBRUSH brush = hollow ? GetStockObject(NULL_BRUSH) : CreateSolidBrush(style == 5 ? colour : 0x235ad6);
+    LOGBRUSH solid = {BS_SOLID, colour, 0};
+    HPEN pen = style == 11 || style == 12
+             ? ExtCreatePen(PS_GEOMETRIC|PS_SOLID, widths[style], &solid, 0, NULL)
+             : CreatePen(style == 2 ? PS_NULL : PS_SOLID, widths[style], colour);
     int saved = SaveDC(dc);
     if (!pen || !brush || !saved || !SelectObject(dc,brush) || !SelectObject(dc,pen) ||
         !PatBlt(dc,0,0,width,height,BLACKNESS)) fail(0xd01);
+    if ((style == 13 || style == 14) && !SetROP2(dc,R2_XORPEN)) fail(0xd0b);
     if (split == 2 && !IntersectClipRect(dc,27,13,194,124)) fail(0xd02);
     if (split == 3 && (!ExcludeClipRect(dc,19,9,53,105) || !ExcludeClipRect(dc,94,66,221,99))) fail(0xd03);
+    if (mode == 1 && !SetArcDirection(dc,AD_CLOCKWISE)) fail(0xd0c);
+    if (mode >= 2) {
+        static const XFORM mirror[2] = {
+            {-1,0,0,1,width-1,0}, {1,0,0,-1,0,height-1}
+        };
+        if (!SetGraphicsMode(dc,GM_ADVANCED) || !SetWorldTransform(dc,&mirror[mode-2])) fail(0xd0d);
+    }
     // Leave a guard band between shapes so an erroneous edge cannot
     // be covered by the next fill. Repeat sizes at different origins.
     static const int sizes[shapes][2] = {
@@ -73,10 +91,11 @@ static void paint(HDC dc, unsigned stage)
         if (split == 1) { x += 3; y += 3; }
         if (split == 5) { x -= 18; y -= 11; }
         if (split == 4) { x += 19; y += 20; }
+        if (mode >= 2) { --w; --h; } // GM_ADVANCED includes both edges.
         if (!Ellipse(dc,x,y,x+w,y+h)) fail(0xd04);
     }
     if (!RestoreDC(dc,saved) || !GdiFlush() || !DeleteObject(pen) ||
-        (style != 6 && !DeleteObject(brush))) fail(0xd05);
+        (!hollow && !DeleteObject(brush))) fail(0xd05);
 }
 
 void start(void)
@@ -114,7 +133,7 @@ void start(void)
     if (!ReleaseDC(window,display) || !DestroyWindow(window)) fail(8);
     char msg[256];
     wsprintfA(msg, "%u ellipses / %u pixels\r\nDIB %08lx / screen %08lx\r\n"
-                  "%u different pixels / group mask %04x",
+                  "%u different pixels / group mask %08x",
               calls, width*height*stages, reference, screen, wrong, failed);
     MessageBoxA(NULL, msg, "Ellipse comparison", MB_OK | MB_SETFOREGROUND |
                 (wrong ? MB_ICONERROR : MB_ICONINFORMATION));

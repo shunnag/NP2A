@@ -8,12 +8,13 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.52 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.52 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.143 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.144 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
+DDI 9 版 0.8.144 では、[反転した楕円](windows2000-effects.md#反転した楕円の輪郭)の輪郭がずれる問題を修正しました。
 DDI 9 版 0.8.143 では、Glide 3 で[補助バッファの一部を読み書き](glide-windows.md#glide-3-の補助バッファの読み書き)するときの転送量を減らしました。
 DDI 9 版 0.8.142 では、Direct3D 9 の [D15S1 と D24X4S4 で影を描画](windows2000-dx9.md#ステンシル付きの深度テクスチャ)できます。
 DDI 9 版 0.8.141 では、Glide 3 の[深度や色と深度の同時書き込み](glide-windows.md#32-ビット画面の直接書き込み)でも、同じ値を書いた回数を数えます。

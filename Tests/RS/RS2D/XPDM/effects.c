@@ -194,13 +194,23 @@ typedef POINTL POINTFIX;
 typedef struct { ULONG flags, count; POINTFIX *pptfx; } PATHDATA;
 enum { PD_BEGINSUBPATH = 1, PD_ENDSUBPATH = 2, PD_RESETSTYLE = 4, PD_CLOSEFIGURE = 8 };
 static PATHDATA record;
-static BOOL enumerated, extra_record;
+static BOOL enumerated, extra_record, split_record;
+static unsigned contour_variant;
 static void PATHOBJ_vEnumStart(PATHOBJ *p) { assert(!lock && p); enumerated = FALSE; }
 static BOOL PATHOBJ_bEnum(PATHOBJ *p, PATHDATA *data)
 {
-    assert(!lock && p && !enumerated);
-    enumerated = TRUE;
+    assert(!lock && p);
     *data = record;
+    if (split_record) {
+        assert(record.count == 4 && record.pptfx);
+        data->count = 2;
+        data->flags = enumerated ? PD_ENDSUBPATH | PD_CLOSEFIGURE : PD_BEGINSUBPATH;
+        if (enumerated) data->pptfx += 2;
+        enumerated = !enumerated;
+        return enumerated;
+    }
+    assert(!enumerated);
+    enumerated = TRUE;
     return extra_record;
 }
 static void PATHOBJ_vGetBounds(PATHOBJ *p, RECTFX *r) { *r = p->box; }
@@ -457,11 +467,26 @@ static void check_oval(int x, int y, int w, int h, int kind, ULONG complexity, i
     BRUSHOBJ brush = {kind == 1 ? pen.iSolidColor : 0};
     if (kind == 2 && !pen.iSolidColor) brush.iSolidColor = 1;
     PATHOBJ path = {PO_ELLIPSE, 4, {16*x,16*y,16*(x+w-1)+1,16*(y+h-1)+1}};
+    // Supply the points for this call only. Never borrow storage
+    // from an earlier rectangle or keep it across a translation.
+    LONG l = 16*x, t = 16*y, r = l+16*(w-1), b = t+16*(h-1);
+    POINTFIX points[] = {{l,(t+b)/2}, {(l+r)/2,t}, {r,(t+b)/2}, {(l+r)/2,b}};
+    record = (PATHDATA){PD_BEGINSUBPATH|PD_ENDSUBPATH|PD_CLOSEFIGURE,4,points};
+    if (contour_variant == 1) points[3].x++;
+    if (contour_variant == 2) {
+        POINTFIX tmp = points[1]; points[1] = points[3]; points[3] = tmp;
+    }
+    if (contour_variant == 3) record.pptfx = NULL;
+    if (contour_variant == 4) record.count = OV_POINTS+1;
+    if (contour_variant == 5) record.flags &= ~PD_CLOSEFIGURE;
+    if (contour_variant == 6) points[1].y--;
     if (cubic) { path.fl |= PO_BEZIERS; path.cCurves = 5; }
     LINEATTRS attrs = {0,{1}};
     BOOL result = kind == 3 ? DrvFillPath(&screen,&path,&clip,&brush,NULL,0xd0d,1) :
                   kind ? DrvStrokeAndFillPath(&screen,&path,&clip,NULL,&pen,&attrs,&brush,NULL,0xd0d,1)
                        : DrvStrokePath(&screen,&path,&clip,NULL,&pen,NULL,&attrs,0xd0d);
+    assert(!enumerated);
+    record = (PATHDATA){0};
     if (requests != packets || !!result != expect)
         fprintf(stderr, "ellipse (%d,%d) %dx%d, kind %d, clip %u, error %d, packets %d, result %d\n",
                 x,y,w,h,kind,complexity,invalid,requests,result);
@@ -543,6 +568,7 @@ static void boxes(void)
     assert(device.output_calls.accepted == total && device.output_calls.declined == 4);
     #undef MISS
     #undef STROKE
+    record = (PATHDATA){0};
     printf("NT5 rectangle strokes: %u pixels, both windings, clips, rollback and old hosts OK\n", total*W*H);
 }
 
@@ -574,6 +600,16 @@ static void ovals(void)
         check_oval(6,5,31,20,k,DC_COMPLEX,1,1);
         assert(sampled == n+1);
     }
+    // A record boundary can move without changing the shape. The
+    // last point can differ by just 1/16, or the winding can change.
+    split_record = TRUE;
+    check_oval(3,4,31,20,0,DC_TRIVIAL,1,1);
+    for (contour_variant = 1; contour_variant <= 2; ++contour_variant)
+        check_oval(3,4,31,20,0,DC_TRIVIAL,0,0);
+    split_record = FALSE;
+    for (contour_variant = 3; contour_variant <= 6; ++contour_variant)
+        check_oval(3,4,31,20,0,DC_TRIVIAL,0,0);
+    contour_variant = 0;
     // A fill with both flags may also prepare the contour for a
     // subsequent geometric stroke. Leave it to GDI, even on a repeat.
     int n = sampled;
@@ -610,8 +646,8 @@ static void ovals(void)
     device.effects = true;
     regs[reg] ^= ND2_FEATURE_TAG7;
     check_oval(5,5,31,20,2,0,0,0);
-    assert(device.gdi_calls[9].accepted == 20 && device.gdi_calls[9].declined == 8);
-    puts("NT5 ellipse rows: 6144000 pixels, 4 styles, cubic fallback, late errors and unlocked fallback OK");
+    assert(device.gdi_calls[9].accepted == 21 && device.gdi_calls[9].declined == 8);
+    puts("NT5 ellipse rows: 6451200 pixels, 4 styles, ordered points, split paths, cubic fallback, late errors and unlocked fallback OK");
 }
 
 int main(void)

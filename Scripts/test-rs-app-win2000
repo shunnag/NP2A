@@ -422,7 +422,7 @@ GDI_PROBES = {
     "scale": (0x52535343, 1024, 8, "SCALE", "clipped and overlapping stretches"),
     "lines": (0x52534c4e, 2048, 18, "EFFECTS", "integer lines in eight directions and split clips"),
     "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
-    "oval": (0x52534f56, 1536, 192, "EFFECTS", "GDI ellipses, pen widths and split clips"),
+    "oval": (0x52534f56, 6144, 768, "EFFECTS", "GDI ellipses, mirrored axes, pen widths and clips"),
     "box": (0x52534258, 1152, 96, "EFFECTS", "GDI rectangles, polygons and split clips"),
 }
 
@@ -562,14 +562,19 @@ def gdi_result(rows, probe):
                 f"Missing or incomplete {name} result strip")
         words[bit//32] |= (ink[0] & 1) << (bit%32)
     magic, operations, checked, elapsed, fingerprint, checksum = words
-    require((magic, operations, checked) == (tag, calls, width*height*checks),
-            f"Unexpected {name} record")
     value = 2166136261
     for row in parts[:height]:
         for i in range(0, len(row), 3):
             pixel = int.from_bytes(row[i:i+3], "little")
             value = ((value ^ pixel)*16777619) & 0xffffffff
     require(value == checksum, f"Visible {name} image differs from the guest readback")
+    # win32-shapes.h reports the mismatch count and a bit per failing
+    # group instead of the usual operation and pixel counts.
+    if magic == 0x4552524f and probe in ("oval", "box"):
+        raise SystemExit(f"{name} differs from the Windows DIB at {operations:,} pixels "
+                         f"(group mask 0x{checked:08x})")
+    require((magic, operations, checked) == (tag, calls, width*height*checks),
+            f"Unexpected {name} record")
     return operations, checked, elapsed, fingerprint, checksum
 
 

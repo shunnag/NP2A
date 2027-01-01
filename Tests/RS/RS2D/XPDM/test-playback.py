@@ -151,12 +151,27 @@ def check_gdi(probe, tag, calls, checks):
             checksum = ((checksum ^ color)*16777619) & 0xffffffff
             k = 3*(16+x)
             rows[16+y][k:k+3] = color.to_bytes(3, "little")
+    def record(*words):
+        for bit in range(32*len(words)):
+            ink = 255*((words[bit//32] >> (bit%32)) & 1)
+            k = 3*(16+bit)
+            rows[-2][k:k+3] = bytes([ink])*3
+            rows[-1][k:k+3] = bytes([255-ink])*3
+
+    if probe in ("oval", "box"):
+        for corrupt in (False, True):
+            record(0x4552524f, 1751, 0x80638063, 235, 0x31dedbad, checksum ^ corrupt)
+            try:
+                app["gdi_result"](iter(rows), probe)
+            except SystemExit as error:
+                if corrupt:
+                    assert "guest readback" in str(error)
+                else:
+                    assert "1,751 pixels" in str(error) and "0x80638063" in str(error)
+            else:
+                raise AssertionError("accepted GDI comparison failure")
     words = (tag, calls, w*h*checks, 235, 0x31dedbad, checksum)
-    for bit in range(32*len(words)):
-        ink = 255*((words[bit//32] >> (bit%32)) & 1)
-        k = 3*(16+bit)
-        rows[-2][k:k+3] = bytes([ink])*3
-        rows[-1][k:k+3] = bytes([255-ink])*3
+    record(*words)
     assert app["gdi_result"](iter(rows), probe) == words[1:]
     for row, x, pair in ((16, 16, False), (16+h-1, 16+w-1, False),
                          (-1, 16, False), (-2, 16, True), (-2, 16+32, True),
@@ -178,7 +193,7 @@ check_gdi("fx", 0x52534658, 1024, 8)
 check_gdi("scale", 0x52535343, 1024, 8)
 check_gdi("lines", 0x52534c4e, 2048, 18)
 check_gdi("index", 0x52534958, 512, 121)
-check_gdi("oval", 0x52534f56, 1536, 192)
+check_gdi("oval", 0x52534f56, 6144, 768)
 check_gdi("box", 0x52534258, 1152, 96)
 
 limits = {}

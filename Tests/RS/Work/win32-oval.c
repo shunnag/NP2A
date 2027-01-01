@@ -5,15 +5,18 @@
 typedef struct { unsigned style, colour, hatch; } PenBrush;
 API void *ExtCreatePen(unsigned, unsigned, const PenBrush *, unsigned, const unsigned *);
 API int SetROP2(void *, int);
+API int SetGraphicsMode(void *, int);
+API int SetArcDirection(void *, int);
+API int SetWorldTransform(void *, const float *);
 
-enum { groups = 16, repeats = 6, stages = groups*repeats*2, shapes = 12, large = 4,
+enum { groups = 16, repeats = 24, stages = groups*repeats*2, shapes = 12, large = 4,
        calls = groups*repeats*(shapes+large) };
 
 _Static_assert(stages / repeats <= 32, "one bit per failing style and size group");
 
 static void paint(void *dc, unsigned stage)
 {
-    unsigned style = (stage/repeats)%groups, split = stage%repeats;
+    unsigned style = (stage/repeats)%groups, split = stage%6, mode = (stage%repeats)/6;
     static const int widths[groups] = {1, 0, 1, 3, 8, 1, 1, 2, 2, 3, 8, 3, 3, 1, 1, 1};
     unsigned colour = (0xc38531 + split*0x531197) & 0xffffff;
     // Revisit the same bounds with a hollow brush, a geometric pen,
@@ -30,6 +33,15 @@ static void paint(void *dc, unsigned stage)
     if ((style == 13 || style == 14) && !SetROP2(dc,7)) fail(0xd0b);
     if (split == 2 && !IntersectClipRect(dc,27,13,194,124)) fail(0xd02);
     if (split == 3 && (!ExcludeClipRect(dc,19,9,53,105) || !ExcludeClipRect(dc,94,66,221,99))) fail(0xd03);
+    // Keep the window clip fixed in device space. Reuse the bounds
+    // first with a different path direction, then with mirrored axes.
+    if (mode == 1 && !SetArcDirection(dc,2)) fail(0xd0c);
+    if (mode >= 2) {
+        static const float mirror[2][6] = {
+            {-1,0,0,1,width-1,0}, {1,0,0,-1,0,height-1}
+        };
+        if (!SetGraphicsMode(dc,2) || !SetWorldTransform(dc,mirror[mode-2])) fail(0xd0d);
+    }
     // Leave a guard band between shapes so an erroneous edge cannot
     // be covered by the next fill. Repeat sizes at different origins.
     static const int sizes[shapes][2] = {
@@ -50,6 +62,8 @@ static void paint(void *dc, unsigned stage)
         if (split == 1) { x += 3; y += 3; }
         if (split == 5) { x -= 18; y -= 11; }
         if (split == 4) { x += 19; y += 20; }
+        // GM_ADVANCED includes both edges.
+        if (mode >= 2) { --w; --h; }
         if (!Ellipse(dc,x,y,x+w,y+h)) fail(0xd04);
     }
     if (!RestoreDC(dc,saved) || !GdiFlush() || !DeleteObject(pen) ||

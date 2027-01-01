@@ -1,12 +1,14 @@
 /* RS-GPU DDI 9. Reuse GDI's own rasterization of a solid cosmetic
  * ellipse under integer translation. Keep no GDI pointers or colors
  * between calls. Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
-enum { OV_LIMIT = 512, OV_SLOTS = 32, OV_ROWS = 9 };
+enum { OV_LIMIT = 512, OV_SLOTS = 32, OV_ROWS = 9, OV_POINTS = 128 };
 enum { OV_EMPTY, OV_SEEN, OV_BUSY, OV_READY, OV_REJECTED };
 typedef struct { USHORT a, b, c, d; } Scan;
 _Static_assert(sizeof(Scan) == 8, "RS-GPU scanline ABI");
+typedef struct { ULONG count, xy[OV_POINTS]; } Contour;
 typedef struct {
     ULONG state, width, height, kind, flags, curves, options;
+    Contour contour;
     Scan rows[OV_LIMIT];
 } Outline;
 static Outline outlines[OV_SLOTS];
@@ -105,17 +107,60 @@ static BOOL sample_outline(const Stroke *s, Outline *o, LONG x, LONG y, HSURF su
     return ok;
 }
 
+// Two ellipses can share their bounds and curve count but traverse
+// different flattened segments. Preserve their order and all 28.4 bits.
+// Do not retain a pointer into GDI, even for the first observation.
+static BOOL oval_contour(PATHOBJ *path, const RECTFX *box, Contour *key)
+{
+    PATHDATA data;
+    BOOL more, ok = TRUE;
+    key->count = 0;
+    PATHOBJ_vEnumStart(path);
+    do {
+        // The final record is returned together with FALSE.
+        more = PATHOBJ_bEnum(path, &data);
+        ULONG flags = (key->count ? 0 : PD_BEGINSUBPATH) |
+                      (more ? 0 : PD_ENDSUBPATH | PD_CLOSEFIGURE);
+        if ((data.flags & ~PD_RESETSTYLE) != flags || !data.pptfx ||
+            !data.count || data.count > OV_POINTS - key->count) {
+            ok = FALSE;
+            break;
+        }
+        for (ULONG i = 0; i < data.count; ++i) {
+            POINTFIX p = data.pptfx[i];
+            ULONG dx = (ULONG)p.x - (ULONG)box->xLeft;
+            ULONG dy = (ULONG)p.y - (ULONG)box->yTop;
+            if (dx >= OV_LIMIT*16 || dy >= OV_LIMIT*16) {
+                ok = FALSE;
+                break;
+            }
+            key->xy[key->count++] = dx | (dy << 16);
+        }
+    } while (ok && more);
+    PATHOBJ_vEnumStart(path);
+    return ok && key->count >= 3;
+}
+
+static BOOL same_contour(const Contour *a, const Contour *b)
+{
+    if (a->count != b->count) return FALSE;
+    for (ULONG i = 0; i < a->count; ++i)
+        if (a->xy[i] != b->xy[i]) return FALSE;
+    return TRUE;
+}
+
 /* Called with the packet lock. First sight only records a key so that
  * animation changing size every frame does not allocate a bitmap per
  * path. A busy slot belongs to the sampling thread until publication. */
-static Outline *find_outline(const Stroke *s, ULONG w, ULONG h)
+static Outline *find_outline(const Stroke *s, ULONG w, ULONG h, const Contour *key)
 {
     ULONG kind = s->fillOnly ? 3 : !s->fill ? 0 :
                  s->pen->iSolidColor == s->fill->iSolidColor ? 1 : 2;
     for (unsigned i = 0; i < OV_SLOTS; ++i) {
         Outline *o = &outlines[i];
         if (o->state && o->width == w && o->height == h && o->kind == kind &&
-            o->flags == s->path->fl && o->curves == s->path->cCurves && o->options == s->options)
+            o->flags == s->path->fl && o->curves == s->path->cCurves && o->options == s->options &&
+            same_contour(&o->contour, key))
             return o;
     }
     for (unsigned i = 0; i < OV_SLOTS; ++i) {
@@ -128,6 +173,8 @@ static Outline *find_outline(const Stroke *s, ULONG w, ULONG h)
         o->flags = s->path->fl;
         o->curves = s->path->cCurves;
         o->options = s->options;
+        o->contour.count = key->count;
+        for (ULONG j = 0; j < key->count; ++j) o->contour.xy[j] = key->xy[j];
         break;
     }
     return NULL;
@@ -155,6 +202,8 @@ static BOOL try_oval(const Stroke *s)
     LONG x = box.xLeft / 16, y = box.yTop / 16;
     LONG w = (box.xRight - 1) / 16 + 1 - x, h = (box.yBottom - 1) / 16 + 1 - y;
     if (w < 3 || h < 3 || w > OV_LIMIT || h > OV_LIMIT) return FALSE;
+    Contour key;
+    if (!oval_contour(s->path, &box, &key)) return FALSE;
     BOOL full = x > 0 && y > 0 && x+w < XRES && y+h < YRES;
     if (s->clip && s->clip->iDComplexity != DC_TRIVIAL) {
         RECTL r = s->clip->rclBounds;
@@ -168,7 +217,7 @@ static BOOL try_oval(const Stroke *s)
         EngReleaseSemaphore(lock);
         return FALSE;
     }
-    Outline *o = find_outline(s, w, h);
+    Outline *o = find_outline(s, w, h, &key);
     if (o && o->state == OV_SEEN && full) {
         o->state = OV_BUSY;
         HSURF surface = primary->oval_bitmap;

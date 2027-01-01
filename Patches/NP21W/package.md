@@ -18,7 +18,7 @@ python3 Patches/NP21W/test-ellipse.py "$src" --sanitize
 ```
 
 - ROMの試験は模擬データを使います。短い読み込み、メモリの確保失敗、正常な読み込みを比較できます。
-- 楕円の差分は精度を優先して Windows 2000 の描画を使います。従来の高速な近似計算を使う場合は、この差分だけを外すか `NPDISP_W2K_ENABLE_HOST_ELLIPSE=1` を定義します。画面の比較には `test-ellipse-dib.c` を使えます。
+- 楕円の差分は精度を優先して Windows 2000 の描画を使います。従来の高速な近似計算を使う場合は、この差分だけを外すか `NPDISP_W2K_ENABLE_HOST_ELLIPSE=1` を定義します。画面の比較には `test-ellipse-dib.c` を使えます。コンパイル時に `-DELLIPSE_TRANSFORMS` を追加すると向きや反転も比較します。
 - β8の太い矩形と命令再開の試験は、それぞれ `test-geometric.py` と `test-resume.py` です。
 - NP21本体の差分をまとめてコンパイルする場合は、LLVM-MinGWを用意して `test-win-objects.py "$src" --bin /path/to/llvm-mingw/bin` をPython 3で実行します。マウス関係の4件には別の試験があります。
 - NP2 x64の80286向け変更は `test-i286-lock.py` で確認します。`--bin /path/to/llvm-mingw/bin` を追加すると、実際の2つのソースファイルを修正前後でコンパイルします。
