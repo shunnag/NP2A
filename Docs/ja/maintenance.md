@@ -116,6 +116,7 @@ PC-9801とPC-9821のそれぞれで既定の設定、GM、GS（SC-88）、XG、X
 
 ```sh
 Scripts/patch-upstream --check
+Scripts/test-patch-order
 Scripts/test-ymfm
 Scripts/test-fmgen
 Scripts/check-upstream-sources
@@ -138,6 +139,7 @@ swift test
 | 検査 | 差があったら確認する場所 |
 | --- | --- |
 | `patch-upstream` | [パッチ一覧と適用手順](../../Patches/NP2kai/README.md)、`Package.swift`の`NP2A-PATCHED-SOURCES`、パッチ適用済みコピー |
+| `test-patch-order` | [解説の書式](../../Patches/NP2kai/README.md#解説の書式)と[適用順](../../Patches/NP2kai/review.md)。`--notes-only` なら、サブモジュールを取得せずに解説、リンク、試験表を確認できます。 |
 | `check-upstream-sources` | 上流のCMakeと[Package.swift](../../Package.swift)のソース・定義、[除外理由](../../Scripts/upstream-exclusions.txt)、`NP2KAI_GIT_HASH`、アプリの上流バージョン |
 | `gen-core-api` | C APIの定義と生成された関数テーブル |
 | `port-contract` | 移植層が提供する機能の一覧。[IA-32](../port-contract.txt)と[i286](../port-contract-i286.txt)を`--check`なしで再生成し、差分を確認 |

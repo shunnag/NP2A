@@ -26,7 +26,18 @@ def git(cwd, *args, check=True):
     return subprocess.run(["git", "-C", cwd, *args], check=check, stdout=subprocess.PIPE)
 
 
-def check_index(files):
+def read_note(note):
+    require(note.is_file() and not note.is_symlink(), f"Missing note: {note.name}")
+    lines = note.read_text(encoding="utf-8").splitlines()
+    require(len(lines) == 7 and not lines[1] and not lines[5] and lines[0].startswith("# "),
+            f"Check title and layout in {note.name}")
+    for label, line in zip(("効果", "変更点", "確認"), lines[2:5]):
+        require(re.fullmatch(rf"- \*\*{label}\*\*　[^\s。][^。]*。", line),
+                f"Expected one sentence for {label} in {note.name}")
+    return lines[0], lines[6]
+
+
+def check_index(files, sections):
     index = (SERIES / "README.md").read_text(encoding="utf-8")
     listing = index.partition("## パッチ一覧\n")[2].partition("\n## ")[0]
     kinds = set(re.findall(r"^- \*\*([^*\n]+)\*\* ", listing, re.M))
@@ -36,17 +47,6 @@ def check_index(files):
     require([row[0] for row in rows] == sorted(files),
             "Check active patch numbers, order, note links and columns in Patches/NP2kai/README.md")
 
-    # Link to the section that actually contains this patch. GitHub drops
-    # punctuation such as the middle dot from the Japanese heading IDs.
-    sections = {}
-    anchor = ""
-    for line in (SERIES / "review.md").read_text(encoding="utf-8").splitlines():
-        if line.startswith("## "):
-            anchor = re.sub(r"[^\w-]", "", line[3:].lower().replace(" ", "-"))
-        match = re.match(r"^\| \[(\d{4})\]\(", line)
-        if match:
-            sections[match[1]] = anchor
-
     expected = {p.with_suffix(".md") for p in files.values()}
     extra = sorted(p.name for p in SERIES.glob("[0-9][0-9][0-9][0-9]-*.md") if p not in expected)
     require(not extra, f"Notes without active patches: {extra}")
@@ -55,42 +55,48 @@ def check_index(files):
         note = patch.with_suffix(".md")
         require(patch.name == name and link == note.name, f"Check patch and note links for {number}")
         require(kind in kinds, f"Unknown patch type for {number}: {kind}")
-        require(sections.get(number), f"Missing review section for {number}")
-        require(note.is_file() and not note.is_symlink(), f"Missing note: {note.name}")
-        lines = note.read_text(encoding="utf-8").splitlines()
-        require(len(lines) == 7 and not lines[1] and not lines[5] and
-                re.fullmatch(rf"# {number} \S.*（{re.escape(kind)}）", lines[0]),
-                f"Check title, type and layout in {note.name}")
-        for label, line in zip(("効果", "変更点", "確認"), lines[2:5]):
-            require(re.fullmatch(rf"- \*\*{label}\*\*　\S.*。", line), f"Check {label} in {note.name}")
-        require(lines[6] == f"[差分]({name}) · [適用順と試験](review.md#{sections[number]}) · [一覧](README.md#パッチ一覧)",
+        title, links = read_note(note)
+        require(re.fullmatch(rf"# {number} \S.*（{re.escape(kind)}）", title),
+                f"Check title and type in {note.name}")
+        require(links == f"[差分]({name}) · [適用順と試験](review.md#{sections[number]}) · [一覧](README.md#パッチ一覧)",
                 f"Check return links in {note.name}")
 
     # Retired and build-only diffs have no active row or review sequence.
     for patch in SERIES.glob("*/*.patch"):
         note = patch.with_suffix(".md")
-        require(note.is_file() and f"[解説]({note.relative_to(SERIES)})" in index and
-                f"[差分]({patch.name})" in note.read_text(encoding="utf-8"), f"Check links for {patch.name}")
+        _, links = read_note(note)
+        require(f"]({patch.relative_to(SERIES)})" in index and f"[解説]({note.relative_to(SERIES)})" in index
+                and links.startswith(f"[差分]({patch.name}) · ") and links.endswith(" · [一覧](../README.md#パッチ一覧)"),
+                f"Check links for {patch.name}")
 
 
-def read_order(files):
+def read_order(files, *, check_revision):
     guide = (SERIES / "review.md").read_text(encoding="utf-8")
-    base = git(VENDOR, "rev-parse", "HEAD").stdout.decode().strip()
-    require(f"`{base}`" in guide, "Check the NP2kai revision in review.md")
-    pairs = re.findall(r"^\| \[(\d{4})\]\(([^)]+)\) \| ([0-9 ]+|—) \| ([^|\n]+) \|$", guide, re.M)
-    rows = {}
-    for number, name, first, note in pairs:
-        require(number in files and files[number].name == name, f"Check link for {number}")
-        require(number not in rows and note.strip(), f"Duplicate or incomplete {number}")
+    if check_revision:
+        base = git(VENDOR, "rev-parse", "HEAD").stdout.decode().strip()
+        require(f"`{base}`" in guide, "Check the NP2kai revision in review.md")
+    rows, sections = {}, {}
+    anchor = ""
+    for line in guide.splitlines():
+        # GitHub drops punctuation such as the middle dot from heading IDs.
+        if line.startswith("## "):
+            anchor = re.sub(r"[^\w-]", "", line[3:].lower().replace(" ", "-"))
+        pair = re.fullmatch(r"\| \[(\d{4})\]\(([^)]+)\) \| ([0-9 ]+|—) \| ([^|\n]+) \|", line)
+        if not pair:
+            continue
+        number, name, first, note = pair.groups()
+        require(number in files and files[number].name == name, f"Check review link for {number}")
+        require(anchor and number not in rows and note.strip(), f"Duplicate or incomplete {number}")
         before = first.split() if first != "—" else []
         require(before == sorted(set(before)) and all(p in files and p < number for p in before),
                 f"Check predecessors of {number}")
         if "-rs-" not in name:
             require(all("-rs-" not in files[p].name for p in before), f"RS dependency for {number}")
         rows[number] = before
+        sections[number] = anchor
     missing = sorted(files.keys() - rows.keys())
     require(not missing, f"Missing patch review rows: {missing}")
-    return rows
+    return rows, sections
 
 
 def targets(path):
@@ -124,20 +130,20 @@ def check(work, files, paths, original, keys, *, row=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("numbers", metavar="NNNN", nargs="*", help="test specific rows, e.g. 0146 0148")
-    parser.add_argument("--notes-only", action="store_true", help="check the patch index and notes without Git")
+    parser.add_argument("--notes-only", action="store_true", help="check notes, links and review rows without Git")
     args = parser.parse_args()
     for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         os.environ.pop(name, None)
     ordered = sorted(SERIES.glob("*.patch"))
     files = {p.name[:4]: p for p in ordered}
     require(files and len(files) == len(ordered), "Missing or duplicate NP2kai patch numbers")
-    check_index(files)
+    rows, sections = read_order(files, check_revision=not args.notes_only)
+    check_index(files, sections)
     if args.notes_only:
         if args.numbers:
             parser.error("--notes-only checks all active patches, omit the numbers")
         print(f"NP2kai: {len(files)} patch notes and links OK")
         return
-    rows = read_order(files)
     wanted = args.numbers or list(files)
     require(set(wanted) <= files.keys(), "Expected active four-digit patch numbers")
     paths = {k: targets(p) for k, p in files.items()}
