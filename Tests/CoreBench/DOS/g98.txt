@@ -1,4 +1,4 @@
-G98 2   PC-9800 DOS 画面検査
+G98 3   PC-9800 DOS 画面検査
 Copyright (c) 2027 shunnag  MIT License
 
 80 桁の標準テキスト DOS から起動してください。
@@ -10,40 +10,52 @@ Copyright (c) 2027 shunnag  MIT License
   G98          説明のみ
   G98 /V       直線の検査。キーを押すと結果を表示
   G98 /V2      枠、円弧、文字と塗りつぶしの検査。キーで戻ります
+  G98 /V3      128 ワードの行幅と折り返し。キーで戻ります
   G98 /A       /V の図で短時間表示した後、自動で結果を表示
   G98 /A2      /V2 の図で短時間表示した後、自動で結果を表示
+  G98 /A3      /V3 の図で短時間表示した後、自動で結果を表示
   G98 /A > LOG.TXT    DOS で結果を保存 (同名ファイルは上書き)
 
 左は CPU が描いた基準図、右は GDC で描いた図です。
 直線の検査では放射線が八角形から突き抜けないかを見ます。
 2 枚目では中央の 98 が白くつぶれないか、輪や四隅の小さい円に
 欠けがないか、左右の縞や模様が同じかを確認してください。
-上下の帯、目盛、縞と文字は CPU による固定の検査用パターンです。
-下段の数字は白黒の縞の幅をドットで表します。
+1、2 枚目の下段の数字は白黒の縞の幅をドットで表します。
+3 枚目は左右に山と太陽がある 128 行の図が縦に 3 回並び、最後に
+16 行の青い見出しが残ります。全面が青なら表示の行送りが異常です。
+3 枚目は各面の 32 KiB 全体を使います。表示中は PITCH を 128 に
+設定し、終了時に BIOS の標準行幅に戻します。同期は変更しません。
 
 正常時は以下の値と diff bytes=0000、G98:OK が出ます。
   /V  /A    B/R/G sums=D65D5757D371
   /V2 /A2   B/R/G sums=8049E35970D5
-sums は各プレーン 32000 バイトの簡易検査値です。diff bytes は
-左右の 288 x 208 ドットで値が異なったバイト数です。差があると
-右側の最初の番地と左右の値を表示します。表示のみの乱れは
-検査値に出ないので、目視でも確認してください。
+  /V3 /A3   B/R/G sums=20896EB39F79  (GDC 2.5 MHz)
+  /V3 /A3   B/R/G sums=F2A122BCA8D4  (GDC 5 MHz)
+sums は各面 32000 バイト、3 枚目は 32768 バイトの簡易検査値です。
+diff bytes は左右の 288 x 208 ドット (3 枚目は先頭の 288 x 82)
+で値が異なったバイト数です。差があると、右側の最初の番地と
+左右の値を表示します。表示のみの乱れは検査値に出ないので、
+目視でも確認してください。
 
 数値は 16 進数。t は ARTIC (307200 Hz) の経過値です。計時できない
 場合は N/A です。CPU software は左図の計算と描画、CPU bitmap load
 は作成済みの左図の転送、GDC は右図の命令送信と完了待ちの時間です。
-初期化や検査自体の時間は含みません。異なる処理の速度比に注意。
+背景や比較、5 MHz 用の並べ替えは計時しません。処理内容に注意。
 正常終了 0、不一致や時間切れ 1、引数やメモリ不足 2。
 比較時は機種名、CPU、GDC と周波数、DOS、オプション、結果全文と
 写真があると、メモリの差と表示の差を区別できます。
 
 Run G98 /V from standard PC-98 text DOS. Press any key to return.
-Use /V2 for arcs, frames and tiles. /A and /A2 return automatically.
-Both tests overwrite graphics page 0, select
+Use /V2 for arcs, frames and tiles. /V3 checks a 128-word stride.
+/A, /A2 and /A3 return automatically. All three tests overwrite
+graphics page 0, select
 640 x 400 digital colour and change palette and drawing settings.
 The old picture and settings are not restored. G98 writes no files.
 Compare the CPU and GDC panels, especially the ends of the spokes.
 On /V2 both panels should show 98. The CPU loads a prepared bitmap.
+On /V3 look for three 128-line bands of mountains and a final 16-line
+header. This chart uses all 32 KiB of each plane. Expect the same
+picture at both rates. The 5 MHz layout needs a copy after timing.
 Check the visible picture even when all three VRAM sums agree.
 Times are hexadecimal 307200 Hz ARTIC ticks, including the command
 and busy waits on the GDC side. For details see

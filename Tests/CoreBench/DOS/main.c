@@ -38,10 +38,13 @@ static int read_screen(const np2a_core_api *api, char *text)
 /* The caller compares raw memory, the actual scanout and two times within
  * the same still image. Do not use the core's palette to build a reference. */
 static int capture(const np2a_core_api *api, const np2a_framebuffer *fb,
-                   const char *path, bool repeat)
+                   const char *path, bool repeat, bool wide)
 {
-	static uint8_t image[3 * 32000 + 400 * 640 * 3];
+	static uint8_t image[3 * 32768 + 400 * 640 * 3];
 	static uint8_t first[sizeof(image)];
+	static size_t first_size;
+	const size_t plane = wide ? 32768 : 32000;
+	const size_t size = 3 * plane + 400 * 640 * 3;
 	if (!fb->pixels || fb->format != NP2A_PIXEL_FORMAT_BGRX8888 ||
 	    fb->width != 640 || fb->height != 400 || fb->bytes_per_row < 640 * 4) {
 		fprintf(stderr, "Unexpected display: %d x %d, stride %d, format %d\n",
@@ -50,8 +53,8 @@ static int capture(const np2a_core_api *api, const np2a_framebuffer *fb,
 	}
 	uint8_t *out = image;
 	for (unsigned p = 0; p < 3; ++p) {
-		CHECK(api->debug_read_memory(0xa8000 + p * 0x8000, out, 32000));
-		out += 32000;
+		CHECK(api->debug_read_memory(0xa8000 + p * 0x8000, out, plane));
+		out += plane;
 	}
 	for (int y = 0; y < 400; ++y) {
 		const uint8_t *row = fb->pixels + y * fb->bytes_per_row;
@@ -62,17 +65,18 @@ static int capture(const np2a_core_api *api, const np2a_framebuffer *fb,
 		}
 	}
 	if (!repeat) {
-		memcpy(first, image, sizeof(image));
+		memcpy(first, image, size);
+		first_size = size;
 		return 0;
 	}
-	if (memcmp(first, image, sizeof(image))) {
+	if (first_size != size || memcmp(first, image, size)) {
 		fprintf(stderr, "The test card changed between frames\n");
 		return 1;
 	}
 	FILE *f = fopen(path, "wbx");
 	if (!f) return 1;
-	size_t n = fwrite(image, 1, sizeof(image), f);
-	return fclose(f) != 0 || n != sizeof(image);
+	size_t n = fwrite(image, 1, size, f);
+	return fclose(f) != 0 || n != size;
 }
 
 int main(int argc, char **argv)
@@ -131,7 +135,7 @@ int main(int argc, char **argv)
 			if (!ready) ready = i;
 			if (i == ready + 8 || i == ready + 16) {
 				captured = (i == ready + 16);
-				if (capture(api, &fb, chart, captured)) return 1;
+				if (capture(api, &fb, chart, captured, strstr(text, "G98:READY 32K") != NULL)) return 1;
 			}
 		}
 		if (interactive && ready) {

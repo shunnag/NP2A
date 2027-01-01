@@ -81,26 +81,33 @@ All times in this table are NP2A ARTIC ticks. The nominal 8 of 440 lines (1.82%)
 
 ## Compare the two panels with G98
 
-Start `G98 /V` or `G98 /V2` in standard 80-column text DOS. Press a key when done. `G98 /A` and `G98 /A2` return automatically after a short display. Without arguments G98 only prints usage. Both tests select 640 × 400 digital colour and **overwrite graphics page 0**. G98 returns to text and leaves the new picture, palette and drawing settings in place.
+Start `G98 /V`, `G98 /V2` or `G98 /V3` in standard 80-column text DOS. Press a key when done. `G98 /A`, `G98 /A2` and `G98 /A3` return automatically after a short display. Without arguments G98 only prints usage. All three tests select 640 × 400 digital colour and **overwrite graphics page 0**. G98 returns to text and leaves the new picture, palette and drawing settings in place.
 
-The CPU draws the left panel and the GDC draws the right. Choose either chart in G98 2.
+The CPU draws the left panel and the GDC draws the right. G98 3 has three charts.
 
 | Press a key | Automatic | Check | B/R/G sums |
 | --- | --- | --- | --- |
 | `/V` | `/A` | Spokes stop inside the octagon. Dashes and colours agree. | `D65D5757D371` |
 | `/V2` | `/A2` | Both panels show 98. Check the small circles and slanted stripes. | `8049E35970D5` |
+| `/V3` | `/A3` | Three bands of mountains and a sun, followed by the blue header. | `20896EB39F79` at 2.5 MHz, `F2A122BCA8D4` at 5 MHz |
 
 The first release had a different header and reported `2888CF81FEB1` on the line chart. Numbers below the stripes give their width in dots. If only one orientation looks wrong, also check scanout and display scaling.
 
-- Look for `diff bytes=0000` and `G98:OK`. For each plane G98 reads the first 32,000 bytes as words. It rotates the running 16-bit sum left one bit before adding each word.
-- `diff bytes` counts mismatches between the two 288 × 208 panels across three planes. G98 reports the first right-hand address and both bytes. The display may still show errors with matching sums. Record the machine, CPU, GDC, clock rate, DOS version, full output and a photograph.
-- `t` is in hexadecimal ARTIC ticks. On the left, `CPU software` covers the calculations and writes for 341 single-plane lines. `CPU bitmap load` times the transfer of the prepared second panel. On the right G98 times the commands and completion wait for each chart. Both exclude background setup and verification. Relative speeds depend on this picture and command sequence.
+- Look for `diff bytes=0000` and `G98:OK`. For each plane G98 reads the first 32,000 bytes (32,768 for the third chart) as words. It rotates the running 16-bit sum left one bit before adding each word.
+- `diff bytes` counts mismatches between the two 288 × 208 panels (288 × 82 in the first band on the third chart) across three planes. G98 reports the first right-hand address and both bytes. The display may still show errors with matching sums. Record the machine, CPU, GDC, clock rate, DOS version, full output and a photograph.
+- `t` is in hexadecimal ARTIC ticks. On the left, `CPU software` covers the calculations and writes for 341 single-plane lines on the first chart or 56 lines on the third. `CPU bitmap load` times the transfer of the prepared second panel. On the right G98 times the commands and completion wait for each chart. The timers exclude the background, the 5 MHz copy and verification. Relative speeds depend on this picture and command sequence.
 
 ```sh
 Scripts/test-core-dos --display --output G98.COM --kit G98.zip
 Scripts/test-core-dos --display --freedos /path/to/fd98_2hd.img \
     --freedos-hdi /path/to/fd98_hd_250m.hdi --capture G98.png --capture-areas G98A.png \
-    --multiplier 1 --multiplier 8 --multiplier 96
+    --capture-pitch G98P.png --multiplier 1 --multiplier 8 --multiplier 96
 ```
 
-The Mac computes points from the line or circle equation and samples the source tiles directly. It checks all 96,000 VRAM bytes and all 256,000 output pixels twice, eight frames apart. After all tests pass, `--capture` saves the first verified line chart and `--capture-areas` saves the shapes chart. The runner compares the entire cloned disk before and after each test. Before the [line fix](../../Patches/NP2kai/0194-gdc-line-steps.patch) the emulator differed in 4,414 bytes and 6,736 pixels. Before the [arc and character changes](../upstream-reports/25-gdc-areas.md) the second chart differed in 1,992 bytes and 2,824 pixels. Both charts matched across 108 configurations after the changes. Measurements on a physical PC-98 are pending.
+The Mac computes points from the line or circle equation and samples the source tiles directly. It checks 96,000 VRAM bytes (98,304 on the third chart) and all 256,000 output pixels twice, eight frames apart. After all tests pass, `--capture` saves the first verified line chart, `--capture-areas` saves the shapes chart and `--capture-pitch` saves the pitch chart. The runner compares the entire cloned disk before and after each test. Before the [line fix](../../Patches/NP2kai/0194-gdc-line-steps.patch) the emulator differed in 4,414 bytes and 6,736 pixels. Before the [arc and character changes](../upstream-reports/25-gdc-areas.md) the second chart differed in 1,992 bytes and 2,824 pixels. Both charts matched across 108 configurations after the changes.
+
+### Check row addressing and wraparound
+
+`/V3` sets PITCH to 128. Display fetches advance 256 bytes per row at 2.5 MHz and 128 bytes per row at 5 MHz. At 5 MHz, G98 compacts the rows after timing and makes a second copy of the 16 KiB band. At either rate you should see three full 128-line bands and a final 16-line header. The test turns off graphics output before returning to the standard BIOS pitch.
+
+Before the [pitch fix](../upstream-reports/27-gdc-reset-pitch.md) all 54 configurations at 2.5 MHz had correct VRAM. Their screens were solid blue with 207,018 incorrect pixels. All 54 at 5 MHz matched. Both clocks passed after the fix. Measurements on a physical PC-98 are pending.

@@ -29,7 +29,7 @@ FONT = {
 }
 
 
-def background():
+def background(pitch=False):
     image = bytearray(WIDTH * HEIGHT)
 
     def box(x, y, w, h, color):
@@ -45,6 +45,24 @@ def background():
                     if row & (16 >> col):
                         box(x + col * scale, y + r * scale, scale, scale, color)
             x += scale * 6
+
+    if pitch:
+        # This 128-line band repeats three times plus exactly the top 16 rows.
+        # Keep the last partial copy a complete header, useful for spotting drift.
+        box(0, 0, 640, 16, 1)
+        label(16, 5, "G98   /   PITCH 128", 1, 7)
+        label(269, 5, "128 X 3   /   16", 1, 5)
+        for i, c in enumerate((7, 6, 5, 4, 3, 2, 0)):
+            box(512+i*16, 5, 16, 6, c)
+        for side, name, color in ((0, "CPU", 5), (320, "GDC", 6)):
+            label(16+side, 23, name, 1, color)
+            box(48+side, 26, 256, 1, color)
+            for x in (12+side, 307+side):
+                box(x, 36, 1, 84, 1)
+            for x in range(16, 304, 16):
+                box(side+x, 119, 1, 4 if x%64 == 16 else 2, 7)
+            box(side+16, 125, 288, 1, 1)
+        return image[:128*WIDTH]
 
     for y in (0, 399):
         box(0, y, 640, 1, 7)
@@ -148,14 +166,15 @@ def planar(image):
     return bytes(data)
 
 
-def runs(raw):
+def runs(raw, stride=80):
     """Encode independent, vertically repeated nonzero spans on cleared VRAM."""
     art = bytearray()
     for plane in range(3):
         art.extend(struct.pack("<H", PLANES[plane]))
         active = {}
-        start = plane * 32000
-        for pos in range(0, 32000, 80):
+        size = len(raw) // 3
+        start = plane * size
+        for pos in range(0, size, 80):
             row = raw[start+pos:start+pos+80]
             current = {}
             for span in re.finditer(rb"(?:[^\0]\0{0,3})*[^\0]", row):
@@ -165,7 +184,7 @@ def runs(raw):
                     count = active[key]
                     art[count] += 1
                 else:
-                    art.extend(struct.pack("<HBB", pos+span.start(), len(data), 1))
+                    art.extend(struct.pack("<HBB", pos//80*stride + span.start(), len(data), 1))
                     count = len(art)-1
                     art.extend(data)
                 current[key] = count
@@ -174,14 +193,34 @@ def runs(raw):
     return art
 
 
-def graphics_data():
+def pitch_segments():
+    """A horizon and its reflection. Check nonstandard vertical steps."""
+    def line(a, b, c, pattern=0xffff):
+        return (*a, *b, c, pattern, None)
+
+    for x in range(16, 288, 32):
+        yield line((x, 81), (144+(x-144)//3, 58), 1)
+    for y in (58, 61, 66, 73, 81):
+        yield line((0, y), (287, y), 1)
+    ridge = [(0, 70), (30, 44), (55, 63), (91, 29), (122, 55),
+             (170, 8), (195, 32), (207, 22), (253, 65), (270, 54), (287, 69)]
+    for i, (a, b) in enumerate(zip(ridge, ridge[1:])):
+        yield line(a, b, 5 if i % 2 == 0 else 3)
+    for x, y in ridge[1:-1:2]:
+        yield line((x, y+4), (x, 73), 4, 0x1111)
+    for y, half in enumerate((6, 11, 14, 16, 17, 17, 16, 14, 11, 6)):
+        yield line((56-half, 3*y+2), (56+half, 3*y+2), 6 if y < 4 else 2)
+    yield line((0, 73), (287, 73), 7)
+
+
+def graphics_data(pitch=False):
     """Encode the static lines, and disjoint CPU and GDC drawing lists."""
-    image = background()
-    raw = planar(image)
-    art = runs(raw)
+    top, height, stride = (36, 82, 256) if pitch else (112, 208, 80)
+    image = background(pitch)
+    art = runs(planar(image), stride)
     cpu, gdc = bytearray(), bytearray()
     directions = set()
-    for x, y, u, v, color, pattern, count in segments():
+    for x, y, u, v, color, pattern, count in (pitch_segments() if pitch else segments()):
         dx, dy = abs(u - x), abs(v - y)
         sx, sy = 1 if u >= x else -1, 1 if v >= y else -1
         major, minor = max(dx, dy), min(dx, dy)
@@ -193,44 +232,61 @@ def graphics_data():
             j = (2 * minor * i + major) // (2 * major)
             xx = x + sx * (i if dx >= dy else j)
             yy = y + sy * (j if dx >= dy else i)
-            assert 0 <= xx < 288 and 0 <= yy < 208
+            assert 0 <= xx < 288 and 0 <= yy < height
             if pattern & (1 << (i % 16)):
                 for left in (16, 336):
-                    image[(112 + yy) * 640 + left + xx] |= color
+                    image[(top + yy) * 640 + left + xx] |= color
         if dx >= dy:
-            increments = (sx, 0, 0, 80 * sy)
+            increments = (sx, 0, 0, stride * sy)
             octant = (1 if sy > 0 else 2) if sx > 0 else (6 if sy > 0 else 5)
         else:
-            increments = (0, 80 * sy, sx, 0)
+            increments = (0, stride * sy, sx, 0)
             octant = (0 if sy > 0 else 3) if sx > 0 else (7 if sy > 0 else 4)
         directions.add(octant)
         for plane, segment in enumerate(PLANES):
             if not color & (1 << plane):
                 continue
-            cpu.extend(struct.pack("<7H4hH", segment, x+16, (112+y)*80, n, 2*minor,
+            cpu.extend(struct.pack("<7H4hH", segment, x+16, (top+y)*stride, n, 2*minor,
                                    major, 2*major, *increments, pattern))
-            word = (plane+1) * 0x4000 + (112 + y) * 40 + (336+x) // 16
+            word = (plane+1) * 0x4000 + (top + y) * (stride//2) + (336+x) // 16
             gdc.extend(struct.pack("<BBHBBBHBBBBB", 3, 0x49, word, (x % 16) << 4,
                                    2, 0x78, pattern, 0, 0x23, 9, 0x4c, octant | 8))
             gdc.extend(struct.pack("<4H", n-1, (2*minor-major) & 0x3fff,
                                    (2*minor-2*major) & 0x3fff, 2*minor))
             gdc.extend((0, 0x6c, 0xff))
-    assert directions == set(range(8)) and len(cpu)//24 == len(gdc)//25
+    assert pitch or directions == set(range(8))
+    assert len(cpu)//24 == len(gdc)//25
     return art, cpu, gdc, image
 
 
 def signatures(data):
     result = []
-    for pos in range(0, 96000, 32000):
+    size = len(data)//3
+    for pos in range(0, len(data), size):
         value = 0
-        for word, in struct.iter_unpack("<H", data[pos:pos+32000]):
+        for word, in struct.iter_unpack("<H", data[pos:pos+size]):
             value = (((value << 1) | (value >> 15)) + word) & 0xffff
         result.append(value)
     return result
 
 
+def pitch_vram(band, stride):
+    """Lay out the same scanlines at the two BIOS fetch rates."""
+    plane = 128*80
+    raw = planar(band)
+    cells = bytearray(3*32768)
+    for i in range(3):
+        for y in range(32768//stride):
+            src = plane*i + (y%128)*80
+            dst = 32768*i + stride*y
+            cells[dst:dst+80] = raw[src:src+80]
+    return cells
+
+
 def build(assemble, folder, scratch):
     art, cpu, gdc, image = graphics_data()
+    bars, grid, strokes, band = graphics_data(True)
+    wide, fast = pitch_vram(band, 256), pitch_vram(band, 128)
     gf = runpy.run_path(str(folder / "areas.py"))
     panel, shapes = gf["compose"](FONT)
     left, other = bytearray(WIDTH*HEIGHT), background()
@@ -240,10 +296,13 @@ def build(assemble, folder, scratch):
         left[a:a+288] = other[a:a+288] = other[a+320:a+608] = row
     memory, extra = planar(image), planar(other)
     with (scratch / "chart.inc").open("x", encoding="ascii") as f:
-        for name, data in (("expected", memory), ("area_expected", extra)):
+        for name, data in (("expected", memory), ("area_expected", extra),
+                           ("pitch_expected", wide), ("fast_expected", fast)):
             f.write(name + ": .word " + ",".join(map(str, signatures(data))) + "\n")
         for name, data in (("static_rows", art), ("cpu_lines", cpu+b"\0\0"), ("commands", gdc+b"\xff"),
-                           ("area_rows", runs(planar(left))), ("area_commands", shapes+b"\xff")):
+                           ("area_rows", runs(planar(left))), ("area_commands", shapes+b"\xff"),
+                           ("pitch_rows", bars), ("pitch_lines", grid+b"\0\0"),
+                           ("pitch_commands", strokes+b"\xff")):
             f.write(name + ":\n")
             for i in range(0, len(data), 24):
                 f.write(".byte " + ",".join(map(str, data[i:i+24])) + "\n")
@@ -251,7 +310,10 @@ def build(assemble, folder, scratch):
     if not 0 < len(program) <= 60000:
         raise ValueError("G98.COM must leave room for the stack")
     colors = [bytes(255 if c & bit else 0 for bit in (2, 4, 1)) for c in range(8)]
-    return program, (memory, b"".join(colors[c] for c in image)), (extra, b"".join(colors[c] for c in other))
+    scan = band*3 + band[:16*WIDTH]
+    return (program, (memory, b"".join(colors[c] for c in image)),
+            (extra, b"".join(colors[c] for c in other)),
+            (wide, b"".join(colors[c] for c in scan)), (fast, b"".join(colors[c] for c in scan)))
 
 
 def png(path, rgb):

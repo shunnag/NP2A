@@ -33,9 +33,13 @@ origin:
 	incb OFF(automatic)
 2:	jcxz start
 	cmpb $'2', (%si)
-	jne 3f
+	jne 4f
 	incb OFF(areas)
-	incw %si
+	jmp 5f
+4:	cmpb $'3', (%si)
+	jne 3f
+	incb OFF(wide)
+5:	incw %si
 	decw %cx
 3:	jcxz start
 	lodsb
@@ -79,7 +83,12 @@ start:
 	outb %al, $0xac
 	movb $0x37, %al
 	outb %al, $0xa8
-	call background
+	movb OFF(screen_pitch), %al
+	movb %al, OFF(display_words)
+	cmpb $0, OFF(wide)
+	je 1f
+	call setup_pitch
+1:	call background
 	call start_clock
 	cmpb $0, OFF(areas)
 	jne 1f
@@ -92,15 +101,14 @@ start:
 	movw %ax, OFF(cpu_ticks)
 	movw OFF(elapsed+2), %ax
 	movw %ax, OFF(cpu_ticks+2)
-	/* Draw while blanked, with a stride of 40 words even when the
-	 * BIOS uses 80 for the 5 MHz display fetch. */
+	/* Draw with a word stride while graphics output is off. */
 	movw $OFF(draw_pitch), %si
 	call issue
 	jc restore
 	call idle
 	jc restore
 	call start_clock
-	movw $OFF(commands), %si
+	movw OFF(device), %si
 	cmpb $0, OFF(areas)
 	je 1f
 	movw $OFF(area_commands), %si
@@ -112,18 +120,24 @@ start:
 	jc restore
 	call stop_clock
 restore:
-	movw $OFF(restore_pitch), %si
-	call issue
-	jc timeout
-	call idle
-	jc timeout
 	cmpb $0, OFF(failed)
-	jne timeout
-	call compare
+	jne restore_error
+	call set_display
+	jc restore_error
+	cmpb $0, OFF(wide)
+	je 1f
+	cmpb $80, OFF(screen_pitch)
+	jne 1f
+	call compact_rows
+1:	call compare
 	pushw %ds
 	popw %es
-	say ready
-	movb $0x0d, %ah
+	cmpb $0, OFF(wide)
+	je 2f
+	say ready_wide
+	jmp 3f
+2:	say ready
+3:	movb $0x0d, %ah
 	int $0x18
 	movb $0x40, %ah
 	int $0x18
@@ -138,11 +152,24 @@ finish:
 	int $0x18
 	movb $0x0c, %ah
 	int $0x18
-	cmpb $0, OFF(failed)
+	cmpb $0, OFF(wide)
+	je 1f
+restore_error:
+	movb OFF(screen_pitch), %al
+	movb %al, OFF(display_words)
+	call set_display
+1:	cmpb $0, OFF(failed)
 	je report
 timeout:
 	say io_timeout
 	jmp fail
+
+set_display:
+	movw $OFF(restore_pitch), %si
+	call issue
+	jc 1f
+	call idle
+1:	ret
 
 report:
 	cmpb $0, OFF(areas)
@@ -192,19 +219,19 @@ fail:
 	movw $0x4c01, %ax
 	int $0x21
 
-/* Erase the visible 32,000 bytes only. Each run is offset, width in
+/* Clear the region used by this chart. Each run is offset, width in
  * bytes, number of scanlines, then one copy of the span. */
 background:
 	movw $0xa800, %dx
 	xorw %ax, %ax
 1:	movw %dx, %es
 	xorw %di, %di
-	movw $16000, %cx
+	movw OFF(plane_words), %cx
 	rep stosw
 	addw $0x800, %dx
 	cmpw $0xc000, %dx
 	jb 1b
-	movw $OFF(static_rows), %si
+	movw OFF(art), %si
 blit:
 	movw $3, %bp
 1:	lodsw
@@ -221,7 +248,7 @@ blit:
 	movw %ax, %cx
 	rep movsb
 	subw %ax, %di
-	addw $80, %di
+	addw OFF(stride), %di
 	decb %bl
 	jnz 3b
 	jmp 2b
@@ -229,10 +256,10 @@ blit:
 	jnz 1b
 	ret
 
-/* Independent fixed-point plotter. BX = x, DI = 80*y, BP = remainder,
+/* Independent fixed-point plotter. BX = x, DI = stride*y, BP = remainder,
  * DX = rotating pattern. Increment the minor axis at half a pixel. */
 software:
-	movw $OFF(cpu_lines), %si
+	movw OFF(vectors), %si
 1:	lodsw
 	testw %ax, %ax
 	jz 5f
@@ -271,7 +298,7 @@ software:
 	jmp 1b
 5:	ret
 
-/* Check the three complete planes, then the two 288 x 208 panels.
+/* Check the three complete planes, then the two 288-dot-wide panels.
  * Record the first mismatch at the right-hand (GDC) address. */
 compare:
 	movw $0xa800, %ax
@@ -279,21 +306,21 @@ compare:
 1:	movw %ax, %es
 	xorw %di, %di
 	xorw %dx, %dx
-	movw $16000, %cx
+	movw OFF(plane_words), %cx
 2:	rolw $1, %dx
 	addw %es:(%di), %dx
 	addw $2, %di
 	loop 2b
 	movw %dx, OFF(signatures)(%si)
-	movw $OFF(expected), %bx
+	movw OFF(reference), %bx
 	cmpb $0, OFF(areas)
 	je 9f
 	movw $OFF(area_expected), %bx
 9:	cmpw (%bx,%si), %dx
 	je 3f
 	movb $1, OFF(bad_sum)
-3:	movw $(112*80+2), %di
-	movw $208, %bp
+3:	movw OFF(first_byte), %di
+	movw OFF(panel_rows), %bp
 4:	movw $36, %cx
 5:	movb %es:(%di), %ah
 	movb %es:40(%di), %al
@@ -308,7 +335,8 @@ compare:
 6:	incw OFF(mismatches)
 7:	incw %di
 	loop 5b
-	addw $44, %di
+	subw $36, %di
+	addw OFF(stride), %di
 	decw %bp
 	jnz 4b
 	addw $2, %si
@@ -335,14 +363,17 @@ frames:
 	jnz 1b
 	ret
 
+#include "pitch.inc"
 #include "clock.inc"
 #include "idle.inc"
 #include "issue.inc"
 
 usage: .ascii "G98:USAGE  PC-98 DOS  /V wait for key  /A auto return\r\n"
        .ascii "Lines: /V or /A    Rectangles, circles and tiles: /V2 or /A2\r\n"
+       .ascii "128-word pitch: /V3 or /A3\r\n"
        .ascii "Sets 640x400 8 colors, changes palette and overwrites graphics page 0.\r\n$"
-banner: .ascii "G98:BEGIN  PC-98 DOS 2  hex ARTIC ticks (307200 Hz)\r\n$"
+banner: .ascii "G98:BEGIN  PC-98 DOS 3  hex ARTIC ticks (307200 Hz)\r\n$"
+ready_wide: .ascii "G98:READY 32K\r\n$"
 ready: .ascii "G98:READY\r\n$"
 bitmap_label: .ascii "CPU bitmap load$"
 area_label: .ascii "GDC shapes+wait$"
@@ -361,13 +392,24 @@ elapsed_label: .ascii " t=$"
 missing: .ascii "N/A\r\n$"
 automatic: .byte 0
 areas: .byte 0
+wide: .byte 0
 failed: .byte 0
 no_clock: .byte 0
 bad_sum: .byte 0
-draw_pitch: .byte 1,0x47,40,0xff
+draw_pitch: .byte 1,0x47
+row_words: .byte 40,0xff
 restore_pitch: .byte 0,0x20,1,0x46,0,1,0x47
-screen_pitch: .byte 40,0xff
+display_words: .byte 40,0xff
+screen_pitch: .byte 40
 .balign 2
+plane_words: .word 16000
+stride: .word 80
+first_byte: .word 112*80+2
+panel_rows: .word 208
+vectors: .word OFF(cpu_lines)
+art: .word OFF(static_rows)
+device: .word OFF(commands)
+reference: .word OFF(expected)
 remaining: .word 0
 t0: .space 4
 elapsed: .space 4

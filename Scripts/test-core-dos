@@ -118,7 +118,7 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
     install(disk, bus != "fd", program, args, cpu == "v30", display=True)
     before = BENCH["disk_hash"](disk)
     command = args.strip().upper()
-    valid = command in ("/V", "/A", "/V2", "/A2")
+    valid = command in ("/V", "/A", "/V2", "/A2", "/V3", "/A3")
     raw = directory / "chart.bin"
     cmd = [exe, cpu, directory, disk, bus, chip, clock, str(multiplier)]
     if valid:
@@ -135,9 +135,11 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
             raise SystemExit(f"Unexpected option handling for {info}\n{r.stdout}")
         return
     areas = command.endswith("2")
-    memory, rgb = frames[int(areas)]
+    wide = command.endswith("3")
+    memory, rgb = frames[2 + (clock == "5") if wide else int(areas)]
     sums = "".join(f"{word:04X}" for word in card["signatures"](memory))
-    required = ("G98:BEGIN", "G98:READY", f"B/R/G sums={sums} diff bytes=0000", "G98:OK", "N98:DONE")
+    ready = "G98:READY 32K" if wide else "G98:READY"
+    required = ("G98:BEGIN  PC-98 DOS 3 ", ready, f"B/R/G sums={sums} diff bytes=0000", "G98:OK", "N98:DONE")
     labels = ("CPU bitmap load", "GDC shapes+wait") if areas else ("CPU software", "GDC FIGD+wait")
     ticks = [m[1] for label in labels
              if (m := re.search("^" + re.escape(label) + r" t=([0-9A-F]{6})$", r.stdout, re.M))]
@@ -150,8 +152,9 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
     vram, frame = data[:len(memory)], data[len(memory):]
     if vram != memory:
         off = next(i for i in range(len(memory)) if vram[i] != memory[i])
-        segment = card["PLANES"][off // 32000]
-        raise SystemExit(f"{info} at {segment:04X}:{off % 32000:04X}: {vram[off]:02X} != {memory[off]:02X}")
+        size = len(memory)//3
+        segment = card["PLANES"][off // size]
+        raise SystemExit(f"{info} at {segment:04X}:{off % size:04X}: {vram[off]:02X} != {memory[off]:02X}")
     if frame != rgb:
         off = next(i for i in range(len(rgb)) if frame[i] != rgb[i]) // 3
         pos = off * 3
@@ -159,7 +162,7 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
                          f"{frame[pos:pos+3].hex()} != {rgb[pos:pos+3].hex()}")
     cpu_task = "BITMAP" if areas else "CPU"
     print(r.stdout.splitlines()[0], args, f"{cpu_task}={int(ticks[0], 16)} GDC={int(ticks[1], 16)} "
-          "VRAM=96000 pixels=256000 OK", flush=True)
+          f"VRAM={len(memory)} pixels=256000 OK", flush=True)
     return frame
 
 
@@ -300,6 +303,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
     p.add_argument("--capture", type=Path, help="save the verified G98 lines frame as a PNG")
+    p.add_argument("--capture-pitch", type=Path, help="save the verified G98 pitch frame as a PNG")
     p.add_argument("--capture-areas", type=Path, help="save the verified G98 shapes frame as a PNG")
     p.add_argument("--output", type=Path, help="create a standalone DOS executable without overwriting a file")
     p.add_argument("--kit", type=Path, help="create a ZIP with a COM file and DOS-readable instructions")
@@ -318,7 +322,7 @@ def main():
         media["hdd"] = media["scsi"] = options.freedos_hdi.resolve(strict=True)
     if not options.output and not options.kit and not media:
         p.error("provide --output, --kit, --freedos or --freedos-hdi")
-    if (options.capture or options.capture_areas) and (not options.display or not media):
+    if (options.capture or options.capture_areas or options.capture_pitch) and (not options.display or not media):
         p.error("PNG capture requires --display and a FreeDOS(98) image")
     if options.display:
         card = runpy.run_path(str(DOS / "chart.py"))
@@ -351,13 +355,14 @@ def main():
         if options.display:
             first = {}
             for cpu, bus, chip, clock, multiplier in cases:
-                for args in ("/A", "/A2"):
+                for args in ("/A", "/A2", "/A3"):
                     with tempfile.TemporaryDirectory(dir=tmp) as folder:
                         frame = run_display(exe, Path(folder), media[bus], cpu, bus, chip, clock,
                                             multiplier, program, card, frames, args)
                         first.setdefault(args, frame)
             bus = next(iter(media))
-            checks = ("/v", " /A ", "/v2", " /a2 ", "", "/A /V", "/Vx", "/?", "A", "/V 2", "/A22", "/V2x")
+            checks = ("/v", " /A ", "/v2", " /a2 ", "/v3", " /a3 ", "", "/A /V", "/Vx",
+                      "/?", "A", "/V 2", "/A22", "/V2x", "/V 3", "/A33", "/V3x", "/A4")
             for cpu in ("ia32", "i286", "v30"):
                 for args in checks:
                     with tempfile.TemporaryDirectory(dir=tmp) as folder:
@@ -367,7 +372,9 @@ def main():
                 card["png"](options.capture, first["/A"])
             if options.capture_areas:
                 card["png"](options.capture_areas, first["/A2"])
-            print(f"{12 * len(media) * len(multipliers)} G98 configurations x 2 charts and "
+            if options.capture_pitch:
+                card["png"](options.capture_pitch, first["/A3"])
+            print(f"{12 * len(media) * len(multipliers)} G98 configurations x 3 charts and "
                   f"{3 * len(checks)} option checks OK. Guest times are decimal ARTIC ticks.")
             return
         for cpu, bus, chip, clock, multiplier in cases:
