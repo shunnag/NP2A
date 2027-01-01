@@ -3,6 +3,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 #include "autogen9.h"
+#include "float9.h"
 
 static inline uint32_t rs8_avg4(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
@@ -220,6 +221,84 @@ static inline void rs8_downsample_unorm(uint32_t *ram, const RS8Image *s, unsign
     }
 }
 
+// Use double for the weighted sum. Adding four finite R32F values can
+// overflow a float even when their average is representable.
+static inline void rs8_mip_store_float(uint8_t *dst, unsigned size, double value)
+{
+    float f = (float)value;
+    if (size == 4) {
+        memcpy(dst, &f, sizeof f);
+        return;
+    }
+    // Avoid double rounding when the first conversion landed exactly
+    // halfway between two binary16 values. Preserve the side of the
+    // midpoint using an odd low bit before rounding to nearest-even.
+    uint32_t bits;
+    memcpy(&bits, &f, sizeof bits);
+    if (!(bits & 1) && (bits & 0x7f800000u) != 0x7f800000u && f != value)
+        bits += (value > f) == !(bits >> 31) ? 1 : -1;
+    uint16_t half = rs8_pack_half(bits);
+    memcpy(dst, &half, sizeof half);
+}
+
+static inline void rs8_downsample_float(uint8_t *ram, const RS8Image *s, unsigned filter,
+                                        unsigned size)
+{
+    unsigned w = s->width, h = s->height, step = rs8_float_bytes(s->format);
+    for (unsigned j = 1; j < s->levels; ++j) {
+        const uint8_t *src = ram + rs8_offset_at(s, j-1);
+        uint8_t *dst = ram + rs8_offset_at(s, j);
+        unsigned pitch = rs8_pitch_at(s, j-1);
+        unsigned nx = w > 1 ? w/2 : 1, ny = h > 1 ? h/2 : 1;
+        unsigned dx = 2*nx, dy = 2*ny;
+        for (unsigned y = 0; y < ny; ++y) {
+            unsigned cy = (2*y+1)*h;
+            if (filter == 1) {
+                // Preserve all point-sampled bits, including NaN payloads.
+                const uint8_t *row = src + cy/dy*pitch;
+                for (unsigned x = 0; x < nx; ++x)
+                    memcpy(dst + x*step, row + ((2*x+1)*w/dx)*step, step);
+            } else if (dx == w && dy == h) {
+                const uint8_t *row = src + 2*y*pitch;
+                for (unsigned x = 0; x < nx; ++x)
+                    for (unsigned k = 0; k < step; k += size) {
+                        const uint8_t *p = row + 2*x*step + k;
+                        double a = rs8_read_channel(p, size), b = rs8_read_channel(p+step, size);
+                        double c = rs8_read_channel(p+pitch, size), d = rs8_read_channel(p+pitch+step, size);
+                        rs8_mip_store_float(dst+x*step+k, size, ((a+b)+(c+d)) * .25);
+                    }
+            } else {
+                unsigned v = (cy-ny) % dy;
+                const uint8_t *row = src + ((cy-ny)/dy)*pitch;
+                for (unsigned x = 0; x < nx; ++x) {
+                    unsigned sx = (2*x+1)*w - nx, u = sx % dx;
+                    const uint8_t *p = row + (sx/dx)*step;
+                    if (!u && !v) {
+                        memcpy(dst+x*step, p, step);
+                        continue;
+                    }
+                    // Exclude zero-weight neighbours, even for a 1-pixel
+                    // edge. Reading infinity and multiplying by 0 yields NaN.
+                    for (unsigned k = 0; k < step; k += size) {
+                        double a = rs8_read_channel(p+k, size) * (double)(dx-u);
+                        if (u) a += rs8_read_channel(p+k+step, size) * (double)u;
+                        double sum = a * (dy-v);
+                        if (v) {
+                            double b = rs8_read_channel(p+k+pitch, size) * (double)(dx-u);
+                            if (u) b += rs8_read_channel(p+k+pitch+step, size) * (double)u;
+                            sum += b * v;
+                        }
+                        rs8_mip_store_float(dst+x*step+k, size, sum / (dx*dy));
+                    }
+                }
+            }
+            dst += rs8_pitch_at(s, j);
+        }
+        w = nx;
+        h = ny;
+    }
+}
+
 static void rs8_downsample9(uint32_t *ram, const RS8Image *s, unsigned filter)
 {
     unsigned w = s->width, h = s->height;
@@ -290,7 +369,9 @@ static unsigned rs8_autogen9(ND2 *d)
     d->texture_epoch = 0;
     for (unsigned j = 0; j < q.count; ++j) {
         unsigned step = rs8_pixel_bytes(q.format);
-        if (step == 1) rs8_downsample_packed((uint8_t *)d->pixels, images + j, q.filter, 1);
+        if (rs8_float_bytes(q.format))
+            rs8_downsample_float((uint8_t *)d->pixels, images + j, q.filter, q.format < RS8_R32F ? 2 : 4);
+        else if (step == 1) rs8_downsample_packed((uint8_t *)d->pixels, images + j, q.filter, 1);
         else if (step == 2) rs8_downsample_packed((uint8_t *)d->pixels, images + j, q.filter, 2);
         else if (q.format == RS8_ABGR16) rs8_downsample_unorm(d->pixels, images + j, q.filter, 16, 2);
         else if (q.format == RS8_G16R16) rs8_downsample_unorm(d->pixels, images + j, q.filter, 16, 1);

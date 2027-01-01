@@ -972,6 +972,10 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
                     nd2_features3(features3, ND2_ANISOTROPY16) ? RS8_MAX_ANISOTROPY : 8;
     p->sm3 = p->ps20 && p->output9 && nd2_sm30(features, more, features3);
     p->float_textures = p->sm3 && p->channel_textures && nd2_features3(features3, ND2_FLOAT_TEXTURES);
+#ifdef RS_XPDM_DDI9
+    if (p->autogen && p->float_textures && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_AUTOGEN_FLOAT))
+        p->autogen |= RS8_AUTO_FLOAT;
+#endif
     p->fp_targets = p->float_textures && p->mrt && nd2_features3(features3, ND2_FLOAT_TARGETS);
     p->independent_bits = p->fp_targets && nd2_features3(features3, ND2_MIXED_TARGETS);
     p->glide_dither = p->glide_mips && nd2_features3(features3, ND2_GLIDE_DITHER);

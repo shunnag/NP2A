@@ -69,6 +69,74 @@ static uint64_t reference_packed9(const uint8_t *p, unsigned stride, const MipLa
     return result;
 }
 
+// Keep arbitrary mantissas, both signs and a bounded exponent so the
+// independent reference can check finite results exactly.
+static uint8_t mip_input9(unsigned i, unsigned face, unsigned unit)
+{
+    uint8_t b = ((i*191u + face*37u)*99991u) >> 11;
+    if (!unit || (i+1) % unit) return b;
+    return (b & 0x80) | (unit == 2 ? 0x30 + (b & 15) : 0x3e + (b & 3));
+}
+
+static void reference_float9(const uint8_t *out, const uint8_t *p, unsigned pitch, unsigned step,
+                             unsigned unit, unsigned w, unsigned h, unsigned x, unsigned y, unsigned filter)
+{
+    unsigned nx = w > 1 ? w/2 : 1, ny = h > 1 ? h/2 : 1;
+    double u = (x+.5)*w/nx, v = (y+.5)*h/ny;
+    if (filter == 1) {
+        assert(!memcmp(out, p + (unsigned)v*pitch + (unsigned)u*step, step));
+        return;
+    }
+    unsigned i = u-.5, j = v-.5;
+    double fx = round((u-i-.5)*2*nx), fy = round((v-j-.5)*2*ny);
+    for (unsigned c = 0; c < step; c += unit) {
+        double sum = 0;
+        for (unsigned n = 0; n < 4; ++n) {
+            double weight = (n & 1 ? fx : 2*nx-fx) * (n & 2 ? fy : 2*ny-fy);
+            if (weight) sum += weight * rs8_read_channel(p+(j+(n>>1))*pitch+(i+(n&1))*step+c, unit);
+        }
+        double value = sum / (4*nx*ny);
+        if (unit == 2 && value) {
+            // Round to an eleven-bit significand or a binary16 subnormal.
+            int exponent;
+            frexp(value, &exponent);
+            int shift = exponent < -13 ? 24 : 11-exponent;
+            value = ldexp(nearbyint(ldexp(value, shift)), -shift);
+        }
+        assert(rs8_read_channel(out+c, unit) == (float)value);
+    }
+}
+
+static void float_edges9(ND2 *d)
+{
+    uint8_t *src = (uint8_t *)d->pixels + FB_SIZE;
+    RS8AutoMip q = {RS8_AUTOGEN_FLOAT, sizeof q, 2, RS8_R16F, 2, 2, 1, {{FB_SIZE, 4}}};
+    // A tiny fourth contribution can place a value just above the tie
+    // even when converting the sum to binary32 would lose it.
+    for (unsigned sign = 0; sign <= 0x8000; sign += 0x8000)
+    for (unsigned extra = 0; extra < 2; ++extra) {
+        uint16_t h[] = {sign | 0x4400, sign | 0x1800, sign, sign | extra, 0, 0xcccc};
+        memcpy(src, h, sizeof h);
+        assert(mip_request9(d, &q) == ND2_OK);
+        memcpy(h, src, sizeof h);
+        assert(h[4] == (sign | 0x3c00 | extra) && h[5] == 0xcccc);
+    }
+    uint32_t words[] = {0x7f7fffff, 0x80000000, 1, 0x7f800000, 0x7f800321};
+    q.format = RS8_R32F;
+    q.face[0].pitch = 8;
+    for (unsigned n = 0; n < sizeof words/sizeof *words; ++n) {
+        q.filter = n == 4 ? 1 : 2;
+        for (unsigned i = 0; i < 4; ++i) memcpy(src+4*i, words+n, 4);
+        assert(mip_request9(d, &q) == ND2_OK);
+        assert(!memcmp(src+16, words+n, 4));
+    }
+    // At 1x2 the horizontal neighbour has no weight.
+    q.filter = 2;
+    q.width = 1;
+    for (unsigned i = 0; i < 4; ++i) memcpy(src+4*i, words+3, 4);
+    assert(mip_request9(d, &q) == ND2_OK && !memcmp(src+16, words+3, 4));
+}
+
 static void automatic_packed9(ND2 *d)
 {
     const MipLayout9 layouts[] = {
@@ -78,19 +146,23 @@ static void automatic_packed9(ND2 *d)
         {RS8_A8332, 2, {2,3,3,8}}, {RS8_X4444, 2, {4,4,4,4}}, {RS8_L16, 2, {16}},
         {RS8_ABGR8, 4, {8,8,8,8}}, {RS8_XBGR8, 4, {8,8,8,8}},
         {RS8_A2B10G10R10, 4, {10,10,10,2}}, {RS8_A2R10G10B10, 4, {10,10,10,2}},
-        {RS8_G16R16, 4, {16,16}}, {RS8_ABGR16, 8, {16,16,16,16}}
+        {RS8_G16R16, 4, {16,16}}, {RS8_ABGR16, 8, {16,16,16,16}},
+        {RS8_R16F, 2, {0}}, {RS8_G16R16F, 4, {0}}, {RS8_ABGR16F, 8, {0}},
+        {RS8_R32F, 4, {0}}, {RS8_G32R32F, 8, {0}}, {RS8_ABGR32F, 16, {0}}
     };
     const unsigned sizes[][2] = {{1,1}, {1,17}, {13,1}, {2,2}, {3,5}, {4,2}, {7,4},
                                  {8,8}, {13,13}, {32,32}, {63,64}, {257,129}, {4096,1}};
-    enum { STRIDE = 524288 };
+    enum { STRIDE = 1048576 };
     uint8_t *base = (uint8_t *)d->pixels + FB_SIZE;
-    unsigned total = 0;
+    unsigned total = 0, floating = 0;
     unsigned features = nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4);
-    assert(nd2_features8(features, ND2_AUTOGEN_16 | ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM));
+    assert(nd2_features8(features, ND2_AUTOGEN_16 | ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM |
+                         ND2_AUTOGEN_FLOAT));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 255, ND2_AUTOGEN_16));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 511, ND2_AUTOGEN_CHANNELS));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 1023, ND2_AUTOGEN_UNORM));
-    assert(!rs8_auto_enabled(~0u, RS8_P8) && !rs8_auto_enabled(~0u, RS8_ABGR16F));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | 4095, ND2_AUTOGEN_FLOAT));
+    assert(!rs8_auto_enabled(~0u, RS8_P8) && !rs8_auto_enabled(~0u, RS8_Q16W16V16U16));
     for (unsigned bits = 10; bits <= 16; bits += 6) {
         assert(rs8_mip_wide_half(~0u,~0u,~0u,~0u,bits) == ~0u);
         assert(rs8_mip_wide_linear(~0u,~0u,~0u,~0u,bits,2047,2047,4094,4094) == ~0u);
@@ -103,13 +175,16 @@ static void automatic_packed9(ND2 *d)
     assert(rs8_linear_packed(65535,0,0,65535,RS8_L16,2047,2047,4094,4094) == 32768);
     for (unsigned k = 0; k < sizeof layouts/sizeof *layouts; ++k) {
         unsigned fmt = layouts[k].format, step = layouts[k].bytes;
-        unsigned extension = k < 4 ? RS8_AUTO_RGB16 : k < 14 ? RS8_AUTO_CHANNELS : RS8_AUTO_UNORM;
-        unsigned version = k < 4 ? RS8_AUTOGEN_PACKED : k < 14 ? RS8_AUTOGEN_CHANNELS : RS8_AUTOGEN_UNORM;
+        unsigned unit = layouts[k].bits[0] ? 0 : fmt < RS8_R32F ? 2 : 4;
+        unsigned extension = unit ? RS8_AUTO_FLOAT : k < 4 ? RS8_AUTO_RGB16 :
+                             k < 14 ? RS8_AUTO_CHANNELS : RS8_AUTO_UNORM;
+        unsigned version = unit ? RS8_AUTOGEN_FLOAT : k < 4 ? RS8_AUTOGEN_PACKED :
+                           k < 14 ? RS8_AUTOGEN_CHANNELS : RS8_AUTOGEN_UNORM;
         assert(!rs8_auto_enabled(~extension, fmt) && !rs8_auto_enabled(extension, fmt));
         assert(rs8_auto_enabled(RS8_AUTO_RGB32 | extension, fmt));
         for (unsigned n = 0; n < sizeof sizes/sizeof *sizes; ++n)
         for (unsigned filter = 1; filter <= 3; ++filter) {
-            unsigned w = sizes[n][0], h = sizes[n][1], pitch = w == 4096 ? w*step : (step*w+15) & ~(step == 8 ? 7u : 3u);
+            unsigned w = sizes[n][0], h = sizes[n][1], pitch = w == 4096 ? w*step : (step*w+15) & ~(step > 4 ? step-1 : 3u);
             unsigned count = w == h ? 6 : 1;
             RS8AutoMip q = {version, sizeof q, filter, fmt, w, h, count, {{0,0}}};
             for (unsigned face = 0; face < count; ++face) {
@@ -117,12 +192,12 @@ static void automatic_packed9(ND2 *d)
                 q.face[face].base = FB_SIZE + STRIDE*face;
                 q.face[face].pitch = pitch;
                 assert(pitch*h < 3*STRIDE/4);
-                for (unsigned i = 0; i < pitch*h; ++i) pixels[i] = ((i*191u + face*37u)*99991u) >> 11;
+                for (unsigned i = 0; i < pitch*h; ++i) pixels[i] = mip_input9(i, face, unit);
                 memset(pixels+pitch*h, 0xcd, STRIDE-pitch*h);
             }
             d->texture_epoch = 47;
             RS8AutoMip bad = q;
-            for (bad.version = RS8_AUTOGEN_VERSION; bad.version <= RS8_AUTOGEN_UNORM; ++bad.version)
+            for (bad.version = RS8_AUTOGEN_VERSION; bad.version <= RS8_AUTOGEN_FLOAT; ++bad.version)
                 if (bad.version != version) assert(mip_request9(d, &bad) == ND2_INVALID);
             bad = q;
             bad.format = RS8_8888;
@@ -136,7 +211,7 @@ static void automatic_packed9(ND2 *d)
                 const uint8_t *pixels = base + STRIDE*face, *src = pixels;
                 unsigned width = w, height = h, stride = pitch;
                 for (unsigned i = 0; i < pitch*h; ++i)
-                    assert(src[i] == (uint8_t)(((i*191u + face*37u)*99991u) >> 11));
+                    assert(src[i] == mip_input9(i, face, unit));
                 while (width > 1 || height > 1) {
                     unsigned nx = width > 1 ? width/2 : 1, ny = height > 1 ? height/2 : 1;
                     unsigned next = (nx*step+3u) & ~3u;
@@ -144,9 +219,15 @@ static void automatic_packed9(ND2 *d)
                     assert(dest + next*ny < pixels + STRIDE);
                     for (unsigned y = 0; y < ny; ++y) {
                         for (unsigned x = 0; x < nx; ++x) {
-                            assert(reference_texel9(dest + y*next + x*step, step) ==
-                                   reference_packed9(src, stride, layouts+k, width, height, x,y,filter));
-                            ++total;
+                            const uint8_t *out = dest + y*next + x*step;
+                            if (unit) {
+                                reference_float9(out, src, stride, step, unit, width, height, x,y,filter);
+                                ++floating;
+                            } else {
+                                assert(reference_texel9(out, step) ==
+                                       reference_packed9(src, stride, layouts+k, width, height, x,y,filter));
+                                ++total;
+                            }
                         }
                         for (unsigned j = nx*step; j < next; ++j) assert(dest[y*next+j] == 0xcd);
                     }
@@ -158,6 +239,8 @@ static void automatic_packed9(ND2 *d)
         }
     }
     printf("Direct3D 9: %u packed automatic mip texels, six faces and row padding OK\n", total);
+    float_edges9(d);
+    printf("Direct3D 9: %u floating automatic mip texels, precision and special values OK\n", floating);
 }
 
 static void automatic_levels9(void)

@@ -8,12 +8,14 @@ static unsigned auto_bytes;
 
 static unsigned auto_format_count(void)
 {
+    if (auto_float) return 6;
     if (auto_unorm) return sizeof unorm_formats / sizeof *unorm_formats;
     return auto_channels ? CHANNEL_CASES : sizeof auto16_formats / sizeof *auto16_formats;
 }
 
 static D3DFORMAT auto_format_at(unsigned i)
 {
+    if (auto_float) return D3DFMT_R16F + i;
     if (auto_unorm) return unorm_formats[i];
     return auto_channels ? channel_cases[i].format : auto16_formats[i];
 }
@@ -38,14 +40,15 @@ static BOOL check_autogen(IDirect3D9 *api, D3DFORMAT desktop)
     if (cubenpot && ((caps.TextureCaps & cubes) != cubes ||
                     (caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP_POW2))) return fail("NPOT cube caps");
     if (!(caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) return fail("Autogen caps");
-    if (no_auto_channels || no_auto_unorm) {
+    if (no_auto_channels || no_auto_unorm || no_auto_float) {
         // A supported format without automatic generation returns
         // D3DOK_NOAUTOGEN, not an unavailable texture. Also run all
         // four RGB16 chains as a positive control on these hosts.
-        unsigned count = no_auto_unorm ? sizeof unorm_formats / sizeof *unorm_formats : CHANNEL_CASES;
+        unsigned count = no_auto_float ? 6 : no_auto_unorm ? sizeof unorm_formats / sizeof *unorm_formats : CHANNEL_CASES;
         for (unsigned i = 0; i < 2; ++i) for (unsigned j = 0; j < count; ++j) {
             D3DRESOURCETYPE kind = i ? D3DRTYPE_CUBETEXTURE : D3DRTYPE_TEXTURE;
-            D3DFORMAT format = no_auto_unorm ? unorm_formats[j] : channel_cases[j].format;
+            D3DFORMAT format = no_auto_float ? D3DFMT_R16F + j :
+                               no_auto_unorm ? unorm_formats[j] : channel_cases[j].format;
             TRY("Ordinary channel texture", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
                 0, kind, format));
             hr = IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
@@ -81,6 +84,15 @@ static unsigned auto_color(unsigned pass, unsigned x, unsigned y)
     if (packed_mips) {
         BOOL point = pass == AUTO_POINT || pass == CUBE_POINT;
         BOOL update = pass == AUTO_WRITE || pass == CUBE_WRITE;
+        if (auto_float) {
+            unsigned channels = 1u << ((auto_format - D3DFMT_R16F) % 3);
+            if (y >= SIDE/2) return channels == 4 ? (point ? 0 : 0x606060) : 0xffffff;
+            unsigned red = point ? (face >= 4 ? 255 : (1020 + 255*face + 4)/8)
+                                 : ((2 + face + 2*update)*255 + 8)/16;
+            unsigned green = channels == 1 ? 255 : point ? 0 : 159;
+            unsigned blue = channels == 4 && !point ? 64 : 255;
+            return (red << 16) | (green << 8) | blue;
+        }
         if (auto_unorm) {
             BOOL rg = auto_format == D3DFMT_G16R16;
             if (y >= SIDE/2) {
@@ -135,6 +147,25 @@ static unsigned auto_color(unsigned pass, unsigned x, unsigned y)
     if (pass == AUTO_POINT || pass == CUBE_POINT) return 0x0000c0;
     BOOL updated = pass == AUTO_WRITE || pass == CUBE_WRITE || pass == AUTO_FILL || pass == CUBE_FILL;
     return (face+1)*0x100000 + (updated ? 0x006000 : 0x000060);
+}
+
+// Average HDR and negative values *before* display clamping. Vary
+// the right half on each face and on a rewrite of the bound texture.
+static void auto_float_row(BYTE *row, unsigned size, unsigned face, BOOL update)
+{
+    unsigned n = face + (update ? 2 : 0);
+    const WORD fp16[2][4] = {{0xb400, 0x3e00, 0xb800, 0x3d00},
+                             {n < 4 ? 0x3800 + n*256 : 0x3c00 + (n-4)*128, 0xb400, 0x3c00, 0xb800}};
+    const float fp32[2][4] = {{-.25f, 1.5f, -.5f, 1.25f}, {.5f + n*.125f, -.25f, 1, -.5f}};
+    for (unsigned x = 0; x < size; ++x) {
+        unsigned side = x >= size/2;
+        BYTE *pixel = row+x*auto_bytes;
+        if (auto_format < D3DFMT_R32F) {
+            for (unsigned k = 0; k < auto_bytes/2; ++k) ((WORD *)pixel)[k] = fp16[side][k];
+        } else {
+            for (unsigned k = 0; k < auto_bytes/4; ++k) ((float *)pixel)[k] = fp32[side][k];
+        }
+    }
 }
 
 static BOOL prepare_autogen(unsigned pass)
@@ -247,6 +278,10 @@ static BOOL prepare_autogen(unsigned pass)
             BOOL ok = r.pBits && r.Pitch >= (int)(size*step) && r.Pitch <= 8192 && !(r.Pitch & (step-1));
             for (unsigned y = 0; ok && y < size; ++y) {
                 BYTE *row = (BYTE *)r.pBits + y*r.Pitch;
+                if (auto_float) {
+                    auto_float_row(row, size, i, update);
+                    continue;
+                }
                 for (unsigned x = 0; x < size; ++x) {
                     DWORD c = k ? 0xff600020 + k*0x1000 + i*0x100000 : x < edge/2 ? left : right;
                     if (step == 1) row[x] = (BYTE)c;
