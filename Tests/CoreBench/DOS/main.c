@@ -97,9 +97,10 @@ int main(int argc, char **argv)
 	bool step = !strcmp(action, "step") || escape;
 	bool text_card = step || !strcmp(action, "text");
 	bool interactive = step || !strcmp(action, "key");
-	if (argc != 8 && argc != 9 && !text_card && !interactive) return 2;
-	FILE *chart = argc >= 9 ? fopen(argv[8], "wbx") : NULL;
-	if (argc >= 9 && !chart) return 1;
+	bool vsync = !strcmp(action, "vsirrchk") && !strcmp(argv[8], "-");
+	if (argc != 8 && argc != 9 && !text_card && !interactive && !vsync) return 2;
+	FILE *chart = argc >= 9 && !vsync ? fopen(argv[8], "wbx") : NULL;
+	if (argc >= 9 && !vsync && !chart) return 1;
 	const int phases = escape ? escape : (text_card ? text_phases : 1);
 	const int length = interactive ? 40 : 32;
 	int ready = 0, captured = 0;
@@ -176,7 +177,8 @@ int main(int argc, char **argv)
 		CHECK(api->debug_read_memory(0x54d, &bios, 1));
 		printf("HOST %s %s %s %s x%s dip=%s 54d=%02x frames=%d ms=%.1f\n",
 		       argv[1], argv[4], argv[5], argv[6], argv[7], value, bios, i, ms);
-		const char *success = text_card ? "T98:OK" : chart ? "G98:OK" : "N98:OK";
+		const char *success = vsync ? "VSIRRCHK:" :
+		                      text_card ? "T98:OK" : chart ? "G98:OK" : "N98:OK";
 		status = strstr(text, "N98:BAD") || !strstr(text, success) ||
 		         (chart && captured != phases) || (interactive && i <= ready + length * phases);
 		break;

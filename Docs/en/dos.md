@@ -90,6 +90,19 @@ With the internal BIOS at 24 kHz, [core 8050a2f3](https://github.com/shunnag/NP2
 
 All times in this table are NP2A ARTIC ticks. The nominal 8 of 440 lines (1.82%) agree with [NP21/W's hardware survey](https://simk98.github.io/np21w/docs/vsync.html). IRQ2 follows the leading edge used by most systems surveyed. The Xa10/C and Xe10 trailing-edge variants remain outside this model. Horizontal blank lasts 26 of 106 character periods. Bit 6 follows the [NEC status register description](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107). N98 has yet to be measured on a physical PC-98.
 
+### Compare VSync and IRQ2 with VSIRRCHK
+
+Supply the original `VSIRRCHK.zip` or the enclosed `VSIRRCHK.COM` from [NP21/W’s hardware survey](https://simk98.github.io/np21w/docs/vsync.html) locally. Neither file ships with NP2A.
+
+```sh
+Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
+  --vsirrchk /path/to/VSIRRCHK.zip --multiplier 8
+```
+
+The runner checks SHA-256 and boots a clean private copy without the resident drivers for each of 12 cases per multiplier. The COM prints hexadecimal counters. The runner reports decimal indices for GDC status bit 5 rising (`high`), PIC IRQ2 pending (`irq2`) and bit 5 falling (`low`). The fraction of samples with bit 5 set is `span`. [Results and comparison with hardware (Japanese)](../ja/display-evidence.md#同じプログラムによる修正前後の比較).
+
+At 24 kHz the regression check allows one sample between the start and the request and a span above 1% and below 3%. This catches the older full-blanking pulse. Sampling costs vary, and some machines request IRQ2 at the end. Do not apply this test window to those machines or other scan rates.
+
 ## Compare the two panels with G98
 
 Start `G98 /V`, `G98 /V2` or `G98 /V3` in standard 80-column text DOS. Press a key when done. `G98 /A`, `G98 /A2` and `G98 /A3` return automatically after a short display. Without arguments G98 only prints usage. All three tests select 640 × 400 digital colour and **overwrite graphics page 0**. G98 returns to text and leaves the new picture, palette and drawing settings in place.

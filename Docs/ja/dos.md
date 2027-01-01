@@ -90,6 +90,19 @@ Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
 
 表は NP2A の測定値で、単位は ARTIC カウントです。24 kHz で同期 8 行を全 440 行で割った約 1.82% は [NP21/W の実機調査](https://simk98.github.io/np21w/docs/vsync.html)と整合します。IRQ2 は多数の機種と同じく同期開始時です。Xa10/C や Xe10 の異なる割り込み位置は再現していません。水平帰線は 106 文字分のうち 26 文字分で、[NEC の仕様書](https://ftpmirror.your.org/pub/misc/bitsavers/components/nec/_dataBooks/1989_NEC_Intelligent_Peripheral_Devices_Data_Book.pdf#page=107) に沿ってビット 6 で示します。実機での N98 の測定は未実施です。
 
+### VSIRRCHK で同期と割り込み要求を比べる
+
+[NP21/W の実機調査](https://simk98.github.io/np21w/docs/vsync.html)にある `VSIRRCHK.zip` または中の `VSIRRCHK.COM` を手元に用意します。NP2A には同梱しません。
+
+```sh
+Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
+  --vsirrchk /path/to/VSIRRCHK.zip --multiplier 8
+```
+
+SHA-256 が一致する配布版を使い、常駐ドライバを外した一時複製で 1 倍率につき 12 条件を調べます。`high`、`irq2`、`low` は順に GDC のビット 5 が立つ回、PIC に要求が出る回、ビットが戻る回です。COM の表示は十六進、スクリプトは十進です。`span` は立っている間の読み取り回数の割合です。[旧版・実機との比較](display-evidence.md#同じプログラムによる修正前後の比較)を参照してください。
+
+現行の 24 kHz 設定では、同期開始と要求の差が 1 回以内で、割合が 1% より大きく 3% 未満かを検査します。これは帰線期間全体に戻る不具合を検出するための範囲です。異なる周波数や終了側で要求を出す実機の合否には使えません。
+
 ## G98 で表示を比べる
 
 80 桁のテキスト DOS から `G98 /V`、`G98 /V2`、`G98 /V3` のいずれかを実行し、確認が済んだらキーを押します。`G98 /A`、`G98 /A2`、`G98 /A3` は短く表示した後、自動で戻ります。引数がないと使い方だけを表示します。いずれも 640 × 400 ドットのデジタル 8 色に切り替え、**グラフィックのページ 0 を上書き**します。終了時はテキストに戻ります。元の画像、パレットや描画設定は復元しません。
