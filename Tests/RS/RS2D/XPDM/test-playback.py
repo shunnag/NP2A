@@ -988,12 +988,14 @@ with TemporaryDirectory() as folder:
                         ("glide_ss4a8", (25, 17, 106)),
                         ("glide_ss8", (25, 17, 212)), ("glide_ss8a1", (25, 17, 212)),
                         ("glide_ss8a8", (25, 17, 212)),
-                        ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
+                        ("glide_rgba", (18, 48, 144)), ("glide_history32", (102, 48, 144)),
+                        ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
                         ("glide_buffer", (42, 30, 684)), ("glide_tall", (18, 18, 684))):
         e, d, f = valid
-        for ends, draws, faces in (valid, (e, d-1, f), (e-1, d, f), (e, d, f-1), (e, d, f+1)):
+        extra = ((e+1, d, f), (e, d+1, f)) if flag == "glide_history32" else ()
+        for ends, draws, faces in (valid, (e, d-1, f), (e-1, d, f), (e, d, f-1), (e, d, f+1), *extra):
             (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
             try:
@@ -2648,6 +2650,15 @@ with TemporaryDirectory() as folder:
     history = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-history"])
     assert history.glide_mode == "history" and not history.glide_scanout
+    wide_history = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                   "--glide-api", "3", "--glide-history32"])
+    assert wide_history.glide_mode == "history32" and not wide_history.glide_history
+    old = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                          "--glide-api", "3", "--glide-nohistory32"])
+    assert old.glide_mode == "nohistory32" and not old.glide_history32
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
+                          "--glide-history32", "--glide-rgba"], capture_output=True)
+    assert bad.returncode == 2 and b"--glide-history32 requires" in bad.stderr, bad.stderr
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
                           "--glide-range", "--glide-texchroma"], capture_output=True)
     assert bad.returncode == 2 and b"--glide-texchroma requires" in bad.stderr, bad.stderr
@@ -2826,6 +2837,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-aniso"], b"--rsdx9-aniso requires"),
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
         (["--glide-history"], b"--glide-history requires"),
+        (["--glide-history32"], b"--glide-history32 requires"),
+        (["--glide-nohistory32"], b"--glide-nohistory32 requires"),
         (["--glide-stats"], b"--glide-stats requires"),
         (["--glide-stipple"], b"--glide-stipple requires"),
         (["--glide-front"], b"--glide-front requires"),

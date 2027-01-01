@@ -148,7 +148,7 @@ static void frame_test(bool wide, unsigned mode)
         d.display_clock = swap_clock;
         video_line = 479;
         nd2_write(&d, ND2_CONTROL + ND2_SWAP_CONTROL, 4, ND2_HISTORY_START);
-        assert(d.recording_swaps == !wide);
+        assert(d.recording_swaps);
         video_line += 525;
     }
     if (mode <= 3 || (mode >= 10 && mode != 14 && mode != 15 && mode != 30 && mode != 31)) {
@@ -290,7 +290,7 @@ static void frame_test(bool wide, unsigned mode)
     assert(frame_events == (mode == 3 ? 311u : mode < 3 || mode >= 10 ? 31u : 3u));
     assert(delivered == (mode == 3 ? 2u : mode < 3 || mode >= 10 ? 1u : 0u));
     if (mode <= 3)
-        assert(nd2_read(&d, ND2_CONTROL + ND2_SWAP_HISTORY, 4) == (wide ? 0u : mode == 3 ? 0x30u : 3u));
+        assert(nd2_read(&d, ND2_CONTROL + ND2_SWAP_HISTORY, 4) == (mode == 3 ? 0x30u : 3u));
     if (delivered) {
         uint32_t c = ref.view[0].color[16 * ND2_GPU_PITCH];
         uint32_t expected = wide ? ref.view[0].xrgb[16 * ND2_GPU_PITCH] :

@@ -161,7 +161,16 @@ static BOOL rgba_screens(HWND window)
         step = "RGBA open";
         unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, 0);
         if (!context || !setup3(context) || open(window, modes[i], 0, 0, 0, 0xff, 2, 0) ||
-            !grSelectContext(context) || !rgba_scene(mask)) return FALSE;
+            !grSelectContext(context)) return FALSE;
+        if (history_test && !check_scanout(i)) return FALSE;
+        if (no_history32) {
+            step = "Unsupported RGBA swap history";
+            int count = -1, recent[8];
+            for (unsigned j = 0; j < 8; ++j) recent[j] = -1;
+            if (grGet(0x12, 4, &count) || count != -1 || grGet(0x22, 32, recent)) return FALSE;
+            for (unsigned j = 0; j < 8; ++j) if (recent[j] != -1) return FALSE;
+        }
+        if (!rgba_scene(mask)) return FALSE;
         if (i == 2) hold_screen();
         if (!grSstWinClose(context) || grSstWinClose(context) || grSelectContext(context)) return FALSE;
     }

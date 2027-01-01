@@ -109,6 +109,18 @@ static BOOL check_scanout(unsigned mode)
     } while (GetTickCount() - start < 250);
     actual = seen;
     if (seen != wanted) return FALSE;
+#ifdef RS_GLIDE3
+    if (mode && history_test && rgba_test) {
+        // Rotate through all three pages at 800 and through a pair
+        // at 1024. The initial zero history was checked above.
+        step = "RGBA swap history";
+        for (unsigned n = 1; n <= 3; ++n) {
+            grBufferClear(0x123456 * n, 0x77, 0);
+            grBufferSwap(n);
+            if (!wait_swap(0) || !sample_history(past, n)) return FALSE;
+        }
+    }
+#endif
     if (mode) return TRUE;
 
     // Anchor each group at a known blank. An immediate group followed

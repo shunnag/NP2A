@@ -2265,10 +2265,6 @@ static void swap_history(unsigned bits, unsigned lines, unsigned total)
     scan_hz = total * 60;
     scan_tick = 65535ull * total + lines - 1;
     put(ND2_SWAP_CONTROL, ND2_HISTORY_START);
-    if (bits != 16) {
-        assert(!get(ND2_SWAP_CONTROL));
-        return;
-    }
     assert(get(ND2_SWAP_CONTROL) == ND2_HISTORY_START && !get(ND2_SWAP_HISTORY));
     unsigned polls = scan_polls;
     put(ND2_QUEUE_FLIP, ND2_DD_FIRST);
@@ -2308,7 +2304,7 @@ static void swap_history(unsigned bits, unsigned lines, unsigned total)
     ++scan_tick;
     put(ND2_SCAN, ND2_DD_FIRST);
     assert(get(ND2_SWAP_HISTORY) == 1 && device.history.retrace == 0);
-    put(24, ND2_RGB565);
+    put(24, bits == 16 ? ND2_RGB565 : ND2_XRGB);
     assert(!get(ND2_SWAP_CONTROL));
 }
 
@@ -2452,6 +2448,8 @@ static void scan_timing(void)
             assert(!nd2_valid(&bad));
             scan_hz = 0;
             assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POSITION));
+            put(ND2_SWAP_CONTROL, ND2_HISTORY_START);
+            assert(!get(ND2_SWAP_CONTROL));
             scan_hz = 60 * n[i] * 7319;
             scan_polls = scan_reads = 0;
             for (unsigned y = 0; y < n[i]; ++y) {
@@ -2495,7 +2493,7 @@ static void scan_timing(void)
     assert(!get(ND2_RASTER_STATUS));
     put(24, 2);
     device.display_clock = NULL;
-    puts("NPDISP RS: 28 modes at 60 Hz, scheduled flips, swap history, raster edges, polling and counter wrap OK");
+    puts("NPDISP RS: 28 modes at 60 Hz, scheduled flips, 16/32-bit swap history, raster edges, polling and counter wrap OK");
 }
 
 static unsigned warms;

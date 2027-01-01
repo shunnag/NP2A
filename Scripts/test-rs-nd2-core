@@ -294,16 +294,16 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     run("restore-xrgb-plain", malformed=bad)
     print("RS-GPU Glide video filter: save/load with DAC, checksum and incompatible mode OK", flush=True)
 
-    # The history record precedes the optional gamma ramp. Check both
-    # halves of the record and reject a history tag on a 32-bit page.
-    for suffix in ("", "-smooth-ramp"):
-        mode = "565-history" + suffix
+    # The same history record precedes the optional gamma ramp in both
+    # pixel formats. The final test sets the flag without its eight bytes.
+    for mode in ("565-history", "565-history-smooth-ramp", "xrgb-history", "xrgb-history-ramp"):
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
         size, = struct.unpack_from("<I", data, start - 4)
-        slot = start + 36 + 0x300002 + 4
-        if size != 36 + 0x300002 + 16 + (768 if suffix else 0) or not data[start + 7] & 2:
+        written = 0x300002 if mode.startswith("565") else 0x300004
+        slot = start + 36 + written + 4
+        if size != 36 + written + 16 + (768 if "-ramp" in mode else 0) or not data[start + 7] & 2:
             raise SystemExit("Unexpected Glide history flag or state size")
         if struct.unpack_from("<II", data, slot) != (0xf0123456, 0x1234ffff):
             raise SystemExit("Missing Glide swap history or retrace count")
@@ -318,9 +318,9 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     b[start + 7] |= 2
     struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
     bad = []
-    invalid("xrgb-history", b)
+    invalid("xrgb-missing-history", b)
     run("restore-xrgb-plain-2", malformed=bad)
-    print("RS-GPU Glide swap history: save/load, DAC, checksum and incompatible mode OK", flush=True)
+    print("RS-GPU Glide 16/32-bit swap history: save/load, DAC, checksum and missing record OK", flush=True)
 
     # The five 24-bit counters are independent of buffer swaps and the DAC.
     for suffix in ("", "-history-smooth-ramp", "-stipple", "-history-smooth-ramp-stipple"):

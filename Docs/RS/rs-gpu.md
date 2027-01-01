@@ -8,12 +8,13 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.51 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.51 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.134 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.135 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
+DDI 9 版 0.8.135 では、Glide 3 の[32 ビット画面の交換履歴](glide-windows.md#32-ビット画面の交換履歴)に対応しました。
 DDI 9版0.8.134では、デスクトップより大きい描画先を作る[ウインドウ表示とサイズ変更](opengl-windows.md#同じ-opengl-アプリで-windows-標準と-mesafx-を比べる)に対応しました。
 0.8.133では[矩形の輪郭](windows2000-effects.md#矩形の輪郭を照合する)を扱います。0.8.132では[楕円の輪郭と塗り](windows2000-effects.md#楕円と塗りの照合)に対応しました。0.8.131では[パレット画像の拡大](windows2000-effects.md#パレット画像の拡大)を追加しました。0.8.130以降は[DirectDrawの透過色付き転送](windows2000-ddraw-keys.md)を試せます。32ビットのデスクトップで[文字描画](windows2000-text.md)に加え、[拡大縮小・合成・直線](windows2000-effects.md)をMacで処理できます。
 

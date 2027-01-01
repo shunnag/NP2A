@@ -1636,7 +1636,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         if (value != ND2_HISTORY_START && value != ND2_HISTORY_STOP) break;
         // A rejected restart must not acknowledge a previous context.
         d->recording_swaps = false;
-        if (value == ND2_HISTORY_START && s->active == ND2_RGB565 && d->output &&
+        if (value == ND2_HISTORY_START && d->output &&
             !d->swap.request && !(d->fence && d->fence->flipped) && raster_clock(d, false, NULL, &now)) {
             d->history = (ND2History){.retrace=now};
             d->recording_swaps = true;
