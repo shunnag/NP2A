@@ -404,9 +404,9 @@ stream: .space 8
 readback: .space 4
 line: .space 4
 logic_label: .ascii "WDAT R/X/C/S=$"
-line_label: .ascii "DRAW line=$"
+line_label: .ascii " DRAW line=$"
 stream_label: .ascii "WDAT burst=$"
-read_label: .ascii "RDAT=$"
+read_label: .ascii " RDAT=$"
 
 graphics_results:
 	say logic_label
@@ -429,17 +429,18 @@ graphics_results:
 	movw $OFF(wmline), %si
 	jmp two_words
 1:	ret
-four_words:
-	lodsw
-	call hex_word
-	lodsw
-	call hex_word
+/* Pair the transfer and its drawing/readback result so the full
+ * IA-32 run, including its banner, still fits the 25-row screen. */
 two_words:
-	lodsw
-	call hex_word
-	lodsw
-	call hex_word
+	call pair_hex
 	jmp newline
+four_words:
+	call pair_hex
+pair_hex:
+	lodsw
+	call hex_word
+	lodsw
+	jmp hex_word
 
 /* Optional /X: use on the emulator or a 72020 in legacy planar mode.
  * Restore the reset value (allow all bits, PN clear) before returning. */

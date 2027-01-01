@@ -252,6 +252,9 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
     drive = "A0" if bus == "scsi" else "80"
     disk_line = f"HDD DA={drive} B+C+HS=02000EB50811 R+V=OK END=78" if hdi else "HDD skip"
     floppy_line = "FDD skip" if hdi else "FDD DA=90 ID+MT+V=OK HD+CHRN=0000010103 END=30"
+    shift = ("0028 SHL33=0000 SAR255=FFFF sum=3D67" if cpu == "v30" else
+             "0081 SHL33=0002 SAR255=FFFF sum=FE74")
+    shift_line = f"SHIFT RCL32={shift} first=FFFF"
     if short:
         if (r.returncode != 1 or "HDD failed step+AH=06D0" not in r.stdout or
                 "N98:FAIL" not in r.stdout or "N98:BAD" not in r.stdout or
@@ -267,6 +270,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
               and ("/C needs planar" in r.stdout) == unsupported
               and ("N98:BEGIN" in r.stdout) != invalid and "FILE " not in r.stdout)
         if not invalid:
+            ok &= shift_line in r.stdout
             ok &= (disk_line in r.stdout) == ("D" in args.upper())
             ok &= (floppy_line in r.stdout) == ("R" in args.upper())
             ok &= ("CHG gate=06" in r.stdout) == ("C" in args.upper() and not unsupported)
@@ -284,8 +288,9 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
         return
     expected = [
-        "N98:BEGIN  PC-98 DOS 5 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "N98:BEGIN  PC-98 DOS 6 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
         "ALU product=FFFEA070 DAA+DAS=3458 PUSH SP delta=" + ("0002" if cpu == "v30" else "0000"),
+        shift_line,
         "SEEK 16 cross-tag + EOF=OK",
         "FILE 64KiB write+close+read+compare=OK",
         "SYNC 54D.2=" + ("04" if clock == "5" else "00") + " changes=6060",
@@ -319,7 +324,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
     # SCAN is a fixed number of samples, not a whole number of frames.
     if not (7600 <= hm <= 8500 and 7600 <= hs <= 8500 and 200 <= vm <= 1000 and 200 <= vs <= 1000):
         raise SystemExit(f"Unexpected horizontal or vertical status counts\n{r.stdout}")
-    needed = {"CPU", "RAM", "FILE", "SEEK", "SYNC", "SCAN", "WDAT"}
+    needed = {"CPU", "SHIFT", "RAM", "FILE", "SEEK", "SYNC", "SCAN", "WDAT"}
     if cpu == "ia32":
         needed.add("FPU")
     needed.add("HDD" if hdi else "FDD")

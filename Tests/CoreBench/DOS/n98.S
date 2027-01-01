@@ -92,6 +92,7 @@ terminate:
 1:	say banner
 	call cpu_check
 	call arithmetic
+	call shift_check
 	call memory_check
 	cmpb $0, OFF(do_fpu)
 	je 1f
@@ -260,6 +261,7 @@ fpu_check:
 	jmp show_clock
 
 #include "arithmetic.inc"
+#include "shifts.inc"
 #include "precision.inc"
 #include "file.inc"
 #include "disk.inc"
@@ -267,7 +269,7 @@ fpu_check:
 #include "video.inc"
 #include "figures.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 5  hex ARTIC ticks (307200 Hz)\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 6  hex ARTIC ticks (307200 Hz)\r\n$"
 usage: .ascii "N98 [/F 287+] [/P 387+] [/G GDC] [/L] [/C] [/X] [/D] [/R] [/W N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"

@@ -35,6 +35,7 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | --- | --- |
 | CPU | Addition and subtraction flags `08940814` and signed division. The 65,536 multiply, add and rotate iterations produce `67C7`. |
 | ALU | Signed product `FFFEA070`, decimal adjustments `3458`. The difference between the initial SP and the value pushed by `PUSH SP` is `0002` on the V30 and `0000` on the 286 and IA-32. |
+| SHIFT | N98 6 rotates AL left and an odd-addressed word right through carry. It compares each CL count from 0 to 255 with an independent one-step model. `first` gives the first mismatching count. `FFFF` means all rotations matched. |
 | RAM | Copy 8 KiB 128 times, expecting `782A`. Separately check overlapping backward moves and guards on both sides. |
 | FPU / FILE | Expect `000200036001` and `OK`. File time includes checking and closing. DOS caching affects it. |
 | 387 | `FPREM` and `FPREM1` quotient flags `42000100`, twice the reconstructed 12.5 and its exponent `00190003`, and scaling 8 by ±1.5 gives `00100004`. |
@@ -51,6 +52,8 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | CHG | The four mode reads give `gate=06`. In blue, red, green and intensity order the TDW words are `C35AB1B10303F0F0` and the RMW words are `425AC35A431AC2DA`. |
 
 N98 4 adds [fixed-disk BIOS checks](../upstream-reports/26-fixed-disk.md) with `/D`. The buffers start at physical 4 KiB boundaries. The program compares the two reads and checks that VERIFY leaves memory alone. A sample line is `HDD DA=80 B+C+HS=02000EB50811 R+V=OK END=78`. Real boards may return different error codes. The out-of-range test checks carry.
+
+[Shift and rotate](../upstream-reports/31-i286-shifts.md) counts in labels are decimal. Results are hexadecimal. For a V30 with a `PUSH SP` delta of `0002`, expect `RCL32=0028 SHL33=0000 SAR255=FFFF sum=3D67`. For a 286 or later with a delta of `0000`, expect `RCL32=0081 SHL33=0002 SAR255=FFFF sum=FE74`. Undefined flags do not affect the DOS verdict.
 
 N98 5 adds [floppy BIOS checks](../upstream-reports/29-floppy-bios.md) with `/R`. It reads the last sector on side zero and the first on side one of cylinder zero, then compares the two with a 2,048-byte multi-track read. VERIFY ends on side zero and must leave memory unchanged. A typical line is `FDD DA=90 ID+MT+V=OK HD+CHRN=0000010103 END=30`. The test accepts any rotational order. On error it prints AH, CX and DX for READ ID or the step number and AH for later commands.
 

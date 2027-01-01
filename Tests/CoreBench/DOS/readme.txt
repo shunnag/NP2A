@@ -1,4 +1,4 @@
-N98 5   PC-9800 DOS 検証プログラム
+N98 6   PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -43,6 +43,12 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
   /X  /G に加えて uPD72020 の WMASK を検査します。実機は対応機種
       に限ります。最後に書き込み保護を解除し、通常の形式に戻します。
 
+SHIFT は CL の 0～255 を使い、レジスタと奇数番地のワードを
+キャリー付きで回転します。first は最初に不一致が出た回数です。
+FFFF なら一致です。PUSH SP の差から次の動作を想定します。
+  差 0002 (V30)     RCL32=0028 SHL33=0000 SAR255=FFFF sum=3D67
+  差 0000 (286 以降) RCL32=0081 SHL33=0002 SAR255=FFFF sum=FE74
+
 出力は 16 進数です。t は ARTIC (307200 Hz) の経過カウントです。
 N/A は計時できない場合です。約 54.6 秒で一周します。
 SYNC の high は 8 周期中に垂直同期が立っていた合計カウントです。
@@ -53,6 +59,9 @@ SCAN の H と V は 8000h 回のうち該当ビットが立っていた回数�
 ディスクの種類、オプションと出力全体を記録してください。
 
 N98 without options runs read-only CPU, RAM and display timing probes.
+SHIFT checks all CL counts against a one-bit model. The first
+mismatching count appears in first. FFFF means both rotations match.
+Expect sum=3D67 on a V30 and FE74 on a 286 or later.
 /F requires a working 287 or newer. /P adds 387+ tests for remainders,
 exponents, packed decimal and pi. It includes the /F checks.
 /W creates a new 64 KiB N98TEST.TMP in the current DOS directory,
