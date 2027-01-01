@@ -574,6 +574,23 @@ def check_dd_keys(rows, stream, *, rgb565=False, mirror=False, stretch=False):
     return commands
 
 
+def oval_failures(mask):
+    # Match paint() in win32-oval.c. A style can fail in either size
+    # group even if the last frame has the expected checksum.
+    styles = (
+        "pen 1, filled", "pen 0, filled", "fill only", "pen 3, filled",
+        "pen 8, filled", "pen 1, same colour fill", "pen 1, hollow", "pen 2, filled",
+        "pen 2, hollow", "pen 3, hollow", "pen 8, hollow", "geometric pen 3, hollow",
+        "geometric pen 3, filled", "XOR pen 1, hollow", "XOR pen 1, filled", "pen 1, filled again",
+    )
+    failed = []
+    for i, style in enumerate(styles):
+        sizes = [name for shift, name in ((0, "small"), (16, "large")) if mask & (1 << (shift+i))]
+        if sizes:
+            failed.append(f"{i} ({style}, {'/'.join(sizes)})")
+    return ", ".join(failed)
+
+
 def gdi_result(rows, probe):
     tag, calls, checks, _, _ = GDI_PROBES[probe]
     name = "RS" + probe.upper()
@@ -599,8 +616,9 @@ def gdi_result(rows, probe):
     # win32-shapes.h reports the mismatch count and a bit per failing
     # group instead of the usual operation and pixel counts.
     if magic == 0x4552524f and probe in ("oval", "box"):
+        detail = f" — {oval_failures(checked)}" if probe == "oval" and checked else ""
         raise SystemExit(f"{name} differs from the Windows DIB at {operations:,} pixels "
-                         f"(group mask 0x{checked:08x})")
+                         f"(group mask 0x{checked:08x}){detail}")
     require((magic, operations, checked) == (tag, calls, width*height*checks),
             f"Unexpected {name} record")
     return operations, checked, elapsed, fingerprint, checksum

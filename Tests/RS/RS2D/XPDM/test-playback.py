@@ -186,6 +186,21 @@ def check_gdi(probe, tag, calls, checks):
                     assert "1,751 pixels" in str(error) and "0x80638063" in str(error)
             else:
                 raise AssertionError("accepted GDI comparison failure")
+        # Replay the failing groups from a cubic path followed by a wide
+        # stroke. A matching final picture must not hide earlier errors.
+        record(0x4552524f, 1534, 0x00900090, 235, 0x9f0111fb, checksum)
+        try:
+            app["gdi_result"](iter(rows), probe)
+        except SystemExit as error:
+            assert "1,534 pixels" in str(error) and "0x00900090" in str(error)
+            if probe == "oval":
+                assert str(error).endswith("4 (pen 8, filled, small/large), 7 (pen 2, filled, small/large)")
+                assert app["oval_failures"](1 | 1 << 31) == (
+                    "0 (pen 1, filled, small), 15 (pen 1, filled again, large)")
+            else:
+                assert "pen" not in str(error)
+        else:
+            raise AssertionError("accepted intermediate shape errors")
     words = (tag, calls, w*h*checks, 235, 0x31dedbad, checksum)
     record(*words)
     assert app["gdi_result"](iter(rows), probe) == words[1:]
