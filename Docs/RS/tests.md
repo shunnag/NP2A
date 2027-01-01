@@ -247,7 +247,7 @@ Scripts/test-rs-release --all-cores --stress 12800 --freedos "$media/fd98_2hd.im
   --freedos-hdi "$media/fd98_hd_250m.hdi" --elks "$media/fd1232-pc98.img"
 ```
 
-リリース後の本流の修正を先に取り込んだ場合は、`--shared-main` で [`SHARED_TIP`](../../Scripts/export-rs) と比較できます。検査器、起動ディスクの生成コード、依存先が公開時と同じこと、80286 の実装が RS と一致することを確認します。ビルド24の公開版は `ca946a28`、検査の比較先は `main` の `77362000` に [N98 第8版](https://github.com/shunnag/NP2A/commit/1efb97e6f09b099e5a0aeb051fee782719d5a622) の変更だけを加えた [80665a13](https://github.com/shunnag/NP2A/commit/80665a13f819df515ae5afe53dd9b77bfc52646b) です。
+リリース後の本流の修正を先に取り込んだ場合は、`--shared-main` で [`SHARED_TIP`](../../Scripts/export-rs) と比較できます。検査器、起動ディスクの生成コード、依存先が公開時と同じこと、80286 と GDC の共通実装が RS と一致することを確認します。ビルド24の公開版は `ca946a28` です。現在の比較先 [dc578a85](https://github.com/shunnag/NP2A/commit/dc578a852870e8d8e5ec12c48ca25c762cfb1f93) には N98 第9版と GDC の行幅修正が入っています。[取り込んだ変更と除外した更新](port.md)も参照してください。
 `Scripts/benchmark-core` が使う検査コードは公開版に固定します。別に起動する DOS 用プログラム群（`Tests/CoreBench/DOS`）は、この比較先と RS でソースが完全に一致することを検査します。
 
 2.4576 MHz×8、44,100 HzでPC-9821の81項目に画面診断と音楽を加えます。`--all-cores` では80286とV30でも各38項目を実行します。2行目は[4通りのOS起動](#機種別のosとディスク)も各CPUで比較します。実行時間を比較するときは `--repeat 5 --show-samples` を付けます。計時の対象は指定した基準とRS有効時のPC-9821です。
