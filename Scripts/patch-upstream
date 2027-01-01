@@ -119,10 +119,19 @@ for patch in "$PATCHES"/*.patch; do
 		fi
 	done < "$TMP/files"
 	[ "$missing" = 0 ] || continue
-	if git -C "$TREE" -c core.whitespace=cr-at-eol apply --verbose --whitespace=error-all "$patch" > "$TMP/log" 2>&1; then
-		if grep -q "offset" "$TMP/log"; then
-			echo "$name: applies, hunks moved (refresh the patch when convenient):"
-			grep "offset" "$TMP/log" | sed 's/^/    /'
+	# Git numbers hunks per file. Keep the path even in a multi-file
+	# patch and parse its diagnostics in the same locale on every Mac.
+	if LC_ALL=C git -C "$TREE" -c core.whitespace=cr-at-eol apply --verbose --whitespace=error-all "$patch" > "$TMP/log" 2>&1; then
+		moved=$(LC_ALL=C awk '
+			/^Checking patch / {
+				sub(/^Checking patch /, "")
+				sub(/\.\.\.$/, "")
+				path = $0 ": "
+			}
+			/^Hunk #[0-9]+ .* \(offset / { print "    " path $0 }
+		' "$TMP/log")
+		if [ -n "$moved" ]; then
+			printf '%s: applies, hunks moved:\n%s\n' "$name" "$moved"
 		else
 			[ "$VERBOSE" = 0 ] || echo "$name: applies"
 		fi
