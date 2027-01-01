@@ -22,6 +22,8 @@ GUARDS = (
      "check_operator_tables(chip.m_fm)"),
     ("envelope", "np2_fm.h", " + wait * divider);", " + wait * divider + 1);", 1,
      "check_operator_tables(chip.m_fm)"),
+    ("eg-width", "np2_fm.h", "Reg::EG_COUNTER_BITS + 2", "Reg::EG_COUNTER_BITS + 4", 1,
+     "save(a.get()) == save(b.get())"),
     ("stereo", "np2_rate.h", "matching >= filter.taps", "matching > 0", 2,
      "l == expected[index].data[0] && r == expected[index].data[1]"),
     ("period", "np2_ymfm.cpp", "ticks + std::min(count, period - 1);", "ticks + count;", 1,

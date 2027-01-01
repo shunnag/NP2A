@@ -240,7 +240,8 @@ struct ChannelBlock {
 			if (state == ymfm::EG_RELEASE && level == 0x3ff) continue;
 			// ymfm tests both state transitions before testing the rate.
 			if ((state == ymfm::EG_ATTACK && level == 0) ||
-			    (state == ymfm::EG_DECAY && level >= cache.eg_sustain)) return 0;
+			    (state == ymfm::EG_DECAY &&
+			     (level & ~(Reg::EG_SUSTAIN_BAND - 1)) == cache.eg_sustain)) return 0;
 			fastest = std::max(fastest, unsigned(cache.eg_rate[state]));
 		}
 		if (!fastest) return count;
@@ -341,7 +342,11 @@ struct ChannelBlock {
 			if (!plain)
 				for (unsigned i = 0; i < n; ++i) env[i] = fm.clock(0);
 			auto counter = [&](unsigned i) {
-				return plain ? P::opn_counter(first, i + 1) : env[i];
+				// clock() returns the full counter for ADPCM-A. Only the
+				// channel input wraps at the chip's envelope width.
+				using Reg = std::remove_reference_t<decltype(fm.regs())>;
+				uint32_t raw = plain ? P::opn_counter(first, i + 1) : env[i];
+				return ymfm::bitfield(raw, 0, Reg::EG_COUNTER_BITS + 2);
 			};
 			for (unsigned i = 0; i < n; ++i) dst[i].clear();
 			for (unsigned c = 0; c < Engine::CHANNELS; ++c) {

@@ -2,7 +2,9 @@
 
 [Development docs](../README.md) · [日本語](../ja/ymfm-fix.md) · [Experiments and rejected approaches](ymfm-experiments.md) · [Board routing and levels](sound.md)
 
-This guide describes [ymfm-fix `c4bf94e`](https://github.com/madscient/ymfm-fix/tree/c4bf94e2c9c9834f1dab5c827fe96839eb1d1f01) with NP2kai `5939e0c`. For a later checkout start with the dependency line in [0027](../../Patches/NP2kai/0027-ymfm-fix.patch). Review the synth and the wiring on the NP2kai side separately.
+This guide describes [ymfm-fix `ba57f8d`](https://github.com/madscient/ymfm-fix/tree/ba57f8d0383743455a31e82f42673f73223fbaf9) with NP2kai `5939e0c`. For a later checkout start with the dependency line in [0027](../../Patches/NP2kai/0027-ymfm-fix.patch). Review the synth and the wiring on the NP2kai side separately.
+
+The [slow envelope rates](https://github.com/madscient/ymfm-fix/commit/00bb76f236280f43ea961f48b55a14110a8abbea) and [decay to sustain transition](https://github.com/madscient/ymfm-fix/commit/cec31155896733936ff80d3085ff6f5c6ceff94c) changed upstream. Each FM channel sees 12 counter bits on OPN or 16 on OPL3, plus the two low divider bits. Keep the full counter for ADPCM-A and saved state. When the sustain level changes mid-decay, sustain begins only if attenuation enters the selected band.
 
 Build 21 includes the [YM2414 key-on fix](https://github.com/madscient/ymfm-fix/commit/9f91943). It changes how bits 4 and 5 of register `08h` select operators. Only `ymfm_opz.cpp` and `ymfm_opz.h` changed under `src` since build 20. NP2A uses the same OPN-family and OPL3 synthesis code, saved state formats and clocks.
 
@@ -48,7 +50,7 @@ If HEAD differs from `old`, identify the local changes first. `-W` shows surroun
 | `ymfm_opl.cpp`, `output_rhythm_ch*`, `keyonoff` in `ymfm_fm.ipp` | `opl_generate`, `released`, OPL3 key handling | Cross-channel phases, four-operator remapping, retrigger | `opl`, `opl_parity` |
 | Clock, sample type, output range or frame count | `Filter`, `Stream`, `Device::mix_to` | Clipping, rounding, overwritten history, pan transitions | `filters`, `filter_batches`, `ssg_windows`, `stereo_tail`, `ssg_dc` |
 
-Start at the named functions in the [FM engine](https://github.com/madscient/ymfm-fix/blob/c4bf94e2c9c9834f1dab5c827fe96839eb1d1f01/src/ymfm_fm.ipp), [OPN](https://github.com/madscient/ymfm-fix/blob/c4bf94e2c9c9834f1dab5c827fe96839eb1d1f01/src/ymfm_opn.cpp), [OPL](https://github.com/madscient/ymfm-fix/blob/c4bf94e2c9c9834f1dab5c827fe96839eb1d1f01/src/ymfm_opl.cpp), [SSG](https://github.com/madscient/ymfm-fix/blob/c4bf94e2c9c9834f1dab5c827fe96839eb1d1f01/src/ymfm_ssg.cpp), [adapter](../../Sources/NP2Core/ymfm/), [signal tests](../../Tests/YMFMFix/check.cpp), [exhaustive checks](../../Tests/YMFMFix/tables.cpp) and [guest tests](../../Tests/NP2KitTests/YMFMTests.swift).
+Start at the named functions in the [FM engine](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/src/ymfm_fm.ipp), [OPN](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/src/ymfm_opn.cpp), [OPL](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/src/ymfm_opl.cpp), [SSG](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/src/ymfm_ssg.cpp), [adapter](../../Sources/NP2Core/ymfm/), [signal tests](../../Tests/YMFMFix/check.cpp), [exhaustive checks](../../Tests/YMFMFix/tables.cpp) and [guest tests](../../Tests/NP2KitTests/YMFMTests.swift).
 
 ### 2. Try a revision without moving the checkout
 
@@ -100,7 +102,7 @@ Scripts/test-fmgen
 Scripts/benchmark-sound
 ```
 
-`Scripts/test-ymfm` builds two renderers against the same dependency. The reference defines `NP2_YMFM_REFERENCE` and `NP2_YMFM_SCALAR`, uses the original headers and synthesises a tick at a time. Both builds write PCM and serialised chip state in the same order for `cmp`. `--stress` exercises active and silent periods as well as the gap between a write and the next note. Use `--guards` to reproduce [ten negative controls](ymfm-experiments.md) in separate temporary copies.
+`Scripts/test-ymfm` builds two renderers against the same dependency. The reference defines `NP2_YMFM_REFERENCE` and `NP2_YMFM_SCALAR`, uses the original headers and synthesises a tick at a time. Both builds write PCM and serialised chip state in the same order for `cmp`. `--stress` exercises active and silent periods as well as the gap between a write and the next note. Use `--guards` to reproduce [eleven negative controls](ymfm-experiments.md) in separate temporary copies.
 
 **The renderers share some code.** Filtering policy, board gain and OPL3 retrigger behaviour need additional evidence. Use the [public `generate()` checks](../../Tests/YMFMFix/check.cpp), single-tone frequency and amplitude measurements, and [guest port tests](../../Tests/NP2KitTests/YMFMTests.swift). For an intentional upstream change, check the upstream commit, chip measurements and a small reproducible register sequence before changing any gain.
 
@@ -165,7 +167,7 @@ The main code is in `Preparation`, `ChannelBlock` and `Sustained` in [np2_fm.h](
 
 At 41,600 Hz, 3,072 frames consume exactly 4,096 FM ticks with the normal divisor. `channel_blocks` checks 3,071, 3,072 and 3,073 frames and the following single frame. Phase has a separate trap. The product `0x55555555 × 3 = 0xffffffff` is a valid 32-bit increment, but the phase-step cache reserves that value for dynamic updates. `Sustained::advance` adds the unsigned product directly to phase without storing it in the cache.
 
-SSG-EG is the special envelope of an FM operator. The separate SSG produces square waves and noise. When upstream changes SSG-EG, start with the [hardware observations](https://github.com/madscient/ymfm-fix/blob/c4bf94e2c9c9834f1dab5c827fe96839eb1d1f01/doc/fork/upstream-review.md#L326-L358) and `ssg_eg`.
+SSG-EG is the special envelope of an FM operator. The separate SSG produces square waves and noise. When upstream changes SSG-EG, start with the [hardware observations](https://github.com/madscient/ymfm-fix/blob/ba57f8d0383743455a31e82f42673f73223fbaf9/doc/fork/upstream-review.md#L326-L358) and `ssg_eg`.
 
 #### Example of a return to ordinary synthesis on tick 12
 

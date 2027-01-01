@@ -16,7 +16,7 @@ The reference build continues to include the unmodified header.
  
  namespace ymfm
  {
-@@ -168,6 +170,8 @@
+@@ -172,6 +174,8 @@
  template<class RegisterType>
  class fm_operator
  {
@@ -25,7 +25,7 @@ The reference build continues to include the unmodified header.
  	// the low precision envelope generator EG_LOW_PRECISION is 7 bits vs. 10 bits as found
  	// in all other Yamaha chips; to save 3 bits, the chip drops the two least significant
  	// bits, and also limits the max attenuation to 47.6dB by eliminating the most
-@@ -276,6 +280,8 @@
+@@ -280,6 +284,8 @@
  template<class RegisterType>
  class fm_channel
  {
