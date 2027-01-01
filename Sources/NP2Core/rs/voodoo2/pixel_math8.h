@@ -28,6 +28,7 @@
 #define PS_RGBA rs8_rgba
 #define PS_FLOOR floorf
 #define PS_PITCH(im) rs8_pitch_at(&(im), 0)
+#define PS_FLOAT_BITS(word) __builtin_bit_cast(float, (word))
 #endif
 #include "volume_math8.h"
 RS8_PIXEL_CODE(

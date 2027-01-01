@@ -8,12 +8,13 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.52 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.52 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.146 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.147 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
+DDI 9 版 0.8.147 では、Direct3D 9 で[32 ビット浮動小数点の影](windows2000-dx9.md#32-ビット浮動小数点の影)を描けます。
 DDI 9 版 0.8.146 では、Glide 3 で[テクスチャに描いた画像を 32 ビットのウインドウに貼れます](glide-windows.md#ウインドウ内のテクスチャ描画)。
 DDI 9 版 0.8.145 では、対応する Mac 版と組み合わせると [32 ビット浮動小数点の深度](windows2000-dx9.md#32-ビット浮動小数点の深度)を読み書きできます。
 DDI 9 版 0.8.144 では、[反転した楕円](windows2000-effects.md#反転した楕円の輪郭)の輪郭がずれる問題を修正しました。

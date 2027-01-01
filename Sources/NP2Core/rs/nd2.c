@@ -1519,7 +1519,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |
-                                           ND2_GLIDE_RAW_Z32 | ND2_D15S1 | ND2_PACKED_SHADOWS | ND2_FLOAT_DEPTH |
+                                           ND2_GLIDE_RAW_Z32 | ND2_D15S1 | ND2_PACKED_SHADOWS |
+                                           ND2_FLOAT_DEPTH | ND2_FLOAT_SHADOW |
                                            (oval_enabled(d) ? ND2_OVAL_ROWS | ND2_BOX_STROKE : 0) |
                                            (d->accelerate ? ND2_DD_SOURCE_KEY | ND2_DD_SUBMIT : 0) |
                                            (d->text ? ND2_TEXT_ADVANCE : 0) : 0;

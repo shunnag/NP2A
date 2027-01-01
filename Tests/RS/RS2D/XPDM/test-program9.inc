@@ -167,15 +167,16 @@ static void test_depth_textures9(void)
     memset(&f, 0, sizeof f);
     f.packet.style.stage = (RS8Stage){.color=2, .color1=2, .alpha=2, .alpha1=2, .u=3, .v=3, .mag=1, .min=1};
     f.tex = 19;
-    assert(depth_sampler9(SURFACE_D16, FALSE) == RS8_SHADOW16);
-    assert(!depth_sampler9(SURFACE_D32F, TRUE) && !stencil_bits8(SURFACE_D32F));
+    assert(depth_sampler9(SURFACE_D16, FALSE, FALSE) == RS8_SHADOW16);
+    assert(!depth_sampler9(SURFACE_D32F, TRUE, FALSE) && !stencil_bits8(SURFACE_D32F));
     assert(depth_bytes8(SURFACE_D32F) == 4 && depth_op8(SURFACE_D32F) == RS8_D24S8);
-    assert(depth_sampler9(SURFACE_D24X8, FALSE) == RS8_SHADOW24);
-    assert(depth_sampler9(SURFACE_D24S8, FALSE) == RS8_SHADOW24);
-    assert(!depth_sampler9(SURFACE_D15S1, FALSE) && !depth_sampler9(SURFACE_D24X4S4, FALSE));
-    assert(depth_sampler9(SURFACE_D15S1, TRUE) == RS8_SHADOW15);
-    assert(depth_sampler9(SURFACE_D24X4S4, TRUE) == RS8_SHADOW24);
-    assert(!depth_sampler9(0, TRUE) && !depth_sampler9(6, TRUE));
+    assert(depth_sampler9(SURFACE_D24X8, FALSE, FALSE) == RS8_SHADOW24);
+    assert(depth_sampler9(SURFACE_D24S8, FALSE, FALSE) == RS8_SHADOW24);
+    assert(!depth_sampler9(SURFACE_D15S1, FALSE, FALSE) && !depth_sampler9(SURFACE_D24X4S4, FALSE, FALSE));
+    assert(depth_sampler9(SURFACE_D15S1, TRUE, FALSE) == RS8_SHADOW15);
+    assert(depth_sampler9(SURFACE_D24X4S4, TRUE, FALSE) == RS8_SHADOW24);
+    assert(!depth_sampler9(0, TRUE, FALSE) && !depth_sampler9(7, TRUE, TRUE));
+    assert(depth_sampler9(SURFACE_D32F, FALSE, TRUE) == RS8_SHADOW32F);
     for (unsigned format = RS8_SHADOW16; format <= RS8_SHADOW15; ++format) {
         RS8Image *tex = replace8(&f, f.tex);
         assert(tex);

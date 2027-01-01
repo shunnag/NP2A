@@ -40,7 +40,9 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.146の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.147の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+
+0.8.147 は、[32 ビット浮動小数点の影](#32-ビット浮動小数点の影)に対応します。
 
 0.8.146 は、Glide 3 の[ウインドウ内のテクスチャ描画](glide-windows.md#ウインドウ内のテクスチャ描画)で、32 ビット表示の深度とステンシルを保持します。
 
@@ -1455,7 +1457,8 @@ Windows 2000のDDI 8版とDDI 9版で上の4通りを実行し、どちらのド
 
 DDI 9 版 0.8.145 と対応する Mac 版で [D3DFMT_D32F_LOCKABLE](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dformat)
 を使えます。24 ビットに丸めると区別できない近接した面を描き分け、アプリから深度を直接読み書きできます。
-対象は 1 サンプルの深度面です。ステンシル、マルチサンプル、深度テクスチャには使いません。
+対象は 1 サンプルの深度面です。ステンシルとマルチサンプルには対応しません。
+[深度テクスチャ](#32-ビット浮動小数点の影)には 0.8.147 以降と対応する Mac 版が必要です。
 
 - Windows 2000 はこの形式を FOURCC 82、ビット数 0 で渡します。[ドライバ](../../Tests/RS/RS2D/XPDM/ddraw.inc)は
   矩形の左端までの距離を 1 画素 4 バイトで計算します。行の先頭を返すと、描いた部分の左側まで書き換わります。
@@ -1656,8 +1659,8 @@ DDI 9 版 0.8.126 と対応する Mac 版で、Direct3D 9 の `D16`、`D16_LOCKA
 `D24X8`、`D24S8` を 2D の深度テクスチャとして使えます。Mac 版とドライバの
 一方だけを更新した場合は、これらをテクスチャとして通知しません。
 [作成時の用途](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dusage)は
+`D3DUSAGE_DEPTHSTENCIL`、配置先は `D3DPOOL_DEFAULT` です。
 キューブ、ボリューム、頂点シェーダーからの読み出しは対象外です。
-`D24X4S4`、キューブ、ボリューム、頂点シェーダーからの読み出しは対象外です。
 
 光源から見た深度を書き込んだ後、深度面を外し、テクスチャに切り替えます。
 固定機能とピクセルシェーダー 1.3 では `D3DTTFF_COUNT4 | D3DTTFF_PROJECTED`、
@@ -1707,6 +1710,23 @@ DDI 9 版 0.8.142 と対応する Mac 版では、上の 4 形式に
 - `/nopcfpacked` は 2 形式とも使えないことを確認し、従来の `/pcf` を続けます。
   通常版の引数は `--rsdx9-pcfpacked` と `--rsdx9-nopcfpacked` です。
   どちらも `--rsdx9-sw` と `--renderer cpu` を使えます。
+
+### 32 ビット浮動小数点の影
+
+DDI 9 版 0.8.147 と対応する Mac 版では、`D32F_LOCKABLE` を深度テクスチャに使えます。
+24 ビットに丸めると同じ値になる面も、光源からの奥行きが異なれば明暗を描き分けます。
+各点で 32 ビットの値を比較してから、比較結果を補間します。
+
+- [CheckDeviceFormat](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3d9-checkdeviceformat)
+  の種類は `D3DRTYPE_TEXTURE` です。通常の深度面が使えるかどうかは `D3DRTYPE_SURFACE` で別に調べます。
+- `A:\RSDX9.EXE /pcf32f` は 1/8 の直前、1/8、直後の 3 面を描き、残りを 7/8 に保ちます。
+  上半分では 1 点ずつ比較し、下半分では 4 点の中心を読みます。32 ビット画面で下半分の明るさは
+  上から 255、191、128、64 です。ソフトウェア頂点処理での起動は `/pcf32fsw` です。
+- 旧 Mac 版または 0.8.146 のドライバを使うときは `/nopcf32f` で非対応を確認し、続けて
+  D16・D24 の影を検査できます。通常版の試験引数は `--rsdx9-pcf32f` と `--rsdx9-nopcf32f` です。
+
+Windows 2000 SP4 で Metal と CPU の両方を確認しました。各回とも 5 回のリセットを挟む
+6 画面で 3,147,264 画素、Mac 側で最終画面の 786,432 画素が一致しました。
 
 ### 平行光源と点光源のシャドウマップ
 

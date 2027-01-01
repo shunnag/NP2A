@@ -313,13 +313,15 @@ static void check_depth_textures(void)
     // The view is only valid on the device, through the 2D pixel sampler.
     // Leave a gap at the start and between rows. Treat the low byte
     // of D24 as padding even when it contains a nonzero stencil.
-    for (unsigned f = RS8_SHADOW16; f <= RS8_SHADOW15; ++f) {
-        unsigned step = f == RS8_SHADOW24 ? 4 : 2;
+    for (unsigned f = RS8_SHADOW16; f <= RS8_SHADOW32F; ++f) {
+        unsigned step = f == RS8_SHADOW24 || f == RS8_SHADOW32F ? 4 : 2;
         uint8_t ram[28] = {0};
         const unsigned max = f == RS8_SHADOW15 ? 32767 : step == 2 ? 65535 : 16777215;
         const unsigned z[4] = {0, max/2, max/2 + 1, max};
+        const unsigned fp[4] = {0, 0x3effffff, 0x3f000000, 0x3f800000};
         for (unsigned i = 0; i < 4; ++i) {
-            unsigned word = f == RS8_SHADOW15 ? (z[i] << 1) | (i & 1) :
+            unsigned word = f == RS8_SHADOW32F ? fp[i] :
+                            f == RS8_SHADOW15 ? (z[i] << 1) | (i & 1) :
                             f == RS8_SHADOW16 ? z[i] : (z[i] << 8) | (i & 1 ? 255 : 0);
             for (unsigned j = 0; j < step; ++j)
                 ram[4 + 12*(i/2) + step*(i&1) + j] = (uint8_t)(word >> (8*j));
@@ -345,7 +347,7 @@ static void check_depth_textures(void)
         }
         for (unsigned i = 0; i < 4; ++i) {
             RS8UV uv = {i&1 ? .75f : .25f, i&2 ? .75f : .25f};
-            float reference = (float)z[i] / (float)max;
+            float reference = f == RS8_SHADOW32F ? __builtin_bit_cast(float, fp[i]) : (float)z[i] / (float)max;
             assert(rs8_pack(rs8_ps_filter(ram,&m,0,uv,reference,0,(RS8Color)0,0)) == 0xffffffffu);
             assert(rs8_pack(rs8_ps_filter(ram,&m,0,uv,.5f,0,(RS8Color)0,0)) == (i >= 2 ? 0xffffffffu : 0));
         }

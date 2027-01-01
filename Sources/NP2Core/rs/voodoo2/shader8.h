@@ -369,6 +369,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_RGBA rgba
 #define PS_FLOOR floor
 #define PS_PITCH(im) imagePitch(im, 0)
+#define PS_FLOAT_BITS(word) as_type<float>(word)
 #define RS8_H5_CODE(...) MSL8(__VA_ARGS__)
 #include "glide_h5_math.h"
 #include "pixel_math8.h"

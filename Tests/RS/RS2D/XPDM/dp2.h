@@ -129,10 +129,11 @@ enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
 enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3, SURFACE_D24X4S4 = 4,
        SURFACE_D15S1 = 5, SURFACE_D32F = 6 };
 #ifdef RS_XPDM_DEPTH_TEXTURES
-static inline unsigned depth_sampler9(DWORD depth, BOOL packed)
+static inline unsigned depth_sampler9(DWORD depth, BOOL packed, BOOL floating)
 {
     switch (depth) {
     case SURFACE_D16: return RS8_SHADOW16;
+    case SURFACE_D32F: return floating ? RS8_SHADOW32F : 0;
     case SURFACE_D24S8: case SURFACE_D24X8: return RS8_SHADOW24;
     case SURFACE_D15S1: return packed ? RS8_SHADOW15 : 0;
     case SURFACE_D24X4S4: return packed ? RS8_SHADOW24 : 0;

@@ -10,7 +10,7 @@ static BOOL check_d32f_format(IDirect3D9 *api, D3DFORMAT color)
     if (no_d32f) return format == D3DERR_NOTAVAILABLE || fail("Unexpected D32F support");
     TRY("D32F format", format);
     if (IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, color, D3DUSAGE_DEPTHSTENCIL,
-        D3DRTYPE_TEXTURE, D3DFMT_D32F_LOCKABLE) != D3DERR_NOTAVAILABLE) return fail("D32F texture");
+        D3DRTYPE_CUBETEXTURE, D3DFMT_D32F_LOCKABLE) != D3DERR_NOTAVAILABLE) return fail("D32F cube");
     if (IDirect3D9_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, D3DFMT_D32F_LOCKABLE, FALSE,
         D3DMULTISAMPLE_2_SAMPLES, NULL) != D3DERR_NOTAVAILABLE) return fail("D32F MSAA");
     TRY("D32F pairing", IDirect3D9_CheckDepthStencilMatch(api, 0, D3DDEVTYPE_HAL,

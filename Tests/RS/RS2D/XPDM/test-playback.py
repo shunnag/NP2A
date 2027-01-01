@@ -502,6 +502,10 @@ def d3d9_pixels(software):
         raise AssertionError("accepted a shifted shadow")
 
     check = app["check_pcf_rows"]
+    floating = list(app["pcf_rows"](software, floating=True))
+    check(floating, software, floating=True)
+    assert [floating[y][0] for y in (384, 480, 576, 672)] == [255, 191, 128, 64]
+    assert [sum(floating[y][i*768] == 255 for i in range(4)) for y in (0, 96, 192, 288)] == [3, 2, 3, 2]
     rows = list(app["pcf_rows"](software))
     check(rows, software)
     assert [rows[0][768*i] for i in range(4)] == ([255, 255, 0, 255] if software else [255, 255, 255, 0])
@@ -2286,6 +2290,8 @@ with TemporaryDirectory() as folder:
     for invalid in (["--disk", str(dummy), "--display", "native", "--texture-heap"],
                     [*window_args, "--rsdx9-shadow"],
                     [*window_args, "--rsdx9-pcf"],
+                    [*window_args, "--rsdx9-pcf32f"],
+                    [*window_args, "--rsdx9-nopcf32f"],
                     [*window_args, "--rsdx9-pcfpacked"],
                     [*window_args, "--rsdx9-nopcfpacked"],
                     [*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
@@ -2476,7 +2482,7 @@ with TemporaryDirectory() as folder:
     pcf = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                           "--rsdx9-pcf", "--rsdx9-sw"])
     assert not pcf.texture_heap and pcf.rsdx9_mode == "pcf" and pcf.rsdx9_sw and not pcf.rsdx9_aa
-    for mode in ("pcfpacked", "nopcfpacked"):
+    for mode in ("pcfpacked", "nopcfpacked", "pcf32f", "nopcf32f"):
         probe = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                 "--rsdx9-" + mode, "--rsdx9-sw"])
         assert probe.rsdx9_mode == mode and probe.rsdx9_sw and not probe.texture_heap
