@@ -69,7 +69,7 @@ public final class MetalScreenRenderer: NSObject {
         /// earlier draws were still on the GPU.
         public var droppedBusy = 0
         /// Refreshes with something new that could not draw because no
-        /// drawable was available.
+        /// drawable or render pass was available.
         public var droppedNoDrawable = 0
 
         /// Refreshes that had something new but drew nothing.
@@ -198,17 +198,18 @@ public final class MetalScreenRenderer: NSObject {
     // MARK: Upload
 
     /// Acquires the store's frame if it is newer than the last one. Returns
-    /// true when there is a texture to draw.
+    /// true when the requested frame is ready. If an upload fails, the
+    /// window can keep its previous image but a capture must not reuse it.
     @discardableResult
     func uploadIfNeeded() -> Bool {
-        _ = frameStore.withStoredFrame(newerThan: lastSequence) { frame, shared in
+        let updated = frameStore.withStoredFrame(newerThan: lastSequence) { frame, shared in
             if let shared, shared.texture.device === device {
                 currentFrame = shared
                 statistics.sharedFrames += 1
             } else {
                 // Frames published before attachment, incompatible row
                 // strides and other devices use the regular texture path.
-                guard let copy = copyPool.writable(width: frame.width, height: frame.height) else { return }
+                guard let copy = copyPool.writable(width: frame.width, height: frame.height) else { return false }
                 copy.texture.replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0,
                                      withBytes: frame.pixels.baseAddress!, bytesPerRow: frame.bytesPerRow)
                 currentFrame = copy
@@ -219,8 +220,9 @@ public final class MetalScreenRenderer: NSObject {
             lastSequence = frame.sequence
             statistics.uploads += 1
             needsRedraw = true
+            return true
         }
-        return currentTexture != nil
+        return updated ?? (currentTexture != nil)
     }
 
     // MARK: Encoding
@@ -241,14 +243,18 @@ public final class MetalScreenRenderer: NSObject {
             : ScreenGeometry.pixelFit(content, in: targetSize)
     }
 
-    /// Encodes the picture into a render pass whose target is targetSize
-    /// pixels.
-    @discardableResult
-    private func encode(into pass: MTLRenderPassDescriptor, targetSize: CGSize, commandBuffer: any MTLCommandBuffer) -> Bool {
+    /// Start the pass before acquiring a pending picture. A missing
+    /// attachment or encoder must leave the picture for the next refresh.
+    private func beginPass(_ pass: MTLRenderPassDescriptor,
+                           commandBuffer: any MTLCommandBuffer) -> (any MTLRenderCommandEncoder)? {
+        guard pass.colorAttachments[0].texture != nil else { return nil }
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = clearColor
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        return commandBuffer.makeRenderCommandEncoder(descriptor: pass)
+    }
+
+    private func encode(into encoder: any MTLRenderCommandEncoder, targetSize: CGSize) -> Bool {
         defer { encoder.endEncoding() }
         guard let texture = currentTexture else { return false }
         let rect = viewport(in: targetSize)
@@ -277,7 +283,8 @@ public final class MetalScreenRenderer: NSObject {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         let size = CGSize(width: target.width, height: target.height)
-        encode(into: pass, targetSize: size, commandBuffer: command)
+        guard let encoder = beginPass(pass, commandBuffer: command),
+              encode(into: encoder, targetSize: size) else { return nil }
         command.commit()
         command.waitUntilCompleted()
         return command.status == .completed ? command : nil
@@ -286,10 +293,18 @@ public final class MetalScreenRenderer: NSObject {
     /// Renders the current frame into an image of the given pixel size (the
     /// same pipeline as on screen) and reads it back from the GPU.
     public func renderImage(pixelSize: CGSize) -> CGImage? {
-        uploadIfNeeded()
-        let width = Int(pixelSize.width.rounded())
-        let height = Int(pixelSize.height.rounded())
-        guard width > 0, height > 0 else { return nil }
+        guard let (width, height) = targetDimensions(pixelSize), uploadIfNeeded() else { return nil }
+        return readImage(width: width, height: height)
+    }
+
+    private func targetDimensions(_ size: CGSize) -> (Int, Int)? {
+        guard let width = Int(exactly: size.width.rounded()),
+              let height = Int(exactly: size.height.rounded()),
+              copyPool.supports(width: width, height: height) else { return nil }
+        return (width, height)
+    }
+
+    private func readImage(width: Int, height: Int) -> CGImage? {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: Self.pixelFormat, width: width, height: height, mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
@@ -307,10 +322,12 @@ public final class MetalScreenRenderer: NSObject {
     /// The picture at its display size (scale 1, current aspect and filter),
     /// for screenshots and the pasteboard.
     public func screenshot() -> CGImage? {
-        uploadIfNeeded()
-        guard let texture = currentTexture else { return nil }
+        // A mode switch can publish a different size while we capture.
+        // Determine the dimensions and draw from the same acquired frame.
+        guard uploadIfNeeded(), let texture = currentTexture else { return nil }
         let size = ScreenGeometry.displaySize(width: texture.width, height: texture.height, aspect: aspect)
-        return renderImage(pixelSize: size)
+        guard let (width, height) = targetDimensions(size) else { return nil }
+        return readImage(width: width, height: height)
     }
 
     // MARK: Shader
@@ -482,7 +499,9 @@ extension MetalScreenRenderer {
             statistics.droppedBusy += 1
             return
         }
-        guard let (pass, drawable) = acquire(), let commandBuffer = queue.makeCommandBuffer() else {
+        guard drawableSize.width >= 1, drawableSize.height >= 1, targetDimensions(drawableSize) != nil,
+              let (pass, drawable) = acquire(), let commandBuffer = queue.makeCommandBuffer(),
+              let encoder = beginPass(pass, commandBuffer: commandBuffer) else {
             inFlight.signal()
             statistics.droppedNoDrawable += 1
             return
@@ -490,11 +509,11 @@ extension MetalScreenRenderer {
         // A busy GPU or a missing drawable must not consume the next
         // publication. Pick the frame only when this refresh can submit it.
         uploadIfNeeded()
+        let drew = encode(into: encoder, targetSize: drawableSize)
         let semaphore = inFlight
         commandBuffer.addCompletedHandler { [currentFrame] _ in
             withExtendedLifetime(currentFrame) { _ = semaphore.signal() }
         }
-        let drew = encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
         if window {
             // An upload, a resize or an explicit redraw supersedes a retry.
             let repeating = retry && !needsRedraw
