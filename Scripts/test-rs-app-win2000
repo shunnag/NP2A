@@ -511,20 +511,27 @@ def screen_rows(image, w, h):
         yield bgr
 
 
-def check_dd_keys(rows, stream):
+def check_dd_keys(rows, stream, *, rgb565=False):
+    def bgr(rgb):
+        if not rgb565:
+            return rgb.to_bytes(3, "little")
+        # Expand the upper bits as they appear on a 5:6:5 scanout.
+        b, g, r = rgb.to_bytes(3, "little")
+        return bytes(((b & 0xf8) | (b >> 5), (g & 0xfc) | (g >> 6), (r & 0xf8) | (r >> 5)))
+
     # Reconstruct the four panels independently of the guest's Lock readback.
     # Reject software-only results even if DirectDraw emulates the same pixels.
     window = [row[48:816] for i, row in enumerate(rows) if 16 <= i < 168]
     require(len(window) == 152 and all(len(r) == 768 for r in window), "Incomplete RSKEY window")
-    expected = [bytearray(b"\x47\x34\x20" * 256) for _ in window]
+    expected = [bytearray(bgr(0x203447) * 256) for _ in window]
     for left, top, key in ((4, 4, 0xd925af), (132, 4, 0xd925af), (4, 80, 0x23d89a), (132, 80, None)):
         for y in range(3, 71):
             for x in range(5, 125):
                 phase = (x//5 + y//3) % 5
                 colour = (0xd925af, 0x23d89a)[phase] if phase < 2 else (0x520000 + 256*x + y)
-                if colour != key:
+                if key is None or bgr(colour) != bgr(key):
                     k = 3*(left + x - 5)
-                    expected[top + y - 3][k:k+3] = colour.to_bytes(3, "little")
+                    expected[top + y - 3][k:k+3] = bgr(colour)
     require(window == expected, "Incorrect DirectDraw key, override, BltFast or raw copy")
     commands = sum(int(m[1]) for line in stream
                    if (m := re.fullmatch(rb"RS-DD source-key=([0-9]{1,20})\n?", line)))
@@ -2770,7 +2777,7 @@ def playback(args, binary, path, cpu_profile=None):
     elif args.gdi_probe:
         cmd += ["--keys", launch(frame, "a", f"rs{args.gdi_probe}.exe")]
     elif args.rskey_fd:
-        cmd += ["--keys", launch(frame, "a", "rskey.exe")]
+        cmd += ["--keys", launch(frame, "a", "rskey.exe /565" if args.rskey_565 else "rskey.exe")]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
     elif frame:
@@ -3190,7 +3197,7 @@ def playback(args, binary, path, cpu_profile=None):
     elif args.rskey_fd:
         capture = result / f"frame-{args.frames:06d}.png"
         with (path / "log").open("rb") as stream:
-            commands = check_dd_keys(screen_rows(capture, *args.expect_size), stream)
+            commands = check_dd_keys(screen_rows(capture, *args.expect_size), stream, rgb565=args.rskey_565)
         print(f"RSKEY: 38,912 guest and 38,912 visible pixels match, {commands} host source-key copies")
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
@@ -3426,6 +3433,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-pipe", action="store_true", help="check pipelined LFB writes, repeat blending and depth masks")
     probe.add_argument("--rskey-fd", type=int, metavar="FRAME",
                        help="check local DirectDraw Blt and BltFast colour keys and an override on RS-GPU")
+    p.add_argument("--rskey-565", action="store_true", help="run --rskey-fd in exclusive 640x480 RGB565 mode")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
                        help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
@@ -3504,6 +3512,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--rshal-png", type=Path, help="optional private 1024x768 screenshot, including the desktop")
     p.add_argument("--llvm-mingw", type=Path, help="cross compiler for the Direct3D demonstration")
     args = p.parse_args(argv)
+    if args.rskey_565 and args.rskey_fd is None:
+        p.error("--rskey-565 requires --rskey-fd")
     if args.playback_timeout is not None and not 1 <= args.playback_timeout <= 0xffffffff:
         p.error("--playback-timeout requires positive 32-bit seconds")
     if args.timeout is None:
@@ -3812,9 +3822,10 @@ def options(argv=None, *, training=False):
     elif args.rsdx8_mode or args.rsdx8_png:
         p.error("Direct3D 8 modes and --rsdx8-png require --rsdx8-fd")
     elif args.rskey_fd is not None:
-        if args.display != "rs-gpu" or not args.llvm_mingw or args.expect_size not in (None, (1024, 768)):
-            p.error("--rskey-fd requires --display rs-gpu, --llvm-mingw and a 1024x768 desktop")
-        args.expect_size = (1024, 768)
+        size = (640, 480) if args.rskey_565 else (1024, 768)
+        if args.display != "rs-gpu" or not args.llvm_mingw or args.expect_size not in (None, size):
+            p.error(f"--rskey-fd requires --display rs-gpu, --llvm-mingw and a {size[0]}x{size[1]} final capture")
+        args.expect_size = size
     elif args.desktop_16_fd is not None:
         if args.display != "rs-gpu" or not args.llvm_mingw or not args.mouse:
             p.error("--desktop-16-fd requires --display rs-gpu, --llvm-mingw and --mouse")

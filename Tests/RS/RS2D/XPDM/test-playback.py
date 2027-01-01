@@ -106,6 +106,17 @@ def check_ddkeys():
     trace = [b"RS-DD source-key=2\n", b"RS-DD source-key=1\n"]
     check = app["check_dd_keys"]
     assert check(iter(rows), trace) == 3
+    # Quantise the complete expected desktop independently of its panel logic.
+    packed = [bytearray((c >> 2) * 65 >> 4 if i % 3 == 1 else (c >> 3) * 33 >> 2
+                        for i, c in enumerate(row)) for row in rows]
+    assert check(iter(packed), trace, rgb565=True) == 3
+    for image, flag in ((rows, True), (packed, False)):
+        try:
+            check(iter(image), trace, rgb565=flag)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("accepted the wrong DirectDraw colour depth")
     for bad, log in [(rows, trace[:1]), (rows[:-1], trace), (rows, [b"RS-DD source-key=3 extra\n"])]:
         try:
             check(iter(bad), log)
@@ -2106,7 +2117,9 @@ with TemporaryDirectory() as folder:
     assert app["options"](window_args).cpus is None
     assert app["options"]([*window_args, "--gdi-counts"]).gdi_counts
     key = app["options"]([*window_args, "--rskey-fd", "14000", "--llvm-mingw", folder])
-    assert key.probe_frame == 14000 and key.expect_size == (1024, 768)
+    assert key.probe_frame == 14000 and key.expect_size == (1024, 768) and not key.rskey_565
+    key16 = app["options"]([*window_args, "--rskey-fd", "14000", "--rskey-565", "--llvm-mingw", folder])
+    assert key16.rskey_565 and key16.probe_frame == 14000 and key16.expect_size == (640, 480)
     for display in ("rs-gpu", "npdisp"):
         for name in ("text", "fx", "scale", "lines", "index", "oval", "box"):
             gdi = app["options"](["--disk", str(dummy), "--display", display, "--pci",
@@ -2115,6 +2128,8 @@ with TemporaryDirectory() as folder:
             assert getattr(gdi, f"rs{name}_no_host") and gdi.expect_size == (1024, 768)
     for extras in (["--rstext-no-host"], ["--rstext-fd", "14000", "--keys", "100:0+3"],
                    ["--rskey-fd", "14000"], ["--rskey-fd", "14000", "--display", "npdisp", "--llvm-mingw", folder],
+                   ["--rskey-565"], ["--rskey-565", "--rskey-fd", "14000", "--display", "rs-gpu",
+                                     "--llvm-mingw", folder, "--expect-size", "1024x768"],
                    ["--rsscale-fd", "14000", "--rsfx-no-host"],
                    ["--rsindex-fd", "14000", "--rsscale-no-host"],
                    ["--rsfx-fd", "14000", "--rsscale-fd", "14100"],

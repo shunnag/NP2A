@@ -274,6 +274,7 @@ static uint8_t *dib_page(void *ctx, uint32_t a, bool write)
 {
     if (a < IMAGE) return page(ctx, a, write);
     assert(!(a & (ND2_PAGE - 1)) && !write && ctx == ram);
+    if (a == UINT32_MAX - ND2_PAGE + 1) return ram + IMAGE;
     if (a >= sizeof ram || a == blocked) return NULL;
     return ram + sizeof ram - ND2_PAGE - (a - IMAGE);
 }
@@ -342,9 +343,44 @@ static void bitmap_uploads(void)
             }
         }
     }
+    // Map pages at both ends of the guest address space simultaneously.
+    // An invalid second row must not wrap into the other valid mapping,
+    // nor commit the first row or invalidate any dependent texture.
+    q[1] = 100; q[19] = q[20] = 0;
+    for (unsigned i = 0; i < 64; ++i) ram[1+i] = (uint8_t)(i + 1);
+    for (int w = 2; w <= 8; w *= 4) { // scratch copy and direct upload
+        int row = 4 * w;
+        uint32_t last = UINT32_MAX - (2 * row - 1);
+        const struct { uint32_t scan0; int stride; bool valid; } limits[] = {
+            {last, row, true}, {last + 1, row, false}, {last + row, row + 1, false},
+            {row + 1, -row, true}, {row, -row, false}, {row - 1, -row, false}
+        };
+        memcpy(ram + RECT, (int32_t[]){0, 0, w, 2}, 16);
+        for (unsigned n = 0; n < sizeof limits / sizeof *limits; ++n) {
+            uint32_t start = limits[n].scan0;
+            int stride = limits[n].stride;
+            uint32_t b[13] = {0, 0, 0, 0, w, 2, 2*row, start, start, (uint32_t)stride, 0, 6, 0};
+            memcpy(ram + SURFACE, b, sizeof b);
+            memset(pixels, 0x5c, 8 * W);
+            device.dirty = false;
+            device.written = device.changed_end = 0;
+            device.changed_start = ND2_SIZE;
+            device.texture_epoch = 12;
+            draw(q, limits[n].valid ? ND2_OK : ND2_UNSUPPORTED);
+            if (limits[n].valid) {
+                int pos = stride > 0 ? IMAGE + ND2_PAGE - 2*row : 1 + row;
+                assert(!memcmp(pixels, ram + pos, row));
+                assert(!memcmp(pixels + W, ram + pos + stride, row));
+                assert(device.dirty && !device.texture_epoch && device.written == 8 * W);
+            } else {
+                for (unsigned i = 0; i < 2 * W; ++i) assert(pixels[i] == 0x5c5c5c5cu);
+                assert(!device.dirty && !device.written && !device.changed_end && device.texture_epoch == 12);
+            }
+        }
+    }
     nd2_destroy(&device);
     memset(ram, 0, sizeof ram);
-    puts("GDI DIB uploads: 100 clipped, top-down/bottom-up, split-page and late failure cases OK");
+    puts("GDI DIB uploads: 112 clipped, top-down/bottom-up, split-page, address limit and late failure cases OK");
 }
 
 static void regions(void)
@@ -1836,17 +1872,18 @@ static void texture_rectangles(unsigned bits)
 // horizontal shifts on the same scanline and unaligned RGB565 crops.
 static void dd_source_keys(unsigned bits)
 {
-    enum { ROW = 100, ROWS = 16, N = ROW*ROWS };
+    enum { COLS = 75, ROW = 304, ROWS = 16, N = ROW*ROWS };
+    const unsigned widths[] = {1, 3, 4, 5, 7, 8, 9, 11, 15, 16, 17, 31, 32, 33, 65};
     unsigned step = bits/8, key = bits == 16 ? 0xf81fu : 0x2b8613u;
     uint8_t *heap = (uint8_t *)pixels + ND2_DD_FIRST;
     uint8_t before[2*N], expected[2*N];
     memset(before, 0xa5, sizeof before);
-    for (unsigned y = 0; y < ROWS; ++y) for (unsigned x = 0; x < 21; ++x) {
-        unsigned v = (x+2*y)%3 ? y*21+x : key;
+    for (unsigned y = 0; y < ROWS; ++y) for (unsigned x = 0; x < COLS; ++x) {
+        unsigned v = (x+2*y)%3 ? y*COLS+x : key;
         if (bits == 32) v |= ((x*17+y*73)&255) << 24;
         memcpy(before + y*ROW + x*step, &v, step);
     }
-    ND2Plane view = {ND2_DD_FIRST, ROW, 21, ROWS, 5, 5};
+    ND2Plane view = {ND2_DD_FIRST, ROW, COLS, ROWS, 5, 5};
     ND2Rect q = {ND2_RECT_KEYED, sizeof q, ND2_RECT_COPY, bits, 11, 6, key|0xff000000u, view, view};
     assert(!device.gpu && rectangle(q) == ND2_INVALID);
     bool diagnostics = device.track_gdi;
@@ -1858,18 +1895,21 @@ static void dd_source_keys(unsigned bits)
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY));
     assert(rectangle(q) == ND2_UNSUPPORTED);
     device.accelerate = true;
-    for (unsigned separate = 0; separate <= 1; ++separate) {
-        q.target.base = ND2_DD_FIRST + separate*N;
-        for (unsigned y = 0; y <= 10; ++y) for (unsigned x = 0; x <= 10; ++x) {
-            q.target.x = x; q.target.y = y;
-            memcpy(heap, before, sizeof before);
-            memcpy(expected, before, sizeof before);
-            for (unsigned j = 0; j < 6; ++j) for (unsigned i = 0; i < 11; ++i) {
-                const uint8_t *p = before + (5+j)*ROW + (5+i)*step;
-                if (reference_texel(p,step == 2 ? 2 : 3) != key)
-                    memcpy(expected + separate*N + (y+j)*ROW + (x+i)*step, p, step);
+    for (unsigned n = 0; n < sizeof widths / sizeof *widths; ++n) {
+        q.width = widths[n];
+        for (unsigned separate = 0; separate <= 1; ++separate) {
+            q.target.base = ND2_DD_FIRST + separate*N;
+            for (unsigned y = 0; y <= 10; ++y) for (unsigned x = 0; x <= 10; ++x) {
+                q.target.x = x; q.target.y = y;
+                memcpy(heap, before, sizeof before);
+                memcpy(expected, before, sizeof before);
+                for (unsigned j = 0; j < q.height; ++j) for (unsigned i = 0; i < q.width; ++i) {
+                    const uint8_t *p = before + (5+j)*ROW + (5+i)*step;
+                    if (reference_texel(p,step == 2 ? 2 : 3) != key)
+                        memcpy(expected + separate*N + (y+j)*ROW + (x+i)*step, p, step);
+                }
+                assert(rectangle(q) == ND2_OK && !memcmp(heap,expected,sizeof expected));
             }
-            assert(rectangle(q) == ND2_OK && !memcmp(heap,expected,sizeof expected));
         }
     }
     device.texture_epoch = 29;
@@ -1886,7 +1926,8 @@ static void dd_source_keys(unsigned bits)
     REJECT_KEY(target.y, UINT32_MAX);
     REJECT_KEY(bits, 48-bits);
 #undef REJECT_KEY
-    assert(device.texture_epoch == 29 && device.dd_keyed_blits == 242);
+    assert(device.texture_epoch == 29);
+    assert(device.dd_keyed_blits == 2 * 11 * 11 * (sizeof widths / sizeof *widths));
     device.dd_keyed_blits = 0;
     device.track_gdi = diagnostics;
     free(device.gpu);

@@ -1,5 +1,6 @@
 /* DirectDraw 7 source keys on a private desktop. Uses the system runtime,
- * video surfaces and a real primary blit. No display mode or file changes.
+ * video surfaces and a real primary blit. /565 selects 640x480 RGB565
+ * for the lifetime of this probe. The default stays on the desktop.
  * Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -11,6 +12,13 @@ enum { W = 256, H = 152, SW = 136, SH = 76, A = 0xd925af, B = 0x23d89a, BG = 0x2
 static IDirectDraw7 *dd;
 static IDirectDrawSurface7 *primary, *src, *dst;
 static HWND window;
+static BOOL packed;
+
+static DWORD encode(DWORD rgb)
+{
+    if (!packed) return rgb;
+    return ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
+}
 
 static void fail(unsigned step, HRESULT hr)
 {
@@ -56,24 +64,31 @@ static void visit(IDirectDrawSurface7 *surface, unsigned step, BOOL check)
     TRY(step, IDirectDrawSurface7_Lock(surface, NULL, &info, DDLOCK_WAIT, NULL));
     unsigned w = surface == src ? SW : W, h = surface == src ? SH : H;
     BOOL valid = info.dwWidth == w && info.dwHeight == h && info.lpSurface &&
-                 info.lPitch >= (LONG)(w*4) && info.ddpfPixelFormat.dwRGBBitCount == 32 &&
+                 info.lPitch >= (LONG)(w * (packed ? 2 : 4)) &&
+                 info.ddpfPixelFormat.dwRGBBitCount == (packed ? 16u : 32u) &&
                  (info.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY);
+    if (packed && (info.ddpfPixelFormat.dwRBitMask != 0xf800 ||
+                   info.ddpfPixelFormat.dwGBitMask != 0x07e0 ||
+                   info.ddpfPixelFormat.dwBBitMask != 0x001f)) valid = FALSE;
     if (valid) {
         for (unsigned y = 0; y < h; ++y) {
-            DWORD *row = (DWORD *)((BYTE *)info.lpSurface + y*info.lPitch);
+            BYTE *row = (BYTE *)info.lpSurface + y*info.lPitch;
             for (unsigned x = 0; x < w; ++x) {
                 if (!check) {
                     // Deliberately vary X. Matching depends on RGB alone.
-                    row[x] = surface == src ? pixel(x,y) | (((x*19+y*11)&255u)<<24) : BG;
+                    DWORD p = surface == src ? pixel(x,y) | (((x*19+y*11)&255u)<<24) : BG;
+                    if (packed) ((WORD *)row)[x] = (WORD)encode(p);
+                    else ((DWORD *)row)[x] = p;
                     continue;
                 }
                 unsigned i = x%128, j = y%76, panel = x/128 + 2*(y/76);
-                DWORD want = BG;
+                DWORD want = encode(BG);
                 if (i >= 4 && i < 124 && j >= 4 && j < 72) {
-                    DWORD colour = pixel(i+1,j-1);
-                    if (panel == 3 || colour != (panel == 2 ? B : A)) want = colour;
+                    DWORD colour = encode(pixel(i+1,j-1));
+                    if (panel == 3 || colour != encode(panel == 2 ? B : A)) want = colour;
                 }
-                if ((row[x] & 0xffffffu) != want) valid = FALSE;
+                DWORD actual = packed ? ((WORD *)row)[x] : ((DWORD *)row)[x] & 0xffffffu;
+                if (actual != want) valid = FALSE;
             }
         }
     }
@@ -83,12 +98,16 @@ static void visit(IDirectDrawSurface7 *surface, unsigned step, BOOL check)
 
 void start(void)
 {
+    for (const char *arg = GetCommandLineA(); *arg; ++arg)
+        if (*arg == ' ' && !lstrcmpiA(arg+1, "/565")) packed = TRUE;
     window = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_VISIBLE | WS_POPUP,
                              16,16,W,H,NULL,NULL,NULL,NULL);
     if (!window) ExitProcess(1);
     UpdateWindow(window);
     TRY(2, DirectDrawCreateEx(NULL, (void **)&dd, &IID_IDirectDraw7, NULL));
-    TRY(3, IDirectDraw7_SetCooperativeLevel(dd, window, DDSCL_NORMAL));
+    DWORD level = packed ? DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN : DDSCL_NORMAL;
+    TRY(3, IDirectDraw7_SetCooperativeLevel(dd, window, level));
+    if (packed) TRY(27, IDirectDraw7_SetDisplayMode(dd, 640, 480, 16, 0, 0));
     static DDCAPS caps;
     caps.dwSize = sizeof caps;
     TRY(4, IDirectDraw7_GetCaps(dd, &caps, NULL));
@@ -99,7 +118,7 @@ void start(void)
     create(&dst,W,H,8);
     visit(src,10,FALSE);
     visit(dst,13,FALSE);
-    DDCOLORKEY key = {A,A}, query;
+    DDCOLORKEY key = {encode(A), encode(A)}, query;
     TRY(16, IDirectDrawSurface7_SetColorKey(src, DDCKEY_SRCBLT, &key));
     RECT crop = {5,3,125,71};
     RECT tl = {4,4,124,72}, bl = {4,80,124,148}, br = {132,80,252,148};
@@ -107,10 +126,10 @@ void start(void)
     TRY(18, IDirectDrawSurface7_BltFast(dst,132,4,src,&crop,DDBLTFAST_WAIT|DDBLTFAST_SRCCOLORKEY));
     static DDBLTFX fx;
     fx.dwSize = sizeof fx;
-    fx.ddckSrcColorkey.dwColorSpaceLowValue = fx.ddckSrcColorkey.dwColorSpaceHighValue = B;
+    fx.ddckSrcColorkey.dwColorSpaceLowValue = fx.ddckSrcColorkey.dwColorSpaceHighValue = encode(B);
     TRY(19, IDirectDrawSurface7_Blt(dst,&bl,src,&crop,DDBLT_WAIT|DDBLT_KEYSRCOVERRIDE,&fx));
     TRY(20, IDirectDrawSurface7_GetColorKey(src, DDCKEY_SRCBLT, &query));
-    if (query.dwColorSpaceLowValue != A) fail(21, query.dwColorSpaceLowValue);
+    if (query.dwColorSpaceLowValue != encode(A)) fail(21, query.dwColorSpaceLowValue);
     TRY(22, IDirectDrawSurface7_Blt(dst,&br,src,&crop,DDBLT_WAIT,NULL));
     visit(dst,23,TRUE);
     RECT area = {16,16,16+W,16+H};
@@ -119,6 +138,7 @@ void start(void)
     IDirectDrawSurface7_Release(dst);
     IDirectDrawSurface7_Release(src);
     IDirectDrawSurface7_Release(primary);
+    if (packed) TRY(28, IDirectDraw7_RestoreDisplayMode(dd));
     IDirectDraw7_Release(dd);
     DestroyWindow(window);
     ExitProcess(0);

@@ -11,6 +11,9 @@ _Static_assert((unsigned)ND2_DD_END <= ND2_SIZE, "DirectDraw heap exceeds NPDISP
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+#include <arm_neon.h>
+#endif
 
 enum {
     TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, OUTPUT = 0x11, GDI = 0x12, POINTER = 0x16,
@@ -1104,17 +1107,41 @@ static unsigned depth_copy(ND2 *d, const ND2Rect *q, unsigned w, unsigned h)
 // DirectDraw compares only the RGB bits, including for a key whose high
 // byte differs from the source. Copy the entire pixel on a miss. As with
 // memmove, a rightward shift within a row must consume the last pixel first.
-static void keyed_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q, bool backwards)
+static inline void copy_keyed(uint8_t *dst, const uint8_t *src, unsigned count,
+                              unsigned step, uint32_t color, bool backwards)
 {
-    unsigned step = q->bits / 8;
-    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu;
-    uint32_t key = q->color & mask;
-    for (unsigned i = 0; i < q->width; ++i) {
-        unsigned offset = (backwards ? q->width - i - 1 : i) * step;
+    uint32_t mask = step == 2 ? 0xffffu : 0xffffffu, key = color & mask;
+    unsigned i = 0;
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+    // Read both blocks before writing, even when the shift is one pixel.
+    // Test the colour once per pixel and select all of its bytes together.
+    unsigned lanes = 16 / step;
+    for (; i + lanes <= count; i += lanes) {
+        unsigned offset = (backwards ? count - i - lanes : i) * step;
+        uint8x16_t s = vld1q_u8(src + offset);
+        uint8x16_t d = vld1q_u8(dst + offset);
+        uint8x16_t keep;
+        if (step == 2) {
+            keep = vreinterpretq_u8_u16(vceqq_u16(vreinterpretq_u16_u8(s), vdupq_n_u16((uint16_t)key)));
+        } else {
+            uint32x4_t rgb = vandq_u32(vreinterpretq_u32_u8(s), vdupq_n_u32(mask));
+            keep = vreinterpretq_u8_u32(vceqq_u32(rgb, vdupq_n_u32(key)));
+        }
+        vst1q_u8(dst + offset, vbslq_u8(keep, d, s));
+    }
+#endif
+    for (; i < count; ++i) {
+        unsigned offset = (backwards ? count - i - 1 : i) * step;
         uint32_t value = 0;
         memcpy(&value, src + offset, step);
         if ((value & mask) != key) memcpy(dst + offset, &value, step);
     }
+}
+
+static void keyed_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q, bool backwards)
+{
+    if (q->bits == 16) copy_keyed(dst, src, q->width, 2, q->color, backwards);
+    else copy_keyed(dst, src, q->width, 4, q->color, backwards);
 }
 
 // Validate the whole request before writing. Distinct allocations must
