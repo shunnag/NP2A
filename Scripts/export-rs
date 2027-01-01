@@ -14,7 +14,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.86.104.260905.24"
 BASE = "ca946a285c21d0570fa1d1f56593d7fb9bb7c7c5"  # v0.86.104.260905.24^{}
-SHARED_TIP = BASE  # advance only after reviewing shared main changes
+SHARED_TIP = "773620009bdd8f3839726649c0a6ce09988f3abf"  # N98 7 and VSIRRCHK
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
@@ -172,7 +172,8 @@ def export(parts, work):
             git("merge-base", "--is-ancestor", BASE, SHARED_TIP)
             shared = ["Scripts/test-core-devices", "Scripts/test-np21w-review", "Scripts/review-np21w",
                       "Scripts/bump-upstream", "Docs/ja/maintenance.md", "Docs/en/maintenance.md",
-                      "Docs/ja/performance.md", "Docs/en/performance.md"]
+                      "Docs/ja/performance.md", "Docs/en/performance.md",
+                      "Docs/ja/dos.md", "Docs/en/dos.md", "Docs/ja/display-evidence.md"]
             if "settings" in parts:
                 shared.extend(("App/macOS/Diagnostics.swift", "Docs/ja/guide.md", "Docs/en/guide.md",
                                "Docs/ja/testing.md", "Docs/en/testing.md"))

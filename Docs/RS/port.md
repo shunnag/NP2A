@@ -259,6 +259,8 @@ Scripts/test-rs-release --all-cores
 
 ビルド22以降は F12 の解除とキーの同時押しの修正が入っています。`core` は公開版の入力設定と `App/` を保ちます。RS の入力設定も試すには `settings` を選びます。NPJOY のスティックはどちらも連続値を送ります。
 
+ビルド24以後は [77362000](https://github.com/shunnag/NP2A/commit/773620009bdd8f3839726649c0a6ce09988f3abf) までを共有します。`core`、`settings`、`full` には N98 第7版と [VSIRRCHK の照合手順](../ja/dos.md#vsirrchk-で同期と割り込み要求を比べる)を含めます。外部の COM とディスクは含みません。`Scripts/test-core-dos` から RS 専用のオプションとビルド引数を除いた内容が main と一致することも検査します。
+
 保守用スクリプトと文書、診断画面は公開版にある限り再出力しません。公開後に `SHARED_TIP` を進めると、確認したコミットから実行権限も含めて差分を取り出します。診断画面と操作ガイドの変更は `settings` と `full` で確認します。
 
 次のリリースを基点にするときは、旧RSの先端を保ったまま新しいタグから統合し、`Scripts/export-rs` の `BASE` と `VERSION` を更新します。`SHARED_TIP` も同じコミットにそろえ、基点との差がなくなったファイルを `Scripts/export-rs` の選択から外します。本流で採用済みの処理を重ねず、NP2kaiのパッチからソースを再生成し、上の検証をやり直します。

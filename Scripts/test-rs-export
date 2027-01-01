@@ -217,11 +217,21 @@ def main_updates():
         require(block in rs, "RS diverged from main on gamepad key handling")
     require(b"EmulatorCore.sampleJoystick(" in rs and b"lastButtons" not in rs,
             "The Windows joystick needs continuous axes")
+    # Both branches boot the same DOS utilities. Only RS exposes --rs.
+    dos = "Scripts/test-core-dos"
+    stable = run(ROOT, "git", "show", f"{SHARED_TIP}:{dos}")
+    rs = run(ROOT, "git", "show", f"HEAD:{dos}")
+    option = b'    p.add_argument("--rs", action="store_true", help="run DOS checks with the RS core enabled")\n'
+    runner = b'BENCH["prepare_project"](project, False, rs=options.rs)'
+    require(rs.count(option) == rs.count(runner) == 1 and
+            rs.replace(option, b"").replace(runner, b'BENCH["prepare_project"](project, False)') == stable,
+            "Review RS changes to the shared DOS checks")
     if BASE == SHARED_TIP:
         return {}
     changes = changes_since_base(SHARED_TIP)
-    if pad in changes:
-        changes[pad] = changes_since_base("HEAD", pad)[pad]
+    for name in (pad, dos):
+        if name in changes:
+            changes[name] = changes_since_base("HEAD", name)[name]
     # The RS branch extends the tables and the CPU vector runner. Their
     # inputs, including the test-only RAM bus, are still common files.
     for name in ("Patches/NP2kai/README.md", "Patches/NP2kai/review.md", "Scripts/test-core-vectors",
