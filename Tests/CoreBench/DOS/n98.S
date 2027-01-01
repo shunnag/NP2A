@@ -49,6 +49,16 @@ parse:
 	jne 1f
 	movb $1, OFF(do_gdc)
 	jmp next
+1:	cmpb $'C', %al
+	jne 1f
+	movb $1, OFF(do_charger)
+	movb $1, OFF(do_gdc)
+	jmp next
+1:	cmpb $'L', %al
+	jne 1f
+	movb $1, OFF(do_figures)
+	movb $1, OFF(do_gdc)
+	jmp next
 1:	cmpb $'X', %al
 	jne 1f
 	movb $1, OFF(do_wmask)
@@ -314,9 +324,10 @@ fpu_check:
 #include "precision.inc"
 #include "file.inc"
 #include "video.inc"
+#include "figures.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 2  hex ARTIC ticks (307200 Hz)\r\n$"
-usage: .ascii "N98 [/F 287+] [/P 387+] [/G GDC] [/X WMASK] [/W 64KiB N98TEST.TMP]\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 3  hex ARTIC ticks (307200 Hz)\r\n$"
+usage: .ascii "N98 [/F 287+] [/P 387+] [/G GDC] [/L] [/C] [/X WMASK] [/W N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"
 success: .ascii "N98:OK\r\n$"

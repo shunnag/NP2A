@@ -1,4 +1,4 @@
-N98 2   PC-9800 DOS 検証プログラム
+N98 3   PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -19,6 +19,12 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
   /G  640 x 400 ドットの標準プレーン画面に切り替えます。画面外の
       青プレーン 8 バイトで GDC を検査します。画面モードと一部の
       描画設定は元に戻りません。テキスト DOS から実行してください。
+  /L  /G と、斜線の途中で止めて次の点を打つ試験をします。青の
+      末尾 768 バイトを退避し、検査後に戻します。
+  /C  16 色、EGC と 09A0h の状態読み出しに対応する PC-9821 用。
+      /G と、拡張モードの切り替え、4 プレーン別の保護を検査します。
+      各プレーンの表示範囲外 1 ワードを復元してチャージャを切ります。
+      タイル設定は残ります。状態を読めないと /C の描画前に失敗します。
   /X  /G に加えて uPD72020 の WMASK を検査します。実機は対応機種
       に限ります。最後に書き込み保護を解除し、通常の形式に戻します。
 
@@ -37,6 +43,8 @@ exponents, packed decimal and pi. It includes the /F checks.
 /W creates a new 64 KiB N98TEST.TMP in the current DOS directory,
 checks the file sequentially, seeks and reads again, then removes it.
 /G changes video mode to planar 640 x 400 and tests off-screen VRAM.
+/L adds a partial line and a chained dot. /C adds EGC mode and plane
+checks for a PC-9821 with 16 colours and 09A0h readback. Both include /G.
 /X also changes the uPD72020 write mask. Display settings may persist.
 Times are hexadecimal 307200 Hz ARTIC ticks. See the full guide at
 https://github.com/shunnag/NP2A/blob/main/Docs/en/dos.md

@@ -254,7 +254,13 @@ bad_table:
 good_table:
 	call wait_measure
 	call graphics
-	call restore_cursor
+	cmpb $0, OFF(do_figures)
+	je 1f
+	call figures
+1:	cmpb $0, OFF(do_charger)
+	je 1f
+	call charger
+1:	call restore_cursor
 	jnc 1f
 	jmp gdc_error
 1:	call verify_graphics
