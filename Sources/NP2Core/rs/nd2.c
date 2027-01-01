@@ -772,6 +772,13 @@ static bool packet_part(const Gdi *q, uint32_t off, unsigned bytes)
     return off >= sizeof(*q) && off <= q->size && bytes <= q->size - off;
 }
 
+enum { TEXT_BITMAP_LIMIT = 1024 * 1024 };
+
+static unsigned glyph_bytes(const Glyph *g)
+{
+    return ((g->width + 7) / 8) * g->height;
+}
+
 // Stage every bitmap before touching the surface. If a later glyph
 // cannot be read, GDI may redraw the entire request in software.
 static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *used)
@@ -783,9 +790,9 @@ static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *us
     *g = (Glyph){(int64_t)p.pos.x + shape.origin.x + origin.x,
                  (int64_t)p.pos.y + shape.origin.y + origin.y,
                  (unsigned)shape.width, (unsigned)shape.height, *used};
-    unsigned n = ((g->width + 7) / 8) * g->height;
+    unsigned n = glyph_bytes(g);
     if (!n) return true;
-    if (sizeof(shape) + n - 1 > UINT32_MAX - base || n > 1024*1024 - *used) return false;
+    if (sizeof(shape) + n - 1 > UINT32_MAX - base || n > TEXT_BITMAP_LIMIT - *used) return false;
     unsigned words = (*used + n + 3) / 4;
     if (words > d->capacity && !reserve(d, words > 2*d->capacity ? words : 2*d->capacity)) return false;
     for (unsigned i = 0; i < n; i += ND2_PAGE) {
@@ -799,6 +806,35 @@ static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *us
 
 #include "nd2_effects.h"
 #include "nd2_output.h"
+
+static bool stage_text(ND2 *d, Glyph *glyphs, const GlyphPos *pos, unsigned count, Point origin)
+{
+    unsigned used = 0;
+    if (count == 1) return stage_glyph(d, glyphs, pos[0], origin, &used);
+    // One GLYPHPOS batch can point to the same GLYPHDEF many
+    // times. Reuse only our staged bits, never a guest mapping.
+    // Neither handles nor definitions identify a glyph in later calls.
+    uint16_t recent[64] = {0};
+    for (unsigned i = 0; i < count; ++i) {
+        uint32_t ref = pos[i].definition;
+        unsigned slot = ((ref >> 3) ^ (ref >> 9)) & 63;
+        unsigned prev = recent[slot];
+        if (!prev || pos[prev-1].definition != ref) {
+            if (!stage_glyph(d, &glyphs[i], pos[i], origin, &used)) return false;
+            recent[slot] = (uint16_t)(i + 1);
+            continue;
+        }
+        unsigned j = prev - 1;
+        glyphs[i] = glyphs[j];
+        glyphs[i].x += (int64_t)pos[i].pos.x - pos[j].pos.x;
+        glyphs[i].y += (int64_t)pos[i].pos.y - pos[j].pos.y;
+        // Keep the same work bound for a string of large glyphs.
+        unsigned n = glyph_bytes(&glyphs[i]);
+        if (n > TEXT_BITMAP_LIMIT - used) return false;
+        used += n;
+    }
+    return true;
+}
 
 // In this optional direct layout GDI may leave either coordinate
 // undefined after the first glyph. Work only on our private copy.
@@ -873,14 +909,13 @@ static unsigned gdi(ND2 *d, unsigned *operation)
     }
     GlyphPos pos[MAX_GLYPHS];
     Glyph glyphs[MAX_GLYPHS];
-    unsigned bytes = q.glyphs * sizeof(GlyphPos), used = 0;
+    unsigned bytes = q.glyphs * sizeof(GlyphPos);
     if (bytes) {
         if (!q.value[4] && !packet_part(&q, q.extra, bytes)) return INVALID;
         if (!fetch(d, q.value[4] ? q.arg[10] : address + q.extra, pos, bytes)) return INVALID;
         if (q.value[4] == ND2_TEXT_POSITIONED &&
             !text_positions(pos, q.glyphs, q.value[5], q.value[6])) return UNSUPPORTED;
-        for (unsigned i = 0; i < q.glyphs; ++i)
-            if (!stage_glyph(d, &glyphs[i], pos[i], q.dst_origin, &used)) return UNSUPPORTED;
+        if (!stage_text(d, glyphs, pos, q.glyphs, q.dst_origin)) return UNSUPPORTED;
     }
 
     for (unsigned i = 0; i < count; ++i) {
@@ -898,12 +933,37 @@ static unsigned gdi(ND2 *d, unsigned *operation)
                       clamp_axis(g->x + g->width, w), clamp_axis(g->y + g->height, h)};
             if (!intersect(clip[i], r, &box)) continue;
             unsigned stride = (g->width + 7) / 8;
+            unsigned first = (unsigned)(box.left - g->x), end = (unsigned)(box.right - g->x);
+            if (end == first + 1) {
+                const uint8_t *p = (const uint8_t *)d->scratch + g->offset + (first >> 3);
+                unsigned mask = 128u >> (first & 7);
+                for (int y = box.top; y < box.bottom; ++y)
+                    if (p[(y - g->y)*stride] & mask) d->pixels[y*w+box.left] = q.value[2];
+                touched(d, box.top * w * 4, box.bottom * w * 4);
+                continue;
+            }
+            unsigned start = first >> 3, last = (end - 1) >> 3;
+            unsigned head = 255u >> (first & 7), tail = 255u << (7 - ((end - 1) & 7));
             for (int y = box.top; y < box.bottom; ++y) {
                 const uint8_t *bits = (const uint8_t *)d->scratch + g->offset + (y - g->y)*stride;
                 uint32_t *row = d->pixels + y*w;
-                for (int x = box.left; x < box.right; ++x) {
-                    unsigned bit = (unsigned)(x - g->x);
-                    if (bits[bit >> 3] & (128u >> (bit & 7))) row[x] = q.value[2];
+                // Monochrome GDI rows are MSB first and byte aligned.
+                // Visit only inked pixels inside this clip, including
+                // when the first and last masks apply to the same byte.
+                for (unsigned i = start; i <= last; ++i) {
+                    unsigned mask = bits[i];
+                    if (i == start) mask &= head;
+                    if (i == last) mask &= tail;
+                    if (mask == 255) {
+                        unsigned x = box.left + (i*8 - first);
+                        for (unsigned k = 0; k < 8; ++k) row[x+k] = q.value[2];
+                        continue;
+                    }
+                    while (mask) {
+                        unsigned bit = i*8 + 7 - (unsigned)__builtin_ctz(mask);
+                        row[box.left + (bit - first)] = q.value[2];
+                        mask &= mask - 1;
+                    }
                 }
             }
             touched(d, box.top * w * 4, box.bottom * w * 4);

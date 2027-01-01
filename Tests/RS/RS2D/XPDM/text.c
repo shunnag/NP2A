@@ -85,10 +85,13 @@ static BOOL CLIPOBJ_bEnum(CLIPOBJ *c, ULONG length, ULONG *data)
 }
 #include "../cliplist.h"
 
+static unsigned reads[8];
 static uint8_t *page(void *ctx, uint32_t address, bool writing)
 {
     assert(ctx == ram && !(address % ND2_PAGE) && !writing);
-    return address < sizeof ram ? ram+address : NULL;
+    if (address >= sizeof ram) return NULL;
+    ++reads[address / ND2_PAGE];
+    return ram+address;
 }
 static void put(unsigned offset, ULONG value)
 {
@@ -192,6 +195,92 @@ static void declined(RECTL *extra, MIX mix, int submitted)
     for (unsigned i = 0; i < width*35; ++i) assert(device.pixels[i] == KEEP);
 }
 
+static void check_repeated(const GLYPHBITS *first)
+{
+    // GLYPH ends on page 5. No other part of this request uses that page.
+    clip.iDComplexity = DC_TRIVIAL;
+    run = (STROBJ){SO_HORIZONTAL,256,1,input};
+    for (unsigned i = 0; i < run.cGlyphs; ++i) input[i] = (GLYPHPOS){9,DEF,{8,4}};
+    clear();
+    memset(reads, 0, sizeof reads);
+    assert(paint(NULL,&opaque,MIX_COPY) && !fallback && reads[5] == 1);
+    for (unsigned x = 6; x < 266; ++x) assert(device.pixels[3*width+x] == FG);
+
+    // One handle, two definitions in the same cache slot. A changed
+    // bitmap at the old address must also be read on the next request.
+    ULONG second = GLYPH+64;
+    memcpy(ram+DEF+8,&second,4);
+    memcpy(ram+second,first,sizeof *first);
+    ram[GLYPH+16] = 0x50;
+    run.cGlyphs = 6;
+    run.ulCharInc = 8;
+    input[2].pgdf = input[3].pgdf = DEF+8;
+    clear();
+    assert(paint(NULL,NULL,MIX_COPY) && !fallback);
+    for (unsigned i = 0; i < run.cGlyphs; ++i) {
+        unsigned x = 6 + 8*i;
+        BOOL original = i == 2 || i == 3;
+        assert(device.pixels[3*width+x] == (original ? FG : KEEP));
+        assert(device.pixels[3*width+x+1] == (original ? KEEP : FG));
+    }
+    // Losing access to a later definition leaves the whole string untouched.
+    second = sizeof ram - 1;
+    memcpy(ram+DEF+8,&second,4);
+    declined(NULL,MIX_COPY,1);
+
+    // The 1 MiB work limit still applies to repeated glyphs.
+    ULONG large = 4*ND2_PAGE+64;
+    GLYPHBITS huge = {{0,0},{256,256},{0x80,0}};
+    memset(ram+large,0,16+8192);
+    memcpy(ram+large,&huge,sizeof huge);
+    memcpy(ram+DEF,&large,4);
+    run.cGlyphs = 129;
+    input[2].pgdf = input[3].pgdf = DEF;
+    declined(NULL,MIX_COPY,1);
+    ULONG restore = GLYPH;
+    memcpy(ram+DEF,&restore,4);
+    memcpy(ram+GLYPH,first,sizeof *first);
+}
+
+// Compare each bit individually, including the unused end of a row.
+// Every pair of first and last bit positions occurs for every byte span.
+static unsigned check_text_edges(const GLYPHBITS *restore)
+{
+    unsigned checked = 0;
+    clear();
+    run = (STROBJ){0,1,0,input};
+    input[0] = (GLYPHPOS){7,DEF,{0,4}};
+    clip.iDComplexity = DC_RECT;
+    for (int w = 1; w <= 256; ++w) {
+        int stride = (w + 7) / 8;
+        for (int left = 0; left < 8; ++left) for (int right = 0; right < 8; ++right) {
+            if (left + right >= w) continue;
+            // Include clipped glyph origins to the left of the display.
+            int x = (right & 1) ? -left : 8;
+            clip.rclBounds = (RECTL){x+left,4,x+w-right,6};
+            GLYPHBITS g = {{x,0},{w,2},{0,0}};
+            memcpy(ram+GLYPH,&g,16);
+            uint8_t *p = ram+GLYPH+16;
+            for (int i = 0; i < stride; ++i) {
+                p[i] = (uint8_t)(w + left*31 + right*19 + i*7);
+                p[i+stride] = (uint8_t)~p[i];
+            }
+            for (unsigned i = 0; i < 4*width; ++i) device.pixels[3*width+i] = KEEP;
+            assert(paint(NULL,NULL,MIX_COPY) && !fallback);
+            for (int y = -1; y <= 2; ++y) for (int col = 0; col < 265; ++col) {
+                int bit = col - x;
+                BOOL ink = y >= 0 && y < 2 && bit >= left && bit < w-right &&
+                    (p[y*stride+bit/8] & (128 >> (bit%8)));
+                assert(device.pixels[(4+y)*width+col] == (ink ? FG : KEEP));
+                ++checked;
+            }
+        }
+    }
+    clip = (CLIPOBJ){DC_TRIVIAL,{4,3,19,20}};
+    memcpy(ram+GLYPH,restore,sizeof *restore);
+    return checked;
+}
+
 /* Keep the optional layout separate from the unextended NPDISP ABI.
  * Replay the real request with just one field changed at a time. */
 static void replay(GdiPacket *q, ULONG expected)
@@ -291,6 +380,8 @@ int main(void)
     GLYPHBITS bits = {{-2,-1},{5,2},{0xaf,0x57}};
     memcpy(ram+GLYPH,&bits,sizeof bits);
     unsigned checked = check_positions();
+    check_repeated(&bits);
+    checked += check_text_edges(&bits);
 
     run = (STROBJ){SO_HORIZONTAL,256,1,NULL};
     for (int i = 0; i < 256; ++i) input[i] = (GLYPHPOS){(ULONG)i,DEF,{8,4}};
