@@ -645,9 +645,16 @@ static void gdc_rmw(UINT32 ead, UINT16 mask, UINT16 data, UINT op, UINT8 dirty) 
 	UINT16 bits;
 	UINT16 old;
 
+	bits = gdc_busword(data & mask);
+	if (grcg.gdcwithgrcg & 8) {
+		if (mask) {
+			gdcsub_charge((ead & 0x3fff) << 1,
+							(op == GDCOPE_CLEAR) ? 0 : bits);
+		}
+		return;
+	}
 	ptr = gdc_wordptr(ead);
 	old = LOADINTELWORD(ptr);
-	bits = gdc_busword(data & mask);
 	switch (op) {
 		case GDCOPE_REPLACE:
 			old &= (UINT16)~gdc_busword(mask);
@@ -673,7 +680,6 @@ static void gdc_rmw(UINT32 ead, UINT16 mask, UINT16 data, UINT op, UINT8 dirty) 
  * helpers supply independent coordinates and retain their own setup. */
 typedef struct {
 	GDCCURSOR c;
-	_GDCPSET charger;
 	UINT16 pat;
 	UINT16 enable;
 	UINT op;
@@ -692,12 +698,8 @@ static void gdc_begin(GDCFIGURE *f, const UINT8 *para) {
 	f->enable = np2cfg.uPD72020 ?
 			(UINT16)~LOADINTELWORD(para + GDC_WMASK) : 0xffff;
 	f->dirty = gdcs.access ? 2 : 1;
-	f->special = (vramop.operate & (1 << VOPBIT_EGC)) ||
-					(grcg.gdcwithgrcg & 8);
-	if (f->special) {
-		gdcpset_prepare(&f->charger, f->c.ead, f->pat, f->op);
-	}
-	else {
+	f->special = (grcg.gdcwithgrcg & 8) != 0;
+	if (!f->special) {
 		gdcs.grphdisp |= f->dirty;
 	}
 }
@@ -705,26 +707,10 @@ static void gdc_begin(GDCFIGURE *f, const UINT8 *para) {
 static void gdc_mark(GDCFIGURE *f, UINT on) {
 
 	UINT16 mask;
-	UINT bit;
-	UINT addr;
 
 	mask = f->c.mask & f->enable;
-	if (!mask || (!on && f->op != GDCOPE_REPLACE)) {
-		return;
-	}
-	if (!f->special) {
+	if (mask && (on || f->special || f->op == GDCOPE_REPLACE)) {
 		gdc_rmw(f->c.ead, mask, on ? 0xffff : 0, f->op, f->dirty);
-		return;
-	}
-	/* Preserve the existing charger paths, including EGC word writes. */
-	if (vramop.operate & (1 << VOPBIT_EGC)) {
-		f->charger.base.addr = gdcplaneseg[(f->c.ead >> 14) & 3];
-	}
-	addr = (f->c.ead & 0x3fff) << 1;
-	for (bit = 0; mask; bit++, mask >>= 1) {
-		if (mask & 1) {
-			(*f->charger.func[on])(&f->charger, addr + (bit >> 3), bit & 7);
-		}
 	}
 }
 

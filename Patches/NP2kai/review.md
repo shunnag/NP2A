@@ -111,6 +111,7 @@ Scripts/patch-upstream --check
 | [0191](0191-ia32-bios-text-writes.patch) | — | Scripts/test-core-devices。文字と属性のバイト、更新印、メモリスイッチを照合。 |
 | [0193](0193-gdc-figure-defaults.patch) | — | VECTW の全項目を設定した後、描画せずに方向だけ再指定し、省略した各項目を見る。 |
 | [0194](0194-gdc-line-steps.patch) | 0157 0158 0159 0160 | DC だけを短くした線と途中から描く線を全 8 方向で調べ、CSRR の 5 バイトも比較する。 |
+| [0195](0195-gdc-charger-planes.patch) | 0157 0158 0159 0160 0194 | 7Ch の下位 4 ビットを変え、互換モード 2 種類の描画と WDAT、EGC 拡張の切り替えを確かめる。 |
 
 ## タイマ・クロック
 

@@ -211,11 +211,160 @@ static int check_long_line(void)
     return 1;
 }
 
+/* Program the charger through the normal ports. In compatible RMW
+   mode, writing a one selects the tile at that bit. A set plane
+   inhibit bit must leave both bytes of that plane unchanged. */
+static int check_charger(void)
+{
+    const unsigned base[] = { VRAM_B, VRAM_R, VRAM_G, VRAM_E };
+    const unsigned tile[] = { 0x5a, 0xb1, 0x03, 0xf0 };
+    iocore_out8(0x7c, 0);
+    gdc_o6a(0x6a, 4);
+    for (unsigned page = 0; page <= 1; ++page)
+    for (unsigned rmw = 0; rmw <= 1; ++rmw)
+    for (unsigned inhibit = 0; inhibit <= 15; ++inhibit)
+    for (unsigned op = 0; op < 4; ++op)
+    for (unsigned via_data = 0; via_data <= 1; ++via_data) {
+        gdc_oa6(0xa6, page);
+        iocore_out8(0x7c, 0x80 | (rmw << 6) | inhibit);
+        GDC_TEST(grcg.modereg == (0x80 | (rmw << 6) | inhibit));
+        for (int i = 0; i < 4; ++i) {
+            iocore_out8(0x7e, tile[i]);
+            STOREINTELWORD(mem + base[i] + page*VRAM_STEP + 0x400, 0xc35a);
+        }
+        cursor_at(0x4200, 0);
+        load_mask(0xa103);
+        if (via_data) {
+            transfer(2, 0, 0x20 | op);
+            figure_word(0xffff);
+        } else {
+            figure(2, op, 1, 0, 8, 8, -1, -1);
+        }
+        for (int i = 0; i < 4; ++i) {
+            const UINT8 *ptr = mem + base[i] + page*VRAM_STEP + 0x400;
+            unsigned select = rmw ? (op == 2 ? 0 : 0x85c0) : 0xffff;
+            if (inhibit & (1 << i)) select = 0;
+            unsigned want = (0xc35a & ~select) | ((tile[i] * 257) & select);
+            GDC_TEST(LOADINTELWORD(ptr) == want);
+        }
+        GDC_TEST(read_cursor(0x4201, 0x4207));
+    }
+    iocore_out8(0x7c, 0);
+    gdc_oa6(0xa6, 0);
+    /* A basic charger does not see writes from the GDC. */
+    grcg.chip = 1;
+    iocore_out8(0x7c, 0xcf);
+    mem[VRAM_B + 0x400] = 0;
+    cursor_at(0x4200, 0);
+    figure(2, 3, 1, 0, 8, 8, -1, -1);
+    GDC_TEST(mem[VRAM_B + 0x400] == 0x80);
+    iocore_out8(0x7c, 0);
+    grcg.chip = 3;
+    return 1;
+}
+
+static int check_egc_bus(void)
+{
+    const unsigned base[] = { VRAM_B, VRAM_R, VRAM_G, VRAM_E };
+    gdc_o6a(0x6a, 5);
+    GDC_TEST(vramop.operate & (1 << VOPBIT_EGC));
+    for (unsigned page = 0; page < 2; ++page)
+    for (unsigned active = 0; active < 2; ++active)
+    for (unsigned inhibit = 0; inhibit <= 15; ++inhibit)
+    for (unsigned via_data = 0; via_data < 2; ++via_data)
+    for (unsigned op = 0; op < 4; ++op) {
+        gdc_oa6(0xa6, page);
+        iocore_out8(0x7c, active ? 0x80 : 0);
+        iocore_out16(0x4a0, 0xfff0 | inhibit);
+        iocore_out16(0x4a2, 0xff);
+        iocore_out16(0x4a4, 0x0400);
+        iocore_out16(0x4a8, 0x3ff3);
+        iocore_out16(0x4ac, 0);
+        iocore_out16(0x4ae, 31);
+        GDC_TEST(egc.remain == 32 && egc.mask.w == 0x3ff3);
+        for (int i = 0; i < 4; ++i) {
+            STOREINTELWORD(mem + base[i] + page*VRAM_STEP + 0x380, 0x5a39);
+        }
+        cursor_at(0x41c0, 0);
+        load_mask(0x9005);
+        if (via_data) {
+            transfer(2, 0, 0x20 | op);
+            figure_word(0xffff);
+        } else {
+            figure(2, op, 1, 0, 8, 8, -1, -1);
+        }
+        /* Multiple enabled bits must clock the EGC once, not once per bit. */
+        GDC_TEST(egc.remain == (active ? 16 : 32));
+        for (int i = 0; i < 4; ++i) {
+            const UINT8 *ptr = mem + base[i] + page*VRAM_STEP + 0x380;
+            unsigned want = 0x5a39;
+            if (active) {
+                if (!(inhibit & (1 << i))) {
+                    unsigned data = op == 2 ? 0 : 0x09a0;
+                    want = (want & ~0x3ff3) | (data & 0x3ff3);
+                }
+            } else if (!i) {
+                if (op == 1) want ^= 0x09a0;
+                else if (op == 2) want &= ~0x09a0;
+                else want |= 0x09a0;
+            }
+            GDC_TEST(LOADINTELWORD(ptr) == want);
+        }
+    }
+    egc_reset(NULL);
+    iocore_out8(0x7c, 0);
+    gdc_oa6(0xa6, 0);
+    return 1;
+}
+
+static int check_charger_bios(void)
+{
+    const unsigned base[] = { VRAM_B, VRAM_R, VRAM_G, VRAM_E };
+    gdc_o6a(0x6a, 4);
+    for (unsigned page = 0; page < 2; ++page)
+    for (unsigned inhibit = 0; inhibit <= 15; ++inhibit) {
+        GDCVECT line = {0};
+        gdc_oa6(0xa6, page);
+        iocore_out8(0x7c, 0xc0 | inhibit);
+        for (int i = 0; i < 4; ++i) {
+            iocore_out8(0x7e, i & 1 ? 0xff : 0);
+            STOREINTELWORD(mem + base[i] + page*VRAM_STEP + 0x404, 0x00ff);
+        }
+        /* The BIOS helper supplies an independent cursor and a
+           line across the low/high byte boundary. */
+        gdcsub_setvectl(&line, 7, 0, 9, 0);
+        gdcsub_vectl(0x704202, &line, 5, 3);
+        for (int i = 0; i < 4; ++i) {
+            unsigned want = inhibit & (1 << i) ? 0x00ff : i & 1 ? 0x40ff : 0x00fe;
+            GDC_TEST(LOADINTELWORD(mem + base[i] + page*VRAM_STEP + 0x404) == want);
+        }
+    }
+    iocore_out8(0x7c, 0);
+    gdc_oa6(0xa6, 0);
+    return 1;
+}
+
+static int check_charger_modes(void)
+{
+    const UINT8 chip = grcg.chip;
+    const UINT8 saved = gdc.mode2;
+    grcg.chip = 3;
+    gdc_o6a(0x6a, 7);
+    GDC_TEST(check_charger());
+    GDC_TEST(check_charger_bios());
+    GDC_TEST(check_egc_bus());
+    gdc_o6a(0x6a, 4 | ((saved >> 2) & 1));
+    gdc_o6a(0x6a, 6 | ((saved >> 3) & 1));
+    grcg.chip = chip;
+    return 1;
+}
+
 static int check_figures(void)
 {
     GDC_TEST(check_figure_defaults());
     GDC_TEST(check_lines());
     GDC_TEST(check_figure_bits());
     GDC_TEST(check_long_line());
+    GDC_TEST(check_charger_modes());
     return 1;
 }

@@ -70,6 +70,7 @@ enum { GDC_READ_FIFO = 16, GDC_CMD_WMASK = 0x5a };
 #define GDC_EXTENDED(p)	(np2cfg.uPD72020 && ((p)[GDC_WCONTROL] & 0x80))
 #define GDC_EAD_HIGH(p)	((GDC_EXTENDED(p) && ((p)[GDC_SYNC] & 0x22) == 2) ? 15 : 3)
 
+void gdcsub_charge(UINT addr, UINT16 data);
 void gdcsub_figd(const GDCVECT *vect);
 void gdcsub_prefetch(void);
 void gdcsub_write(void);

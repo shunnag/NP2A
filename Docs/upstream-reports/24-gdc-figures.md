@@ -46,6 +46,32 @@ For general masks, shifting bit 15 out to the right of the image
 increments the word address. In reverse the carry comes from bit 0.
 WMASK gates the write without changing the step.
 
+## Graphics charger
+
+[0195](../../Patches/NP2kai/0195-gdc-charger-planes.patch) covers GDC
+writes on boards where the charger can act on the controller bus.
+For a minimal example, on a PC-9821 with the EGC in compatible mode,
+start with C35Ah at A800:0400. Write 81h to 7Ch, then 5Ah, B1h, 03h
+and F0h to 7Eh. Set the GDC at EAD=4200h and draw a solid dot. Turn
+off the charger before reading VRAM. The blue word must still be
+C35Ah because bit 0 of the plane mask inhibits blue. The old TDW
+callback wrote 5A5Ah. Use writable test memory and restore it after
+the experiment.
+
+In RMW mode, a set bit in the input selects the tile bit. With the
+charger active, the GDC reads zero before the logical operation, so
+CLEAR sends zero. TDW ignores the input data. In extended mode, a
+word with several bits set must advance the EGC once. With the
+charger disabled at 7Ch the extension latch alone must not redirect
+a write. An original GRCG that only sees CPU accesses is a separate
+case. This patch retains the existing board selection.
+
+The two compatible modes cover 512 combinations per core. Another
+512 cases vary plane inhibition, EGC enable at 7Ch, page, drawing
+command and logical operation. A separate test uses the BIOS line
+helper across a byte boundary. For the register and GDC read path,
+see [PC-9801 Bible, pp. 448 and 464](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=466).
+
 ## Checks and limits
 
 Run [Scripts/test-core-devices](../../Scripts/test-core-devices).

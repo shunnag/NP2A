@@ -46,57 +46,56 @@ static void MEMCALL _set(GDCPSET pset, UINT addr, UINT bit) {
 }
 
 
-// ---- grcg
+/* On EGC boards a GDC write reaches the charger as one bus word.
+ * The controller reads zero before modifying that word. The plane
+ * inhibit bits run B, R, G, I, unlike the order of EAD bits 15:14. */
+void gdcsub_charge(UINT addr, UINT16 data) {
 
-static void MEMCALL withtdw(GDCPSET pset, UINT addr, UINT bit) {
+	UINT8 *page;
+	UINT8 *p;
+	UINT8 dirty;
+	UINT i;
+	UINT16 bits;
+	UINT16 old;
 
-	UINT8	*ptr;
-
-	addr &= ~1;
-	*(UINT16 *)(vramupdate + addr) |= pset->update.w;
-	ptr = pset->base.ptr + addr;
-	*(UINT16 *)(ptr + VRAM_B) = grcg.tile[0].w;
-	*(UINT16 *)(ptr + VRAM_R) = grcg.tile[1].w;
-	*(UINT16 *)(ptr + VRAM_G) = grcg.tile[2].w;
-	*(UINT16 *)(ptr + VRAM_E) = grcg.tile[3].w;
-	(void)bit;
-}
-
-static void MEMCALL withrmw(GDCPSET pset, UINT addr, UINT bit) {
-
-	UINT8	*ptr;
-	UINT8	data;
-	UINT8	mask;
-
-	vramupdate[addr] |= pset->update.b[0];
-	ptr = pset->base.ptr + addr;
-	data = (0x80 >> bit);
-	mask = ~data;
-	ptr[VRAM_B] &= mask;
-	ptr[VRAM_B] |= data & grcg.tile[0].b[0];
-	ptr[VRAM_R] &= mask;
-	ptr[VRAM_R] |= data & grcg.tile[1].b[0];
-	ptr[VRAM_G] &= mask;
-	ptr[VRAM_G] |= data & grcg.tile[2].b[0];
-	ptr[VRAM_E] &= mask;
-	ptr[VRAM_E] |= data & grcg.tile[3].b[0];
-}
-
-
-// ---- egc
-
-static void MEMCALL withegc(GDCPSET pset, UINT addr, UINT bit) {
-
-	REG16	data;
-
-	data = (0x80 >> bit);
-	if (addr & 1) {
-		addr &= ~1;
-		data <<= 8;
+	if (vramop.operate & (1 << VOPBIT_EGC)) {
+		egc_writeword(addr, data);
+		return;
 	}
-	egc_writeword(pset->base.addr + addr, data);
+	bits = (grcg.gdcwithgrcg & 4) ? data : 0xffff;
+	if (!bits || (grcg.modereg & 15) == 15) {
+		return;
+	}
+	page = mem + (gdcs.access ? VRAM_STEP : 0) + addr;
+	dirty = gdcs.access ? 2 : 1;
+	gdcs.grphdisp |= dirty;
+	vramupdate[addr] |= dirty;
+	vramupdate[addr + 1] |= dirty;
+	for (i = 0; i < 4; i++) {
+		if (!(grcg.modereg & (1U << i))) {
+			p = page + gdcplaneseg[(i + 1) & 3];
+			old = LOADINTELWORD(p);
+			old = (old & ~bits) | (grcg.tile[i].w & bits);
+			STOREINTELWORD(p, old);
+		}
+	}
 }
 
+static void MEMCALL withzero(GDCPSET pset, UINT addr, UINT bit) {
+
+	(void)pset;
+	(void)bit;
+	gdcsub_charge(addr & ~1U, 0);
+}
+
+static void MEMCALL withcharger(GDCPSET pset, UINT addr, UINT bit) {
+
+	UINT16 data;
+
+	(void)pset;
+	data = (UINT16)((0x80U >> bit) << ((addr & 1) << 3));
+	gdcsub_charge(addr & ~1U, data);
+}
 
 static const GDCPFN psettbl[4][2] = {
 				{_replace0,	_replace1},
@@ -112,31 +111,21 @@ void MEMCALL gdcpset_prepare(GDCPSET pset, UINT32 csrw, REG16 pat, REG8 op) {
 	UINT8	*base;
 	UINT8	update;
 
-	if (vramop.operate & (1 << VOPBIT_EGC)) {
-		pset->func[0] = _nop;
-		pset->func[1] = withegc;
-		pset->base.addr = gdcplaneseg[(csrw >> 14) & 3];
+	op &= 3;
+	if (grcg.gdcwithgrcg & 8) {
+		pset->func[0] = withzero;
+		pset->func[1] = (op == GDCOPE_CLEAR) ? withzero : withcharger;
 	}
 	else {
 		base = mem;
-		if (!gdcs.access) {
-			update = 1;
-		}
-		else {
+		update = 1;
+		if (gdcs.access) {
 			base += VRAM_STEP;
 			update = 2;
 		}
-		op &= 3;
-		if (!(grcg.gdcwithgrcg & 0x8)) {
-			pset->func[0] = psettbl[op][0];
-			pset->func[1] = psettbl[op][1];
-			pset->base.ptr = base + gdcplaneseg[(csrw >> 14) & 3];
-		}
-		else {
-			pset->func[0] = _nop;
-			pset->func[1] = (grcg.gdcwithgrcg & 0x4)?withrmw:withtdw;
-			pset->base.ptr = base;
-		}
+		pset->func[0] = psettbl[op][0];
+		pset->func[1] = psettbl[op][1];
+		pset->base.ptr = base + gdcplaneseg[(csrw >> 14) & 3];
 		gdcs.grphdisp |= update;
 		pset->update.b[0] = update;
 		pset->update.b[1] = update;
