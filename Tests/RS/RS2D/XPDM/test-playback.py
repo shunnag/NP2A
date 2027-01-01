@@ -695,7 +695,7 @@ for sw in (False, True):
 
 with TemporaryDirectory() as folder:
     path = Path(folder)
-    for mode, ends, draws in (("zcopy", 66, 348), ("zcopy1", 12, 84)):
+    for mode, ends, draws in (("zcopy", 66, 348), ("zcopy1", 12, 84), ("zcopy9", 12, 3252)):
         for renderer in ("metal", "cpu"):
             for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
                 gpu = renderer == "metal"
@@ -2397,7 +2397,7 @@ with TemporaryDirectory() as folder:
                              "--rsdx9-" + name, "--rsdx9-sw"])
         assert st.rsdx9_mode == name and st.rsdx9_sw
         assert st.rsdx9_twoside and st.rsdx9_stencil and st.rsdx9_ddi9 and not st.rsdx9_address
-    for mode in ("zcopy", "zcopy1"):
+    for mode in ("zcopy", "zcopy1", "zcopy9"):
         zcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                 "--rsdx9-" + mode, "--rsdx9-sw"])
         assert zcopy.rsdx9_mode == mode and zcopy.rsdx9_sw and not zcopy.rsdx9_aa
@@ -2960,6 +2960,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-zcopy1"], b"--rsdx9-zcopy1 requires"),
+        (["--rsdx9-zcopy9"], b"--rsdx9-zcopy9 requires"),
         (["--rsdx9-texcopy"], b"--rsdx9-texcopy requires"),
         (["--rsdx9-timestamp"], b"--rsdx9-timestamp requires"),
         (["--rsdx9-square"], b"--rsdx9-square requires"),
@@ -3121,6 +3122,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport", "--rsdx9-sprite"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy", "--rsdx9-lockz"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-zcopy1", "--rsdx9-zcopy"], b"--rsdx9-zcopy1 requires"),
+        (["--rsdx9-zcopy9", "--rsdx9-zcopy1"], b"--rsdx9-zcopy9 requires"),
         (["--rsdx9-texcopy", "--rsdx9-zcopy"], b"--rsdx9-texcopy requires"),
         (["--rsdx9-rtmip", "--rsdx9-texcopy"], b"--rsdx9-rtmip requires"),
         (["--rsdx9-bumpmip", "--rsdx9-sprite"], b"--rsdx9-bumpmip requires"),
