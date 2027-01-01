@@ -571,29 +571,29 @@ static void IOOUTCALL gdc_o6a(UINT port, REG8 dat) {
 	if (!(dat & 0xf8)) {
 		bit = (dat >> 1) & 3;
 		dat &= 1;
+		if (bit == 2) {
+			/* 04h and 05h cannot change even the latch while
+			 * locked. Compare the actual route separately: an
+			 * older saved state can have a stale mode bit. */
+			if (!(gdc.mode2 & 8) || grcg.chip != 3) {
+				return;
+			}
+			if (((vramop.operate >> VOPBIT_EGC) ^ dat) & 1) {
+				vramop.operate ^= 1 << VOPBIT_EGC;
+				MEMM_VRAM(vramop.operate);
+			}
+		}
 		if (!(((gdc.mode2 >> bit) ^ dat) & 1)) {
 			return;
 		}
 		gdc.mode2 ^= (1 << bit);
-		switch(bit) {
-			case 0:
-				if (gdc.display & (1 << GDCDISP_ANALOG)) {
-					gdc.analog &= ~(1 << GDCANALOG_16);
-					gdc.analog |= (dat << GDCANALOG_16);
-					gdcs.palchange = GDCSCRN_REDRAW;
-					vramop.operate &= ~(1 << VOPBIT_ANALOG);
-					vramop.operate |= dat << VOPBIT_ANALOG;
-					MEMM_VRAM(vramop.operate);
-				}
-				break;
-
-			case 2:
-				if ((gdc.mode2 & 0x08) && (grcg.chip == 3)) {
-					vramop.operate &= ~(1 << VOPBIT_EGC);
-					vramop.operate |= dat << VOPBIT_EGC;
-					MEMM_VRAM(vramop.operate);
-				}
-				break;
+		if (bit == 0 && (gdc.display & (1 << GDCDISP_ANALOG))) {
+			gdc.analog &= ~(1 << GDCANALOG_16);
+			gdc.analog |= (dat << GDCANALOG_16);
+			gdcs.palchange = GDCSCRN_REDRAW;
+			vramop.operate &= ~(1 << VOPBIT_ANALOG);
+			vramop.operate |= dat << VOPBIT_ANALOG;
+			MEMM_VRAM(vramop.operate);
 		}
 		gdcs.mode2 = gdc.mode2;
 	}
@@ -1112,7 +1112,7 @@ static REG8 IOINPCALL gdc_i9a0(UINT port) {
 			break;
 
 		case 0x07:
-			ret = (gdc.mode2 >> 2) & 1;
+			ret = (vramop.operate >> VOPBIT_EGC) & 1;
 			break;
 
 		case 0x08:

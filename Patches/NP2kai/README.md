@@ -169,6 +169,7 @@
 | [0193](0193-gdc-figure-defaults.patch) · [解説](0193-gdc-figure-defaults.md) | バグ修正 | 新たな VECTW で省略した描画指定に前回の値が残る問題を修正 | Start each FIGS command with fresh drawing parameters |
 | [0194](0194-gdc-line-steps.patch) · [解説](0194-gdc-line-steps.md) | バグ修正 | 点と直線の描画で傾き、書き込み範囲、次の描画位置を維持 | Use the programmed line error, pitch and mask and retain the next dot |
 | [0195](0195-gdc-charger-planes.patch) · [解説](0195-gdc-charger-planes.md) | バグ修正 | GDC 経由でもグラフィックチャージャで保護した色を保持 | Keep inhibited planes unchanged for GDC writes through the charger |
+| [0196](0196-egc-mode-gate.patch) · [解説](0196-egc-mode-gate.md) | バグ修正 | EGC の切り替え禁止中に出した命令が解除後の設定を妨げる問題を修正 | Ignore locked EGC requests and accept the next unlocked selection |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

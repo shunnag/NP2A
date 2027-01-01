@@ -359,12 +359,56 @@ static int check_charger_modes(void)
     return 1;
 }
 
+static int check_mode_gate(void)
+{
+    const UINT8 chip = grcg.chip;
+    const UINT8 saved = gdc.mode2;
+    const UINT8 initial = vramop.operate;
+    const UINT8 selector = gdc.ff2;
+    grcg.chip = 3;
+    for (int original = 0; original < 2; ++original) {
+        int next = original ^ 1;
+        gdc_o6a(0x6a, 7);
+        gdc_o6a(0x6a, 4 | original);
+        gdc_o6a(0x6a, 6);
+        gdc_o6a(0x6a, 4 | next);
+        GDC_TEST(((gdc.mode2 >> 2) & 1) == original);
+        GDC_TEST(((vramop.operate >> VOPBIT_EGC) & 1) == original);
+#if defined(SUPPORT_PC9821)
+        gdc_o9a0(0x9a0, 7);
+        GDC_TEST((gdc_i9a0(0x9a0) & 1) == original);
+#endif
+        gdc_o6a(0x6a, 7);
+        gdc_o6a(0x6a, 4 | next);
+        GDC_TEST(((gdc.mode2 >> 2) & 1) == next);
+        GDC_TEST(((vramop.operate >> VOPBIT_EGC) & 1) == next);
+#if defined(SUPPORT_PC9821)
+        GDC_TEST((gdc_i9a0(0x9a0) & 1) == next);
+#endif
+        /* Old states could already have the new readback value,
+           despite using the old memory dispatch. */
+        gdc.mode2 ^= 4;
+#if defined(SUPPORT_PC9821)
+        GDC_TEST((gdc_i9a0(0x9a0) & 1) == next);
+#endif
+        gdc_o6a(0x6a, 4 | original);
+        GDC_TEST(((vramop.operate >> VOPBIT_EGC) & 1) == original);
+    }
+    gdc_o6a(0x6a, 4 | ((saved >> 2) & 1));
+    gdc_o6a(0x6a, 6 | ((saved >> 3) & 1));
+    GDC_TEST((vramop.operate & ~(1 << VOPBIT_EGC)) == (initial & ~(1 << VOPBIT_EGC)));
+    gdc.ff2 = selector;
+    grcg.chip = chip;
+    return 1;
+}
+
 static int check_figures(void)
 {
     GDC_TEST(check_figure_defaults());
     GDC_TEST(check_lines());
     GDC_TEST(check_figure_bits());
     GDC_TEST(check_long_line());
+    GDC_TEST(check_mode_gate());
     GDC_TEST(check_charger_modes());
     return 1;
 }

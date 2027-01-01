@@ -78,6 +78,7 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0193](0193-gdc-figure-defaults.patch) | rev108β8 | 未実行の描画指定に続けて方向だけを指定したときの初期値 | `io/gdc_cmd.tbl` | `test-core-devices` |
 | [0194](0194-gdc-line-steps.patch) | rev108β8 | 斜線を短縮したときの傾き、最終点の次の EAD と MASK、プレーン境界 | `io/gdc_pset.c` `bios/bios18.c` | `test-core-devices` |
 | [0195](0195-gdc-charger-planes.patch) | rev108β8 | GDC 描画時の 7Ch の保護、拡張機能を選んだままチャージャを切ったとき、複数ビットの一括書き込み | `io/crtc.c` `io/egc.c` `mem/memegc.c` `mem/memvram.c` | `test-core-devices` |
+| [0196](0196-egc-mode-gate.patch) | rev108β8 | 拡張モードの切り替え禁止中の 04h・05h、解除後の再指定と 09A0h の読み戻し | `bios/bios18.c` `io/egc.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -113,7 +114,7 @@ Scripts/review-np21w --sources rev108b7.zip rev108b8.zip
 上の表と共通するパスを表示します。たとえば β7 から β8 は 1,851 から 1,852 ファイルになり、
 合計 54 ファイルに差がありました。変更一覧には表にない機能も含めています。
 同じパスの変更が Kai にも必要かは実装を確認し、パスが異なる移植や新機能は一覧から探します。
-この例では表の 53 件中 37 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
+この例では表の 54 件中 37 件が候補です。0140 はヘッダーの変更で候補に入ります。SYSENTER の変更が新たに 1 件あるという意味ではありません。
 
 ## Kai に入ったと仮定して先に試す
 
@@ -134,7 +135,7 @@ Scripts/review-np21w --simulate 0156
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156
 Scripts/review-np21w --simulate 0166 0167 0168 0169 0170 0171
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156 0166 0167 0168 0169 0170 0171 0172 0173 0174 0175 0176 0177
-Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195
+Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195 0196
 Scripts/review-np21w --simulate 0179 0180 0181 0182 0183 0184 0185 0186 0187
 Scripts/review-np21w --simulate 0189 0190 0191
 ```

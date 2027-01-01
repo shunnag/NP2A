@@ -72,6 +72,21 @@ command and logical operation. A separate test uses the BIOS line
 helper across a byte boundary. For the register and GDC read path,
 see [PC-9801 Bible, pp. 448 and 464](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=466).
 
+## EGC selection
+
+Output `07 04 06 05` to 6Ah. The last write is locked out.
+On a PC-9821 select index 7 at 09A0h and read bit 0. It should be
+zero. Now issue `07 05` and check that both readback and the VRAM
+dispatch select the extension. Test both directions. The original
+code updated the latch on the locked write, so the second request
+looked redundant and the memory path never changed.
+
+[0196](../../Patches/NP2kai/0196-egc-mode-gate.patch) checks the
+write gate before changing the latch. An authorized selection also
+repairs a mismatch between the latch and the effective dispatch.
+The [mode table in PC-9801 Bible, p. 141](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=143)
+identifies 06h and 07h as the disable and enable commands.
+
 ## Checks and limits
 
 Run [Scripts/test-core-devices](../../Scripts/test-core-devices).
