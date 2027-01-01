@@ -41,13 +41,30 @@ enum { WIDE_CASES = sizeof wide_cases / sizeof *wide_cases,
        SIGNED_CASES = sizeof snorm_cases / sizeof *snorm_cases,
        NORM_CASES = WIDE_CASES + SIGNED_CASES + 1 };
 
+// Two stored texels, followed by the three expected colours after the
+// shader maps component t to .375 + .25*t. W and Q default to one.
+// L is unsigned, Q is signed and X must never supply alpha.
+static const struct {
+    TextureCase first;
+    DWORD second, point, linear;
+} bump_vertices[] = {
+    {{D3DFMT_V8U8,     2, 0x7f80,     0x9f209f9f, 0, 0, "V8U8"},     0x817f,     0x9f9f209f, 0x9f60609f},
+    {{D3DFMT_L6V5U5,   2, 0x01f0,     0x9f209f60, 0, 0, "L6V5U5"},   0xfe2f,     0x9f9f209f, 0x9f606080},
+    {{D3DFMT_X8L8V8U8, 4, 0x00ff7f80, 0x9f209f9f, 0, 0, "X8L8V8U8"}, 0x8000817f, 0x9f9f2060, 0x9f606080},
+    {{D3DFMT_Q8W8V8U8, 4, 0x807f8000, 0x2060209f, 0, 0, "Q8W8V8U8"}, 0x7f81007f, 0x9f9f6020, 0x60804060},
+    {{D3DFMT_V16U16,   4, 0x7fff8000, 0x9f209f9f, 0, 0, "V16U16"},   0x80017fff, 0x9f9f209f, 0x9f60609f},
+};
+enum { BUMP_VERTICES = sizeof bump_vertices / sizeof *bump_vertices };
+
 static unsigned vertex_channel_count(void)
 {
+    if (bump_vs) return BUMP_VERTICES;
     return channel_vs ? CHANNEL_CASES : NORM_CASES;
 }
 
 static const TextureCase *normalized_channel(unsigned i)
 {
+    if (bump_vs) return &bump_vertices[i].first;
     if (channel_vs) return &channel_cases[i];
     if (i < WIDE_CASES) return &wide_cases[i];
     if (i < WIDE_CASES + SIGNED_CASES) return &snorm_cases[i-WIDE_CASES];
@@ -134,12 +151,14 @@ static unsigned unorm_color(unsigned pass, unsigned x, unsigned y)
 
 // Two texels on the second row. The first row catches an ignored pitch.
 // Preserve the low two bits of L16 and magnify them in the vertex shader.
-static BOOL vertex_channel_rows(const TextureCase *c, const D3DLOCKED_RECT *r)
+static BOOL vertex_channel_rows(unsigned i, const D3DLOCKED_RECT *r)
 {
+    const TextureCase *c = normalized_channel(i);
     unsigned n = c->bytes;
     if (!r->pBits || r->Pitch < (int)(2*n) || r->Pitch >= 0x40000000) return FALSE;
     BOOL l16 = c->format == D3DFMT_L16;
-    DWORD left = l16 ? 1 : (DWORD)c->texel, right = l16 ? 3 : ~left;
+    DWORD left = l16 ? 1 : (DWORD)c->texel;
+    DWORD right = bump_vs ? bump_vertices[i].second : l16 ? 3 : ~left;
     for (unsigned j = 0; j < n; ++j) {
         BYTE *p = (BYTE *)r->pBits + j;
         p[0] = p[n] = 0x5a;
@@ -152,6 +171,11 @@ static BOOL vertex_channel_rows(const TextureCase *c, const D3DLOCKED_RECT *r)
 static unsigned norm_vertex_color(unsigned pass, unsigned x, unsigned y)
 {
     unsigned i = y*vertex_channel_count() / SIDE;
+    if (bump_vs) {
+        DWORD value = pass == FP_VERTEX_LINEAR ? bump_vertices[i].linear :
+                      x & 32 ? bump_vertices[i].point : bump_vertices[i].first.argb;
+        return x < 64 ? value & 0xffffff : (value >> 24) * 0x010101;
+    }
     if (channel_vs) {
         const TextureCase *c = &channel_cases[i];
         // Complement only stored components. Their midpoint rounds to

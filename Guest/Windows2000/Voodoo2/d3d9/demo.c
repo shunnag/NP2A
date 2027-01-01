@@ -17,7 +17,7 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt, norm_vs, channel_vs;
+static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt, norm_vs, channel_vs, bump_vs;
 static BOOL wrap_test, wrap_fallback, wrap_sm3;
 static BOOL output_ops, multipass, bias, stencil, stencil4, stencil1, no_s1, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, linear_textures, rgb_pair, video_texture, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
@@ -684,7 +684,7 @@ static BOOL mode(IDirect3D9 *api)
         // software VP path can discard whole XYZRHW triangles at Z=1.
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         // Detect an older demo that ignores a requested test switch.
-        DWORD clear_color = channel_vs ? 0xff507030 : norm_vs ? 0xff406050 : unorm_rt ? 0xff704030 : xrgb_test ? 0xff603050 : index32_up ? 0xff305060 : index32_test ? 0xff506030 :
+        DWORD clear_color = bump_vs ? 0xff705030 : channel_vs ? 0xff507030 : norm_vs ? 0xff406050 : unorm_rt ? 0xff704030 : xrgb_test ? 0xff603050 : index32_up ? 0xff305060 : index32_test ? 0xff506030 :
                             timestamp_test ? 0xff305070 : 0xff203040;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, clear_color, clear_z, 0x3c));
         if (timestamp_test && !start_stamps()) return FALSE;
@@ -973,6 +973,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/bumpvs") || !lstrcmpiA(p+1, "/bumpvssw")) {
+            bump_vs = norm_vs = TRUE;
+            software = !lstrcmpiA(p+1, "/bumpvssw");
+        }
         if (!lstrcmpiA(p+1, "/chanvs") || !lstrcmpiA(p+1, "/chanvssw")) {
             channel_vs = norm_vs = TRUE;
             software = !lstrcmpiA(p+1, "/chanvssw");
@@ -1478,6 +1482,7 @@ void start(void)
                       rgb_pair ? "\r\nRGBG/GRGB, fixed, PS 1.1 to 3.0, linear and final mip" :
                       video_texture ? "\r\nYUY2/UYVY textures, point, linear, mips, rectangles and PS2" :
                        p8_test ? "\r\nP8/A8P8, palette switches, updates, alpha, filtering, mips and PS2" :
+                      bump_vs ? "\r\n5 signed UV vertex textures, point and linear" :
                       channel_vs ? "\r\n10 channel vertex textures, point and linear" :
                       norm_vs ? "\r\n7 normalized vertex textures, point and linear" :
                       cxv8u8 ? "\r\nCxV8U8, signed UV, filtered normals, cube, volume and mips" :

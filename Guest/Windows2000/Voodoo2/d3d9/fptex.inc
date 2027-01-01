@@ -145,7 +145,7 @@ static BOOL fp_upload(D3DFORMAT format, unsigned pass, unsigned face)
         return TRUE;
     }
     TRY("Lock FP texture", IDirect3DTexture9_LockRect(tex, 0, &rect, NULL, discard ? D3DLOCK_DISCARD : 0));
-    BOOL ok = channel_vs ? vertex_channel_rows(&channel_cases[face], &rect) :
+    BOOL ok = (channel_vs || bump_vs) ? vertex_channel_rows(face, &rect) :
                           fp_rows(format, rect.pBits, rect.Pitch, columns, 2, TRUE, pass == FP_SIGNED);
     TRY("Unlock FP texture", IDirect3DTexture9_UnlockRect(tex, 0));
     return ok || fail("FP texture pitch");

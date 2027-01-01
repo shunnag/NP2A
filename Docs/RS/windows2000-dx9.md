@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.157の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.158の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で 0.8.156、16 ビット表示で 0.8.157 以降が必要です。
 0.8.154 は、[D32 を使った影](#d32-の影)に対応します。
@@ -2294,6 +2294,20 @@ DDI 9 で追加の頂点形式が使えるときに `D3DDEVCAPS2_VERTEXELEMENTSC
 Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
 通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
 Metal が 1 件と 5 件、CPU が 42 件と 73 件でした。
+
+### 0.8.158 の符号付き頂点テクスチャ
+
+頂点シェーダー 3.0 で、符号付きの凹凸や変位を `Q8W8V8U8` と `V16U16` から読み出せます。
+[表示ドライバ](../../Tests/RS/RS2D/XPDM/caps8.inc)は、Mac 側が不足成分を補える場合に
+[頂点テクスチャの照会](https://learn.microsoft.com/en-us/windows/win32/direct3d9/vertex-textures-in-vs-3-0)
+でこの 2 形式を返します。通常のバンプ処理や描画先の対応形式は変わりません。
+
+- Windows 2000 で `A:\RSDX9.EXE /bumpvs` を実行します。`/bumpvssw` では DirectX 9.0c が頂点を処理します。
+- [試験](../../Guest/Windows2000/Voodoo2/d3d9/channels.inc)は `V8U8`、`L6V5U5`、`X8L8V8U8` を含む
+  5 形式で、負の端点、輝度、4 番目の成分、線形補間後の値を調べます。
+  Windows 2000 SP4 の実行試験では、どちらの頂点処理でも 36 画面で計 589,824 画素が一致しました。
+- Mac からは [通常版の試験](../../Scripts/test-rs-app-win2000) の `--rsdx9-fd` に
+  `--rsdx9-bumpvs` を組み合わせます。ソフトウェア頂点処理には `--rsdx9-sw` を追加します。
 
 ### 0.8.113 の頂点テクスチャ
 

@@ -460,10 +460,15 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
 #endif
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
         } else if (format > RS8_FORMATS) {
-            // Programmable samples only. Do not request an RGB target,
-            // a legacy bump/luminance stage or a cube on this surface.
+            // Programmable samples only. These two indices follow DXT5,
+            // while their wire IDs skip RS8_COLOR_ONLY. The signed UV
+            // decoder that supplies (1,1) for missing W,Q came with FP.
             f.dwFourCC = format == RS8_FORMATS + 1 ? 63 : 64;
             f.dwOperations = D3DFORMAT_OP_TEXTURE;
+#ifdef RS_XPDM_DDI9
+            if (primary && primary->ddi9 && primary->float_textures && args[5] >= 0x900)
+                f.dwOperations |= D3DFORMAT_OP_VERTEXTEXTURE;
+#endif
         } else {
             f.dwFourCC = format < RS8_DXT1 ? formats[format - 1] :
                          RS8_DXT_FIRST + ((format - RS8_DXT1) << 24);
