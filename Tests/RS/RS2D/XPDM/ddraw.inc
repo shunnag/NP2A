@@ -374,16 +374,20 @@ static BOOL flip_surface(PDD_SURFACE_LOCAL s)
                                       DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER));
 }
 
+static BOOL flip_busy_locked(Display *p, BOOL poll)
+{
+    if (!p || p != primary || !p->pending_flip || !can_flip(p)) return FALSE;
+    // Only one device read per callback. Let the runtime retry a
+    // busy page. Explicit nonblocking requests never idle the CPU.
+    if (p->registers[(poll ? ND2_FLIP_POLL : ND2_GPU_STATE) / 4] == ND2_GPU_FLIP) return TRUE;
+    p->pending_flip = FALSE;
+    return FALSE;
+}
+
 static BOOL flip_busy(Display *p, BOOL poll)
 {
     EngAcquireSemaphore(lock);
-    BOOL busy = FALSE;
-    if (can_flip(p) && p->pending_flip) {
-        // Only one device read per callback. Let the runtime retry a
-        // busy page. Explicit nonblocking requests never idle the CPU.
-        busy = p->registers[(poll ? ND2_FLIP_POLL : ND2_GPU_STATE) / 4] == ND2_GPU_FLIP;
-        if (!busy) p->pending_flip = FALSE;
-    }
+    BOOL busy = flip_busy_locked(p, poll);
     EngReleaseSemaphore(lock);
     return busy;
 }
@@ -611,21 +615,23 @@ static ND2Plane plane(PDD_SURFACE_GLOBAL g, RECTL crop)
 // Local video memory only. The host consumes this bounded request
 // synchronously, with the same mapping lock used by GDI and D3D.
 // Older cores can decline it, leaving the in-guest path available.
-static BOOL submit_rectangle(Display *p, ND2Rect *q)
+static BOOL submit_rectangle_locked(Display *p, ND2Rect *q)
 {
+    if (!p->registers) return FALSE;
     if (!q->version) q->version = ND2_RECT_VERSION;
     q->size = sizeof(*q);
     q->bits = p->bpp;
-    ULONG status = 0;
-    EngAcquireSemaphore(lock);
-    if (p == primary && p->registers) {
-        __asm__ volatile("" ::: "memory");
+    __asm__ volatile("" ::: "memory");
+#ifdef RS_XPDM_DDI9
+    if (p->dd_submit) p->registers[ND2_RECT_SUBMIT / 4] = (ULONG)q;
+    else
+#endif
+    {
         p->registers[13] = (ULONG)q;
         p->registers[14] = ND2_RECT;
-        status = p->registers[15];
-        __asm__ volatile("" ::: "memory");
     }
-    EngReleaseSemaphore(lock);
+    ULONG status = p->registers[15];
+    __asm__ volatile("" ::: "memory");
     return status == 1;
 }
 #ifdef RS_XPDM_DDI9
@@ -653,7 +659,7 @@ static BOOL source_key(const Display *p, PDD_BLTDATA d, DWORD flags, DWORD *valu
 }
 #endif
 
-static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
+static DWORD blt_locked(PDD_BLTDATA d)
 {
     Display *p = d->lpDD->dhpdev;
     DWORD format = d->dwFlags & ~DDBLT_WAIT;
@@ -669,7 +675,7 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
 #endif
 #ifdef RS_XPDM_GPU
     if ((flip_surface(d->lpDDDestSurface) ||
-         (format == DDBLT_ROP && flip_surface(d->lpDDSrcSurface))) && flip_busy(p, d->dwFlags & DDBLT_WAIT)) {
+         (format == DDBLT_ROP && flip_surface(d->lpDDSrcSurface))) && flip_busy_locked(p, d->dwFlags & DDBLT_WAIT)) {
         d->ddRVal = DDERR_WASSTILLDRAWING;
         return DDHAL_DRIVER_HANDLED;
     }
@@ -682,7 +688,7 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
     if (format == DDBLT_COLORFILL) {
         q.operation = ND2_RECT_FILL;
         q.color = d->bltFX.dwFillColor;
-        if (!submit_rectangle(p, &q)) {
+        if (!submit_rectangle_locked(p, &q)) {
             for (LONG y = 0; y < h; y++) {
                 BYTE *row = pixel(p, target, r.left, r.top + y);
                 if (p->bpp == 16) {
@@ -712,7 +718,7 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
             q.color = key;
         }
 #endif
-        BOOL submitted = submit_rectangle(p, &q);
+        BOOL submitted = submit_rectangle_locked(p, &q);
 #ifdef RS_XPDM_DDI9
         // Never let a declined keyed request fall through to the raw copy.
         if (keyed && !submitted) return DDHAL_DRIVER_NOTHANDLED;
@@ -742,6 +748,16 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
         return DDHAL_DRIVER_NOTHANDLED;
     d->ddRVal = DD_OK;
     return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
+{
+    // Keep the flip check and the entire transfer together, including
+    // any in-guest copy when an older host declines the command.
+    EngAcquireSemaphore(lock);
+    DWORD result = blt_locked(d);
+    EngReleaseSemaphore(lock);
+    return result;
 }
 #include "d3d.inc"
 BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOMEMORY *mem, DWORD *fourcc,
@@ -867,8 +883,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
                       nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_PREFOG);
     p->fixed8 = p == primary && p->ps20 &&
                 nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_FIXED8);
-    p->dd_source_key = p->ddi9 &&
-                       nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_DD_SOURCE_KEY);
+    DWORD dd_features = p->registers[ND2_GPU_FEATURES7 / 4];
+    p->dd_source_key = p->ddi9 && nd2_features7(dd_features, ND2_DD_SOURCE_KEY);
+    p->dd_submit = p->ddi9 && nd2_features7(dd_features, ND2_DD_SUBMIT);
     p->depth_textures = p->ddi9 && p->fixed8 && p->d24s8 &&
                         nd2_features7(p->registers[ND2_GPU_FEATURES7 / 4], ND2_DEPTH_TEXTURES);
     p->srgb_channels = p == primary && p->ddi9 && p->srgb &&

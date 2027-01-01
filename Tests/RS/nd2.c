@@ -1378,6 +1378,16 @@ static unsigned rectangle(ND2Rect q)
     return command(ND2_RECT);
 }
 
+// Same split request and completion registers as the two-write path.
+static unsigned submit_rect(ND2Rect q)
+{
+    memcpy(ram + PACKET, &q, sizeof q);
+    put(0x34, 0);
+    put(ND2_RECT_SUBMIT, PACKET);
+    assert(get(0x34) == PACKET);
+    return get(0x3c);
+}
+
 static unsigned events[4];
 static void observe(ND2 *d, unsigned kind, uint32_t base)
 {
@@ -1887,14 +1897,29 @@ static void dd_source_keys(unsigned bits)
     ND2Plane view = {ND2_DD_FIRST, ROW, COLS, ROWS, 5, 5};
     ND2Rect q = {ND2_RECT_KEYED, sizeof q, ND2_RECT_COPY, bits, 11, 6, key|0xff000000u, view, view};
     assert(!device.gpu && rectangle(q) == ND2_INVALID);
+    assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SUBMIT));
+    put(ND2_RECT_SUBMIT, TARGET);
+    assert(get(0x34) == PACKET && get(0x3c) == ND2_INVALID);
     bool diagnostics = device.track_gdi;
     device.track_gdi = true;
     device.dd_keyed_blits = 0;
     device.gpu = calloc(1, ND2_GPU_BYTES);
-    assert(device.gpu && nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY));
+    assert(device.gpu && nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY | ND2_DD_SUBMIT));
+    assert(!nd2_features7(ND2_FEATURE_TAG7 | 127, ND2_DD_SUBMIT));
+    const uint32_t port = ND2_CONTROL + ND2_RECT_SUBMIT;
+    nd2_write(&device, port, 1, PACKET);
+    nd2_write(&device, port, 2, PACKET);
+    nd2_write(&device, port - 1, 4, PACKET << 8);
+    nd2_write(&device, port + 1, 4, PACKET);
+    assert(!get(ND2_RECT_SUBMIT) && get(0x34) == PACKET && get(0x3c) == ND2_INVALID);
+    assert(!device.dd_keyed_blits);
+    blocked = ND2_PAGE;
+    assert(submit_rect(q) == ND2_INVALID);
+    blocked = UINT32_MAX;
     device.accelerate = false;
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY));
-    assert(rectangle(q) == ND2_UNSUPPORTED);
+    assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SUBMIT));
+    assert(rectangle(q) == ND2_UNSUPPORTED && submit_rect(q) == ND2_UNSUPPORTED);
     device.accelerate = true;
     for (unsigned n = 0; n < sizeof widths / sizeof *widths; ++n) {
         q.width = widths[n];
@@ -1910,12 +1935,14 @@ static void dd_source_keys(unsigned bits)
                         memcpy(expected + separate*N + (y+j)*ROW + (x+i)*step, p, step);
                 }
                 assert(rectangle(q) == ND2_OK && !memcmp(heap,expected,sizeof expected));
+                memcpy(heap, before, sizeof before);
+                assert(submit_rect(q) == ND2_OK && !memcmp(heap,expected,sizeof expected));
             }
         }
     }
     device.texture_epoch = 29;
 #define REJECT_KEY(field, value) do { ND2Rect bad = q; bad.field = (value); \
-    assert(rectangle(bad) == ND2_INVALID && !memcmp(heap,expected,sizeof expected)); } while (0)
+    assert(rectangle(bad) == ND2_INVALID && submit_rect(bad) == ND2_INVALID && !memcmp(heap,expected,sizeof expected)); } while (0)
     REJECT_KEY(operation, ND2_RECT_POINT);
     REJECT_KEY(operation, ND2_RECT_COPY | ND2_RECT_REPEAT9);
     REJECT_KEY(operation, ND2_RECT_COPY | ND2_RECT_PAIR9);
@@ -1928,7 +1955,7 @@ static void dd_source_keys(unsigned bits)
     REJECT_KEY(bits, 48-bits);
 #undef REJECT_KEY
     assert(device.texture_epoch == 29);
-    assert(device.dd_keyed_blits == 2 * 11 * 11 * (sizeof widths / sizeof *widths));
+    assert(device.dd_keyed_blits == 2 * 2 * 11 * 11 * (sizeof widths / sizeof *widths));
     device.dd_keyed_blits = 0;
     device.track_gdi = diagnostics;
     free(device.gpu);
@@ -2390,6 +2417,10 @@ static void scheduled_pages(unsigned bits, unsigned lines, unsigned total)
     assert(get(ND2_GPU_STATE) == ND2_GPU_FLIP && !scan_polls);
     assert(get(ND2_FLIP_POLL) == ND2_GPU_FLIP && scan_polls == 1);
     assert(command(ND2_RECT) == ND2_INVALID);
+    ND2Rect fill = {.version=ND2_RECT_VERSION, .size=sizeof fill, .operation=ND2_RECT_FILL,
+                    .bits=bits, .width=1, .height=1, .color=0,
+                    .target={0, get(20), get(8), get(12), 0, 0}};
+    assert(submit_rect(fill) == ND2_INVALID && device.swap.request == last && scan_polls == 1);
     // Even on the desktop page a queued flip owns both surfaces.
     // This is a valid cosmetic rectangle that would overwrite pixel 0.
     if (bits == 32) {

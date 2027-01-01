@@ -48,7 +48,7 @@ enum {
     ND2_GPU_FEATURES5 = 0xac, ND2_GPU_FEATURES6 = 0xb0,
     ND2_STAMP_LO = 0xb4, ND2_STAMP_HI = 0xb8,
     ND2_EPOCH_LO = 0xbc, ND2_EPOCH_HI = 0xc0, ND2_STAMP_HZ = 1000000000,
-    ND2_GPU_FEATURES7 = 0xc4,
+    ND2_GPU_FEATURES7 = 0xc4, ND2_RECT_SUBMIT = 0xc8,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_ROWS = 768, ND2_GPU_WORDS = ND2_GPU_PITCH * ND2_GPU_ROWS, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS,
     // Single-sample targets can borrow part of the second sample allocation.
@@ -154,7 +154,7 @@ static inline bool nd2_features6(uint32_t value, uint32_t bits)
 
 enum { ND2_FEATURE_TAG7 = 0x52370000, ND2_DEPTH_TEXTURES = 1, ND2_TEXT_ADVANCE = 2,
        ND2_DD_SOURCE_KEY = 4, ND2_OVAL_ROWS = 8, ND2_BOX_STROKE = 16, ND2_GLIDE_RAW32 = 32,
-       ND2_D15S1 = 64 };
+       ND2_D15S1 = 64, ND2_DD_SUBMIT = 128 };
 
 // RS-GPU only. Keep NPDISP's direct glyph flag in bit zero so that a
 // decoder without the extension rejects the request before painting.

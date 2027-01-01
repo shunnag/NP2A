@@ -1520,7 +1520,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 | ND2_D15S1 |
                                            (oval_enabled(d) ? ND2_OVAL_ROWS | ND2_BOX_STROKE : 0) |
-                                           (d->accelerate ? ND2_DD_SOURCE_KEY : 0) |
+                                           (d->accelerate ? ND2_DD_SOURCE_KEY | ND2_DD_SUBMIT : 0) |
                                            (d->text ? ND2_TEXT_ADVANCE : 0) : 0;
     case ND2_GPU_FEATURES6: {
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
@@ -1810,6 +1810,16 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return;
     if (n == 4 && !(off & 3)) {
+        // A negotiated, aligned store replaces the two address and
+        // command writes. Keep the same status, mapping, draw fence
+        // and queued-flip checks, including a later driver fallback.
+        if (off == ND2_RECT_SUBMIT) {
+            if (d->gpu) {
+                reg_write(d, 0x34, value);
+                reg_write(d, 0x38, ND2_RECT);
+            }
+            return;
+        }
         // Never infer the destination from a gain or a guest pointer.
         // In submit mode all 32 slots belong to the public transport.
         // Only aligned full stores execute. Reads of +48 still identify
@@ -1837,7 +1847,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
         if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP ||
-            index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL ||
+            index == ND2_RECT_SUBMIT || index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL ||
             index == ND2_STIPPLE_CONTROL || index == ND2_STIPPLE_DATA) continue;
         unsigned shift = 8 * ((off + i) & 3);
         uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));
