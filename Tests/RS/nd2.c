@@ -2,6 +2,7 @@
 // An independent, byte-addressed stand-in for the Windows 2000 driver.
 #include "nd2.h"
 #include "nd2_rect.h"
+#include "ND2/restore-blt.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1949,6 +1950,25 @@ static bool key_allows(const uint8_t *src, const uint8_t *dst, unsigned step,
     return !dest || reference_texel(dst, n) == bg;
 }
 
+// Use exactly the same guest code on a separate buffer. The reference
+// above derives the selection from the original, unmodified pixels.
+static void guest_blt(ND2Rect q, unsigned bg, const uint8_t *before,
+                      const uint8_t *expected, size_t bytes)
+{
+    uint8_t *area = malloc(bytes);
+    assert(area);
+    memcpy(area, before, bytes);
+    const ND2Plane *t = &q.target, *s = &q.source;
+    unsigned step = q.bits / 8;
+    uint8_t *dst = area + (t->base - ND2_DD_FIRST) + t->pitch * t->y + step * t->x;
+    const uint8_t *src = area + (s->base - ND2_DD_FIRST) + s->pitch * s->y + step * s->x;
+    assert(!missing_blt_feature(&q, get(ND2_GPU_FEATURES7), get(ND2_GPU_FEATURES8)));
+    assert(missing_blt_feature(&q, 0, 0));
+    assert(restore_blt(dst, src, &q, step, bg));
+    assert(memcmp(area, expected, bytes) == 0);
+    free(area);
+}
+
 // Compare keyed copies against an untouched snapshot, including overlapping
 // horizontal shifts on the same scanline and unaligned RGB565 crops.
 static void dd_color_keys(unsigned bits, bool dest, bool dual)
@@ -1976,6 +1996,9 @@ static void dd_color_keys(unsigned bits, bool dest, bool dual)
     assert(!device.gpu && send_key(q, bg, false) == ND2_INVALID);
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SUBMIT));
     put(ND2_RECT_SUBMIT, TARGET);
+    assert(!nd2_features8(get(ND2_GPU_FEATURES8), ND2_DD_REPLY));
+    put(ND2_RECT_PORT, TARGET);
+    assert(!get(ND2_RECT_PORT));
     assert(get(0x34) == PACKET && get(0x3c) == ND2_INVALID);
     bool diagnostics = device.track_gdi;
     device.track_gdi = true;
@@ -1988,6 +2011,8 @@ static void dd_color_keys(unsigned bits, bool dest, bool dual)
     assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY));
     assert(!nd2_features8(ND2_FEATURE_TAG8 | 127, ND2_DD_DUAL_KEY));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 127, ND2_DD_SUBMIT));
+    assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_DD_REPLY));
+    assert(!nd2_features8(ND2_FEATURE_TAG8 | 8191, ND2_DD_REPLY));
     assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_MIRROR));
     assert(!nd2_features7(ND2_FEATURE_TAG7 | 4095, ND2_DD_MIRROR));
     assert(nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_STRETCH));
@@ -2001,6 +2026,8 @@ static void dd_color_keys(unsigned bits, bool dest, bool dual)
     assert(!*copies);
     blocked = ND2_PAGE;
     assert(send_key(q, bg, true) == ND2_INVALID);
+    put(ND2_RECT_PORT, PACKET);
+    assert(get(ND2_RECT_PORT) == (ND2_GDI_RESULT | ND2_INVALID));
     blocked = UINT32_MAX;
     device.accelerate = false;
     assert(!nd2_features7(get(ND2_GPU_FEATURES7), ND2_DD_SOURCE_KEY));
@@ -2026,12 +2053,29 @@ static void dd_color_keys(unsigned bits, bool dest, bool dual)
                     bool copy = key_allows(p, before + at, step, dest, dual, key, bg);
                     if (copy) memcpy(expected + at, p, step);
                 }
+                guest_blt(q, bg, before, expected, sizeof before);
                 assert(send_key(q, bg, false) == ND2_OK && !memcmp(heap,expected,sizeof expected));
                 memcpy(heap, before, sizeof before);
                 assert(send_key(q, bg, true) == ND2_OK && !memcmp(heap,expected,sizeof expected));
+                // The legacy write left the same packet (including both keys) in RAM.
+                memcpy(heap, before, sizeof before);
+                put(ND2_RECT_PORT, PACKET);
+                assert(get(ND2_RECT_PORT) == (ND2_GDI_RESULT | ND2_OK));
+                assert(!memcmp(heap, expected, sizeof expected));
             }
         }
     }
+    // Unsupported stores must not borrow the last successful status.
+    assert(get(0x3c) == ND2_OK);
+    device.accelerate = false;
+    assert(!nd2_features8(get(ND2_GPU_FEATURES8), ND2_DD_REPLY));
+    put(ND2_RECT_PORT, TARGET);
+    assert(get(0x34) == PACKET && get(0x3c) == ND2_OK && !get(ND2_RECT_PORT));
+    device.accelerate = true;
+    for (unsigned n = 1; n <= 4; n *= 2)
+        for (unsigned off = ND2_RECT_PORT - 3; off <= ND2_RECT_PORT + 3; ++off)
+            if (off != ND2_RECT_PORT || n != 4) nd2_write(&device, ND2_CONTROL + off, n, TARGET);
+    assert(get(0x34) == PACKET && get(0x3c) == ND2_OK && !memcmp(heap, expected, sizeof expected));
     device.texture_epoch = 29;
     if (dual) {
         // A 76-byte packet cannot carry two keys. A valid extension
@@ -2065,7 +2109,7 @@ static void dd_color_keys(unsigned bits, bool dest, bool dual)
     REJECT_KEY(bits, 48-bits);
 #undef REJECT_KEY
     assert(device.texture_epoch == 29);
-    assert(*copies == 2 * 2 * 11 * 11 * (sizeof widths / sizeof *widths));
+    assert(*copies == 3 * 2 * 11 * 11 * (sizeof widths / sizeof *widths));
     // Reflect just the crop. Cover odd pitches relative to the crop,
     // X bytes, both submission paths and the last pixel of the last row.
     for (unsigned dir = 1; dir < 4; ++dir) for (unsigned keyed = 0; keyed < 2; ++keyed) {
@@ -2088,6 +2132,7 @@ static void dd_color_keys(unsigned bits, bool dest, bool dual)
                 if (!keyed || copy) memcpy(expected + at, p, step);
             }
             memcpy(heap, before, sizeof before);
+            guest_blt(q, bg, before, expected, sizeof before);
             assert(send_key(q, bg, false) == ND2_OK && !memcmp(heap, expected, sizeof expected));
             memcpy(heap, before, sizeof before);
             assert(send_key(q, bg, true) == ND2_OK && !memcmp(heap, expected, sizeof expected));
@@ -2139,6 +2184,7 @@ static void dd_color_keys(unsigned bits, bool dest, bool dual)
                 if (!keyed || copy) memcpy(expected + at, p, step);
             }
             memcpy(heap, before, sizeof before);
+            guest_blt(q, bg, before, expected, sizeof before);
             assert(send_key(q, bg, false) == ND2_OK && !memcmp(heap, expected, sizeof expected));
             memcpy(heap, before, sizeof before);
             assert(send_key(q, bg, true) == ND2_OK && !memcmp(heap, expected, sizeof expected));
@@ -2648,6 +2694,9 @@ static void scheduled_pages(unsigned bits, unsigned lines, unsigned total)
                     .bits=bits, .width=1, .height=1, .color=0,
                     .target={0, get(20), get(8), get(12), 0, 0}};
     assert(submit_rect(fill) == ND2_INVALID && device.swap.request == last && scan_polls == 1);
+    put(ND2_RECT_PORT, PACKET);
+    assert(get(ND2_RECT_PORT) == (ND2_GDI_RESULT | ND2_INVALID));
+    assert(device.swap.request == last && scan_polls == 1);
     // Even on the desktop page a queued flip owns both surfaces.
     // This is a valid cosmetic rectangle that would overwrite pixel 0.
     if (bits == 32) {

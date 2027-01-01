@@ -69,6 +69,19 @@ typedef struct {
 } ND2DualRect;
 _Static_assert(sizeof(ND2DualRect) == 80, "NT5 rectangle with two colour keys");
 
+// The NT5 DirectDraw software blitter and Direct3D do not choose
+// the same pixels. For an enlarged image, a tie selects the lower
+// column but the higher row. For a reduction, round the step from
+// the first sampled pixel. With either reflection flag, both axes
+// start at the left/top edge before reversing the destination.
+static inline unsigned nd2_dd_sample(unsigned pos, unsigned src, unsigned dst,
+                                     int reflected, int horizontal)
+{
+    if (reflected) return pos * src / dst;
+    if (src < dst) return ((2*pos + 1)*src - horizontal) / (2*dst);
+    return src / (2*dst) + (pos*src + dst/2) / dst;
+}
+
 static inline int nd2_dual_key(unsigned version)
 {
     return version == ND2_RECT_DUAL_KEY || version == ND2_RECT_DD_SCALE_DUAL;

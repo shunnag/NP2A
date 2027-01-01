@@ -382,8 +382,9 @@ def main():
             # Check local includes without a compiler or a full checkout.
             # Inspect the headers too, e.g. float9.h -> stream.h -> mip8.h.
             if label == "nd2":
-                require({"Tests/RS/ND2/blend.c", "Tests/RS/ND2/upload.c", "Tests/RS/ND2/key.c"} <= paths,
-                        "Missing standalone NPDISP benchmark")
+                require({"Tests/RS/ND2/blend.c", "Tests/RS/ND2/upload.c", "Tests/RS/ND2/key.c",
+                         "Tests/RS/ND2/restore-blt.h"} <= paths,
+                        "Missing standalone NPDISP benchmark or restore helper")
                 root = Path("Sources/NP2Core/rs")
                 for source, diff in files.items():
                     if not source.endswith((".c", ".h")):

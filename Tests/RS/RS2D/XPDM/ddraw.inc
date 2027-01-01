@@ -3,6 +3,9 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "nd2_rect.h"
 #ifdef RS_XPDM_DDI9
+#include "../../ND2/restore-blt.h"
+#endif
+#ifdef RS_XPDM_DDI9
 #define display_bytes(p) ((p)->videoBytes)
 static inline DWORD texture_end9(void)
 {
@@ -672,13 +675,21 @@ static BOOL submit_rectangle_locked(Display *p, ND2Rect *q)
     q->bits = p->bpp;
     __asm__ volatile("" ::: "memory");
 #ifdef RS_XPDM_DDI9
-    if (p->dd_submit) p->registers[ND2_RECT_SUBMIT / 4] = (ULONG)q;
-    else
-#endif
-    {
-        p->registers[13] = (ULONG)q;
-        p->registers[14] = ND2_RECT;
+    // A restored guest can remember a newer host. Never send the
+    // old write-only port and then trust an unrelated success at +3c.
+    if (p->dd_submit) {
+        p->registers[ND2_RECT_PORT / 4] = (ULONG)q;
+        ULONG result = p->registers[ND2_RECT_PORT / 4];
+        __asm__ volatile("" ::: "memory");
+        // A zero reply means the port was ignored. Older cores can
+        // still handle a source key via the original command pair.
+        // A tagged error must not submit the same transfer twice.
+        if (result) return result == (ND2_GDI_RESULT | ND2_OK);
+        p->dd_submit = FALSE;
     }
+#endif
+    p->registers[13] = (ULONG)q;
+    p->registers[14] = ND2_RECT;
     ULONG status = p->registers[15];
     __asm__ volatile("" ::: "memory");
     return status == 1;
@@ -821,8 +832,17 @@ static DWORD blt_locked(PDD_BLTDATA d)
 #endif
             submitted = submit_rectangle_locked(p, &q);
 #ifdef RS_XPDM_DDI9
-        // The local copy loop only handles unmodified equal-sized rectangles.
-        if ((keyed || mirror || stretch) && !submitted) return DDHAL_DRIVER_NOTHANDLED;
+        if (!submitted && (keyed || mirror || stretch)) {
+            // The runtime cannot always emulate a keyed blit between
+            // video surfaces. Only take over if the restored core lacks
+            // a feature the driver originally negotiated. Never turn a
+            // rejection by a capable host into a successful transfer.
+            if (p->dd_submit || !p->registers ||
+                !missing_blt_feature(&q, p->registers[ND2_GPU_FEATURES7 / 4],
+                                     p->registers[ND2_GPU_FEATURES8 / 4]) ||
+                !restore_blt(pixel(p, target, r.left, r.top), pixel(p, source, s.left, s.top),
+                             &q, p->bpp / 8, second)) return DDHAL_DRIVER_NOTHANDLED;
+        } else
 #endif
         if (!submitted) {
             BOOL backwards = source->fpVidMem == target->fpVidMem &&
@@ -1005,7 +1025,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->dd_source_key = p->ddi9 && nd2_features7(dd_features, ND2_DD_SOURCE_KEY);
     p->dd_dest_key = p->dd_source_key && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_DD_DEST_KEY);
     p->dd_dual_key = p->dd_dest_key && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_DD_DUAL_KEY);
-    p->dd_submit = p->ddi9 && nd2_features7(dd_features, ND2_DD_SUBMIT);
+    p->dd_submit = p->ddi9 && nd2_features8(p->registers[ND2_GPU_FEATURES8 / 4], ND2_DD_REPLY);
     p->dd_stretch = p->ddi9 && nd2_features7(dd_features, ND2_DD_STRETCH);
     // NT5 can reject combined stretch and reflection when only reflection
     // is exposed. Leave both with the runtime on an older host.

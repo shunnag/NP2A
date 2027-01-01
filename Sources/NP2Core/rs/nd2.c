@@ -1279,19 +1279,6 @@ static inline void mirror_row(uint8_t *dst, const uint8_t *src, const ND2Rect *q
     }
 }
 
-// The NT5 DirectDraw software blitter and Direct3D do not choose
-// the same pixels. For an enlarged image, a tie selects the lower
-// column but the higher row. For a reduction, round the step from
-// the first sampled pixel. With either reflection flag, both axes
-// start at the left/top edge before reversing the destination.
-static unsigned dd_sample(unsigned pos, unsigned src, unsigned dst,
-                          bool reflected, bool horizontal)
-{
-    if (reflected) return pos * src / dst;
-    if (src < dst) return ((2*pos + 1)*src - horizontal) / (2*dst);
-    return src / (2*dst) + (pos*src + dst/2) / dst;
-}
-
 static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
                        unsigned sw, unsigned sh, unsigned mirror, unsigned mode, unsigned step, DDColors keys)
 {
@@ -1301,12 +1288,12 @@ static void dd_stretch(uint8_t *out, const uint8_t *in, const ND2Rect *q,
     uint32_t mask = step == 2 ? 0xffffu : 0xffffffu;
     for (unsigned x = 0; x < q->width; ++x) {
         unsigned dx = mirror & ND2_RECT_MIRROR_X ? q->width - 1 - x : x;
-        offsets[dx] = (uint16_t)(step * dd_sample(x, sw, q->width, mirror != 0, true));
+        offsets[dx] = (uint16_t)(step * nd2_dd_sample(x, sw, q->width, mirror != 0, true));
     }
     for (unsigned y = 0; y < q->height; ++y) {
         unsigned dy = mirror & ND2_RECT_MIRROR_Y ? q->height - 1 - y : y;
         uint8_t *dst = out + dy * q->target.pitch;
-        const uint8_t *src = in + dd_sample(y, sh, q->height, mirror != 0, false) * q->source.pitch;
+        const uint8_t *src = in + nd2_dd_sample(y, sh, q->height, mirror != 0, false) * q->source.pitch;
         for (unsigned x = 0; x < q->width; ++x) {
             dd_pixel(dst + x * step, src + offsets[x], step, mode, mask, keys);
         }
@@ -1724,7 +1711,7 @@ static bool submitting(const ND2 *d)
     return d->submit && !nd2_paged(d->state.active);
 }
 
-static bool gdi_submit(const ND2 *d)
+static bool drawing_ports(const ND2 *d)
 {
     return d->gpu && d->accelerate;
 }
@@ -1757,13 +1744,14 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_BLIT_PORT:
     case ND2_OUTPUT_PORT:
     case ND2_GDI_PORT:
+    case ND2_RECT_PORT:
         // Reuse the ordinary status. A guest resumed on an older
         // core must not mistake an earlier success for this reply.
-        return gdi_submit(d) ? ND2_GDI_RESULT | s->status : 0;
+        return drawing_ports(d) ? ND2_GDI_RESULT | s->status : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |
                                            ND2_AUTOGEN_CHANNELS | ND2_AUTOGEN_UNORM | ND2_AUTOGEN_FLOAT |
-                                           (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY | ND2_GDI_SUBMIT : 0) |
+                                           (d->accelerate ? ND2_DD_DEST_KEY | ND2_DD_DUAL_KEY | ND2_GDI_SUBMIT | ND2_DD_REPLY : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_D24FS8_MS : 0) : 0;
     case ND2_GPU_FEATURES7: return d->gpu ? ND2_FEATURE_TAG7 | ND2_DEPTH_TEXTURES | ND2_GLIDE_RAW32 |
                                            ND2_GLIDE_RAW_Z32 | ND2_D15S1 | ND2_PACKED_SHADOWS |
@@ -2063,11 +2051,14 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         // A negotiated, aligned store replaces the two address and
         // command writes. Keep the same status, mapping, draw fence
         // and queued-flip checks, including a later driver fallback.
-        if (off >= ND2_BLIT_PORT && off <= ND2_GDI_PORT) {
-            if (gdi_submit(d)) {
-                unsigned op = off == ND2_BLIT_PORT ? BLIT : off == ND2_OUTPUT_PORT ? OUTPUT : GDI;
+        if (off >= ND2_BLIT_PORT && off <= ND2_RECT_PORT) {
+            if (drawing_ports(d)) {
+                static const unsigned ops[] = { BLIT, OUTPUT, GDI, ND2_RECT };
+                _Static_assert(ND2_OUTPUT_PORT == ND2_BLIT_PORT + 4 &&
+                               ND2_GDI_PORT == ND2_BLIT_PORT + 8 &&
+                               ND2_RECT_PORT == ND2_BLIT_PORT + 12, "RS-GPU register order");
                 reg_write(d, 0x34, value);
-                reg_write(d, 0x38, op);
+                reg_write(d, 0x38, ops[(off - ND2_BLIT_PORT) / 4]);
             }
             return;
         }
@@ -2105,7 +2096,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
         if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP ||
-            index == ND2_RECT_SUBMIT || (index >= ND2_BLIT_PORT && index <= ND2_GDI_PORT) ||
+            index == ND2_RECT_SUBMIT || (index >= ND2_BLIT_PORT && index <= ND2_RECT_PORT) ||
             index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL ||
             index == ND2_STIPPLE_CONTROL || index == ND2_STIPPLE_DATA) continue;
         unsigned shift = 8 * ((off + i) & 3);

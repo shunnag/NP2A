@@ -51,7 +51,7 @@ enum {
     ND2_GPU_FEATURES7 = 0xc4, ND2_RECT_SUBMIT = 0xc8, ND2_GPU_FEATURES8 = 0xcc,
     // RS-GPU only. Write a packet address, read the tagged result.
     // These ports do not overlap NPDISP 0.4's optional submit window.
-    ND2_BLIT_PORT = 0xd0, ND2_OUTPUT_PORT = 0xd4, ND2_GDI_PORT = 0xd8,
+    ND2_BLIT_PORT = 0xd0, ND2_OUTPUT_PORT = 0xd4, ND2_GDI_PORT = 0xd8, ND2_RECT_PORT = 0xdc,
     ND2_GDI_RESULT = 0x47444900,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_ROWS = 768, ND2_GPU_WORDS = ND2_GPU_PITCH * ND2_GPU_ROWS, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS,
@@ -176,7 +176,7 @@ enum { ND2_FEATURE_TAG8 = 0x52380000, ND2_D24FS8_MS = 1, ND2_D32 = 2,
        ND2_D32_SHADOW = 4, ND2_GLIDE_WINDOW_PIPE = 8, ND2_GLIDE_WINDOW565 = 16,
        ND2_SIGNED_VOLUMES = 32, ND2_DD_DEST_KEY = 64, ND2_DD_DUAL_KEY = 128, ND2_AUTOGEN_16 = 256,
        ND2_AUTOGEN_CHANNELS = 512, ND2_AUTOGEN_UNORM = 1024, ND2_GDI_SUBMIT = 2048,
-       ND2_AUTOGEN_FLOAT = 4096 };
+       ND2_AUTOGEN_FLOAT = 4096, ND2_DD_REPLY = 8192 };
 
 static inline bool nd2_features8(uint32_t value, uint32_t bits)
 {

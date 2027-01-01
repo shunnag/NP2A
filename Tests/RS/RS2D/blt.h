@@ -34,7 +34,10 @@ static BOOL send_gdi(Display *display, const void *q, ULONG command)
         display->registers[port] = (ULONG)q;
         ULONG result = display->registers[port];
         __asm__ volatile("" : : : "memory");
-        return result == (ND2_GDI_RESULT | ND2_OK);
+        // No port on this host after a restore. Retry only an
+        // ignored write, never an explicit failure.
+        if (result) return result == (ND2_GDI_RESULT | ND2_OK);
+        display->gdi_submit = FALSE;
     }
 #endif
     display->registers[13] = (ULONG)q;
