@@ -160,7 +160,10 @@ static bool rs8_polygon_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS
             *tex = (RS8PSUV){0};
             if (screen) {
                 RS8Vertex *v = &poly[k].v;
-                if (!rs8_ps_screen(ctx, q, src, ps, v, tex, &discard)) goto done;
+                // Read the original triangle. Its winding and clipped
+                // edges still need the triangle guard band even when
+                // q now describes the output as separate points.
+                if (!rs8_ps_screen(ctx, &tri, src, ps, v, tex, &discard)) goto done;
                 if (discard) continue;
                 if (!ctx->sampled && !rs8_eye_fog(q->style.fog) && q->style.shade != RS8_SHADE_PERSPECTIVE)
                     v->rw = 1.f;

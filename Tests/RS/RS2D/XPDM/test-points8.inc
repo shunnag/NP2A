@@ -52,6 +52,29 @@ static void projected_expansion(ND2 *d)
         assert((plane[4*1024+12] & 0xffffff) == (color & 0xffffff));
         for (unsigned y = 0; y < 16; ++y) for (unsigned x = 6; x <= 10; ++x)
             assert(!plane[y*1024+x]);
+        // A finite point centre can be far beyond the triangle guard
+        // band. None of its pixels are visible even at maximum size.
+        // Reject malformed coordinates and keep the bounds for edges.
+        BYTE *mid = (BYTE *)m->pages + ND2_PAGE - 3 + corners*q->stride;
+        const float far[] = {8193.f, -8193.f, 0x1.fffffep127f, -0x1.fffffep127f,
+                             INFINITY, -INFINITY};
+        for (unsigned axis = 0; axis < 3; ++axis) for (unsigned k = 0; k < 6; ++k) {
+            float v[] = {7,4,.5f,1};
+            v[axis] = far[k];
+            if (axis == 2 && k < 2) v[axis] *= 8;
+            memcpy(mid, v, sizeof v);
+            for (unsigned y = 0; y < 16; ++y) memset(plane + y*1024, 0, 64);
+            bool visible = !i && axis < 2 && k < 4;
+            unsigned status = point_issue(d, &call);
+            if (status != (visible ? ND2_OK : ND2_INVALID))
+                fprintf(stderr, "screen range primitive=%u axis=%u case=%u got=%u wanted=%u\n",
+                        shape[i], axis, k, status, visible ? ND2_OK : ND2_INVALID);
+            assert(status == (visible ? ND2_OK : ND2_INVALID));
+            for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 16; ++x) {
+                bool hit = visible && (x == 2 || x == 12) && y == 4;
+                assert((plane[y*1024+x] & 0xffffff) == (hit ? (color & 0xffffff) : 0));
+            }
+        }
     }
 }
 

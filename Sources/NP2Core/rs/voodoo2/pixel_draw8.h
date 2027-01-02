@@ -297,7 +297,7 @@ static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8
                           RS8Vertex *v, RS8PSUV *uv, bool *discard)
 {
     *v = (RS8Vertex){.diffuse = 0xffffffffu, .secondary = 0xff000000u};
-    if (!rs8_screen_position(v, src, discard)) return false;
+    if (!rs8_screen_position(v, src, discard, q->primitive == RS8_POINTS)) return false;
     if (*discard) return true;
     if (q->fvf == RS8_PS30_SCREEN) {
         // All selected reads were checked against stride in rs8_ps_layout.

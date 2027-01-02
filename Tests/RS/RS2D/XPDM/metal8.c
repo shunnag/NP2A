@@ -2204,8 +2204,11 @@ int main(void)
     puts("RS-GPU 1179648 ARGB pixels with common and separate blending, Metal indexed/projected, compute and replay exact");
     for (unsigned samples = 1; samples <= 4; samples *= 2)
         for (unsigned mode = 0; mode < 8; ++mode)
-            point_depth_grid(samples, mode & 1, mode & 2, mode & 4);
+            point_depth_grid(samples, mode & 1, mode & 2, mode & 4, false);
     puts("RS-GPU XYZ and XYZRHW point edges and D24, 7340032 samples exact on Metal and replay");
+    for (unsigned mode = 0; mode < 4; ++mode)
+        point_depth_grid(1, mode & 1, mode & 2, true, true);
+    puts("RS-GPU: distant XYZRHW points, 524288 color and D24S8 samples exact on Metal and replay");
     point_texture_grid(true, false, 1, false, 1, true);
     point_texture_grid(false, true, 1, false, 2, true);
     point_texture_grid(true, false, 1, false, 4, true);

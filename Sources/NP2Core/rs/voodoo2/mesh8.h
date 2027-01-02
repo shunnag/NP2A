@@ -304,7 +304,7 @@ static bool rs8_screen_points(const RS8Packet *q, const uint8_t *source, float s
     for (unsigned i = 0; i < q->count; ++i, source += q->stride) {
         RS8Vertex v;
         bool discard = false;
-        if (!rs8_screen_position(&v, source, &discard) || discard) return false;
+        if (!rs8_screen_position(&v, source, &discard, false) || discard) return false;
         if (q->fvf & 32) memcpy(&size, source + 16, 4);
         if (!isfinite(size)) return false;
         unsigned span = (unsigned)fminf(hi, fmaxf(lo, size)) + 3;

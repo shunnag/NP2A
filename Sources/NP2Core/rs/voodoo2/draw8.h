@@ -10,6 +10,7 @@
 #include "glide8.h"
 #include "depth9.h"
 #include "pixel_state8.h"
+#include <float.h>
 #include <stdlib.h>
 
 #include "gpu8.h"
@@ -316,10 +317,14 @@ static bool rs8_fog_plane(RS8Vertex *v, const uint8_t *src)
 // NT5 software vertex processing can emit NaN after projection. Discard
 // only the affected primitive, before snapping or expanding its vertices.
 // Keep reading the remaining indices, spans and positions on that primitive.
-static inline bool rs8_screen_position(RS8Vertex *v, const uint8_t *src, bool *discard)
+static inline bool rs8_screen_position(RS8Vertex *v, const uint8_t *src, bool *discard, bool point)
 {
     memcpy(v, src, 16);
-    if (fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
+    // Only the point expander clips the complete footprint in double
+    // before any grid conversion. Raw Metal centres still need the
+    // ordinary guard band and can fall back to the expander.
+    float limit = point ? FLT_MAX : 8192.f;
+    if (fabsf(v->x) > limit || fabsf(v->y) > limit || fabsf(v->z) > 65536.f) return false;
     if (isnan(v->x) || isnan(v->y) || isnan(v->z)) *discard = true;
     return true;
 }
@@ -331,7 +336,7 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     uint8_t split[RS8_MAX_STRIDE];
     const uint8_t *src;
     if (!rs8_source(q, r, index, &src, split)) return false;
-    if (!rs8_screen_position(v, src, discard)) return false;
+    if (!rs8_screen_position(v, src, discard, false)) return false;
     if (*discard) return true;
     const uint8_t *attributes = src + 16 + 4 * !!(q->fvf & 32);
     v->diffuse = 0xffffffffu;

@@ -274,7 +274,7 @@ static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsi
 // Each point has a different W. Put its sides at or near a 1/512-pixel
 // rounding boundary. The top and left edges own ties. Compute the covered
 // samples directly, without the CPU triangle rasterizer or a texture.
-static void point_depth_grid(unsigned samples, bool replay, bool subrange, bool screen)
+static void point_depth_grid(unsigned samples, bool replay, bool subrange, bool screen, bool distant)
 {
 #pragma clang fp contract(off)
     enum { W = 1024, H = 128, N = 64*8 };
@@ -342,6 +342,12 @@ static void point_depth_grid(unsigned samples, bool replay, bool subrange, bool 
             float sx = t->x + (1 + p[i].x/w) * (.5f*t->width);
             float sy = t->y + (1 - p[i].y/w) * (.5f*t->height);
             float v[] = {sx, sy, fmaf(hi-lo, .5f/w, lo), 1/w, size};
+            if (distant && (i & 15) == 15) {
+                // Include the very last point. The native point path
+                // must give the full run back to the clipper.
+                float edges[] = {8193.f, -8193.f, FLT_MAX, -FLT_MAX};
+                v[i >> 6 & 1] = edges[i >> 4 & 3];
+            }
             uint8_t *dst = input + 4096 + (i + 1)*q->stride;
             memcpy(dst, v, sizeof v);
             memcpy(dst + sizeof v, &p[i].color, 4);
@@ -367,13 +373,28 @@ static void point_depth_grid(unsigned samples, bool replay, bool subrange, bool 
         assert(!rs8_screen_points(&large, input + 4096 + q->stride, 1, 256, 256));
     }
     RS8Stats before = rs8_stats;
-    mesh_error = replay;
-    assert(rs8_mesh_points(&d, &r));
+    if (distant) {
+        assert(screen && samples == 1 && !rs8_mesh_points(&d, &r) && !rs8_pending());
+        d.state.active = ND2_XRGB;
+        RS8OutputDS9 out = {.output = {.channels = 31}, .depth = {.d24s8 = 1}};
+        q->op |= RS8_D24S8 | RS8_OUTPUT9;
+        q->output = q->vertices + q->bytes;
+        assert(4096 + q->bytes + sizeof out <= MESH8_DATA);
+        memcpy(input + 4096 + q->bytes, &out, sizeof out);
+        memcpy(input + 1, &call, sizeof call);
+        fail = replay;
+        failed = false;
+        assert(rs8_issue(&d, NULL, 1) == ND2_OK && rs8_pending());
+    } else {
+        mesh_error = replay;
+        assert(rs8_mesh_points(&d, &r));
+    }
     memset(input, 0xcc, MESH8_DATA);
     rs8_flush();
-    mesh_error = false;
+    if (distant) assert(failed == replay);
+    fail = mesh_error = false;
     assert(rs8_stats.replays == before.replays + replay*samples && rs8_stats.refused == before.refused);
-    assert(rs8_stats.points == before.points + (replay ? 0 : N*samples));
+    assert(rs8_stats.points == before.points + (replay || distant ? 0 : N*samples));
     unsigned errors = 0;
     uint32_t *expect = malloc(W*H*2*sizeof *expect);
     assert(expect);
@@ -382,6 +403,7 @@ static void point_depth_grid(unsigned samples, bool replay, bool subrange, bool 
         RS8Offset o = rs8_offset(samples == 1 ? 0 : rs8_position(r.aa, pass));
         memset(expect, 0xff, W*H*2*sizeof *expect);
         for (unsigned i = 0; i < N; ++i) {
+            if (distant && (i & 15) == 15) continue;
             Vertex v = p[i];
             float x = t->x + (1 + v.x/v.w) * (.5f*t->width);
             float y = t->y + (1 - v.y/v.w) * (.5f*t->height);
