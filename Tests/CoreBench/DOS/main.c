@@ -99,9 +99,13 @@ int main(int argc, char **argv)
 	bool interactive = step || !strcmp(action, "key");
 	bool trailing = !strcmp(action, "vsirrchk-end");
 	bool vsync = (trailing || !strcmp(action, "vsirrchk")) && !strcmp(argv[8], "-");
-	if (argc != 8 && argc != 9 && !text_card && !interactive && !vsync) return 2;
-	FILE *chart = argc >= 9 && !vsync ? fopen(argv[8], "wbx") : NULL;
-	if (argc >= 9 && !vsync && !chart) return 1;
+	bool blit = !strcmp(action, "blitperf");
+	if (blit && (strcmp(argv[1], "ia32") || strcmp(argv[4], "fd") ||
+	             (strcmp(argv[8], "1996800") && strcmp(argv[8], "2457600")))) return 2;
+	if (argc != 8 && argc != 9 && !text_card && !interactive && !vsync && !blit) return 2;
+	bool capture_file = argc >= 9 && !vsync && !blit;
+	FILE *chart = capture_file ? fopen(argv[8], "wbx") : NULL;
+	if (capture_file && !chart) return 1;
 	const int phases = escape ? escape : (text_card ? text_phases : 1);
 	const int length = interactive ? 40 : 32;
 	int ready = 0, captured = 0;
@@ -123,6 +127,15 @@ int main(int argc, char **argv)
 	CHECK(api->setting_set("uPD72020", chip));
 	CHECK(api->setting_get("uPD72020", value, sizeof(value)));
 	if (strcmp(value, chip)) return 1;
+	if (blit) {
+		CHECK(api->setting_set("clk_base", argv[8]));
+		CHECK(api->setting_get("clk_base", value, sizeof(value)));
+		if (strcmp(value, argv[8])) return 1;
+		CHECK(api->setting_get("VRAMwait", value, sizeof(value)));
+		printf("CLOCK %s VRAMwait %s\n", argv[8], value);
+		CHECK(api->setting_get("VSIRQEND", value, sizeof(value)));
+		if (strcmp(value, "false")) return 1;
+	}
 	if (vsync) {
 		/* Measure the normal run on a fresh configuration, without
 		   writing the preference. Check that the other run opts in. */
@@ -138,7 +151,7 @@ int main(int argc, char **argv)
 	snprintf(value, sizeof(value), "%02x %02x %02x", a, b, c);
 	CHECK(api->setting_set("DIPswtch", value));
 	if (floppy) {
-		CHECK(api->fdd_insert(0, argv[3], false));
+		CHECK(api->fdd_insert(0, argv[3], blit));
 	} else {
 		CHECK(api->hdd_set(scsi ? NP2A_HDD_SCSI0 : NP2A_HDD_IDE0, argv[3]));
 	}
@@ -146,7 +159,7 @@ int main(int argc, char **argv)
 	char text[81 * 25 + 1] = "";
 	uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 	int status = 1;
-	for (int i = 1; i <= 12000; i++) {
+	for (int i = 1; i <= (blit ? 180000 : 12000); i++) {
 		api->run_frame();
 		np2a_framebuffer fb;
 		CHECK(api->get_framebuffer(&fb));
@@ -185,7 +198,7 @@ int main(int argc, char **argv)
 		CHECK(api->debug_read_memory(0x54d, &bios, 1));
 		printf("HOST %s %s %s %s x%s dip=%s 54d=%02x frames=%d ms=%.1f\n",
 		       argv[1], argv[4], argv[5], argv[6], argv[7], value, bios, i, ms);
-		const char *success = vsync ? "VSIRRCHK:" :
+		const char *success = blit ? "Sprite count:" : vsync ? "VSIRRCHK:" :
 		                      text_card ? "T98:OK" : chart ? "G98:OK" : "N98:OK";
 		status = strstr(text, "N98:BAD") || !strstr(text, success) ||
 		         (chart && captured != phases) || (interactive && i <= ready + length * phases);
