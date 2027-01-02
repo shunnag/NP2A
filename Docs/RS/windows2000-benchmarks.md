@@ -194,6 +194,28 @@ RS-GPU 0.8.130 の 1 CPU 試験では、CrystalMark Retro の GPU 欄はどち�
 比較の基準にしている 1 CPU で見ると、テキストとイメージは本家を上回りました。
 一方、スクエアは 1,270 対 1,699、サークルは 595 対 1,651 で、どちらも本家を下回りました。
 
+### 3D の結果ファイル
+
+ビルド 24 の署名済み通常版と RS-GPU 0.8.176 で、2.1.0 NT 版の `Resource\Benchmark\HiyoGL` を
+2 組に複製し、各 39 ファイルの一致を確認しました。1 CPU、倍率 96、1,024 × 768、32 ビットです。
+それぞれ新たに起動し、空のフォルダーを `TEMP` と `TMP` に指定して `CMROGLNT.exe` を実行しました。
+片方にだけ [MesaFX と Glide 3](opengl-windows.md#同じ-opengl-アプリで-windows-標準と-mesafx-を比べる) の DLL と
+同梱文書を置き、`MESA_GLX_FX=w` を設定しました。Windows のシステムファイルは共通です。
+
+| 使用した OpenGL | タイトル | ブレイク | ワイヤーフレーム | ポリゴン | Scene1_Lines | Scene2_Polygons |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Windows 標準 | 94 | 94 | 1 | 0 | 68,200 | 10,200 |
+| MesaFX 経由 | 98 | 99 | 1 | 0 | 195,300 | 20,400 |
+
+- 上の表は `CMROGL.ini` の値です。[公開ソース](https://sourceforge.net/projects/crystalmarkretro/files/2.1.0/CrystalMarkRetro2_1_0Src_VS2003.zip/)の
+  `CrystalMarkRetro/ExecBenchRetro.cpp` 469〜478 行で、画面に出す前に 0 を 1 に置き換えています。
+  総合実行の表はアプリの表示値をそのまま使いました。
+- 右の 2 列は HiyoGL が出力する本数と枚数です。`HiyoGL/hiyoglr_scene1.c` 155〜157 行と
+  `hiyoglr_scene2.c` 439〜441 行で計算しており、GPU が実際に描いた画素数や毎秒の処理量とは異なります。
+  各 1 回の比較で総合点への上積みは確認できません。音声の不足は Windows 標準で 0 回、MesaFX で 2 回、計 7.1 ms でした。
+- 両方で線と色付きのトンネルを確認しました。後者の回転と霧は描画回数と経過時間に応じて変わります。
+  同じ枚数が表示された画面でも、明暗の違いだけから描画の正否は判定できません。
+
 ## 描画中の記録
 
 ### ビルド 20 で描画だけを実行
@@ -329,5 +351,6 @@ HDBENCH の OUTPUT と楕円の受理件数は、どちらの CPU 数でも変�
 ```text
 9310c3c7cfeffc9719ec2be9250afb5ff3d34e23412e59b798ced229527cec6b  hdb340b6.zip
 a0f4997ba8f08deb252cff38164cbb30358b387083a17998202f978e4061f069  CrystalMarkRetro2_1_0_NT.zip
+13817e7644a0dbdb55f5a97cc7f8c8c377bd68c82a265c8f9ebf81f6a64c0e50  CrystalMarkRetro2_1_0Src_VS2003.zip
 84282c756eb2e2b47771379ac819cff813e237a9353a4da44be518dcb34b454d  npdisp04.zip
 ```
