@@ -349,6 +349,9 @@ typedef struct ND2 {
     // Only ordinary memory on the calling CPU. The page callback never
     // walks a device or exposes a guest pointer as a host address.
     uint8_t *(*page)(void *context, uint32_t linear, bool write);
+    // Optional read-only mapping for consecutive virtual pages. All
+    // results expire at the end of the current synchronous request.
+    bool (*read_pages)(void *context, uint32_t start, unsigned count, uint8_t **pages);
     void *context;
     uint32_t *pixels, *scratch;
     ND2VramPages *vram; // non-NULL only with the larger allocation

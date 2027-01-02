@@ -31,6 +31,17 @@ __attribute__((visibility("default"))) int nd2_map_test(void)
     VERIFY(guest_page(NULL, va, true) == mem + 0x62000);
     VERIFY(guest_page(NULL, va + ND2_PAGE, false) == mem + 0x63000);
     VERIFY(!guest_page(NULL, va + 2 * ND2_PAGE, false));
+    uint8_t *pages[4];
+    VERIFY(rs_nd2.read_pages == guest_read_pages);
+    VERIFY(!guest_read_pages(NULL, va, 0, pages));
+    VERIFY(!guest_read_pages(NULL, va + 1, 1, pages));
+    VERIFY(guest_read_pages(NULL, va, 2, pages));
+    VERIFY(pages[0] == mem + 0x62000 && pages[1] == mem + 0x63000);
+    VERIFY(!guest_read_pages(NULL, va, 3, pages));
+    memp_write32(table + 4, 0x62001);
+    VERIFY(guest_read_pages(NULL, va, 2, pages));
+    VERIFY(pages[0] == pages[1] && memp_read32(table + 4) == 0x62001);
+    memp_write32(table + 4, 0x63003);
     // Test INFO spanning two pages. Failure on the last must not modify
     // either one, set A/D bits or raise an exception on the issuing CPU.
     memp_write32(0x62ff4, 0x10000);
@@ -55,6 +66,7 @@ __attribute__((visibility("default"))) int nd2_map_test(void)
     for (unsigned i = 0; i < sizeof(excluded)/sizeof(*excluded); ++i) {
         memp_write32(table, excluded[i] | 3);
         VERIFY(!guest_page(NULL, va, false));
+        VERIFY(!guest_read_pages(NULL, va, 2, pages));
     }
     for (uint32_t a = 0x100000; a < USE_HIMEM; a += ND2_PAGE) {
         memp_write32(table, a | 3);
@@ -62,28 +74,62 @@ __attribute__((visibility("default"))) int nd2_map_test(void)
     }
     memp_write32(table, USE_HIMEM | 3);
     VERIFY(guest_page(NULL, va, true) == CPU_EXTMEMBASE + USE_HIMEM);
+    // Cross a directory entry, switch the second table to read-only
+    // and change a mapping between two calls. No A/D flags may change.
+    const uint32_t edge = (va & 0xffc00000u) + 0x3fe000u;
+    unsigned tail = base + 2 * ND2_PAGE - 8;
+    memp_write32(tail, 0x63001);
+    memp_write32(tail + 4, 0x62003);
+    memp_write32(directory + 4, 0);
+    VERIFY(!guest_read_pages(NULL, edge, 3, pages));
+    memp_write32(directory + 4, base + 2 * ND2_PAGE + 1);
+    memp_write32(tail + 8, 0x100003);
+    memp_write32(tail + 12, USE_HIMEM | 3);
+    VERIFY(guest_read_pages(NULL, edge, 4, pages));
+    for (unsigned i = 0; i < 4; ++i)
+        VERIFY(pages[i] == guest_page(NULL, edge + ND2_PAGE * i, false));
+    VERIFY(memp_read32(directory + 4) == base + 2 * ND2_PAGE + 1);
+    VERIFY(memp_read32(tail) == 0x63001 && memp_read32(tail + 12) == (USE_HIMEM | 3));
+    memp_write32(tail + 12, ND2_BASE | 3);
+    VERIFY(!guest_read_pages(NULL, edge, 4, pages));
+    memp_write32(directory + 4, ND2_BASE | 3);
+    VERIFY(!guest_read_pages(NULL, edge, 3, pages));
+    memp_write32(base + ND2_PAGE - 4, base + ND2_PAGE + 3);
+    VERIFY(guest_read_pages(NULL, 0xffffe000u, 2, pages));
+    VERIFY(pages[0] == mem + 0x63000 && pages[1] == mem + 0x62000);
+    VERIFY(!guest_read_pages(NULL, 0xffffe000u, 3, pages));
     CPU_ADRSMASK = 0x000fffff;
     VERIFY(!guest_page(NULL, va, false));
+    VERIFY(!guest_read_pages(NULL, va, 2, pages));
     CPU_ADRSMASK = UINT32_MAX;
     CPU_STAT_PAGING = 0;
     VERIFY(!guest_page(NULL, va, false));
+    VERIFY(!guest_read_pages(NULL, va, 2, pages));
     CPU_STAT_PAGING = 1;
     CPU_STAT_USER_MODE = 1;
     VERIFY(!guest_page(NULL, va, false));
+    VERIFY(!guest_read_pages(NULL, va, 2, pages));
     CPU_STAT_USER_MODE = 0;
     CPU_STAT_CPL = 3;
     VERIFY(!guest_page(NULL, va, false));
+    VERIFY(!guest_read_pages(NULL, va, 2, pages));
     CPU_STAT_CPL = 0;
     CPU_STAT_VM86 = 1;
     VERIFY(!guest_page(NULL, va, false));
+    VERIFY(!guest_read_pages(NULL, va, 2, pages));
     CPU_STAT_VM86 = 0;
     CPU_CR4 = CPU_CR4_PAE;
     VERIFY(!guest_page(NULL, va, false));
+    VERIFY(!guest_read_pages(NULL, va, 2, pages));
     CPU_CR4 = CPU_CR4_PSE;
     memp_write32(directory, 0x400083);
     VERIFY(guest_page(NULL, va, true) == CPU_EXTMEMBASE + 0x402000);
+    VERIFY(guest_read_pages(NULL, va, 4, pages));
+    for (unsigned i = 0; i < 4; ++i)
+        VERIFY(pages[i] == CPU_EXTMEMBASE + 0x402000 + ND2_PAGE * i);
     memp_write32(directory, 0x402083);
     VERIFY(!guest_page(NULL, va, true));
+    VERIFY(!guest_read_pages(NULL, va, 2, pages));
     memcpy(mem + base, copy, sizeof(copy));
     CPU_STATSAVE = saved;
     CPU_ADRSMASK = mask;

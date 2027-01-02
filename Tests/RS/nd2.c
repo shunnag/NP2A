@@ -282,11 +282,27 @@ static uint8_t *dib_page(void *ctx, uint32_t a, bool write)
     return ram + sizeof ram - ND2_PAGE - ((a ^ dib_swap) - IMAGE);
 }
 
-static void bitmap_uploads(void)
+static unsigned dib_ranges;
+
+static bool dib_read_pages(void *ctx, uint32_t start, unsigned count, uint8_t **pages)
+{
+    assert(count >= 2 && !(start % ND2_PAGE));
+    assert(count - 1 <= (UINT32_MAX - start) / ND2_PAGE);
+    ++dib_ranges;
+    for (unsigned i = 0; i < count; ++i) {
+        pages[i] = dib_page(ctx, start + i * ND2_PAGE, false);
+        if (!pages[i]) return false;
+    }
+    return true;
+}
+
+static void bitmap_uploads(bool batch)
 {
     enum { W = 2560, H = 4 };
     const unsigned widths[] = {1, 7, 64, 639, 1023, 1024, 1025, 2048, W};
     assert(nd2_create(&device, dib_page, ram));
+    assert(!device.read_pages);
+    if (batch) device.read_pages = dib_read_pages;
     pixels = device.pixels;
     put(8, W); put(12, 1440); put(16, 32); put(20, W*4); put(0x18, 1);
     unsigned width, height;
@@ -331,12 +347,13 @@ static void bitmap_uploads(void)
             for (unsigned i = 0; i < W * (H + 2); ++i) assert(pixels[i] == 0x5c5c5c5cu);
             assert(!device.dirty && !device.written && !device.changed_end && device.texture_epoch == 12);
             blocked = UINT32_MAX;
-            dib_walks = 0;
+            dib_ranges = dib_walks = 0;
             draw(q, ND2_OK);
             if (w >= 7) {
                 unsigned low = stride < 0 ? last : scan;
                 unsigned high = (stride < 0 ? scan : last) + 4 * w - 1;
                 assert(dib_walks == high / ND2_PAGE - low / ND2_PAGE + 1);
+                assert(dib_ranges == (unsigned)(batch && dib_walks > 1));
             }
             assert(device.dirty && !device.texture_epoch && device.changed_start == 4 * W);
             assert(device.changed_end == 4 * W * (H + 1) && device.written == device.changed_end);
@@ -378,9 +395,10 @@ static void bitmap_uploads(void)
             }
             if (gap >= ND2_PAGE && !(k & 2)) blocked = IMAGE + 2 * ND2_PAGE;
             memset(pixels, 0x5c, 4 * W * H);
-            dib_walks = 0;
+            dib_ranges = dib_walks = 0;
             draw(q, ND2_OK);
             assert(dib_walks == (unsigned)__builtin_popcount(mask));
+            assert(dib_ranges == (batch ? (gap >= ND2_PAGE ? H : 1) : 0));
             ++uploads[stride < 0][gap >= ND2_PAGE];
             assert(!memcmp(uploads, device.dib_uploads, sizeof uploads));
             for (unsigned row = 0; row < H; ++row) {
@@ -411,14 +429,14 @@ static void bitmap_uploads(void)
         for (unsigned k = 0; k < 3; ++k) {
             dib_swap = k ? ND2_PAGE : 0;
             blocked = k == 2 ? (base + 4*W*H - 1) & ~(ND2_PAGE - 1u) : UINT32_MAX;
-            dib_walks = 0;
+            dib_ranges = dib_walks = 0;
             memset(pixels, 0x5c, 4*W*(H+1));
             device.dirty = false;
             device.written = device.changed_end = 0;
             device.changed_start = ND2_SIZE;
             device.texture_epoch = 12;
             draw(q, k == 2 ? ND2_UNSUPPORTED : ND2_OK);
-            assert(dib_walks == pages);
+            assert(dib_walks == pages && dib_ranges == (unsigned)batch);
             if (k != 2) ++uploads[0][0];
             assert(!memcmp(uploads, device.dib_uploads, sizeof uploads));
             if (k == 2) {
@@ -4445,7 +4463,8 @@ static void submit_commands(void)
 
 int main(void)
 {
-    bitmap_uploads();
+    bitmap_uploads(false);
+    bitmap_uploads(true);
     assert(nd2_create(&device, page, ram));
     pixels = device.pixels;
     transport();

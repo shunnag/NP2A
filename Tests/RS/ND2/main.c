@@ -10,6 +10,7 @@ extern int rs_wheel_check(void);
 extern int rs_mov_check(void);
 extern int rs_x87_loop_check(void);
 extern int nd2_map_test(void);
+extern int nd2_page_timing(void);
 extern int nd2_mix_test(int stage);
 extern int nd2_span_test(int heap);
 extern int nd2_shape_test(int clear);
@@ -46,6 +47,8 @@ int main(int argc, char **argv)
     api->run_frame();
     if (!strcmp(argv[2], "file-timing")) {
         REQUIRE(rs_file_clock_check());
+    } else if (!strcmp(argv[2], "page-timing")) {
+        REQUIRE(nd2_page_timing());
     } else if (!strcmp(argv[2], "wheel")) {
         REQUIRE(rs_wheel_check());
     } else if (!strcmp(argv[2], "pixels")) {

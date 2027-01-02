@@ -85,6 +85,7 @@ void rs_nd2_reset(void)
     playing = 0;
     if (!rs_nd2_requested || np2cfg.usegd5430) return;
     if (nd2_create(&rs_nd2, guest_page, NULL)) {
+        rs_nd2.read_pages = guest_read_pages;
         rs_nd2.extension = rs_v2_transfer;
         rs_nd2.audio = mix_port;
         rs_nd2.display_clock = display_clock;

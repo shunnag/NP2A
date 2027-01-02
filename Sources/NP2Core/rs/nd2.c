@@ -369,6 +369,10 @@ static bool bitmap_view(ND2 *d, uint32_t address, Bitmap *b, int64_t x, int64_t 
 // several scanlines, but the next command must walk it again.
 static bool map_upload(ND2 *d, uint8_t **pages, uint32_t first, uint32_t last)
 {
+    if (d->read_pages && first / ND2_PAGE != last / ND2_PAGE) {
+        unsigned n = last / ND2_PAGE - first / ND2_PAGE + 1;
+        return d->read_pages(d->context, first & ~(ND2_PAGE - 1u), n, pages);
+    }
     for (unsigned i = first / ND2_PAGE; i <= last / ND2_PAGE; ++i) {
         *pages = d->page(d->context, i * ND2_PAGE, false);
         if (!*pages) return false;
