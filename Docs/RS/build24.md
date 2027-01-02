@@ -18,6 +18,8 @@
 
 [N98 第9版](https://github.com/shunnag/NP2A/commit/de8dc659cb02a384ceb903c761313f9eba106c73) と [0226 の行幅修正](https://github.com/shunnag/NP2A/commit/55c6968045678dfc9d7a4238f1f11944ac95305f) を取り込んだ共通部分は [dc578a85](https://github.com/shunnag/NP2A/commit/dc578a852870e8d8e5ec12c48ca25c762cfb1f93) です。RS から作成した第9版は [main の配布 ZIP](https://github.com/shunnag/NP2A/releases/download/v0.86.104.260905.24/N98-9.zip) と一致しました。通常の 108 構成に加え、縦送りの `/H` を 108 構成、EGC 転送の `/E /B` を 36 構成で検査しました。取り込み後に VSIRRCHK の 156 条件、G98 と T98 の各 108 構成を再確認しました。G98 の 3 画面と T98 の 5 画面はビルド24に RS を統合した時点の画像と一致しました。[DGD による縦送りの変化](../ja/display-evidence.md#dgd-と縦送り)は実機での照合が必要です。
 
+[観測ログの比較](../ja/dos.md#実機の観測値を-np2a-と比べる)までを含む[共通部分](https://github.com/shunnag/NP2A/commit/13d1ba785212a5baaabae803c3e150a188208708)では、NP2A 上の FreeDOS(98) からファイルへ出力した第8・9版の 6 件を確認しました。1 件では `/H /E /B` を併用しました。ログの複製で RDAT の縦送りを 40 から 20 に変え、輝度面だけ `00F0` の位置を変えると、DOS の `N98:OK` が残っていても両方の差を検出しました。配布済みの COM と ZIP は変更していません。
+
 ## CPU と保存状態
 
 - [公開版との比較](../../Scripts/test-rs-release)は RS の無効・有効で各 171 件、合計 342 件が一致しました。[0226 までを含む共通部分](https://github.com/shunnag/NP2A/commit/dc578a852870e8d8e5ec12c48ca25c762cfb1f93) との比較でも同じ 342 件が一致しました。FreeDOS(98)、ELKS、保存状態の相互読み込みを含みます。ランダム入力は各構成で 39 群 × 12,800 件です。
