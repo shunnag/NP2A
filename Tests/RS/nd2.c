@@ -1062,7 +1062,51 @@ static void clipped_lines(void)
         assert(command(0x12) == 1 && device.dirty);
         assert(!memcmp(want, pixels, sizeof want));
     }
-    puts("GDI lines: 5,329 spans across two clips, tie breaks and both long directions OK");
+    // Standard NPDISP packets carry the NT5 mix directly. No GPU or
+    // private feature bit is needed. Include X in the bitwise result.
+    assert(!device.gpu);
+    const int32_t spans[][4] = {
+        {-1000000000, -500000000, 1000000000, 500000000},
+        {INT32_MIN, 7, INT32_MAX, 7}, {5, INT32_MAX, 5, INT32_MIN}
+    };
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        memcpy(q+28, spans[axis], sizeof spans[axis]);
+        for (unsigned m = 1; m <= 16; ++m) {
+            bool needs_pen = m != 1 && m != 6 && m != 11 && m != 16;
+            q[17] = needs_pen ? BRUSH : 0;
+            q[32] = m * 257;
+            for (unsigned i = 0; i < 20 * W; ++i)
+                want[i] = pixels[i] = i * 0x1234567bu;
+            for (int y = 3; y < 20; ++y) for (int x = 3; x < 24; ++x) {
+                if (!((x < 10 && y < 18) || (x >= 14 && y >= 6))) continue;
+                if (axis == 0 ? y != x/2 + 2 : axis == 1 ? y != 10 : x != 7) continue;
+                int pos = y * W + x;
+                for (unsigned k = 0; k < 32; ++k) {
+                    unsigned bit = (2 * ((COLOR >> k) & 1)) | ((pixels[pos] >> k) & 1);
+                    if ((((m-1) >> bit) ^ (pixels[pos] >> k)) & 1) want[pos] ^= 1u << k;
+                }
+            }
+            memcpy(ram + PACKET, q, sizeof q);
+            device.dirty = false;
+            assert(command(0x12) == 1 && device.dirty == (m != 11));
+            assert(!memcmp(want, pixels, sizeof want));
+            if (needs_pen) {
+                store(PACKET+17*4, 0);
+                device.dirty = false;
+                assert(command(0x12) == ND2_UNSUPPORTED && !device.dirty);
+                assert(!memcmp(want, pixels, sizeof want));
+            }
+        }
+    }
+    const uint32_t bad[] = {0, 0x1111, 0x0d07, 0x0d, 0x1000d0d};
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        store(PACKET+17*4, BRUSH);
+        store(PACKET+32*4, bad[i]);
+        device.dirty = false;
+        assert(command(0x12) == ND2_UNSUPPORTED && !device.dirty);
+        assert(!memcmp(want, pixels, sizeof want));
+    }
+    puts("GDI lines: 5,329 spans, two clips, ties, long endpoints, 16 NT5 mixes and invalid packets OK");
 }
 
 static void lines(void)

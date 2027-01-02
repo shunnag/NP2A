@@ -25,6 +25,9 @@ static BOOL submit_effect(SURFOBJ *dst, SURFOBJ *src, CLIPOBJ *clip, const Effec
     if (!display || !dst || dst->dhpdev != (DHPDEV)display ||
         dst->hsurf != display->surface || dst->pvScan0 != display->bits ||
         (display->registers[10] & fx->required) != fx->required) return FALSE;
+    if (fx->operation == FX_LINE && fx->value[4] != 0x0d0d &&
+        !nd2_features9(display->registers[ND2_GPU_FEATURES9 / 4], ND2_GDI_LINE_MIX))
+        return FALSE;
     GdiPacket *q = &effectRun;
     q->surfaces = table ? 1 : (1 | 8);
     if (src) {
@@ -126,9 +129,16 @@ BOOL APIENTRY DrvGradientFill(SURFOBJ *dst, CLIPOBJ *clip, XLATEOBJ *xlate, TRIV
 BOOL APIENTRY DrvLineTo(SURFOBJ *dst, CLIPOBJ *clip, BRUSHOBJ *brush, LONG x0, LONG y0,
                         LONG x1, LONG y1, RECTL *bounds, MIX mix)
 {
-    if (mix == 0x0d0d && brush && brush->iSolidColor <= 0xffffff) {
-        Effect fx = {FX_LINE, 0x306, {[1]=brush}, {x0, y0, x1, y1, mix, brush->iSolidColor}};
-        if (forward_effect(dst, NULL, clip, NULL, &fx)) return TRUE;
+    // NT5 supplies matching foreground and background ROP2 codes.
+    // BLACK, NOT, NOP and WHITE do not require a pen colour.
+    ULONG mode = mix & 255;
+    if (mode && mode <= 16 && (mix >> 8) == mode) {
+        BOOL paint = mode != 1 && mode != 6 && mode != 11 && mode != 16;
+        if (!paint || (brush && brush->iSolidColor <= 0xffffff)) {
+            Effect fx = {FX_LINE, 0x306, {[1]=paint ? brush : NULL},
+                         {x0, y0, x1, y1, mix, paint ? brush->iSolidColor : 0}};
+            if (forward_effect(dst, NULL, clip, NULL, &fx)) return TRUE;
+        }
     }
     return EngLineTo(dst, clip, brush, x0, y0, x1, y1, bounds, mix);
 }

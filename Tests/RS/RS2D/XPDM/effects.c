@@ -99,7 +99,7 @@ static void put(unsigned offset, ULONG value)
 /* Substitute guest addresses only after identifying each actual argument.
  * Cross a page in the command prefix, SURFOBJ, rectangle and bitmap data. */
 #define ID(p) ((ULONG)(uintptr_t)(p))
-static int box_error;
+static int box_error, line_error;
 static void wire_rows(GdiPacket *);
 static BOOL send_gdi(Display *d, const void *packet, ULONG command)
 {
@@ -127,7 +127,18 @@ static BOOL send_gdi(Display *d, const void *packet, ULONG command)
     if (q.operation == 9) {
         wire_rows(&q);
     } else if (q.operation == 4) {
-        assert(q.arg[1] == ID(&pen));
+        assert(q.arg[1] == (unused_brush ? 0 : ID(&pen)));
+        if (unused_brush) assert(!q.value[5]);
+        assert(q.value[4] == (q.value[4] & 255)*257);
+        if (line_error == 1) q.value[4] = 0x070d;
+        if (line_error == 2) q.value[4] ^= 0x010000;
+        if (line_error == 3) q.value[4] = 0;
+        if (line_error == 4) q.value[4] = 0x1111;
+        if (line_error == 5) q.value[4] = 0x07;
+        if (line_error == 6) q.surfaces |= 2;
+        if (line_error == 7) q.value[5] |= 0x01000000;
+        if (line_error == 8) q.arg[1] = 0;
+        if (line_error == 9) q.rectangles[1] = q.rectangles[0];
     } else if (q.operation == 8) {
         assert(q.arg[2] == ID(vertices) && q.arg[3] == ID(&mesh));
         memcpy(ram+160,&vertices,sizeof vertices);
@@ -671,6 +682,78 @@ static void ovals(void)
     puts("NT5 ellipse rows: 6451200 pixels, 4 styles, ordered points, split paths, cubic fallback, late errors and unlocked fallback OK");
 }
 
+static unsigned pen_rop(unsigned mode, unsigned p, unsigned d)
+{
+    const unsigned results[] = {0, ~(p|d), ~p&d, ~p, p&~d, ~d, p^d, ~(p&d),
+                                p&d, ~(p^d), d, ~p|d, p, p|~d, p|d, ~0u};
+    return results[mode-1];
+}
+
+static void line_mixes(void)
+{
+    put(24,ND2_XRGB);
+    assert(device.state.active == ND2_XRGB);
+    const unsigned reg = ND2_GPU_FEATURES9 / 4;
+    unsigned features = nd2_read(&device, ND2_CONTROL+4*reg, 4);
+    assert(nd2_features9(features, ND2_GDI_LINE_MIX));
+    regs[reg] = features;
+    static const ULONG levels[] = {DC_TRIVIAL, DC_RECT, DC_COMPLEX};
+    static const int step[][2] = {{32,0}, {0,18}, {16,16}, {32,12}, {10,18}};
+    static ULONG want[H*W];
+    for (unsigned level=0; level<3; ++level)
+        for (unsigned mode=1; mode<=16; ++mode)
+            for (unsigned k=0; k<5; ++k) for (int dir=0; dir<4; ++dir) {
+                reset(levels[level]);
+                int u = step[k][0], v = step[k][1];
+                int x0 = 2 + (dir&1 ? u : 0), y0 = 2 + (dir&2 ? v : 0);
+                int x1 = 4 + u - x0, y1 = 4 + v - y0;
+                int n = u > v ? u : v;
+                memcpy(want,before,sizeof want);
+                for (int i=0; i<n; ++i) {
+                    // Interpolate in absolute coordinates, rounding halves down.
+                    int x = (x0*(n-i)+x1*i+(n-1)/2)/n;
+                    int y = (y0*(n-i)+y1*i+(n-1)/2)/n;
+                    if (level==1 && !(x>=8 && x<31 && y>=7 && y<16)) continue;
+                    if (level==2 && !(x<7*clips && x%7<5 && y>=2 && y<21)) continue;
+                    want[y*W+x] = pen_rop(mode,pen.iSolidColor,before[y*W+x]);
+                }
+                unused_brush = mode==1 || mode==6 || mode==11 || mode==16;
+                device.dirty = false;
+                assert(DrvLineTo(&screen,&clip,&pen,x0,y0,x1,y1,&target,mode*257));
+                unused_brush = FALSE;
+                assert(!lock && !fallback && requests==1);
+                assert(!memcmp(want,device.pixels,sizeof want));
+                if (mode==11) assert(!device.dirty);
+            }
+    reset(DC_TRIVIAL);
+    #define LINE(p,m) DrvLineTo(&screen,&clip,p,0,0,34,12,&target,m)
+    static const MIX invalid_mix[] = {0,7,0x70707,0x070d,0x1111,0xffff};
+    for (unsigned i=0; i<sizeof invalid_mix/sizeof *invalid_mix; ++i)
+        EXPECT_GDI(4,0,LINE(&pen,invalid_mix[i]));
+    pen.iSolidColor = ~0u;
+    EXPECT_GDI(4,0,LINE(&pen,0x0707));
+    EXPECT_GDI(4,0,LINE(NULL,0x0707));
+    regs[reg] = ~0u;
+    EXPECT_GDI(4,0,LINE(&pen,0x0707));
+    regs[reg] = features & ~ND2_GDI_LINE_MIX;
+    EXPECT_GDI(4,0,LINE(&pen,0x0707));
+    regs[reg] = features;
+    for (line_error=1; line_error<=9; ++line_error) {
+        reset(DC_COMPLEX);
+        EXPECT_GDI(4,1,LINE(&pen,0x0707));
+    }
+    line_error = 0;
+    device.effects = false;
+    assert(!nd2_features9(nd2_read(&device, ND2_CONTROL+4*reg, 4), ND2_GDI_LINE_MIX));
+    EXPECT_GDI(4,1,LINE(&pen,0x0707));
+    device.effects = true;
+    device.scan_base = W*H*4;
+    EXPECT_GDI(4,1,LINE(&pen,0x0707));
+    device.scan_base = 0;
+    #undef LINE
+    puts("NT5 lines: 16 ROP2 modes, 960 clipped draws, stale capabilities and unlocked fallback OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device,page,ram));
@@ -698,6 +781,7 @@ int main(void)
         assert(device.gdi_calls[i].declined == rejected[i]);
     }
     ovals();
+    line_mixes();
     nd2_destroy(&device);
     assert(!device.gdi_calls[FX_ALPHA].accepted && !device.gdi_calls[FX_STRETCH].declined);
     printf("NT5 GDI: %lu pixels, six callbacks, overlapping and bottom-up sources, fallback OK\n", checked);

@@ -1780,6 +1780,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         // core must not mistake an earlier success for this reply.
         return drawing_ports(d) ? ND2_GDI_RESULT | s->status : 0;
     case ND2_GPU_FEATURES9: return d->gpu ? ND2_FEATURE_TAG9 | ND2_GLIDE_EYE_FOG |
+                                           (d->effects ? ND2_GDI_LINE_MIX : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_OFFSCREEN_565_MS : 0) : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |

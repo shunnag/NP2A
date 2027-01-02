@@ -26,7 +26,7 @@ static bool line_steps(int64_t p, int dir, int low, int high, int64_t *first, in
 // Windows 2000 DIB, a tie chooses the smaller coordinate on the other
 // axis (above for shallow lines, left for steep ones). Reverse the tie
 // bias when walking towards smaller coordinates. Exclude the last point.
-static void sloped_line(ND2 *d, unsigned w, Rect r, uint32_t colour,
+static void sloped_line(ND2 *d, unsigned w, Rect r, uint32_t colour, uint32_t keep,
                         int64_t x, int64_t y, int sx, int sy, int64_t ax, int64_t ay)
 {
     bool steep = ay > ax;
@@ -61,7 +61,7 @@ static void sloped_line(ND2 *d, unsigned w, Rect r, uint32_t colour,
     int carry = steep ? sx : sy * (int)w;
     int a = pos, b = pos;
     for (int64_t n = first; n < end; ++n) {
-        d->pixels[pos] = colour;
+        d->pixels[pos] = keep ? (d->pixels[pos] & keep) ^ colour : colour;
         if (a > pos) a = pos;
         if (b < pos) b = pos;
         pos += step;
@@ -77,8 +77,25 @@ static void sloped_line(ND2 *d, unsigned w, Rect r, uint32_t colour,
 // Keep the constant-stride path for axes and 45-degree lines.
 static unsigned solid_line(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, unsigned count)
 {
-    if (q->surfaces != 9 || !q->arg[1] || q->value[4] != 0x0d0d || q->value[5] > 0xffffff)
-        return UNSUPPORTED;
+    uint32_t colour = q->value[5], keep = 0;
+    if (q->surfaces != 9 || colour > 0xffffff) return UNSUPPORTED;
+    if (q->value[4] == 0x0d0d) {
+        if (!q->arg[1]) return UNSUPPORTED;
+    } else {
+        // NPDISP passes the standard NT5 MIX in value[4]. DrvLineTo
+        // supplies the same operation in both bytes, even on a solid pen.
+        unsigned mode = q->value[4] & 255;
+        if (!mode || mode > 16 || (q->value[4] >> 8) != mode) return UNSUPPORTED;
+        // ROP2 - 1 is a four-bit table indexed by (pen, destination).
+        // Compute the two possible results once per line, including X.
+        unsigned op = mode - 1;
+        if ((op & 3) != (op >> 2) && !q->arg[1]) return UNSUPPORTED;
+        uint32_t zero = (~colour & (0u - (op & 1))) | (colour & (0u - ((op >> 2) & 1)));
+        uint32_t one = (~colour & (0u - ((op >> 1) & 1))) | (colour & (0u - (op >> 3)));
+        keep = zero ^ one;
+        colour = zero;
+        if (keep == UINT32_MAX && !colour) return OK;
+    }
     int64_t x = (int32_t)q->value[0], y = (int32_t)q->value[1];
     int64_t dx = (int32_t)q->value[2] - x, dy = (int32_t)q->value[3] - y;
     x += q->dst_origin.x;
@@ -89,7 +106,7 @@ static unsigned solid_line(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, u
         // Bound signed products in phase and inverse clipping before any store.
         if (ax > INT32_MAX || ay > INT32_MAX) return UNSUPPORTED;
         for (unsigned i = 0; i < count; ++i)
-            sloped_line(d, w, clip[i], q->value[5], x, y, sx, sy, ax, ay);
+            sloped_line(d, w, clip[i], colour, keep, x, y, sx, sy, ax, ay);
         return OK;
     }
     int64_t length = dx ? ax : ay;
@@ -102,7 +119,12 @@ static unsigned solid_line(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, u
         int64_t pos = (y + first * sy) * w + x + first * sx;
         int step = sy * (int)w + sx;
         unsigned a = (unsigned)pos, b = (unsigned)(pos + (end - first - 1) * step);
-        for (int64_t n = first; n < end; ++n, pos += step) d->pixels[pos] = q->value[5];
+        if (keep) {
+            for (int64_t n = first; n < end; ++n, pos += step)
+                d->pixels[pos] = (d->pixels[pos] & keep) ^ colour;
+        } else {
+            for (int64_t n = first; n < end; ++n, pos += step) d->pixels[pos] = colour;
+        }
         touched(d, (a < b ? a : b) * 4, ((a > b ? a : b) + 1) * 4);
     }
     return OK;
