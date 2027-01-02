@@ -20,6 +20,7 @@ N98 > RUN01.TXT
 | `/W` | Requires DOS 3 or later and at least 64 KiB free. Creates a new `N98TEST.TMP` in the current directory, writes in 8 KiB blocks, closes, reopens and checks every byte. It reopens again for 16 seeks and a short read at EOF before deleting the file. An existing name fails the test. An interruption can leave the temporary file behind. |
 | `/D` | Boot from a fixed disk supporting extended SENSE (AH=84h) and relative addressing. Reads the first sector two ways and issues VERIFY for the first, last and first invalid positions. No writes. Floppy boot reports `HDD skip`. |
 | `/R` | **Boot from a standard 2HD with eight 1,024-byte sectors per track.** Leave it inserted. Reads 17 IDs, compares separate and multi-track reads and checks VERIFY. No writes. Fixed-disk boot reports `FDD skip`. |
+| `/V` | New in N98 10. [Measure RAM and blue-plane transfers](#compare-ram-and-vram-with-the-same-word-count) with the charger off. Add `/E` on supported systems for GRCG and EGC timings. |
 | `/G` | Uses BIOS INT 18h to select planar 640×400. Tests eight off-screen bytes of the blue plane and restores their contents, the cursor address and mask on normal completion. **Video mode and some drawing settings persist.** |
 | `/X` | Includes `/G` and tests the μPD72020 write mask. Use only on compatible hardware. Leaves the mask open and normal addressing enabled. |
 | `/L` | Includes `/G`. Draws a partial line, adds a dot without repositioning and replaces a pending command. Saves and restores the last 768 bytes of the blue plane. |
@@ -72,9 +73,30 @@ N98 3 introduced `/L` and `/C` to check the [GDC and charger fixes](../upstream-
 
 Since N98 2, the test with `/P` reproduces the [x87 cases](../upstream-reports/22-x87-instructions.md) in DOS. Build 23 passed `/F` but returned `scale=00170003` and `PI low=C000C000` under `/P`.
 
+### Compare RAM and VRAM with the same word count
+
+The [transfer test](../../Tests/CoreBench/DOS/vrtime.inc) requires N98 10. **Start in standard planar text DOS with the charger off.** Avoid scroll or display modes and resident programs that use off-screen VRAM. Let the run finish without interrupting it.
+
+- `N98 /V` uses the blue plane and leaves the display mode and charger alone.
+- `N98 /V /E` requires a **PC-9821 with 16 colours, EGC and 09A0h readback** in EGC compatible mode. This runs the usual `/E` checks first and measures all four planes. The charger is off at exit. Tile and EGC register settings persist.
+
+| Index | Field | Work |
+| ---: | --- | --- |
+| 0 | base | Measure overhead with zero iterations of `REP MOVSW` |
+| 1–3 | RAM, toB, BtoB | `REP MOVSW` from RAM to RAM, RAM to blue, and blue to blue |
+| 4 | fill | `REP STOSW` on blue |
+| 5–6 | TDW, RMW | The same `REP STOSW` through the GRCG with tile and masked writes |
+| 7 | EGC | Aligned `REP MOVSW` across four planes |
+
+Each transfer moves 128 words per block for 256 blocks, or 32,768 CPU word operations. Four-plane operations write more bytes. Each timed region starts after setup and ends before teardown. Interrupts are masked for one block at a time. These are sums of raw ARTIC ticks. No overhead is subtracted and there is no hardware speed threshold.
+
+The test saves 516 bytes at 7D7Eh–7F81h per plane. It checks source, destination and both guard words after each method and reads back the saved region after restoring it. Each bit of `VR check` flags a mismatch at the index above. The separate `restore` flag reports failed restoration. Both fields should read `00`.
+
+N98 10 and G98 4 [read 005Eh, 005Ch and 005Eh as words](../../Tests/CoreBench/DOS/clock.inc), following the [ARTIC port description](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=102). They retry if the upper 16 bits change or if the two ports disagree on bits 8–15. After 16 unsuccessful attempts the programs report `N/A`.
+
 ## Compare observations from a PC-98 with NP2A
 
-Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 9 for `/H` and 8 or 9 for `/B`. One log can include both groups. Copy the original file to the Mac and run the matching command from the repository with Python 3.
+Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 9 or 10 for `/H` and 8 through 10 for `/B`. One log can include both groups. Copy the original file to the Mac and run the matching command from the repository with Python 3.
 
 ```sh
 Scripts/test-core-dos --read-n98 STEP.TXT
@@ -141,7 +163,7 @@ Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
 
 Start `G98 /V`, `G98 /V2` or `G98 /V3` in standard 80-column text DOS. Press a key when done. `G98 /A`, `G98 /A2` and `G98 /A3` return automatically after a short display. Without arguments G98 only prints usage. All three tests select 640 × 400 digital colour and **overwrite graphics page 0**. G98 returns to text and leaves the new picture, palette and drawing settings in place.
 
-The CPU draws the left panel and the GDC draws the right. G98 3 has three charts.
+The CPU draws the left panel and the GDC draws the right. G98 3 and later have three charts.
 
 | Press a key | Automatic | Check | B/R/G sums |
 | --- | --- | --- | --- |

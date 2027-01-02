@@ -1,4 +1,4 @@
-G98 3   PC-9800 DOS 画面検査
+G98 4   PC-9800 DOS 画面検査
 Copyright (c) 2027 shunnag  MIT License
 
 80 桁の標準テキスト DOS から起動してください。
@@ -37,6 +37,7 @@ diff bytes は左右の 288 x 208 ドット (3 枚目は先頭の 288 x 82)
 左右の値を表示します。表示のみの乱れは検査値に出ないので、
 目視でも確認してください。
 
+第 4 版で ARTIC の 2 ポートをワードで読み、重複する 8 ビットを照合。
 数値は 16 進数。t は ARTIC (307200 Hz) の経過値です。計時できない
 場合は N/A です。CPU software は左図の計算と描画、CPU bitmap load
 は作成済みの左図の転送、GDC は右図の命令送信と完了待ちの時間です。
@@ -57,6 +58,7 @@ On /V3 look for three 128-line bands of mountains and a final 16-line
 header. This chart uses all 32 KiB of each plane. Expect the same
 picture at both rates. The 5 MHz layout needs a copy after timing.
 Check the visible picture even when all three VRAM sums agree.
+G98 4 checks the overlap between two ARTIC word ports.
 Times are hexadecimal 307200 Hz ARTIC ticks, including the command
 and busy waits on the GDC side. For details see
 https://github.com/shunnag/NP2A/blob/main/Docs/en/dos.md

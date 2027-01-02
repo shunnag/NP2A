@@ -53,6 +53,10 @@ parse:
 	jne 1f
 	movb $1, OFF(do_gdc)
 	jmp next
+1:	cmpb $'V', %al
+	jne 1f
+	movb $1, OFF(do_vram)
+	jmp next
 1:	cmpb $'E', %al
 	jne 1f
 	movb $1, OFF(do_egc)
@@ -127,7 +131,12 @@ terminate:
 	je 1f
 	call charger
 	movb $0, OFF(do_egc)
-1:	call retrace
+	jmp 2f
+1:	cmpb $0, OFF(do_vram)
+	je 2f
+	call vr_plain
+2:	call vr_report
+	call retrace
 	cmpb $0, OFF(do_gdc)
 	je 1f
 	call gdc_check
@@ -289,9 +298,10 @@ fpu_check:
 #include "dgd.inc"
 #include "egc.inc"
 #include "bus.inc"
+#include "vrtime.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 9  hex ARTIC ticks (307200 Hz)\r\n$"
-usage: .ascii "N98 [/F 287+] [/P 387+] [/G /L /H /C /E /B /X] [/D] [/R] [/W N98TEST.TMP]\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 10  hex ARTIC ticks (307200 Hz)\r\n$"
+usage: .ascii "N98 [/F 287+] [/P 387+] [/G /L /H /C /E /B /X /V] [/D] [/R] [/W N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"
 success: .ascii "N98:OK\r\n$"

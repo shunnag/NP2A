@@ -1,4 +1,4 @@
-N98 9   PC-9800 DOS 検証プログラム
+N98 10  PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -31,6 +31,15 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
       HD+CHRN は照合後の ST0 のヘッドビットと次の ID を表します。
       標準は 0000010103、END は 30。固定ディスクでは FDD skip。
       ID 異常は AH、CX、DX を表示します。/W は別に書き込みます。
+  /V  第 10 版から。チャージャを切った標準プレーンのテキスト DOS 用。
+      画面外 VRAM を使う表示や常駐ソフトは避け、中断しないでください。
+      青の 7D7Eh-7F81h (516 バイト) を退避して、転送と復元を照合。
+      /E 併用時は /C と同じ対応機種・開始条件で 4 面を使用します。
+      タイルと EGC の設定は残ります。画面モードは切り替えません。
+      VR は順に転送なし、RAM 同士、RAM から青、青同士、青の塗りつぶし。
+      /E では TDW、RMW、EGC も続きます。各 128 ワードを 256 回。
+      base は計時の負担。設定・解除を除く合計時間から引いていません。
+      check はこの順のビット (0-7)、restore は復元後の不一致。正常は 00。
   /G  640 x 400 ドットの標準プレーン画面に切り替えます。画面外の
       青プレーン 8 バイトで GDC を検査します。画面モードと一部の
       描画設定は元に戻りません。テキスト DOS から実行してください。
@@ -109,6 +118,15 @@ checks for a PC-9821 with 16 colours and 09A0h readback. Both include /G.
 Use /C only from standard text DOS with the charger off and EGC in
 compatible mode. N98 7 and later write FFF0h to 04A0h before clearing
 Ex. The mask and tile data persist. Avoid /C with earlier kits.
+/V (version 10) requires standard planar text DOS and the charger off.
+Avoid off-screen VRAM users. Do not interrupt. It saves and restores
+516 bytes at 7D7Eh-7F81h on blue. Add /E only under its prerequisites
+to exercise all four planes. Tile and EGC settings persist.
+VR shows empty, RAM copy, RAM to blue, blue copy and blue fill.
+With /E it also reports TDW, RMW and EGC. Each transfer uses 256
+blocks of 128 words. Raw times exclude setup and include overhead.
+check bits 0-7 follow that order. restore flags failed restoration.
+Both should be 00. N98 10 checks overlap on two ARTIC word ports.
 /E (version 8) requires the same hardware and initial state as /C.
 It checks aligned CPU transfers and EGC prefetch without running /G.
 It restores 32 off-screen bytes per plane, leaves the charger off
