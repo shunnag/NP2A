@@ -248,10 +248,20 @@ Scripts/test-rs-release --all-cores --stress 12800 --freedos "$media/fd98_2hd.im
   --freedos-hdi "$media/fd98_hd_250m.hdi" --elks "$media/fd1232-pc98.img"
 ```
 
-リリース後の本流の修正を先に取り込んだ場合は、`--shared-main` で [`SHARED_TIP`](../../Scripts/export-rs) と比較できます。検査器、起動ディスクの生成コード、依存先が公開時と同じこと、80286 と GDC の共通実装が RS と一致することを確認します。ビルド24の公開版は `ca946a28` です。現在の比較先 [ebabf106](https://github.com/shunnag/NP2A/commit/ebabf10635ecc665f847b9fe7f1a6e2d92c218af) には N98 第9版、GDC の行幅修正と[同期前後の検査](../ja/display-evidence.md#μpd7220ad-の出力波形)、[観測ログの比較](../ja/dos.md#実機の観測値を-np2a-と比べる)が入っています。[取り込んだ変更と除外した更新](port.md)も参照してください。
+[0229](../../Patches/NP2kai/0229-gdc-raster-edge.md) で GDC を読む結果が変わり、内蔵 BIOS の待ち時間にも差が出ます。
+既定では次の 2 組を一時フォルダで作ります。両方とも公開時の検査器で、全フレームと保存状態の双方向を比較します。
+
+| GDC | 比較元 | RS 無効・有効の比較先 |
+| --- | --- | --- |
+| 公開時 | 公開版そのまま | RS から 0229 だけを外す |
+| 修正後 | 公開版に 0229 だけを追加 | 現在の RS そのまま |
+
+- `--direct-release` は公開版と現在の RS をそのまま比較します。[最初の相違](build24.md#帰線境界と公開版の比較)を再現し、相違箇所で停止します。
+- `--shared-main` は [共通部分](../../Scripts/export-rs)と現在の RS を比較します。検査器、起動ディスクの生成コード、依存先を公開時に固定し、80286 と GDC の共通実装を照合します。
+  [比較先 8b9c06ce](https://github.com/shunnag/NP2A/commit/8b9c06cedc5a4cb86e39bab9c475f631c6e84476) は N98 第 9 版、[表示の修正と検査](../ja/display-evidence.md)、[観測ログの比較](../ja/dos.md#実機の観測値を-np2a-と比べる)、音声診断を含みます。
 `Scripts/benchmark-core` が使う検査コードは公開版に固定します。別に起動する DOS 用プログラム群（`Tests/CoreBench/DOS`）は、この比較先と RS でソースが完全に一致することを検査します。
 
-2.4576 MHz×8、44,100 HzでPC-9821の81項目に画面診断と音楽を加えます。`--all-cores` では80286とV30でも各38項目を実行します。2行目は[4通りのOS起動](#機種別のosとディスク)も各CPUで比較します。実行時間を比較するときは `--repeat 5 --show-samples` を付けます。計時の対象は指定した基準とRS有効時のPC-9821です。
+2.4576 MHz×8、44,100 HzでPC-9821の81項目に画面診断と音楽を加えます。`--all-cores` では80286とV30でも各38項目を実行します。2行目は[4通りのOS起動](#機種別のosとディスク)も各CPUで比較します。実行時間を比較するときは `--repeat 5 --show-samples` を付けます。既定の計時は修正後の組だけで、基準版と RS 有効時の PC-9821 を比較します。
 
 [IDE初期化の修正0117](windows2000-performance.md#ide初期化と本流との比較)がビルド16に入ったため、両方のBIOSをそのまま使えます。検証前に `sxsibios.c` の一致を確認します。メモリ上のFLAGSを含め、公開版の検査器が出す全フィールドを照合します。以前の2種類のBIOSを切り替えた比較は[ビルド15時点の手順](https://github.com/shunnag/NP2A/blob/dd450a655244584750fa03c1caafbac46006df48/Docs/RS/tests.md#公開版と直接比較する)に残しました。
 

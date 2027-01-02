@@ -125,6 +125,7 @@ def test_build(tree, label):
         # code outside the CPU folder. None requires Windows media.
         verify("python3", "Tests/RS/Win32/replay.py")
         verify("python3", "Tests/RS/gpu-timing.py")
+        verify("python3", "Tests/RS/release-report.py")
         verify("Scripts/benchmark-rs-checkpoint", "--self-test")
         verify("Scripts/test-rs-nd2-core")
         verify("Scripts/test-rs-mix", "--sanitize")

@@ -4,7 +4,7 @@
 
 基点は [NP2A 0.86.104.260905.24](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.24) の `ca946a285c21d0570fa1d1f56593d7fb9bb7c7c5` です。統合コミットの第1親がこのリリース、第2親が[移行前のRS](https://github.com/shunnag/NP2A/commit/30c6439539e11ee89421a4b18a1e862adb909e7b)（`30c64395`）です。
 
-両ブランチの依存先は NP2kai `5939e0c`、NeiroKit 0.52.0、ymfm-fix `5d523b0` です。
+ビルド24と RS の依存先は NP2kai `5939e0c`、NeiroKit 0.52.0、ymfm-fix `5d523b0` です。
 ビルド24には [80286 のセグメント末尾](../upstream-reports/20-i286-segment-end.md)や [x87](../upstream-reports/22-x87-instructions.md)、[固定ディスク](../upstream-reports/26-fixed-disk.md)、[GDC の図形](../upstream-reports/24-gdc-figures.md)・[テキスト](../upstream-reports/30-attribute-scanout.md)の修正が入っています。
 RS では [0126](../../Patches/NP2kai/0126-rs-voodoo2.md) で Voodoo2 を接続し、[9001](../../Patches/NP2kai/9001-rs-voodoo2-retrace.md) で同期信号を渡します。共通の [0163](../../Patches/NP2kai/0163-gdc-vsync-pulse.md) は公開版と同じです。ビルド22用の差分は[移行前の版](https://github.com/shunnag/NP2A/blob/30c6439539e11ee89421a4b18a1e862adb909e7b/Docs/RS/port.md)で再現できます。
 
@@ -259,7 +259,7 @@ Scripts/test-rs-release --all-cores
 
 ビルド22以降は F12 の解除とキーの同時押しの修正が入っています。`core` は公開版の入力設定と `App/` を保ちます。RS の入力設定も試すには `settings` を選びます。NPJOY のスティックはどちらも連続値を送ります。
 
-ビルド24以後の共通部分は [ebabf106](https://github.com/shunnag/NP2A/commit/ebabf10635ecc665f847b9fe7f1a6e2d92c218af) です。main の [c19e45dd](https://github.com/shunnag/NP2A/commit/c19e45ddf6e4f71d8d97e01d8d4a22009cd2fddd) から、公開時の音源を保つため `ymfm-fix` の更新（`eaf2f973`）だけを除きました。`core`、`settings`、`full` には [GDC の行幅修正](../../Patches/NP2kai/0226-gdc-sync-pitch.md)と[同期前後の検査](../ja/display-evidence.md#μpd7220ad-の出力波形)、N98 第9版のソース、[観測ログの比較](../ja/dos.md#実機の観測値を-np2a-と比べる)、[VSIRRCHK の照合手順](../ja/dos.md#vsirrchk-で同期と割り込み要求を比べる)を含めます。外部の COM とディスクは含みません。`Scripts/test-core-dos` から RS 専用のオプションとビルド引数を除いた内容が main と一致することも検査します。
+ビルド24以後の共通部分は [8b9c06ce](https://github.com/shunnag/NP2A/commit/8b9c06cedc5a4cb86e39bab9c475f631c6e84476) です。main の [dd3b5d18](https://github.com/shunnag/NP2A/commit/dd3b5d1885016b079e56f0d1a46816cf0ee18300) から、公開時の音源を保つため `ymfm-fix` の更新（`eaf2f973`）だけを除きました。`core`、`settings`、`full` には [GDC の行幅修正](../../Patches/NP2kai/0226-gdc-sync-pitch.md)、[帰線境界の読み取り](../../Patches/NP2kai/0229-gdc-raster-edge.md)、[同期前後の検査](../ja/display-evidence.md#μpd7220ad-の出力波形)、N98 第9版のソース、[観測ログの比較](../ja/dos.md#実機の観測値を-np2a-と比べる)、[VSIRRCHK の照合手順](../ja/dos.md#vsirrchk-で同期と割り込み要求を比べる)を含めます。外部の COM とディスクは含みません。`Scripts/test-core-dos` から RS 専用のオプションとビルド引数を除いた内容が main と一致することも検査します。
 
 保守用スクリプトと文書、診断画面は公開版にある限り再出力しません。公開後に `SHARED_TIP` を進めると、確認したコミットから実行権限も含めて差分を取り出します。診断画面と操作ガイドの変更は `settings` と `full` で確認します。
 

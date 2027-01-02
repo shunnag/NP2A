@@ -101,10 +101,26 @@ def core_rows(lines, key):
 
 def read_release(data):
     lines = data.decode().splitlines()
-    version = lines[0].removeprefix("Building v") if lines else ""
-    require(lines and lines[0].startswith("Building v") and re.fullmatch(r"0\.86\.\d+\.\d{6}\.\d+", version) and
+    builds = [(i, s.removeprefix("Building v")) for i, s in enumerate(lines) if s.startswith("Building v")]
+    require(builds and builds[0][0] == 0 and
             re.fullmatch(r"OK \d+ cases with the release driver, including both state directions", lines[-1]),
             "Expected a successful test-rs-release log")
+    suffix = " (RS minus 0229)"
+    first = builds[0][1]
+    version = first.removesuffix(suffix)
+    require(re.fullmatch(r"0\.86\.\d+\.\d{6}\.\d+", version), "Invalid release version")
+    if first.endswith(suffix):
+        version += " + 0229"
+        require(len(builds) == 2 and builds[1][1] == version, "Expected both GDC comparisons")
+        at = builds[1][0]
+        require(lines[at-1] == lines[-1] and not any("|" in s for s in lines[:at]),
+                "Mismatched GDC checks or timing from the original raster")
+        lines = lines[at:]
+        start = "Checking NP2A_RS=1 against v" + version
+        require(lines.count(start) == 1 and not any("|" in s for s in lines[:lines.index(start)]),
+                "Expected timing only for RS with the corrected raster")
+    else:
+        require(len(builds) == 1, "Expected one release log")
     return core_rows(lines, "release"), version
 
 

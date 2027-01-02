@@ -65,7 +65,11 @@ Scripts/report-rs out/measurement-full --app out/rs-app.tsv \
   --release out/rs-release.txt --output out/NP2A-RS.html
 ```
 
-最初の `Scripts/report-rs` は[ビルド17の記録](build17.md)だけを表示します。`--release` に `Scripts/test-rs-release --repeat 8 --show-samples > out/rs-release.txt` で作った自分の記録を指定することもできます。2つ目は一括計測の例です。3つ目は一括計測に `--app` でアプリ再生試験、`--release` で[公開版との比較](tests.md#公開版と直接比較する)を追加します。`--app` も単独で指定できます。公開版とアプリの版はそれぞれのログから読み取り、比較表の末尾に各ファイルのSHA-256を表示します。比較する2つの方式を選び、行を開くと測定値をすべて確認できます。棒の長さは行単位で正規化します。時間が増えた項目だけを表示することもできます。
+最初の `Scripts/report-rs` は[ビルド17の記録](build17.md)だけを表示します。`--release` に `Scripts/test-rs-release --repeat 8 --show-samples > out/rs-release.txt` で作った自分の記録を指定することもできます。2つ目は一括計測の例です。3つ目は一括計測に `--app` でアプリ再生試験、`--release` で[公開版との比較](tests.md#公開版と直接比較する)を追加します。`--app` も単独で指定できます。
+
+既定の比較では、公開時の GDC の検査が終わってから、0229 を両方に適用した組を計時します。比較表はこの組を「基準版」と表示します。過去の公開版の記録も引き続き読み込めます。
+
+比較対象の版はそれぞれのログから読み取り、比較表の末尾に各ファイルのSHA-256を表示します。比較する2つの方式を選び、行を開くと測定値をすべて確認できます。棒の長さは行単位で正規化します。時間が増えた項目だけを表示することもできます。
 
 ## 1 CPUで何を計るか
 

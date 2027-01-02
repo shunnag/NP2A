@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Compare the published PC-9821 with RS using the published test driver.
+"""Compare RS against build 24 with both GDC raster timings.
+The default runs the original timing on both sides, then the corrected
+timing on both sides. Only the latter pair is timed with --repeat.
 Use local git objects and submodules only. No checkout or app data access.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import runpy
@@ -17,7 +20,18 @@ RELEASE = X["BASE"]
 VERSION = X["VERSION"]
 
 
-def build(tmp, revision, label):
+def raster_patch(project, *, reverse):
+    """Change only the GDC edge rule in a throw-away build, never the verifier."""
+    name = "Patches/NP2kai/0229-gdc-raster-edge.patch"
+    patch = run(ROOT, "git", "show", f"{T['SHARED_TIP']}:{name}")
+    require(hashlib.sha256(patch).hexdigest() == "e17187e08c16f5d67c430b6f9cc4171d6fccdfd4f9eea4b39fd5d989ffc82b14",
+            "Review the reference raster patch")
+    run(project, "git", "init", "-q")
+    run(project, "git", "apply", "--directory=Sources/NP2Core/patched",
+        *(["--reverse"] if reverse else []), "-", data=patch)
+
+
+def build(tmp, revision, label, raster):
     if revision != RELEASE:
         run(ROOT, "git", "merge-base", "--is-ancestor", RELEASE, revision)
         # All three binaries and the input disks must still use the
@@ -46,20 +60,32 @@ def build(tmp, revision, label):
     bios = "Sources/NP2Core/patched/bios/sxsibios.c"
     require((tree / bios).read_bytes() == (ROOT / bios).read_bytes(), "Different IDE BIOS")
     print(f"Building {label}", flush=True)
-    release = old["build"](tmp / "release", False, False)
+    if raster == "corrected":
+        reference = tmp / "release"
+        manifest = old["prepare_project"](reference, False)
+        raster_patch(reference, reverse=False)
+        release = B["build_probe"](reference, manifest, False, old["TEST"])
+    else:
+        release = old["build"](tmp / "release", False, False)
     print("Building both RS branch configurations with the release driver", flush=True)
     candidates = []
     for name, enabled in (("legacy", False), ("rs", True)):
         target = tmp / name
         manifest = B["prepare_project"](target, False, rs=enabled)
+        if raster == "original":
+            raster_patch(target, reverse=True)
         candidates.append(B["build_probe"](target, manifest, False, old["TEST"]))
     return old, release, candidates
 
 
-def check(tmp, options):
+def check(tmp, options, raster):
     revision = T["SHARED_TIP"] if options.shared_main else RELEASE
     label = f"shared changes {revision}" if options.shared_main else f"v{VERSION}"
-    old, release, candidates = build(tmp, revision, label)
+    if raster == "original":
+        label += " (RS minus 0229)"
+    elif raster == "corrected":
+        label += " + 0229"
+    old, release, candidates = build(tmp, revision, label, raster)
     cases = list(old["NP2A_CASES"]) + ["score", "video-check"]
     systems = {}
     for key, names in [("freedos", ["freedos"]), ("elks", ["elks"]), ("freedos_hdi", ["hdd", "scsi"])]:
@@ -81,7 +107,7 @@ def check(tmp, options):
                 folder.mkdir()
                 args = argparse.Namespace(**vars(options))
                 args.cores, args.cases, args.systems = [core], selected, media
-                if not enabled or core != "pc9821":
+                if not enabled or core != "pc9821" or raster == "original":
                     args.repeat = 0
                 old["compare_suite"]([release, candidate], folder, args)
                 comparisons += len(media or selected)
@@ -91,8 +117,11 @@ def check(tmp, options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all-cores", action="store_true", help="also compare the PC-9801 80286 and V30")
-    parser.add_argument("--shared-main", action="store_true",
-                        help="compare the selected main changes using the release verifier")
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument("--shared-main", action="store_true",
+                           help="compare the selected main changes using the release verifier")
+    reference.add_argument("--direct-release", action="store_true",
+                           help="compare as shipped and stop at the first difference, including GDC reads")
     parser.add_argument("--freedos", type=Path, help="FreeDOS(98) 20220123 2HD")
     parser.add_argument("--freedos-hdi", type=Path, help="FreeDOS(98) 20220123 250 MB")
     parser.add_argument("--elks", type=Path, help="ELKS 0.9.2 fd1232-pc98")
@@ -108,8 +137,12 @@ def main():
         if name.startswith(("NP2A_RS_", "NP2A_TEST_")):
             del os.environ[name]
     os.environ.update(NP2A_FMGEN="0", NP2A_MIDI="1", NP2A_SB16="1")
-    with tempfile.TemporaryDirectory(prefix="np2a-rs-release-") as tmp:
-        check(Path(tmp).resolve(), options)
+    # An IN at the frame boundary changes BIOS wait loops even in the
+    # ALU test. Keep every CPU sample, timestamp and poll record intact.
+    pairs = (None,) if options.shared_main or options.direct_release else ("original", "corrected")
+    for raster in pairs:
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-release-") as tmp:
+            check(Path(tmp).resolve(), options, raster)
 
 
 if __name__ == "__main__":

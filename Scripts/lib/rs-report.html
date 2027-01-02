@@ -93,7 +93,9 @@ footer{padding:18px 0;overflow-wrap:anywhere;font-size:13px}
 const el = id => document.getElementById(id);
 const report = JSON.parse(el("data").textContent);
 const h = report.host;
-const modes = {release:"公開版 "+h.releaseVersion,np2a:"従来コア",auto:"RS 自動",portable:"RS インタープリタ",tso:"Hypervisor・TSO",hvf:"Hypervisor・通常順序",
+const paired = (h.releaseVersion || "").endsWith(" + 0229");
+const releaseName = paired ? "基準版" : "公開版";
+const modes = {release:releaseName+" "+h.releaseVersion,np2a:"従来コア",auto:"RS 自動",portable:"RS インタープリタ",tso:"Hypervisor・TSO",hvf:"Hypervisor・通常順序",
   "dx-normal":"DOSBox-X・normal","dx-dynrec":"DOSBox-X・dynrec","qemu-tcg":"QEMU TCG","x86-loop":"Rosetta・ループのみ",turbo:"CPUブースト"};
 const sched = {serial:"逐次",batch:"一括",pool:"専用スレッド",parallel:"GCD",auto:"自動"};
 const names = {integer:"整数演算",ram:"RAMの読み書き",branch:"条件分岐",pixels:"画素演算",shuffle:"シャッフル",floating:"浮動小数点",
@@ -114,7 +116,9 @@ const names = {integer:"整数演算",ram:"RAMの読み書き",branch:"条件分
   "pg-copy":"ページング・コピー","pg-high":"ページング・拡張RAM",copy:"コピー",alu:"整数演算",tiles:"GRCGタイル書き込み",egc:"EGC",text:"文字表示"};
 const sections = {
  core:["基本","同じフレーム数を進める","従来コアはRSと共通の修正を適用しています。画面と音源を含め、実時間に合わせる待ちを入れずに測定しました。Fはフレーム数です。"],
- release:["公開版","公開版のPC-9821と比べる","NP2A "+h.releaseVersion+"のソースとRSを、公開時の計測プログラムで実行しました。Fはフレーム数です。"],
+ release:[releaseName,releaseName+"のPC-9821と比べる",paired ?
+  "公開版にGDCの帰線境界の修正（0229）だけを加え、同じ修正を含むRSと比べました。Fはフレーム数です。" :
+  "NP2A "+h.releaseVersion+"のソースとRSを、公開時の計測プログラムで実行しました。Fはフレーム数です。"],
  video:["表示待ち","VRAMのウェイトを有効にする","画面同期、パレット、走査線などを有効にした条件です。基本の試験とは画面描画にかかる時間が変わります。"],
  systems:["OS起動","ディスクからの起動","フロッピーディスクから起動し、2,200フレームで比較しています。IDEとSCSIは内容の一致だけを検証します。"],
  loops:["演算","同じ計算を終えるまで","同じループを比較しています。QEMUはPC、DOSBox-XはPC-98です。Rosettaの計測範囲はMac上のループだけです。各環境の周辺機器や計測区間は異なります。"],
@@ -204,9 +208,9 @@ if (h.host) {
   el("system").textContent=h.host+"　"+h.cores+"コア　macOS "+h.macOS+"\n"+h.revision.slice(0,10)+(h.modified?"　未コミットの変更あり":"")+(h.options.quick?"　短縮試験":"");
   el("note").textContent="一括計測のログは生成時にSHA-256を照合しました。";
 } else {
-  el("system").textContent=[h.releaseVersion && "公開版 "+h.releaseVersion,h.appVersion && "アプリ "+h.appVersion].filter(Boolean).join("\n");
+  el("system").textContent=[h.releaseVersion && releaseName+" "+h.releaseVersion,h.appVersion && "アプリ "+h.appVersion].filter(Boolean).join("\n");
 }
-for (const [title,digest] of [["公開版",h.releaseSHA256],["アプリ",h.appSHA256]]) {
+for (const [title,digest] of [[releaseName,h.releaseSHA256],["アプリ",h.appSHA256]]) {
   if(digest) node(el("note"),"span"," "+title+"の別計測ファイルのSHA-256は "+digest+" です。");
 }
 for(const id of Object.keys(report.pages)){
