@@ -3,8 +3,9 @@
 Tested against NP2kai `5939e0c6` with the NP2A patch series.
 The [NP21/W rev108β8 sources](https://simk98.github.io/np21w/download.html)
 use the same division by DC in `gdcsub_vectl` and reset the parameters
-after drawing. This is a source comparison. No physical PC-98 or
-Windows build of NP21/W was used for the following tests.
+after drawing. See the [FreeDOS(98) comparison](#freedos98-comparison)
+for a separate run on the published binary. Physical PC-98
+observations are still needed.
 
 ## Replacing an unfinished command
 
@@ -159,6 +160,43 @@ write gate before changing the latch. An authorized selection also
 repairs a mismatch between the latch and the effective dispatch.
 The [mode table in PC-9801 Bible, p. 141](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=143)
 identifies 06h and 07h as the disable and enable commands.
+
+## FreeDOS(98) comparison
+
+Run [N98 12](../en/dos.md) in this order on a fresh copy of the same FreeDOS(98) boot disk.
+
+```dos
+N98 /B /H /E /V >PAIR.TXT
+N98 /L /X >LINE.TXT
+N98 /C >GDC.TXT
+```
+
+We compared NP2A `48832857` (IA-32) and the official NP21/W rev108β8
+x64 binary under CrossOver, with an 8× clock multiplier. Select both
+GDC models and use DIP bytes `3E E3 7B` and `3E 63 7B`. Check the
+reported 54Dh bit 2 before comparing. Both values of `GRCG_EGC`
+tested on NP21/W (default 2 and explicit 3) gave these same observations.
+
+| N98 field | NP2A | NP21/W |
+| --- | --- | --- |
+| 09A0h gate | `06` | `0C` |
+| FIFO CSRR, masks | `0101`, `00083CC3` | `0505`, `00000000` |
+| WDAT clear, burst | `8118`, `FFFFFFFF00009999` | `2442`, `FFFFFFFF99999999` |
+| RDAT | `9966A55A` | `00000000` |
+| DDA dots at 2.5 / 5 MHz | `030000F00008` at both clocks | `020000800060` / `020000600000` |
+| DDA next at 2.5 / 5 MHz | `7ED900100020` / `7F2900100020` | `7E8800000000` at both clocks |
+| DDA restart | `FFFF0000` | `FFFFFFFF` |
+| WMASK on 7220 / 72020 | `FFFFFF1F00FC` / `3CC33C0300C0` | `FFFFFF1F00FC` on both |
+
+FIFO EAD (`7EC000`) and DRAW line (`FF1F00FC`) agreed. On NP21/W,
+the first and third mode reads changed while locked. In `io/gdc.c`,
+`gdc_o6a` changes `mode2` before it checks the write gate and
+`gdc_i9a0` reads that latch. N98 therefore stopped before the charger
+transfers. PAIR also reported a GDC protocol timeout with no DGD rows.
+Keep these missing samples separate from word differences. Run
+`Scripts/test-core-dos --read-n98` on each file. These are emulator
+observations only. In particular the two mask patterns are accepted
+as alternatives, so compare them against the selected model by hand.
 
 ## Checks and limits
 

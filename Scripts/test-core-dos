@@ -21,7 +21,7 @@ BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 DOS = BENCH["TEST"] / "DOS"
 OBSERVE = runpy.run_path(str(DOS / "observe.py"))
 KEEP = b"N98 must preserve this existing DOS file.\r\n"
-EGC_RESULT = "EGC first=C35A rows=694B2ACFBD4413F8 ctrl=2D5A3CA7"
+EGC_RESULT = OBSERVE["EGC_RESULT"]
 
 # Host expectations only. /B deliberately reports observations on real machines.
 BUS_RESULTS = [f"BUS {op}={'0000' if op == 'CLR' else '09A0'}FFFFFFFFFFFF00F0FFFF"
@@ -458,15 +458,13 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         "SEEK 16 cross-tag + EOF=OK",
         "FILE 64KiB write+close+read+compare=OK",
         "SYNC 54D.2=" + ("04" if clock == "5" else "00") + " changes=6060",
-        "FIFO CSRR=0101 EAD=7EC000 masks=00083CC3", "WDAT R/X/C/S=BDDB99998118BDDB",
-        "DRAW line=FF1F00FC", "WDAT burst=FFFFFFFF00009999", "RDAT=9966A55A",
-        "WMASK word+line=" + ("3CC33C0300C0" if chip == "72020" else "FFFFFF1F00FC"),
-        "DDA dots=030000F00008 next=" + ("7F29" if clock == "5" else "7ED9") + "00100020 restart=FFFF0000",
+        OBSERVE["FIFO"], OBSERVE["LOGIC"], OBSERVE["STREAM"],
+        "WMASK word+line=" + OBSERVE["MASKS"][chip], OBSERVE["dda_result"](clock),
         "N98:OK", "N98:DONE",
     ]
     expected.append(disk_line if hdi else floppy_line)
     if cpu == "ia32":
-        expected.extend([EGC_RESULT, "CHG gate=06 TDW=C35AB1B10303F0F0 RMW=425AC35A431AC2DA",
+        expected.extend([EGC_RESULT, OBSERVE["CHARGER"],
                          "FPU round+add=000200036001",
                          "387 rem=42000100 ext=00190003 scale=00100004",
                          "387 BCD=80123456789012345677 PI low=C234C235"])
@@ -524,7 +522,7 @@ def main():
     kind.add_argument("--blitperf", type=Path, metavar="ZIP",
                       help="run the September 2025 ReC98 xfade386 and wide386 with --freedos")
     kind.add_argument("--read-n98", type=Path, metavar="FILE",
-                      help="inspect N98 8-11 /H, /B and /V output without running DOS")
+                      help="compare N98 8-12 display and VRAM output without running DOS")
     p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
     p.add_argument("--capture-cursor", type=Path, help="save the verified T98 underline frame as a PNG")
     p.add_argument("--capture-pitch", type=Path, help="save the verified G98 or T98 pitch frame as a PNG")
