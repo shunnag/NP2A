@@ -471,7 +471,7 @@ const GDCCLK	*clk;
 	hfbs = tmp & 0x1f;									// HS
 	hfbs += tmp >> 10;									// HFP
 	vfbs = GDC_VLINES((tmp >> 5) & 0x1f, 32);							// VS
-	hfbs += gdc.m.para[GDC_SYNC + 4] & 0x3f;			// HFP
+	hfbs += gdc.m.para[GDC_SYNC + 4] & 0x3f;			// HBP
 	vfbs += GDC_VLINES(gdc.m.para[GDC_SYNC + 5] & 0x3f, 64);			// VFP
 	tmp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6);
 	lf = ((tmp - 1) & 0x3ff) + 1;
