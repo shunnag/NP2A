@@ -259,7 +259,7 @@ Scripts/test-rs-release --all-cores
 
 ビルド22以降は F12 の解除とキーの同時押しの修正が入っています。`core` は公開版の入力設定と `App/` を保ちます。RS の入力設定も試すには `settings` を選びます。NPJOY のスティックはどちらも連続値を送ります。
 
-ビルド24以後の共通部分は [13d1ba78](https://github.com/shunnag/NP2A/commit/13d1ba785212a5baaabae803c3e150a188208708) です。main の [179dbadc](https://github.com/shunnag/NP2A/commit/179dbadc58f8b10df07d56405f706c15cbbbc115) から、公開時の音源を保つため `ymfm-fix` の更新（`eaf2f973`）だけを除きました。`core`、`settings`、`full` には [GDC の行幅修正](../../Patches/NP2kai/0226-gdc-sync-pitch.md)、N98 第9版のソース、[観測ログの比較](../ja/dos.md#実機の観測値を-np2a-と比べる)、[VSIRRCHK の照合手順](../ja/dos.md#vsirrchk-で同期と割り込み要求を比べる)を含めます。外部の COM とディスクは含みません。`Scripts/test-core-dos` から RS 専用のオプションとビルド引数を除いた内容が main と一致することも検査します。
+ビルド24以後の共通部分は [ebabf106](https://github.com/shunnag/NP2A/commit/ebabf10635ecc665f847b9fe7f1a6e2d92c218af) です。main の [c19e45dd](https://github.com/shunnag/NP2A/commit/c19e45ddf6e4f71d8d97e01d8d4a22009cd2fddd) から、公開時の音源を保つため `ymfm-fix` の更新（`eaf2f973`）だけを除きました。`core`、`settings`、`full` には [GDC の行幅修正](../../Patches/NP2kai/0226-gdc-sync-pitch.md)と[同期前後の検査](../ja/display-evidence.md#μpd7220ad-の出力波形)、N98 第9版のソース、[観測ログの比較](../ja/dos.md#実機の観測値を-np2a-と比べる)、[VSIRRCHK の照合手順](../ja/dos.md#vsirrchk-で同期と割り込み要求を比べる)を含めます。外部の COM とディスクは含みません。`Scripts/test-core-dos` から RS 専用のオプションとビルド引数を除いた内容が main と一致することも検査します。
 
 保守用スクリプトと文書、診断画面は公開版にある限り再出力しません。公開後に `SHARED_TIP` を進めると、確認したコミットから実行権限も含めて差分を取り出します。診断画面と操作ガイドの変更は `settings` と `full` で確認します。
 
