@@ -1252,6 +1252,30 @@ static void mesh_coverage_grid(bool replay)
         for (unsigned i = 0; i < N; ++i)
             assert((z.xrgb[probe[i]] != 0) == expected[i]);
     }
+    // Use the Y and W from model_viewport_tie on a synthetic top
+    // edge. Even triangles snap A to 204 + 76/256 and B to 204 - 76/256.
+    // Odd triangles move A down one step, excluding the centre at y=204.
+    t.width = SPAN;
+    t.height = 480;
+    t.x = t.y = 0;
+    Vertex *v = (Vertex *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < N; ++i) {
+        float x = (4*i) / (SPAN*.5f) - 1.f;
+        float w = i & 1 ? 1.f : 0x1.b7b1ep3f;
+        float y = i & 1 ? (36.f - 77.f/256)/240 : 0x1.05a08ap1f;
+        v[3*i] = (Vertex){x*w, y, w, ~0u};
+        v[3*i+1] = (Vertex){x + 4.f/SPAN, (36.f + 76.f/256)/240, 1, ~0u};
+        v[3*i+2] = (Vertex){x + 2.f/SPAN, 28.f/240, 1, ~0u};
+        for (unsigned j = 0; j < 3; ++j) ix[3*i+j] = 3*i+j;
+    }
+    memset(target.view[0].xrgb, 0, q.height*target.view[0].stride*4);
+    RS8View z = mesh_ramp_draw(&d, &q, &t, replay);
+    for (unsigned i = 0; i < N; ++i) {
+        unsigned p = 204*z.stride + 4*i+1;
+        assert(!z.xrgb[p-z.stride] && z.xrgb[p+z.stride]);
+        assert((z.xrgb[p] != 0) == !(i & 1));
+    }
     assert(hits && hits < N * (sizeof sizes / sizeof *sizes));
     printf("RS-GPU subpixel edges: %s, %u hits, both axes OK\n", replay ? "recovery" : "Metal", hits);
     free(input);

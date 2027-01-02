@@ -747,6 +747,25 @@ static void model_projection_precision(void)
     assert(v.p.z == 0x1p-26f && v.p.w == 1.f && !v.outside);
 }
 
+// At 64 ms in Tide, vertex 1713 lands one FP32 step below a
+// half-grid tie. Windows software processing lands on the tie.
+// Keep both operation orders explicit, with the same clip input.
+static void model_viewport_tie(void)
+{
+    RS8Transform t = {.width = 640, .height = 480};
+    RS8Packet q = {.style = {.shade = RS8_SHADE_PERSPECTIVE}};
+    RS8Context ctx = {.t = &t, .q = &q, .z1 = 1.f};
+    RS8Clip p = {.p = {0x1.adcd3ep3f, 0x1.05a08ap1f, 0x1.9e1846p3f, 0x1.b7b1ep3f}};
+    RS8Vertex v;
+    assert(rs8_project(&ctx, &p, &p, &v));
+    float sw = rs8_legacy_axis(&ctx, &p, 1, v.rw, -240.f, 480.f);
+    assert(sw == 52300.5f / 256 && v.y == nextafterf(sw, -INFINITY));
+    RS8MeshGrid grid = rs8_raster_grid(false);
+    assert(rs8_snap_xy(v.x, grid) == 161997);
+    assert(rs8_snap_xy(v.y, grid) == 52300);
+    assert(rs8_snap_xy(sw, grid) == 52301);
+}
+
 static void model_flat_attributes(void)
 {
     RS8Packet q = {.style = {.shade = 1}};
@@ -1098,6 +1117,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_matrix_rounding();
     model_legacy_projection();
     model_projection_precision();
+    model_viewport_tie();
     model_camera_precision(model);
     model_flat_attributes();
 #if defined(__APPLE__)
