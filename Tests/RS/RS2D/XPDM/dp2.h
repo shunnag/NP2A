@@ -32,6 +32,7 @@ typedef struct {
 #define RS_XPDM_PACKED_RGB 1
 #define RS_XPDM_GLIDE_8888 1
 #define RS_XPDM_SRGB_CHANNELS 1
+#define RS_XPDM_MRT_SRGB 1
 #define RS_XPDM_STENCIL4 1
 #define RS_XPDM_AUTOGEN16 1
 #define RS_XPDM_DEPTH_COPY 1
@@ -317,6 +318,9 @@ typedef struct {
     BOOL tall_targets, large_targets;
 #endif
     BOOL mrt, extra_bound;
+#ifdef RS_XPDM_MRT_SRGB
+    BOOL mrt_srgb;
+#endif
     DWORD extra_handle[RS8_TARGET_COUNT - 1], extra_write[RS8_TARGET_COUNT - 1];
     BOOL user_clip, vertex_formats;
     BOOL event_query, occlusion_query;

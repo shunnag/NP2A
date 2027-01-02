@@ -2533,6 +2533,25 @@ static void test_targets9(void)
     assert(keep_color9(&f, 39, 10*FB_SIZE, 256, 128, 128, RS8_R16F, FALSE));
     assert(keep_color9(&f, 40, 11*FB_SIZE, 2048, 128, 128, RS8_ABGR32F, FALSE));
     assert(RT9(0x10055, 1, 38) && resolve_target9(&f) && f.fp_bound);
+#ifdef RS_XPDM_MRT_SRGB
+    // Keep the state set while moving X8 off slot zero. Old hosts
+    // need the original packet when the primary target is R32F.
+    f.srgb = TRUE;
+    f.srgb_write = TRUE;
+    assert(RT9(0x2a, 1, 0x59204080, 0, 0) && (f.packet.op & RS8_SRGB_WRITE));
+    assert(RT9(0x10055, 0, 38) && RT9(0x10055, 1, 34));
+    assert(RT9(0x2a, 1, 0x59204080, 0, 0) && !(f.packet.op & RS8_SRGB_WRITE));
+    f.mrt_srgb = TRUE;
+    assert(RT9(0x2a, 1, 0x59204080, 0, 0));
+    assert(f.packet.op == (RS8_CLEAR | RS8_D24S8 | RS8_MRT | RS8_FLOAT_TARGETS | RS8_SRGB_WRITE));
+    assert(!write_srgb8(&f, FALSE)); // a draw with only RT0
+    assert(RT9(0x2a, 6, 0, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_D24S8));
+    assert(RT9(0x10055, 1, 0) && RT9(0x10055, 3, 35));
+    assert(RT9(0x2a, 1, 0x59204080, 0, 0) && (f.packet.op & RS8_SRGB_WRITE));
+    assert(RT9(0x10055, 3, 0) && RT9(0x2a, 1, 0, 0, 0) && !(f.packet.op & RS8_SRGB_WRITE));
+    assert(RT9(0x10055, 0, 34) && RT9(0x10055, 1, 38) && resolve_target9(&f));
+    f.srgb_write = f.srgb = f.mrt_srgb = FALSE;
+#endif
     assert(RT9(0x10055, 2, 39) && !resolve_target9(&f));
     f.independent_bits = TRUE;
     assert(RT9(0x10055, 3, 40) && resolve_target9(&f));

@@ -41,7 +41,13 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
             format = others[k];
         }
         if (mode == 4 && k) format = k == 1 ? 0 : k == 2 ? RS8_ABGR16F : RS8_R32F;
+        bool srgb = mode >= 5 && k == mode - 4;
+        if (srgb) {
+            format = 0;
+            s.constants[k] = (RS8Color){.25f, .25f, .25f, .75f};
+        }
         unsigned blend = rs8_target_alpha(format) ? RS8_DEST_ALPHA : 0;
+        if (srgb) blend = RS8_POST_SRGB | (k == 1 ? 0 : RS8_DEST_ALPHA);
         if (mode) blend |= 1u | (k ? (8u << k) : 0u);
         unsigned stride = pitch - k*4;
         uint8_t *base = ram + XPDM_BYTES - (k+1)*2*span;
@@ -119,6 +125,14 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
                 assert(rs8_texel(l->pixels,l->format).x == initial.x);
             }
         }
+        if (mode >= 5 && !l->format) {
+            // Add 0.25 in linear space to sRGB 90/255, then encode
+            // to 160. Preserve G, B or A according to the slot.
+            const unsigned want[] = {0, 0x00a05aa0, 0xffa0a05a, 0x5aa0a0a0};
+            unsigned pixel;
+            memcpy(&pixel, l->pixels + 19*l->pitch + 28*4, 4);
+            assert(pixel == want[k]);
+        }
         assert(!memcmp(l->pixels,r->pixels,span));
     }
     // A single extended attachment also accepts pre-SM2 shading. It must
@@ -156,5 +170,8 @@ static void test_float_outputs(void)
     for (unsigned f=RS8_A2B10G10R10; f<RS8_FLOAT_END; ++f)
         for (unsigned m=0; m<5; ++m)
             for (unsigned i=0; i<4; ++i) float_outputs(i & 1, i & 2, f, m);
+    for (unsigned m=5; m<=7; ++m)
+        for (unsigned i=0; i<4; ++i) float_outputs(i & 1, i & 2, RS8_R32F, m);
+    puts("RS-GPU R32F + sRGB: slots 1-3, X8/A8, linear blend, masks and replay OK");
     puts("RS-GPU packed 565, UNORM10/16 and FP16/32 outputs: D16 and D24S8, sparse and mixed-width MRT, masks, saturation, blend and replay OK");
 }

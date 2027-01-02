@@ -490,6 +490,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->d24fs8_ms = primary->d24fs8_ms;
         owner->two_sided = primary->two_sided;
         owner->srgb = primary->srgb;
+        owner->mrt_srgb = owner->srgb && owner->mrt && owner->fp_targets && primary->registers &&
+                          nd2_features9(primary->registers[ND2_GPU_FEATURES9 / 4], ND2_MRT_SRGB);
         owner->argb = primary->argb;
         owner->alpha_target = window_argb9(adapter, d->lpDDS);
         owner->alpha_blend = primary->alpha_blend;

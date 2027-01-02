@@ -253,6 +253,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /bumpvol    符号付き UV 5 形式の奥行き方向の補間を頂点・ピクセルシェーダーで照合（DDI 9 版 0.8.160、ソフトウェア頂点処理は /bumpvolsw）\n"
                          "A:\\RSDX9.EXE /normvs     頂点シェーダーで正規化7形式の点・線形フィルタを照合（DDI 9 版 0.8.111、ソフトウェア頂点処理は /normvssw）\n"
                          "A:\\RSDX9.EXE /unormrt    10・16ビット正規化形式への同時描画、拡大と塗りつぶしを照合（DDI 9 版 0.8.110、ソフトウェア頂点処理は /unormrtsw）\n"
+                         "A:\\RSDX9.EXE /mrtgamma   8 ビット RGB と R32F を 4 つの描画先で入れ替え、sRGB 変換を照合（DDI 9 版 0.8.181、ソフトウェア頂点処理は /mrtgammasw）\n"
                          "A:\\RSDX9.EXE /xrgb       XRGB と ARGB 間の部分転送、拡大と透明度を照合（DDI 9 版 0.8.109、ソフトウェア頂点処理は /xrgbsw）\n"
                          "A:\\RSDX9.EXE /timestamp  描画完了時刻、周波数、計測区間を照合（DDI 9 版 0.8.107、ソフトウェア頂点処理は /timestampsw）\n"
                          "A:\\RSDX9.EXE /event     シーンの内外で描画完了を確認し、分割応答も検査\n"

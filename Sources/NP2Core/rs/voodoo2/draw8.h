@@ -1477,10 +1477,12 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         q.style.blend |= equation;
     }
     if (alpha) q.style.blend |= RS8_DEST_ALPHA;
-    if (srgb) q.style.blend |= RS8_POST_SRGB;
+    // The packet describes a single render state. RT0 can be linear
+    // while an X8/A8 target in another slot still needs conversion.
+    if (srgb && (!fp || !state9.formats[0])) q.style.blend |= RS8_POST_SRGB;
     if (multi) {
         if ((narrow && !state9.targets.z) ||
-            !rs8_multiple(&attachments, d, &q, &state9.targets, packed && !narrow, fp ? state9.formats : NULL) ||
+            !rs8_multiple(&attachments, d, &q, &state9.targets, packed && !narrow, fp ? state9.formats : NULL, srgb) ||
             !!attachments.mask != extra || (alpha && !attachments.first.format && q.version != RS8_VERSION_XRGB))
             return ND2_INVALID;
         r.multiple = &attachments;

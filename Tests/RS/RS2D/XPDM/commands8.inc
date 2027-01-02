@@ -889,6 +889,24 @@ static BOOL texture_ok(Frame *f)
 #endif
 }
 
+#ifdef RS_XPDM_MRT_SRGB
+// D3DRS_SRGBWRITEENABLE is one render state, but only X8/A8 targets
+// can consume it. Older hosts reject the bit with an extended RT0.
+static BOOL write_srgb8(const Frame *f, BOOL multi)
+{
+    if (!f->srgb_write || f->target.rgb565) return FALSE;
+    if (!f->fp_target) return TRUE;
+    if (multi && f->mrt_srgb) {
+        for (unsigned i = 0; i < RS8_TARGET_COUNT - 1; ++i)
+            if (f->targets.extra[i].pitch && !f->formats[i+1]) return TRUE;
+    }
+    return FALSE;
+}
+#elif defined(RS_XPDM_GPU)
+// Preserve the DDI 8 path, including its packet layout and state tests.
+#define write_srgb8(f, multi) ((f)->srgb_write && !(f)->target.rgb565 && !(f)->fp_target)
+#endif
+
 static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD start, DWORD indices, DWORD step)
 {
     if (!vp || !vp->v || !vp->stride) return FALSE;
@@ -1068,7 +1086,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     if (!prepare_target8(f, FALSE)) return FALSE;
     if (alpha_target8(f)) op |= RS8_ARGB;
     if (fp) op |= RS8_FLOAT_TARGETS;
-    if (f->srgb_write && !f->target.rgb565 && !f->fp_target) op |= RS8_SRGB_WRITE;
+    if (write_srgb8(f, multi)) op |= RS8_SRGB_WRITE;
     DWORD channels = f->color_write | (f->blend_op << 4);
     if (alpha_target8(f) && f->separate_alpha && q->style.blend && (f->color_write & 8))
         channels |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
@@ -1523,7 +1541,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 if (f->fp_bound) clear_op |= RS8_FLOAT_TARGETS;
                 q->clear_targets = address8(&f->targets);
             }
-            if (f->srgb_write && !f->target.rgb565 && !f->fp_target && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
+            if (write_srgb8(f, f->extra_bound) && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
             if ((q->clear & 4) && !stencil_bits8(f->packed_depth)) return FALSE;
             if (f->packed_depth) {
                 clear_op |= depth_op8(f->packed_depth);

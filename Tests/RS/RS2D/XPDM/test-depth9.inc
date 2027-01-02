@@ -147,9 +147,9 @@ static void check_mrt9(ND2 *d)
         // Inspect the pre-flip descriptor before dispatch as well.
         RS8Multiple9 view;
         d->swap = (ND2Swap){t.extra[2].base, ND2_RASTER_VALID};
-        assert(!rs8_multiple(&view, d, &q, &t, true, NULL));
+        assert(!rs8_multiple(&view, d, &q, &t, true, NULL, false));
         d->swap = (ND2Swap){0};
-        assert(rs8_multiple(&view, d, &q, &t, true, NULL) && view.mask == 7);
+        assert(rs8_multiple(&view, d, &q, &t, true, NULL, false) && view.mask == 7);
         for (unsigned i = 0; i < 10; ++i) {
             RS8Targets9 bad = t;
             RS8ColorTarget9 *p = &bad.extra[2];
@@ -197,6 +197,39 @@ static void check_mrt9(ND2 *d)
             assert(xrgb[pos] == (rs8_pack(rs8_srgb_output(c)) & 0xffffff));
             assert(rs8_float_texel(ram + 2*span + pitch + 8, RS8_R32F).x == c.x);
             assert(((uint32_t *)(ram + 3*span + pitch))[2] == xrgb[pos]);
+            // Swap R32F and XRGB, then move the only encoded target
+            // through every extra slot. RT0 stays in its native heap.
+            // Missing slots must not turn into XRGB targets.
+            const unsigned mixed = op | RS8_SRGB_WRITE | RS8_FLOAT_TARGETS;
+            uint32_t expected = xrgb[pos];
+            assert(expected == 0x6389bc && expected != (q.background & 0xffffff));
+            for (unsigned k = 0; k < RS8_TARGET_COUNT - 1; ++k) {
+                s = (RS8OutputFP9){.targets={.base=start, .pitch=pitch, .z=t.z, .z_pitch=pitch},
+                                  .formats={RS8_R32F}};
+                s.targets.extra[k] = t.extra[k];
+                memcpy(page, (uint8_t *)&s + sizeof s.clip, sizeof s - sizeof s.clip);
+                memset(ram, 0x8d, 5*span);
+                xrgb[pos] = 0x78563412;
+                assert(issue8(d, &q, mixed) == ND2_OK);
+                assert(xrgb[pos] == 0x78563412);
+                assert(rs8_float_texel(ram + pitch + 8, RS8_R32F).x == c.x);
+                for (unsigned i = 0; i < RS8_TARGET_COUNT - 1; ++i) {
+                    uint32_t *p = (uint32_t *)(ram + (i+2)*span + pitch);
+                    uint32_t alpha = (t.extra[i].flags & 16) ? q.background & 0xff000000u : 0;
+                    assert(p[1] == 0x8d8d8d8d && p[7] == 0x8d8d8d8d);
+                    assert(p[2] == (i == k ? (expected | alpha) : 0x8d8d8d8d));
+                }
+                // An old request without the sRGB bit stays linear.
+                assert(issue8(d, &q, mixed & ~RS8_SRGB_WRITE) == ND2_OK);
+                assert((((uint32_t *)(ram + (k+2)*span + pitch))[2] & 0xffffff) ==
+                       (q.background & 0xffffff));
+                s.formats[k+1] = RS8_R32F;
+                s.targets.extra[k].flags = 15;
+                memcpy(page, (uint8_t *)&s + sizeof s.clip, sizeof s - sizeof s.clip);
+                memset(ram, 0x8d, 5*span);
+                assert(issue8(d, &q, mixed) == ND2_INVALID);
+                for (unsigned i = 0; i < 5*span; ++i) assert(ram[i] == 0x8d);
+            }
         }
     }
     puts("RS-GPU MRT: disjoint partial clears, bad descriptors and pending scanout OK");

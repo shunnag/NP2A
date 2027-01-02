@@ -1719,6 +1719,9 @@ static void fp_rectangles(void)
     assert(!nd2_features9(ND2_FEATURE_TAG9 | ND2_OFFSCREEN_565_MS, ND2_GLIDE_EYE_FOG));
     assert(!nd2_features9(0xffffffffu, ND2_GLIDE_EYE_FOG));
     assert(nd2_features9(get(ND2_GPU_FEATURES9), ND2_GLIDE_EYE_FOG));
+    assert(!nd2_features9(ND2_FEATURE_TAG9 | 15u, ND2_MRT_SRGB));
+    assert(!nd2_features9(0xffffffffu, ND2_MRT_SRGB));
+    assert(nd2_features9(get(ND2_GPU_FEATURES9), ND2_MRT_SRGB));
     assert(!nd2_features9(get(ND2_GPU_FEATURES9), ND2_OFFSCREEN_565_MS));
     device.gpu_capacity = 4;
     assert(nd2_features9(get(ND2_GPU_FEATURES9), ND2_OFFSCREEN_565_MS));

@@ -745,14 +745,15 @@ def d3d9_pixels(software):
     bumpcube = [row.replace(bytes.fromhex("403020"), bytes.fromhex("607050")) for row in rows]
     bumpvol = [row.replace(bytes.fromhex("403020"), bytes.fromhex("705060")) for row in rows]
     normvs = [row.replace(bytes.fromhex("403020"), bytes.fromhex("506040")) for row in rows]
+    mrtgamma = [row.replace(bytes.fromhex("403020"), bytes.fromhex("706030")) for row in rows]
     unormrt = [row.replace(bytes.fromhex("403020"), bytes.fromhex("304070")) for row in rows]
     for image, mode in ((rows, {}), (stamped, {"timestamp": True}),
                         (wide, {"index32": True}), (up, {"index32up": True}), (xrgb, {"xrgb": True}),
-                        (unormrt, {"unormrt": True}), (normvs, {"normvs": True}), (chanvs, {"chanvs": True}),
+                        (unormrt, {"unormrt": True}), (mrtgamma, {"mrtgamma": True}), (normvs, {"normvs": True}), (chanvs, {"chanvs": True}),
                         (bumpvs, {"bumpvs": True}), (bumpcube, {"bumpcube": True}),
                         (bumpvol, {"bumpvol": True})):
         check(image, software, **mode)
-        for other in (rows, stamped, wide, up, xrgb, unormrt, normvs, chanvs, bumpvs, bumpcube, bumpvol):
+        for other in (rows, stamped, wide, up, xrgb, unormrt, mrtgamma, normvs, chanvs, bumpvs, bumpcube, bumpvol):
             if image is other:
                 continue
             try:
@@ -1123,7 +1124,7 @@ with TemporaryDirectory() as folder:
                     assert (de or dd or df) and "Incomplete" in str(error)
                 else:
                     assert not (de or dd or df)
-    for mode, ends, draws in (("unormrt", 30, 96), ("normvs", 36, 384), ("chanvs", 36, 528), ("bumpvs", 36, 288),
+    for mode, ends, draws in (("mrtgamma", 48, 72), ("unormrt", 30, 96), ("normvs", 36, 384), ("chanvs", 36, 528), ("bumpvs", 36, 288),
                               ("bumpcube", 42, 1848), ("bumpvol", 48, 408)):
         for renderer in ("metal", "cpu"):
             for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
@@ -2928,6 +2929,12 @@ with TemporaryDirectory() as folder:
     xrgb = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                           "--rsdx9-xrgb", "--rsdx9-sw"])
     assert xrgb.rsdx9_mode == "xrgb" and xrgb.rsdx9_sw and not xrgb.rsdx9_aa
+    missing_fd = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *base_args,
+                                 "--rsdx9-mrtgamma"], capture_output=True, env={**os.environ, "LC_ALL": "C"})
+    assert missing_fd.returncode == 2 and b"--rsdx9-mrtgamma requires --rsdx9-fd" in missing_fd.stderr
+    gamma = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                           "--rsdx9-mrtgamma", "--rsdx9-sw"])
+    assert gamma.rsdx9_mode == "mrtgamma" and gamma.rsdx9_sw and not gamma.rsdx9_aa
     rt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                         "--rsdx9-unormrt", "--rsdx9-sw"])
     cv = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
@@ -3665,6 +3672,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-bumpvol", "--rsdx9-bumpcube"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-bumpcube", "--rsdx9-bumpvs"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-bumpvs", "--rsdx9-chanvs"], b"without other Direct3D 9 scenes"),
+        (["--rsdx9-mrtgamma", "--rsdx9-fpmrt"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-unormrt", "--rsdx9-normvs"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-unormrt", "--rsdx9-unorm"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-index32", "--rsdx9-xrgb"], b"without other Direct3D 9 scenes"),

@@ -24,7 +24,7 @@ static bool rs8_alpha_equation(unsigned equation)
 // Primary integer colour and Z live in the board planes until STORE.
 // Extended outputs stay at their original precision in local memory.
 static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, const RS8Targets9 *t,
-                         bool packed, const unsigned *formats)
+                         bool packed, const unsigned *formats, bool srgb)
 {
     unsigned w, h;
     unsigned rows = rs8_surface_rows(nd2_layout(q->width, q->height));
@@ -33,6 +33,7 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
         (!t->z && (packed || t->z_pitch))) return false;
     unsigned bytes = wide ? 4 : 2, code = wide ? XPDM_XRGB : XPDM_565;
     unsigned start[RS8_TARGET_COUNT + 1], end[RS8_TARGET_COUNT + 1], n = 0;
+    bool encoded = !formats || !formats[0];
     *m = (RS8Multiple9){0};
     for (unsigned i = 0; i <= RS8_TARGET_COUNT; ++i) {
         bool z = i == 1;
@@ -82,12 +83,18 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
                                          alpha && (!wide || p.base < XPDM_HEAP)) ||
             (equation && (!alpha || q->op == RS8_CLEAR || !(q->style.blend & 7) ||
                           !rs8_alpha_equation(equation)))) return false;
-        unsigned blend = (q->style.blend & (7 | RS8_POST_SRGB)) | equation |
+        unsigned blend = (q->style.blend & 7) | equation |
                          ((~flags & (alpha ? 15u : 7u)) << 3) | (alpha ? RS8_DEST_ALPHA : 0);
-        if (format) blend &= ~RS8_POST_SRGB;
+        if (!format) {
+            encoded = true;
+            if (srgb) blend |= RS8_POST_SRGB;
+        }
         m->extra[i - 2] = (RS8Attachment9){(uint8_t *)d->pixels + p.base, p.pitch, blend, format};
         m->mask |= 1u << (i - 2);
     }
+    // A write conversion on a set of exclusively linear outputs
+    // remains an invalid request. An empty slot is not a target.
+    if (srgb && !encoded) return false;
     return formats ? m->extended != 0 : m->mask != 0;
 }
 

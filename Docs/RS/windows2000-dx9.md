@@ -40,9 +40,10 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.180の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.52が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.181の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.53が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で 0.8.156、16 ビット表示で 0.8.157 以降が必要です。
+0.8.181 は、[複数の描画先での sRGB 書き込み](#複数の描画先での-srgb-書き込み)で、先頭の形式によって色が変わる問題を直します。
 0.8.180 は、[矩形の輪郭の合成](windows2000-effects.md#幅1画素の輪郭をmacで合成する)を追加します。
 0.8.179 は、[16 種類の線の合成](windows2000-effects.md#直線の合成をmacで処理する条件)を対応するホストへ送ります。
 0.8.178 は、[描画に使わない引数の参照](windows2000-effects.md#ropで使う引数だけを読む)を防ぎます。
@@ -635,7 +636,8 @@ CPU と Metal は[変換式](../../Sources/NP2Core/rs/voodoo2/unorm8.h)を共有
 
 2D とキューブ、立体画像に対応します。0.8.110 では [2D の描画先](#08110-の-10-ビットと-16-ビットの描画先)にも使えます。
 0.8.165 以降と対応する Mac 版では、2D とキューブで[縮小段を自動生成](#高精度カラーの自動ミップマップ)できます。
-立体画像の自動生成と、この 4 形式の sRGB 変換には対応していません。
+0.8.93 以降と対応する Mac 版では、この 4 形式も [sRGB 読み取り](#追加の-17-形式での-srgb-読み取り)に使えます。sRGB 書き込みの対象外です。
+[Direct3D 9 の仕様](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dusage)では立体画像の縮小段は自動生成できません。
 Windows に通知する形式は従来の一覧の末尾に追加します。
 起動時と形式の照会時に Mac 側の対応を確認します。0.8.72 のドライバと新しい Mac 版、
 0.8.73 のドライバと古い Mac 版では、新形式の照会が `D3DERR_NOTAVAILABLE` となり、
@@ -1065,6 +1067,39 @@ Windows では `A:\RSDX9.EXE /p8` または `/p8sw` を実行します。
 ゲストからは `CheckDeviceFormat` の `D3DUSAGE_QUERY_SRGBREAD` と `D3DUSAGE_QUERY_SRGBWRITE` で確認できます。Windows 2000の9.0cでは9Exの `POSTBLENDSRGBCONVERT` を前提にせず、[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/srgb.inc)が半透明の帯をクリア色に重ね、計算の順序を画素で検査します。例えば8ビット値128は読み込みだけなら55、書き込みだけなら188、両方を通すと128です。
 
 `A:\RSDX9.EXE /srgb` と `/srgbsw` で、頂点処理2通りとCPU・Metalの組み合わせごとに195画面、3,244,032画素が一致しました。通常版の試験には `--rsdx9-srgb` を使います。[CPUとMetal共通の表](../../Sources/NP2Core/rs/voodoo2/srgb8.h)は、256階調と丸め境界255個の両側、16ビット入力65,536通りを[倍精度の式と比較](../../Tests/RS/RS2D/XPDM/test-srgb8.inc)します。
+
+#### 複数の描画先での sRGB 書き込み
+
+DDI 9 版 0.8.181 と対応する Mac 版を組み合わせると、
+`D3DRS_SRGBWRITEENABLE` の有効時に X8R8G8B8 と A8R8G8B8 の RGB を
+描画先ごとに変換します。アルファと R32F は線形値を保ちます。
+以前は先頭の形式だけで判定したため、クリア色 `0x59204080` の RGB が
+X8R8G8B8 を先頭にすると `#6389BC`、R32F の後ろに置くと `#204080` になりました。
+新しい組み合わせではどちらも `#6389BC` です。古い Mac 版には従来の命令を送ります。
+
+[Microsoft のガンマ補正の説明](https://learn.microsoft.com/en-us/windows/win32/direct3d9/gamma)は、
+形式別の照会とクリア時の変換を定める一方、複数出力については先頭のみと記しています。
+追加の描画先にも変換を適用するのは RS の互換性上の選択です。
+従来からある [8 ビット同士の試験](../../Tests/RS/RS2D/XPDM/test-depth9.inc)と、
+DXVK が[クリア時](https://github.com/doitsujin/dxvk/blob/d416e9cab32d2a3d39c5431441b786786bece6d0/src/d3d9/d3d9_device.cpp#L2064-L2068)と[描画時](https://github.com/doitsujin/dxvk/blob/d416e9cab32d2a3d39c5431441b786786bece6d0/src/d3d9/d3d9_device.cpp#L6797-L6801)に
+各出力のビューを同じ設定で選ぶ実装を参考にしました。実機 GPU との比較は未実施です。
+
+[専用試験](../../Guest/Windows2000/Voodoo2/d3d9/mrtgamma.inc)は
+`A:\RSDX9.EXE /mrtgamma` と `/mrtgammasw` です。通常版の自動試験では
+`--rsdx9-fd 16100 --rsdx9-mrtgamma` に、ソフトウェア頂点処理なら `--rsdx9-sw` を加えます。
+X8R8G8B8、A8R8G8B8、R32F 2 枚を 4 通りに並べ、変換の有無を切り替えます。
+64 × 64 画素の上半分をクリア色のまま残し、下半分にピクセルシェーダーで
+RGBA = (0.25, 0.5, 0.75, 0.5) を書き込みます。
+
+[通常版の 4 通りの試験](build24.md#画面外の描画とテクスチャの切り替え)では、
+1 回につき 96 枚の 64 × 64 画素と、通常描画 24 枚の 128 × 128 画素を照合しました。
+変換時の A8R8G8B8 は上半分が `0x596389BC`、下半分が `0x8089BCE1` です。
+R32F は変換の有無を問わず、それぞれ `0x3E008081`、`0x3E800000` でした。
+
+Mac 側だけを [1d2d0860](https://github.com/shunnag/NP2A/commit/1d2d0860c5c0f81686f27d3bf9e5b6c5b9a80169) に戻した場合と、
+ドライバだけを 0.8.176 に戻した場合は、ともに 640 × 480、32 ビットの試験で差を検出しました。
+表示された `(128, 64)` は試験内の識別値で、sRGB 有効時の 3 枚目の左上を表します。
+R32F 2 枚に続く X8R8G8B8 で、期待した `#6389BC` に対して `#204080` を読み取りました。
 
 #### 追加の 17 形式での sRGB 読み取り
 
