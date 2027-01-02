@@ -1,4 +1,4 @@
-N98 11  PC-9800 DOS 検証プログラム
+N98 12  PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -71,9 +71,11 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
       緑・輝度各 16 ワードを通した先頭からの番号と値を示します。
   /B  第 8 版から。/C と同じ条件で /C に加えて GDC から EGC への
       転送を観察します。/E と同じ範囲も復元します。設定は残ります。
-      BUS は最初の結果と、続けて CPU で書いた 5 ワードです。
-      NP2A では後続の 4 番目が 00F0。青と違うときは赤、緑、輝度を
-      p01、p02、p03 として追加します。違う値でも検査は続行します。
+      第 12 版の BUS は 68 画素と 84 画素の結果を / で区切ります。
+      各組は最初の結果と、続けて CPU で書いた 5 または 6 ワード。
+      NP2A では後続の 4 番目と 5 番目がそれぞれ 00F0 です。
+      青と違う面は p01 赤、p02 緑、p03 輝度として追加します。
+      実機で違う値が出ても検査は続行します。
       表示が流れる場合は未使用の名前を選び、出力を保存してください。
   /X  /G に加えて uPD72020 の WMASK を検査します。実機は対応機種
       に限ります。最後に書き込み保護を解除し、通常の形式に戻します。
@@ -138,8 +140,9 @@ and changes EGC registers. The output shows blue. On a mismatch,
 word is the first differing index across B, R, G, I (16 words each).
 /B includes /C and requires the same hardware and starting state.
 It also uses and restores the /E region. EGC settings persist.
-BUS shows the initial result followed by five CPU writes. It reports
-differences from blue as p01, p02 and p03 for red, green and intensity.
+BUS separates the 68- and 84-pixel trials with a slash. Each group
+shows the first result followed by five or six CPU writes. Planes
+that differ from blue are p01 red, p02 green and p03 intensity.
 Use redirection to a new file for long output. BUS is observational.
 /X also changes the uPD72020 write mask. Display settings may persist.
 Times are hexadecimal 307200 Hz ARTIC ticks. See the full guide at

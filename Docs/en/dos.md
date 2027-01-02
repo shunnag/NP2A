@@ -57,7 +57,7 @@ Guest numbers are hexadecimal. Divide `t` by 307,200 for seconds. The 24-bit ART
 | DDA | The partial line and following dot give `030000F00008`. The next word is `7ED9` at 2.5 MHz or `7F29` at 5 MHz, with masks `0010` then `0020`. Replacing the pending list gives `FFFF0000`. |
 | CHG | The four mode reads give `gate=06`. In blue, red, green and intensity order the TDW words are `C35AB1B10303F0F0` and the RMW words are `425AC35A431AC2DA`. |
 | EGC | NP2A shows the blue plane without prefetch (`first=C35A`), two rows with prefetch (`rows=694B2ACFBD4413F8`) and the swapped start offsets (`ctrl=2D5A3CA7`). The first mismatch gives `word` (00–3F across blue, red, green and intensity, 16 words each), `got` and `want`. [Hardware report and procedure](../upstream-reports/24-gdc-figures.md#cpu-word-transfers) |
-| BUS | Each row shows the first word followed by five CPU writes. The fourth follow-up word is `00F0` in NP2A. The program appends red `p01`, green `p02` or intensity `p03` only where they differ from blue. The DOS program reports these words without grading them. [Procedure and limits](../upstream-reports/24-gdc-figures.md#observing-gdc-writes-in-extended-mode) |
+| BUS | In N98 12, `/` separates the 68- and 84-pixel trials. Each group starts with the first word followed by five or six CPU writes. Red `p01`, green `p02` and intensity `p03` appear only when they differ from blue. DOS reports the raw words without grading them. [Procedure and limits](../upstream-reports/24-gdc-figures.md#observing-gdc-writes-in-extended-mode) |
 
 N98 4 adds [fixed-disk BIOS checks](../upstream-reports/26-fixed-disk.md) with `/D`. The buffers start at physical 4 KiB boundaries. The program compares the two reads and checks that VERIFY leaves memory alone. A sample line is `HDD DA=80 B+C+HS=02000EB50811 R+V=OK END=78`. Real boards may return different error codes. The out-of-range test checks carry.
 
@@ -98,7 +98,7 @@ Both N98 (since version 10) and G98 (since version 4) [read 005Eh, 005Ch and 005
 
 ## Compare observations from a PC-98 with NP2A
 
-Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /V > VR.TXT`, `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 10 or 11 for `/V`, 9 through 11 for `/H` and 8 through 11 for `/B`. You can combine groups in one run. Copy the original file to the Mac and run the matching command from the repository with Python 3.
+Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /V > VR.TXT`, `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 10 through 12 for `/V`, 9 through 12 for `/H` and 8 through 12 for `/B`. You can combine groups in one run. Copy the original file to the Mac and run the matching command from the repository with Python 3.
 
 ```sh
 Scripts/test-core-dos --read-n98 VR.TXT
@@ -108,7 +108,7 @@ Scripts/test-core-dos --read-n98 BUS.TXT
 
 - VR reports decimal ticks and milliseconds, including timing overhead. `time/RAM` divides each duration by the RAM copy duration for the same word count. Smaller ratios mean less time. The reader omits ratios if the clock is unavailable or a transfer or restoration check failed. No duration or missing count alone causes a failure.
 - Each DGD setting has two independent step estimates in words. `data-step` uses the observed data and `EAD-step` uses the next address. A `?` means the pattern did not identify 20, 40 or 80. The mask is hexadecimal. The decimal `extra` counts changes outside the sampled words, or anywhere in the input for RDAT.
-- BUS shows blue as `p00` and lists any planes that differ. `00F0=4` locates the marker in the fourth of the five subsequent words. This alone cannot establish how many internal transfers occurred.
+- BUS shows blue as `p00` and lists any planes that differ. `00F0=4` locates the marker at the fourth subsequent write. For N98 12, `advance` is the number of words advanced modulo 30, assuming both trials advance by the same whole number of words. Ambiguous data gives `?`.
 - Only the DGD and BUS groups present in the log are compared. A difference from the [NP2A predictions](../ja/display-evidence.md) prints `DIFF` and both values, even after `N98:OK`. Exit status 0 means the observations match and DOS checks passed. Status 1 indicates a difference, a DOS failure or a nonzero VR check or restoration flag. Status 2 indicates an unreadable or incomplete input. A difference does not establish a hardware fault.
 
 ## Reproducing a run on the Mac

@@ -70,6 +70,45 @@ def steps(kind, words, ead):
     return observed or "?", address or "?"
 
 
+def paired_bus(bus_results):
+    """Append the 84-pixel prediction to each original 68-pixel trial."""
+    paired = []
+    for line in bus_results:
+        first = line.split("=")[1][:4]
+        paired.append(line + "/" + first + "FFFF"*4 + "00F0FFFF")
+    return paired
+
+
+def bus_advance(five, six):
+    """Conditional residue, not an absolute count or a timing measurement."""
+    if five[:4] != six[:4]:
+        return None
+    pos = []
+    for period, data in ((5, five), (6, six)):
+        words = [data[i:i+4] for i in range(4, len(data), 4)]
+        if len(words) != period or words.count("00F0") != 1 or words.count("FFFF") != period - 1:
+            return None
+        pos.append(words.index("00F0") + 1)
+    return next(n for n in range(30) if (n + pos[0]) % 5 == 0 and (n + pos[1]) % 6 == 0)
+
+
+def bus_trace(line, label, paired):
+    word = r"[0-9A-F]{24}" + (r"/[0-9A-F]{28}" if paired else "")
+    if not re.fullmatch(re.escape(label) + "=" + word + rf"( p0[123]={word}){{0,3}}", line):
+        raise ValueError(f"invalid {label} row")
+    # N98 prints a secondary plane only when it differs from blue.
+    fields = line.split("=", 1)[1].split()
+    traces = {"p00": fields[0]}
+    prior = "p00"
+    for field in fields[1:]:
+        plane, data = field.split("=")
+        if plane <= prior or data == fields[0]:
+            raise ValueError(f"invalid {label} plane {plane}")
+        traces[plane] = data
+        prior = plane
+    return traces
+
+
 def compare(text, dgd_results, bus_results):
     """Return (DOS failed or observations differ, printable report).
 
@@ -77,10 +116,10 @@ def compare(text, dgd_results, bus_results):
     """
     lines = text.rstrip("\r\n\x1a").splitlines()
     marks = [s for s in lines if s.startswith("N98:")]
-    banner = r"N98:BEGIN  PC-98 DOS ([89]|1[01])  hex ARTIC ticks \(307200 Hz\)"
+    banner = r"N98:BEGIN  PC-98 DOS ([89]|1[012])  hex ARTIC ticks \(307200 Hz\)"
     begin = re.fullmatch(banner, lines[0]) if lines else None
     if not begin or len(marks) != 2 or lines[-1] not in ("N98:OK", "N98:FAIL"):
-        raise ValueError("expected one complete redirected N98 log (versions 8 through 11)")
+        raise ValueError("expected one complete redirected N98 log (versions 8 through 12)")
     version = begin[1]
     sync = [s for s in lines if s.startswith("SYNC ")]
     timing = r"SYNC 54D\.2=(00|04) changes=[0-9A-F]{4} high=[0-9A-F]{4} t=([0-9A-F]{6}|N/A)"
@@ -132,26 +171,22 @@ def compare(text, dgd_results, bus_results):
                 note(f"{label} {bit}", value, want,
                      f"data-step={step} EAD-step={addr} mask={m[3]} extra={int(m[4], 16)}")
     if bus:
-        if len(bus) != len(bus_results):
+        paired = int(version) >= 12
+        expected = paired_bus(bus_results) if paired else bus_results
+        if len(bus) != len(expected):
             raise ValueError("expected all six /B rows")
-        for line, model in zip(bus, bus_results):
+        if paired:
+            report.append("Advance mod 30 assumes the same whole-word count in both trials.")
+        for line, model in zip(bus, expected):
             label, value = model.split("=")
-            if not re.fullmatch(re.escape(label) + r"=[0-9A-F]{24}( p0[123]=[0-9A-F]{24}){0,3}", line):
-                raise ValueError(f"invalid {label} row")
-            # N98 prints a secondary plane only when it differs from blue.
-            fields = line.split("=", 1)[1].split()
-            prior = "p00"
-            traces = [(prior, fields[0])]
-            for field in fields[1:]:
-                plane, data = field.split("=")
-                if plane <= prior or data == fields[0]:
-                    raise ValueError(f"invalid {label} plane {plane}")
-                traces.append((plane, data))
-                prior = plane
-            for plane, data in traces:
-                positions = [str(i) for i in range(1, 6) if data[i*4:i*4+4] == "00F0"]
-                note(f"{label} {plane}", data, value,
-                     f"first={data[:4]} 00F0={','.join(positions) or '-'}")
+            for plane, raw in bus_trace(line, label, paired).items():
+                for period, (data, want) in enumerate(zip(raw.split("/"), value.split("/")), 5):
+                    positions = [str(i) for i in range(1, period+1) if data[i*4:i*4+4] == "00F0"]
+                    name = f"{label} {plane}" + (f" period={period}" if paired else "")
+                    note(name, data, want, f"first={data[:4]} 00F0={','.join(positions) or '-'}")
+                if paired:
+                    n = bus_advance(*raw.split("/"))
+                    report.append(f"  {label} {plane} advance={n if n is not None else '?'}")
     if samples:
         report.append(f"{changed} of {samples} observations differ from NP2A")
     return vr_failed or changed != 0 or lines[-1] != "N98:OK", "\n".join(report)
@@ -175,6 +210,32 @@ def check(dgd_results, bus_results):
     changed, text = read(altered)
     if not changed or "data-step=20 EAD-step=40" not in text or "BUS CPU p02" not in text or text.count("DIFF") != 2:
         raise ValueError("N98 log comparison missed a difference")
+    # Inject every phase, including zero. A five-word wrap alone
+    # aliases 0 and 5. Numbering is one-based from the first CPU write.
+    def pattern(n, period):
+        return "09A0" + "".join("00F0" if (n+i) % period == 0 else "FFFF" for i in range(1, period+1))
+
+    head = start.replace("DOS 9 ", "DOS 12 ")
+    pairs = paired_bus(bus_results)
+    both = "\n".join([head, sync, *pairs, "N98:OK"])
+    for n in range(30):
+        paired = both.replace(pairs[0], "BUS CPU=" + pattern(n, 5) + "/" + pattern(n, 6))
+        changed, text = read(paired)
+        if changed != (n != 1) or f"  BUS CPU p00 advance={n}" not in text.splitlines():
+            raise ValueError(f"paired bus tests missed phase {n}")
+    # Only one of the two periods need differ from blue.
+    extra_planes = "".join(f" p0{i}=" + pattern(n, 5) + "/" + pattern(n, 6)
+                           for i, n in ((1, 6), (2, 7)))
+    varied = both.replace(pairs[0], pairs[0] + extra_planes + " p03=" + "0000"*6 + "/" + "0000"*7)
+    changed, text = read(varied)
+    for plane, want in enumerate(("1", "6", "7", "?")):
+        if not changed or f"  BUS CPU p0{plane} advance={want}" not in text.splitlines():
+            raise ValueError(f"wrong paired result for plane {plane}")
+    for other in ("0000" + pattern(1, 6)[4:], "09A0"+"FFFF"*6, "09A0"+"00F0"*6,
+                  "09A0"+"FFFF"*4+"00F0ABCD"):
+        changed, text = read(both.replace(pairs[0], bus_results[0] + "/" + other))
+        if not changed or "  BUS CPU p00 advance=?" not in text.splitlines():
+            raise ValueError("assigned an advance to ambiguous data")
     head = start.replace("DOS 9 ", "DOS 11 ")
     base = "VR 32K words base RAM toB BtoB fill= 000000 000100 000200 000300 000400"
     checks = "VR check=00 restore=00"
@@ -198,6 +259,9 @@ def check(dgd_results, bus_results):
     if not read(vr.replace("restore=00", "restore=01"))[0]:
         raise ValueError("missed /V restoration failure")
     for invalid in (log.replace("DOS 9 ", "DOS 8 "), log.replace("DOS 9 ", "DOS 12 "),
+                    both.replace("DOS 12 ", "DOS 11 "), both.replace("DOS 12 ", "DOS 13 "),
+                    both.replace(pairs[1], pairs[0]), both.replace(pairs[2], pairs[2][:-1]),
+                    both.replace(pairs[5], ""), both.replace(pairs[4], pairs[4] + " p01=" + pairs[4].split("=")[1]),
                     log + log, log.replace("N98:OK", ""), log.replace(bus_results[4], ""),
                     log.replace("DGD RDAT", "DGD WDAT"), log.replace("007F90", "007F9"),
                     vr.replace("DOS 11 ", "DOS 9 "), vr.replace(checks, ""),

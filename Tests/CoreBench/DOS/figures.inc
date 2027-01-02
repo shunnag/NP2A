@@ -174,9 +174,20 @@ charger:
 	jmp egc_report
 1:	cmpb $0, OFF(do_bus)
 	je 1f
+	/* Do not double the longest IRQ-off interval. At this point
+	 * each finished trial has disabled CG and restored all planes. */
+	movw $OFF(bus_results), %di
+	movw $67, %ax
+	call bus_probe
+	jc 2f
+	popfw
+	pushfw
+	cli
+	movw $OFF(bus_results)+12, %di
+	movw $83, %ax
 	call bus_probe
 	jnc 1f
-	call charge_reset
+2:	call charge_reset
 	popfw
 	cmpb $0, OFF(egc_restore_error)
 	je 2f

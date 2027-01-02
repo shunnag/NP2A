@@ -117,10 +117,19 @@ NP2A gives 0000h for CLEAR and 09A0h otherwise. After a single 16-pixel
 write the remaining 52 pixels take three full words and four bits of
 the fourth. The five follow-up words are FFFF FFFF FFFF 00F0 FFFF.
 Four independent writes instead would leave only the first word
-partial. The position repeats every five writes. Record the initial
-word too. The DOS program reports all six observations without grading
-them. The host runner checks NP2A's predictions. A physical result for
-this exact sequence is still needed.
+partial. N98 12 repeats the test with 84 pixels and six subsequent
+writes. A slash separates both sets of words. In NP2A the marker now
+lands at position five. DOS reports the raw results without grading them.
+
+For a period of p words, a marker at position i (counting from 1)
+means the initial operation advanced by −i modulo p. Assuming the same
+whole-word advance in both runs, periods five and six distinguish 0
+from 5, but 0 and 30 remain indistinguishable. Keep both raw strings
+in case the advance depends on the programmed length. The reader
+reports `?` for inconsistent first words or an unexpected tail.
+
+In NP2A, substituting 0 through 31 CPU writes for the control gave the
+expected residue in all 32 trials. A physical result is still needed.
 
 ## EGC selection
 

@@ -3,9 +3,14 @@
  * may give other answers. Keep the raw words in that case.
  * The caller waits for the slave, verifies FF2 and disables IRQs. */
 bus_probe:
+	/* AX = transfer length minus one. DI selects the half of each pair. */
 	pushw %es
-	movw $0, OFF(bus_case)
-	movw $OFF(bus_results), %di
+	movw %ax, OFF(bus_length)
+	movw $12, OFF(bus_bytes)
+	cmpw $67, %ax
+	je 1f
+	movw $14, OFF(bus_bytes)
+1:	movw $0, OFF(bus_case)
 bus_next:
 	pushw %di
 	call egc_prepare
@@ -13,7 +18,7 @@ bus_next:
 	xorw %ax, %ax
 	outw %ax, %dx
 	movw $0x04ae, %dx
-	movw $67, %ax		/* Four full words plus four pixels. */
+	movw OFF(bus_length), %ax
 	outw %ax, %dx
 	movw OFF(bus_case), %bx
 	testw %bx, %bx
@@ -33,14 +38,17 @@ bus_next:
 	jc bus_finish
 bus_tail:
 	/* No register changes or VRAM reads between the GDC operation
-	 * and these five aligned words. Observe the partial word. */
+	 * and the aligned writes. Expect one partial word per period. */
 	movw $0xffff, %ax
 	movw %ax, %es:0x7e02
 	movw %ax, %es:0x7e04
 	movw %ax, %es:0x7e06
 	movw %ax, %es:0x7e08
 	movw %ax, %es:0x7e0a
-	clc
+	cmpw $83, OFF(bus_length)
+	jne 1f
+	movw %ax, %es:0x7e0c
+1:	clc
 bus_finish:
 	pushfw
 	call egc_finish
@@ -53,9 +61,15 @@ bus_finish:
 	popw %es
 	movw $OFF(egc_got), %si
 	movw $4, %bx
-1:	movw $6, %cx
+1:	movw OFF(bus_bytes), %cx
+	shrw $1, %cx
 	rep movsw
-	addw $20, %si
+	addw $32, %si
+	subw OFF(bus_bytes), %si
+	/* Store 6+7 words per plane so that both observations fit on
+	 * the same 80-column row when all four planes agree. */
+	addw $26, %di
+	subw OFF(bus_bytes), %di
 	decw %bx
 	jnz 1b
 	addw $2, OFF(bus_case)
@@ -90,12 +104,12 @@ bus_row:
 	movw $1, %bp
 1:	pushw %di
 	pushw %si
-	movw $6, %cx
+	movw $13, %cx
 	repe cmpsw
 	popw %si
 	popw %di
 	jne 3f
-	addw $12, %si
+	addw $26, %si
 	jmp 2f
 3:	say bus_plane
 	movw %bp, %ax
@@ -114,6 +128,10 @@ bus_row:
 
 bus_words:
 	movw $6, %cx
+	call bus_part
+	say bus_separator
+	movw $7, %cx
+bus_part:
 1:	lodsw
 	call hex_word
 	loop 1b
@@ -139,6 +157,7 @@ bus_names:
 	.word OFF(bus_cpu),OFF(bus_fig),OFF(bus_replace)
 	.word OFF(bus_xor),OFF(bus_clear),OFF(bus_set)
 bus_label: .ascii "BUS $"
+bus_separator: .ascii "/$"
 bus_cpu: .ascii "CPU=$"
 bus_fig: .ascii "FIG=$"
 bus_replace: .ascii "REP=$"
@@ -150,4 +169,6 @@ bus_equals: .ascii "=$"
 do_bus: .byte 0
 .balign 2
 bus_case: .word 0
-bus_results: .space 6*4*12
+bus_bytes: .word 0
+bus_length: .word 0
+bus_results: .space 6*4*(12+14)

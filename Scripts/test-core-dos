@@ -424,8 +424,9 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
             ok &= ("CHG gate=06" in r.stdout) == (any(k in args.upper() for k in "CB") and not unsupported)
             probes = [line for line in r.stdout.splitlines() if line.startswith("DGD ")]
             ok &= probes == (dgd_results(clock) if "H" in args.upper() else [])
-            buses = [line for line in r.stdout.splitlines() if line.startswith("BUS ")]
-            ok &= buses == (BUS_RESULTS if "B" in args.upper() and not unsupported else [])
+            buses = [line for line in r.stdout.splitlines() if line.startswith("BUS")]
+            expected_bus = OBSERVE["paired_bus"](BUS_RESULTS)
+            ok &= buses == (expected_bus if "B" in args.upper() and not unsupported else [])
             ok &= ("EGC first=" in r.stdout) == ("E" in args.upper() and not unsupported)
             if "EGC first=" in r.stdout:
                 ok &= r.stdout.count(EGC_RESULT) == 1
@@ -451,7 +452,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
         return
     expected = [
-        "N98:BEGIN  PC-98 DOS 11 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "N98:BEGIN  PC-98 DOS 12 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
         "ALU product=FFFEA070 DAA+DAS=3458 PUSH SP delta=" + ("0002" if cpu == "v30" else "0000"),
         shift_line,
         "SEEK 16 cross-tag + EOF=OK",
