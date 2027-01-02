@@ -110,6 +110,7 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0225](0225-i286-shift-cycles.patch) | rev108β8 | C0、C1、D2、D3 の実行時間に加える回数。V30 も共通経路を使う場合に注意 | `i286c/v30patch.c` `i286c/i286c_sf.mcr` | `test-core-devices` |
 | [0227](0227-gdc-vsync-irq-edge.patch) | rev108β8 | `GDC_VSYNC_IRQ_ON_FALL` と実行中の切り替え。再許可とパルス内での復元を含める | `io/gdc.h` `io/gdc.c` | `test-core-devices` |
 | [0228](0228-gdc-restore-clock.patch) | rev108β8 | SYNC 変更中の保存・復元で走査中のクロックを保つ | `io/gdc.h` `statsave.c` `pccore.c` | `test-core-devices` |
+| [0229](0229-gdc-raster-edge.patch) | rev108β8 | 同期の境界と同じクロックでの読み取り。フレームイベントの有無と VH を区別 | `nevent.c` `i386c/ia32/instructions/data_trans.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -169,7 +170,7 @@ Scripts/review-np21w --simulate 0156
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156
 Scripts/review-np21w --simulate 0166 0167 0168 0169 0170 0171
 Scripts/review-np21w --simulate 0163 0227
-Scripts/review-np21w --simulate 0163 0164 0227 0228
+Scripts/review-np21w --simulate 0163 0164 0227 0228 0229
 Scripts/review-np21w --simulate 0224 0225
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156 0166 0167 0168 0169 0170 0171 0172 0173 0174 0175 0176 0177
 Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195 0196 0197 0198 0199 0200 0201 0208 0209 0210 0211 0212 0213 0214 0215 0216 0217 0218 0219 0220 0221 0222 0223
@@ -229,6 +230,12 @@ NP2A の `VSIRQEND` は実行中に変更できるため、取り込み時はそ
 0164 を外す場合は [0228](../../Docs/upstream-reports/33-gdc-restore-clock.md) の復元条件を再確認します。
 rev108β8 でも `statsave.c` で I/O を再接続し、`io/gdc.c` の `gdc_bind` がクロックを計算します。
 イベントの分け方が異なるため、まず同じ表示幅変更で保存前後の水平帰線を比較します。
+
+[0229](../../Docs/upstream-reports/34-gdc-raster-edge.md) は、コールバックを呼ぶ前の IN 命令でも、
+呼んだ後の同じクロックと同じ値を返すための変更です。
+rev108β8 の `gdc_getvsyncstatus` はイベントの時刻を過ぎた場合に補正します。
+取り込み時は、時刻が等しい場合と1クロック過ぎた場合を別々に試し、
+イベントがない場合の戻り値 `-1` と区別します。
 
 最後に別の統合作業ツリーで重複だけを外し、残す機能の差分を作り直します。
 [廃止手順](README.md#上流更新と廃止) に従い、番号を再利用せず、取り込み先のコミットと試験結果を記録します。

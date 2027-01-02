@@ -145,6 +145,7 @@ Scripts/patch-upstream --check
 | [0226](0226-gdc-sync-pitch.patch) | — | [行幅の再設定](../../Docs/upstream-reports/27-gdc-reset-pitch.md#active-width-and-pitch)。PITCH が 96 のときに SYNC の第2引数へ 38 を書き、同じ再設定を繰り返しても 40 に戻ることを確認。RESET の検査には 0208、文字側の再描画には 0212 を使用。 |
 | [0227](0227-gdc-vsync-irq-edge.patch) | 0163 | [実機調査と同じ VSIRRCHK](../../Docs/ja/display-evidence.md#同じプログラムによる修正前後の比較) で両方の位置を比較。同期中に割り込みを再許可して保存・復元し、設定変更で要求が重複しないことを確認。 |
 | [0228](0228-gdc-restore-clock.patch) | — | ビルドには 0163・0164 の走査カウンタが必要。[表示幅の変更中に保存した場合](../../Docs/ja/display-evidence.md#表示幅の変更中に保存した場合)。両ポートの帰線と次の画面の幅、行数、旧形式からの再計算を確認。 |
+| [0229](0229-gdc-raster-edge.patch) | 0163 0164 | [帰線境界の読み取り](../../Docs/upstream-reports/34-gdc-raster-edge.md)。60h と A0h でイベントの処理前後の同じクロックを比較。VH、前余白 0、次のイベントがない場合も確認。 |
 
 ## タイマ・クロック
 
