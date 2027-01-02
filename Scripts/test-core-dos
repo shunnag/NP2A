@@ -258,7 +258,7 @@ def run_display(exe, directory, source, cpu, bus, chip, clock, multiplier,
     memory, rgb = frames[2 + (clock == "5") if wide else int(areas)]
     sums = "".join(f"{word:04X}" for word in card["signatures"](memory))
     ready = "G98:READY 32K" if wide else "G98:READY"
-    required = ("G98:BEGIN  PC-98 DOS 3 ", ready, f"B/R/G sums={sums} diff bytes=0000", "G98:OK", "N98:DONE")
+    required = ("G98:BEGIN  PC-98 DOS 4 ", ready, f"B/R/G sums={sums} diff bytes=0000", "G98:OK", "N98:DONE")
     labels = ("CPU bitmap load", "GDC shapes+wait") if areas else ("CPU software", "GDC FIGD+wait")
     ticks = [m[1] for label in labels
              if (m := re.search("^" + re.escape(label) + r" t=([0-9A-F]{6})$", r.stdout, re.M))]
@@ -329,6 +329,36 @@ def run_text(exe, directory, source, cpu, bus, chip, clock, multiplier, program,
         result.append(rgb)
     print(r.stdout.splitlines()[0], args, f"TRAM=6000 pixels=256000 phases={count} OK", flush=True)
     return result
+
+
+def run_clock(exe, folder, source, cpu, bus, program):
+    disk = clone(folder, source, bus)
+    install(disk, bus != "fd", program, "", cpu == "v30")
+    before = BENCH["disk_hash"](disk)
+    r = subprocess.run([exe, cpu, folder, disk, bus, "72020", "5", "8"],
+                       stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
+    if (r.returncode or "N98:OK ARTIC overlap carry wrap limit" not in r.stdout or
+            "N98:DONE" not in r.stdout or "N98:BAD" in r.stdout or before != BENCH["disk_hash"](disk)):
+        raise SystemExit(f"{cpu}: ARTIC reader self-test failed\n{r.stdout}")
+
+
+def transfer_times(screen, extended):
+    """The host needs complete timings. Physical machines may lack ARTIC."""
+    rows = [line for line in screen.splitlines() if line.startswith("VR ")]
+    check = "VR check=00 restore=00"
+    if len(rows) != 2 or (not extended and rows[1] != check):
+        raise ValueError("incomplete transfer check or failed restoration")
+    labels = [("VR 32K words base RAM toB BtoB fill", 5)]
+    if extended:
+        labels.append((check + " TDW RMW EGC", 3))
+    ticks = []
+    for (label, count), line in zip(labels, rows):
+        if not re.fullmatch(re.escape(label) + "=( [0-9A-F]{6}){" + str(count) + "}", line):
+            raise ValueError(f"invalid {label} times")
+        ticks.extend(int(s, 16) for s in line.rsplit("=", 1)[1].split())
+    if not all(ticks[1:]):
+        raise ValueError("missing ARTIC measurements")
+    return " ".join(f"{k}={v}" for k, v in zip(("base", "RAM", "toB", "BtoB", "fill", "TDW", "RMW", "EGC"), ticks))
 
 
 def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, collision=False, readonly=None,
@@ -403,6 +433,14 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
                                  ("WDAT R/X/C/S=", "GXLHCB"), ("DDA dots=", "L"),
                                  ("WMASK word+line=", "X")]:
                 ok &= (label in r.stdout) == any(k in args.upper() for k in flags)
+        if invalid or "V" not in args.upper() or unsupported:
+            ok &= "VR " not in r.stdout
+        else:
+            try:
+                times = transfer_times(r.stdout, "E" in args.upper())
+            except ValueError as e:
+                raise SystemExit(f"{bus} {cpu} {args!r}: {e}\n{r.stdout}") from e
+            print(r.stdout.splitlines()[0], args, times, flush=True)
         if not ok or before != BENCH["disk_hash"](disk):
             raise SystemExit(f"{bus} {cpu} {args!r}: unexpected output or disk change\n{r.stdout}")
         return
@@ -413,7 +451,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
         return
     expected = [
-        "N98:BEGIN  PC-98 DOS 9 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "N98:BEGIN  PC-98 DOS 10 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
         "ALU product=FFFEA070 DAA+DAS=3458 PUSH SP delta=" + ("0002" if cpu == "v30" else "0000"),
         shift_line,
         "SEEK 16 cross-tag + EOF=OK",
@@ -485,7 +523,7 @@ def main():
     kind.add_argument("--blitperf", type=Path, metavar="ZIP",
                       help="run the September 2025 ReC98 xfade386 and wide386 with --freedos")
     kind.add_argument("--read-n98", type=Path, metavar="FILE",
-                      help="compare /H or /B output from N98 8 or 9 with NP2A without running DOS")
+                      help="compare /H or /B output from N98 8, 9 or 10 with NP2A without running DOS")
     p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
     p.add_argument("--capture-cursor", type=Path, help="save the verified T98 underline frame as a PNG")
     p.add_argument("--capture-pitch", type=Path, help="save the verified G98 or T98 pitch frame as a PNG")
@@ -562,6 +600,7 @@ def main():
         name = "G98"
     else:
         program = BENCH["assemble_text"](DOS / "n98.S")
+        clock_test = BENCH["assemble_text"](DOS / "clock-test.S")
         check_egc_vectors(program)
         runpy.run_path(str(DOS / "observe.py"))["check"](dgd_results, BUS_RESULTS)
         runpy.run_path(str(DOS / "blitperf.py"))["check"]()
@@ -655,9 +694,17 @@ def main():
             print(f"{12 * len(media) * len(multipliers)} G98 configurations x 3 charts and "
                   f"{3 * len(checks)} option checks OK. Guest times are decimal ARTIC ticks.")
             return
+        bus = next(iter(media))
+        for cpu in ("ia32", "i286", "v30"):
+            with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                run_clock(exe, Path(folder), media[bus], cpu, bus, clock_test)
+        print("ARTIC overlap, carry, 24-bit wrap and retry limit OK on three CPU paths")
         for cpu, bus, chip, clock, multiplier in cases:
             with tempfile.TemporaryDirectory(dir=tmp) as folder:
                 run(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier, program)
+            with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                run(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier,
+                    program, readonly="/V /E" if cpu == "ia32" else "/V")
             # Keep all four DGD pairs in the text buffer along with /L.
             with tempfile.TemporaryDirectory(dir=tmp) as folder:
                 run(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier,
@@ -687,10 +734,10 @@ def main():
         # file. Exercise the historical /F independently of the new /P.
         bus = next(iter(media))
         for cpu in ("ia32", "i286", "v30"):
-            for args in ["", "/g", "/X", "/l", "/h", "/c", "/e", "/b", "/E /C", "/W /H /E /B /?"] + (["/F", "/p"] if cpu == "ia32" else []):
+            for args in ["", "/g", "/X", "/l", "/h", "/c", "/e", "/b", "/E /C", "/v", "/e /v", "/W /H /E /B /V /?"] + (["/F", "/p"] if cpu == "ia32" else []):
                 with tempfile.TemporaryDirectory(dir=tmp) as folder:
                     run(exe, Path(folder), media[bus], cpu, bus, "72020", "5", 8, program, readonly=args)
-        print(f"{bus}: 32 option checks left the entire test disk unchanged")
+        print(f"{bus}: 38 option checks left the entire test disk unchanged")
     print(f"{12 * len(media) * len(multipliers)} DOS configurations OK. Guest times are decimal ARTIC ticks.")
 
 

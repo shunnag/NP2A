@@ -26,21 +26,26 @@ newline:
 	say crlf
 	ret
 
-/* Read the 24-bit ARTIC as high 16, low 8, high 16. Bound retries on
- * systems without the counter. No changes to the PIT or interrupt vectors. */
+/* PC-9800 Technical Data Book HARDWARE, p. 89. Both ARTIC ports
+ * are word reads. Bits 8..15 overlap. Retry a carry or inconsistent
+ * overlap, but always return even if the timer is missing. */
+#ifndef ARTIC_READ
+#define ARTIC_READ(port) inw port, %ax
+#endif
 ticks:
 	pushw %cx
 	pushw %bx
 	movw $16, %cx
-1:	inw $0x5e, %ax
+1:	ARTIC_READ($0x5e)
 	movw %ax, %dx
-	inb $0x5c, %al
-	movb %al, %bl
-	inw $0x5e, %ax
+	ARTIC_READ($0x5c)
+	movw %ax, %bx
+	ARTIC_READ($0x5e)
 	cmpw %dx, %ax
+	jne 4f
+	cmpb %bh, %dl
 	je 2f
-	/* Retry on a carry between the two ports. */
-	loop 1b
+4:	loop 1b
 	jmp 3f
 2:	movb %dl, %ah
 	movb %bl, %al

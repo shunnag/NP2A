@@ -160,7 +160,16 @@ charger:
 1:	cmpb $0, OFF(do_egc)
 	je 1f
 	call egc_transfer
-	call charge_reset
+	cmpb $0, OFF(do_vram)
+	je 2f
+	cmpb $0, OFF(egc_restore_error)
+	jne 2f
+	/* CG is off. /V masks interrupts for one block at a time. */
+	popfw
+	call vr_measure
+	pushfw
+	cli
+2:	call charge_reset
 	popfw
 	jmp egc_report
 1:	cmpb $0, OFF(do_bus)
