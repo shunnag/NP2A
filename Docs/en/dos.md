@@ -121,6 +121,22 @@ The runner checks SHA-256 and boots a clean private copy without the resident dr
 
 At 24 kHz the regression check allows one sample between the start and the request and a span above 1% and below 3%. This catches the older full-blanking pulse. Sampling costs vary, and some machines request IRQ2 at the end. Do not apply this test window to those machines or other scan rates.
 
+### Compare EGC and GRCG timings with ReC98
+
+Use the [original ZIP](https://rec98.nmlgc.net/blog/static/2025-09-10-benchmarks.zip?f7f047c9) from
+[the ReC98 article](https://rec98.nmlgc.net/blog/2025-09-10#xfade-res-2025-09-10).
+
+```sh
+Scripts/test-core-dos --freedos /path/to/fd98_2hd.img \
+  --blitperf /path/to/2025-09-10-benchmarks.zip
+```
+
+- The runner verifies the ZIP's SHA-256 and boots `xfade386.exe` and `wide386.exe` on separate, disposable floppy copies. It creates two striped 640 × 400 Pi images for the crossfade. No game assets are required.
+- Both runs use IA-32, μPD72020 at 2.5 MHz, IRQ2 at the start of VSync and default VRAM waits. The CPU clocks are 1.9968 MHz × 8 and 2.4576 MHz × 27. The faster setting uses more draws to keep even the shortest step above one retrace.
+- Each row gives the width, elapsed retraces for four methods and the same counts divided by the number of units in the heading. A unit is one crossfade or 128 wide sprites of height 40 (nominally 5,120 rows). These figures include clipping and page switching. The `HOST` line reports elapsed time on the Mac.
+
+[Hardware results and NP2A measurements (Japanese)](../ja/display-evidence.md#合成と横長転送の所要時間) vary by model. The runner checks completion and table integrity. It does not grade speed or pixel accuracy.
+
 ## Compare the two panels with G98
 
 Start `G98 /V`, `G98 /V2` or `G98 /V3` in standard 80-column text DOS. Press a key when done. `G98 /A`, `G98 /A2` and `G98 /A3` return automatically after a short display. Without arguments G98 only prints usage. All three tests select 640 × 400 digital colour and **overwrite graphics page 0**. G98 returns to text and leaves the new picture, palette and drawing settings in place.

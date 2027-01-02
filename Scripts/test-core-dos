@@ -69,7 +69,7 @@ def check_egc_vectors(program):
         raise ValueError("N98 /E vectors disagree with the pixel copy")
 
 
-def install(disk, hdi, program, arguments, v30=False, collision=False, name=b"N98"):
+def install(disk, hdi, program, arguments, v30=False, collision=False, name=b"N98", pictures=()):
     """Only called on fresh copies of the two exact 20220123 FreeDOS(98) images."""
     # PC-98 HDI header plus one 8 x 17 x 512-byte cylinder before the volume.
     base = 0x12000 if hdi else 0
@@ -110,17 +110,22 @@ def install(disk, hdi, program, arguments, v30=False, collision=False, name=b"N9
             f.write(body)
             struct.pack_into("<I", listing, pos + 28, len(body))
 
-        if name not in (b"N98", b"G98", b"T98", b"VSIRRCHK"):
+        external = name in (b"XFADE386", b"WIDE386")
+        if (len(pictures) != (2 if name == b"XFADE386" else 0) or
+                any(not 0 < len(p) <= cluster for p in pictures) or (external and collision)):
+            raise ValueError("unexpected test picture layout")
+        if not external and name not in (b"N98", b"G98", b"T98", b"VSIRRCHK"):
             raise ValueError("unknown test program")
         replace(b"AUTOEXECBAT", b"@echo off\r\n" + name + b" " + arguments.encode("ascii") +
                 b"\r\nif errorlevel 1 echo N98:BAD\r\necho N98:DONE\r\n")
         # Omit the XMS driver for 8086-compatible boots and clean VSync measurements.
-        if v30 or name == b"VSIRRCHK":
+        if v30 or external or name == b"VSIRRCHK":
             replace(b"FDCONFIGSYS", b"FILES=20\r\nBUFFERS=6\r\n")
         pos = next(i for i in range(0, len(listing), 32) if listing[i] == 0)
         count = (len(program) + cluster - 1) // cluster
-        required = count + int(collision)
-        if pos + 32 * (1 + int(collision)) > len(listing):
+        extras = int(collision) + len(pictures)
+        required = count + extras
+        if pos + 32 * (1 + extras) > len(listing):
             raise ValueError("root directory full")
         free = [c for c in range(2, limit) if not link(c)][:required]
         if not count or len(free) < required:
@@ -130,8 +135,17 @@ def install(disk, hdi, program, arguments, v30=False, collision=False, name=b"N9
             f.seek(data + (c - 2) * cluster)
             f.write(program[i * cluster:(i + 1) * cluster])
         listing[pos:pos+32] = bytes(32)
-        listing[pos:pos+12] = name.ljust(8) + b"COM\x20"
+        listing[pos:pos+12] = name.ljust(8) + (b"EXE\x20" if external else b"COM\x20")
         struct.pack_into("<HHI", listing, pos + 24, 0x5e21, free[0], len(program))
+        for index, picture in enumerate(pictures):
+            c = free[count + index]
+            link(c, 0xffff)
+            f.seek(data + (c - 2) * cluster)
+            f.write(picture)
+            offset = pos + 32 * (1 + index)
+            listing[offset:offset+32] = bytes(32)
+            listing[offset:offset+12] = (b"MS4", b"MS5")[index].ljust(8) + b"PI \x20"
+            struct.pack_into("<HHI", listing, offset + 24, 0x5e21, c, len(picture))
         marker = None
         if collision:
             # A pre-existing name must cause DOS create-new to fail. Verify
@@ -468,6 +482,8 @@ def main():
     kind.add_argument("--text", action="store_true", help="build or exercise the T98 text test instead of N98")
     kind.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
     kind.add_argument("--vsirrchk", type=Path, help="measure both IRQ2 edges using NP21/W VSIRRCHK.COM or VSIRRCHK.zip with --freedos")
+    kind.add_argument("--blitperf", type=Path, metavar="ZIP",
+                      help="run the September 2025 ReC98 xfade386 and wide386 with --freedos")
     kind.add_argument("--read-n98", type=Path, metavar="FILE",
                       help="compare /H or /B output from N98 8 or 9 with NP2A without running DOS")
     p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
@@ -501,6 +517,9 @@ def main():
         media["fd"] = options.freedos.resolve(strict=True)
     if options.freedos_hdi:
         media["hdd"] = media["scsi"] = options.freedos_hdi.resolve(strict=True)
+    if options.blitperf and (not options.freedos or options.freedos_hdi or options.kit
+                             or options.output or options.multiplier):
+        p.error("--blitperf needs --freedos and uses fixed clock settings without --kit or --output")
     if options.vsirrchk and (not options.freedos or options.freedos_hdi or options.kit or options.output):
         p.error("--vsirrchk needs --freedos and does not support --freedos-hdi, --kit or --output")
     if not options.output and not options.kit and not media:
@@ -518,7 +537,13 @@ def main():
     paths = [x.resolve() for x in (*captures, options.output, options.kit) if x]
     if len(paths) != len(set(paths)) or any(x.exists() for x in paths):
         p.error("each output needs a separate new filename")
-    if options.vsirrchk:
+    if options.blitperf:
+        blit = runpy.run_path(str(DOS / "blitperf.py"))
+        try:
+            programs = blit["load"](options.blitperf)
+        except (ValueError, OSError) as e:
+            p.error(str(e))
+    elif options.vsirrchk:
         try:
             program = load_vsirrchk(options.vsirrchk)
         except (ValueError, OSError) as e:
@@ -538,10 +563,12 @@ def main():
         program = BENCH["assemble_text"](DOS / "n98.S")
         check_egc_vectors(program)
         runpy.run_path(str(DOS / "observe.py"))["check"](dgd_results, BUS_RESULTS)
+        runpy.run_path(str(DOS / "blitperf.py"))["check"]()
         if not 0 < len(program) <= 32768:
             raise ValueError("N98.COM must leave room for buffers and the stack")
         name = "N98"
-    print(f"{name}.COM: {len(program)} bytes, SHA-256 {hashlib.sha256(program).hexdigest()}", flush=True)
+    if not options.blitperf:
+        print(f"{name}.COM: {len(program)} bytes, SHA-256 {hashlib.sha256(program).hexdigest()}", flush=True)
     if options.output:
         with options.output.open("xb") as output:
             output.write(program)
@@ -558,6 +585,9 @@ def main():
         (project / "Bench").mkdir()
         shutil.copy2(DOS / "main.c", project / "Bench")
         exe = BENCH["compile_bench"](project, manifest)
+        if options.blitperf:
+            blit["run"](exe, media["fd"], programs, clone, install, BENCH["disk_hash"])
+            return
         if options.vsirrchk:
             # Include V30 like the VX2 runs in the NP21/W survey. No XMS.
             for cpu, chip, clock, multiplier in itertools.product(
