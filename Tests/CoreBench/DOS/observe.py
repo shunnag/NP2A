@@ -29,10 +29,10 @@ def compare(text, dgd_results, bus_results):
     """
     lines = text.rstrip("\r\n\x1a").splitlines()
     marks = [s for s in lines if s.startswith("N98:")]
-    banner = r"N98:BEGIN  PC-98 DOS ([89])  hex ARTIC ticks \(307200 Hz\)"
+    banner = r"N98:BEGIN  PC-98 DOS ([89]|10)  hex ARTIC ticks \(307200 Hz\)"
     begin = re.fullmatch(banner, lines[0]) if lines else None
     if not begin or len(marks) != 2 or lines[-1] not in ("N98:OK", "N98:FAIL"):
-        raise ValueError("expected one complete redirected N98 8 or 9 log")
+        raise ValueError("expected one complete redirected N98 8, 9 or 10 log")
     version = begin[1]
     sync = [s for s in lines if s.startswith("SYNC ")]
     timing = r"SYNC 54D\.2=(00|04) changes=[0-9A-F]{4} high=[0-9A-F]{4} t=([0-9A-F]{6}|N/A)"
@@ -58,8 +58,8 @@ def compare(text, dgd_results, bus_results):
         raise ValueError("no /H or /B observations")
     if dgd:
         expected = dgd_results(clock)
-        if version != "9" or len(dgd) != len(expected):
-            raise ValueError("expected all four /H pairs from N98 9")
+        if version == "8" or len(dgd) != len(expected):
+            raise ValueError("expected all four /H pairs from N98 9 or 10")
         for line, model in zip(dgd, expected):
             label, values = model.split("=")
             kind = label.split()[1]
@@ -111,12 +111,15 @@ def check(dgd_results, bus_results):
     changed, text = read(log + "\x1a")
     if changed or text.count("data-step=40 EAD-step=40") != 8 or text.count("00F0=4") != 6:
         raise ValueError("N98 log comparison lost a sample")
+    if read(log.replace("DOS 9 ", "DOS 10 "))[0]:
+        raise ValueError("N98 10 lost a sample")
     altered = log.replace("81812424", "81814242", 1)
     altered = altered.replace(bus_results[0], bus_results[0] + " p02=" + "0000"*6)
     changed, text = read(altered)
     if not changed or "data-step=20 EAD-step=40" not in text or "BUS CPU p02" not in text or text.count("DIFF") != 2:
         raise ValueError("N98 log comparison missed a difference")
-    for invalid in (log + log, log.replace("N98:OK", ""), log.replace(bus_results[4], ""),
+    for invalid in (log.replace("DOS 9 ", "DOS 8 "), log.replace("DOS 9 ", "DOS 11 "),
+                    log + log, log.replace("N98:OK", ""), log.replace(bus_results[4], ""),
                     log.replace("DGD RDAT", "DGD WDAT"), log.replace("007F90", "007F9")):
         try:
             read(invalid)
