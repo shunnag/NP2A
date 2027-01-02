@@ -166,21 +166,29 @@ static __attribute__((noinline)) RS8Color rs8_blocks(const uint8_t *p, unsigned 
     return a + (b - a) * sy;
 }
 
+// Sampling position precision and vertex-only conversions travel together.
+// Volume slices keep their own interpolation order.
+typedef enum {
+    RS8_TAP_PIXEL, RS8_TAP_PIXEL_5, RS8_TAP_VERTEX, RS8_TAP_VERTEX_CUBE, RS8_TAP_VERTEX_SLICE
+} RS8TapMode;
+
 static inline RS8Color rs8_sample_at(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
-                                     RS8UV uv, unsigned level, bool linear, bool five_bits, bool vertex_normal)
+                                     RS8UV uv, unsigned level, bool linear, RS8TapMode mode)
 {
 #pragma clang fp contract(off)
     int w = (int)(m->width >> level), h = (int)(m->height >> level);
     if (!w) w = 1;
     if (!h) h = 1;
     RS8UV pos = uv * (RS8UV){(float)w, (float)h} - (linear ? 0.5f : 0.f);
-    if (linear && five_bits)
+    if (linear && mode != RS8_TAP_PIXEL)
         pos = (RS8UV){rs8_five_bit_position(pos.x), rs8_five_bit_position(pos.y)};
     int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
     unsigned step = rs8_pixel_bytes(m->format), pitch = rs8_pitch_at(m, level);
     const uint8_t *p = ram + rs8_offset_at(m, level);
     if (rs8_block_bytes(m->format)) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
     unsigned border = rs8_border(stage->u, stage->v);
+    bool vtx = mode == RS8_TAP_VERTEX || mode == RS8_TAP_VERTEX_CUBE;
+    bool vertex_normal = m->format == RS8_CXV8U8 && (vtx || mode == RS8_TAP_VERTEX_SLICE);
     bool srgb = rs8_srgb_sampler(m->format, stage->u, stage->v);
     const uint8_t *table = rs8_index_bytes(m->format)
         ? ram + m->offset[0] + rs8_pitch_at(m, 0) * m->height : NULL;
@@ -189,20 +197,31 @@ static inline RS8Color rs8_sample_at(const uint8_t *ram, const RS8Image *m, cons
     if (!linear) return top;
     int x1 = rs8_wrap(x + 1, w, stage->u), y1 = rs8_wrap(y + 1, h, stage->v);
     float sx = pos.x - (float)x, sy = pos.y - (float)y;
-    top += (rs8_tap(p, table, m->format, pitch, step, x1, y0, border, srgb, vertex_normal) - top) * sx;
+    RS8Color right = rs8_tap(p, table, m->format, pitch, step, x1, y0, border, srgb, vertex_normal);
     RS8Color bottom = rs8_tap(p, table, m->format, pitch, step, x0, y1, border, srgb, vertex_normal);
-    bottom += (rs8_tap(p, table, m->format, pitch, step, x1, y1, border, srgb, vertex_normal) - bottom) * sx;
+    RS8Color corner = rs8_tap(p, table, m->format, pitch, step, x1, y1, border, srgb, vertex_normal);
+    // Windows software VP sums the TEXLDL taps clockwise for a 2D
+    // texture and in row order for a cube. Two lerps round differently.
+    if (vtx && !srgb && (m->format == RS8_8888 || m->format == RS8_X8888)) {
+        RS8Color sum = top * ((1.f - sx) * (1.f - sy));
+        sum += right * (sx * (1.f - sy));
+        corner *= sx * sy;
+        bottom *= (1.f - sx) * sy;
+        return mode == RS8_TAP_VERTEX_CUBE ? (sum + bottom) + corner : (sum + corner) + bottom;
+    }
+    top += (right - top) * sx;
+    bottom += (corner - bottom) * sx;
     return top + (bottom - top) * sy;
 }
 
 static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
                                   RS8UV uv, unsigned level, bool linear)
 {
-    return rs8_sample_at(ram, m, s, uv, level, linear, false, false);
+    return rs8_sample_at(ram, m, s, uv, level, linear, RS8_TAP_PIXEL);
 }
 
 static inline RS8Color rs8_filter_levels(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
-                                         RS8UV uv, RS8Mip p, bool five_bits, bool vertex_normal)
+                                         RS8UV uv, RS8Mip p, RS8TapMode mode)
 {
 #pragma clang fp contract(off)
     // At 2048 repeats of a 4096-wide texture the float texel offset
@@ -211,15 +230,15 @@ static inline RS8Color rs8_filter_levels(const uint8_t *ram, const RS8Image *m, 
     // keeps the integer conversion in range for far larger coordinates.
     if (fabsf(uv.x) >= 2048.f) uv.x = rs8_reduce(uv.x, s->u);
     if (fabsf(uv.y) >= 2048.f) uv.y = rs8_reduce(uv.y, s->v);
-    RS8Color a = rs8_sample_at(ram, m, s, uv, p.level, p.linear, five_bits, vertex_normal);
+    RS8Color a = rs8_sample_at(ram, m, s, uv, p.level, p.linear, mode);
     if (!p.fraction) return a;
-    return a + (rs8_sample_at(ram, m, s, uv, p.level + 1, p.linear, five_bits, vertex_normal) - a) * p.fraction;
+    return a + (rs8_sample_at(ram, m, s, uv, p.level + 1, p.linear, mode) - a) * p.fraction;
 }
 
 static inline RS8Color rs8_filter_mip(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
                                       RS8UV uv, RS8Mip p)
 {
-    return rs8_filter_levels(ram, m, s, uv, p, false, false);
+    return rs8_filter_levels(ram, m, s, uv, p, RS8_TAP_PIXEL);
 }
 
 static inline RS8Color rs8_filter_texture(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
@@ -227,7 +246,8 @@ static inline RS8Color rs8_filter_texture(const uint8_t *ram, const RS8Image *m,
 {
     if (!m->levels) return (RS8Color)0.f;
     RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, m->levels - 1, lod);
-    return rs8_complete_sample(m->format, rs8_filter_levels(ram, m, s, uv, p, five_bits, false));
+    RS8TapMode mode = five_bits ? RS8_TAP_PIXEL_5 : RS8_TAP_PIXEL;
+    return rs8_complete_sample(m->format, rs8_filter_levels(ram, m, s, uv, p, mode));
 }
 
 static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,

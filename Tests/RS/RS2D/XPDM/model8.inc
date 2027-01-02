@@ -764,6 +764,53 @@ static void model_viewport_tie(void)
     assert(rs8_snap_xy(v.x, grid) == 161997);
     assert(rs8_snap_xy(v.y, grid) == 52300);
     assert(rs8_snap_xy(sw, grid) == 52301);
+
+    // VS 3.0 uses the Direct3D 9 software VP order even on the fine grid.
+    RS8VS20 ext = {0};
+    RS8VS shader = {.extended=&ext};
+    ctx.program = &shader;
+    ext.program.extended = RS8_VS30_MODE;
+    assert(rs8_project(&ctx, &p, &p, &v));
+    assert(v.y == sw && rs8_snap_xy(v.y, grid) == 52301);
+
+    // All four coordinates differ by one FP32 step on this vertex.
+    p.p = (RS8Vec){0x1.200006p2f, -0x1.d6d84p-4f, 0x1.0f7d3ap2f, 0x1.42b06ep2f};
+    assert(rs8_project(&ctx, &p, &p, &v));
+    assert(v.x == 0x1.2ecccep9f && v.y == 0x1.eaf188p7f);
+    assert(v.z == 0x1.aec34p-1f && v.rw == 0x1.962fc2p-3f);
+    shader.extended = NULL;
+    assert(rs8_project(&ctx, &p, &p, &v));
+    assert(v.x == 0x1.2eccccp9f && v.y == 0x1.eaf186p7f);
+    assert(v.z == 0x1.aec33ep-1f && v.rw == 0x1.962fcp-3f);
+
+    // Windows 2000 software VP with an offset, odd dimensions and a
+    // restricted depth range. All coordinates distinguish the two paths.
+    t.x = 21; t.y = 13; t.width = 599; t.height = 421;
+    ctx.z0 = .125f; ctx.z1 = .875f;
+    p.p = (RS8Vec){-0x1.e57a0cp-6f, -0x1.0ce6a2p1f, 0x1.833ap0f, 0x1.afp1f};
+    shader.extended = &ext;
+    ext.program.extended = 1; // vs_2_x
+    assert(rs8_project(&ctx, &p, &p, &v));
+    assert(v.x == 0x1.3ddd4ap8f && v.y == 0x1.62d4bap8f);
+    assert(v.z == 0x1.d9p-2f && v.rw == 0x1.301c82p-2f);
+    ext.program.extended = RS8_VS30_MODE;
+    assert(rs8_project(&ctx, &p, &p, &v));
+    assert(v.x == 0x1.3ddd4cp8f && v.y == 0x1.62d4b8p8f);
+    assert(v.z == 0x1.d90002p-2f && v.rw == 0x1.301c84p-2f);
+
+    p.outside = RS8_CUT_COVERAGE;
+    p.coverage = p.p;
+    assert(rs8_project(&ctx, &p, &p, &v));
+    RS8Vertex cut = v;
+    ctx.program = NULL;
+    assert(rs8_project(&ctx, &p, &p, &v));
+    assert(v.x == cut.x && v.y == cut.y && v.z == cut.z && v.rw == cut.rw);
+    ctx.program = &shader;
+    p.outside = 0;
+    p.p.z = p.p.w;
+    assert(rs8_project(&ctx, &p, &p, &v) && v.z == ctx.z1);
+    p.p.z = -0x1p-26f;
+    assert(rs8_project(&ctx, &p, &p, &v) && v.z == ctx.z0);
 }
 
 static void model_flat_attributes(void)

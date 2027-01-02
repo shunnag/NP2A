@@ -1265,6 +1265,23 @@ with TemporaryDirectory() as folder:
                     assert calls != count and "Incomplete RS8 draw stream" in str(error)
                 else:
                     assert calls == count
+    # Even internally consistent counters are too short with a lost Reset.
+    for renderer in ("cpu", "metal"):
+        for ends in (16, 17, 18):
+            faces = 8192 * ends
+            batches, metal, direct = (ends, faces, 0) if renderer == "metal" else (0, 0, faces)
+            stream = (f"RS8 ends={ends} draws={128*ends} batches={batches} metal={metal} "
+                      f"direct={direct} replays=0 replayed=0 refused=0\n")
+            for broken in (stream, stream.replace(f"draws={128*ends}", f"draws={128*ends-1}"),
+                           stream.replace(f"={faces} ", f"={faces-1} "), stream.replace("refused=0", "refused=1"),
+                           stream.replace("replays=0", "replays=1"), stream.replace("replayed=0", "replayed=1")):
+                (path / "log").write_text(broken)
+                try:
+                    app["check_raster"](path, 0, renderer, d3d9=True, taps=True)
+                except SystemExit as error:
+                    assert (ends < 17 or broken != stream) and "Incomplete Taps" in str(error), error
+                else:
+                    assert ends >= 17 and broken == stream
     base_log = "RS8 ends=24 draws=48 batches=24 metal=96 direct=0 replays=0 replayed=0 refused=0\n"
     depth = "RS8 ends=42 draws=60 batches=36 metal=120 direct=0 replays=0 replayed=0 refused=0\n"
     for stream in (depth.replace("ends=42", "ends=41"), depth.replace("draws=60", "draws=59"),
@@ -2377,7 +2394,7 @@ with TemporaryDirectory() as folder:
     assert check(log.parent, images, 100, 100, (1024, 768), [19, 7]) == (1024, 768)
     capture = app["check_captures"]
     early, last = log.parent / "early.png", log.parent / "last.png"
-    opts = Mock(compare_app=None, expect_size=None, frames=100, final_png=last, rsdx9_tide=False, rsdx9_relief=False,
+    opts = Mock(compare_app=None, expect_size=None, frames=100, final_png=last, rsdx9_tide=False, rsdx9_relief=False, rsdx9_taps=False,
                 shot_at={7: early, 19: log.parent / "middle.png"})
     try:
         capture(opts, log.parent, images[:2] + [images[1]], 100)
@@ -2721,12 +2738,17 @@ with TemporaryDirectory() as folder:
         assert bad.returncode == 2 and (b"--cpus:" in bad.stderr or
                                         b"CPU and memory options" in bad.stderr), bad.stderr
     for sw in (False, True):
-        for mode in ("tide", "relief"):
-            demo = app["options"]([*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
-                                   f"--rsdx9-{mode}", *(["--rsdx9-sw"] if sw else [])])
+        for mode, minimum in (("tide", 4200), ("relief", 4200), ("taps", 5280)):
+            probe = [*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
+                     f"--rsdx9-{mode}", *(["--rsdx9-sw"] if sw else [])]
+            demo = app["options"]([*probe, "--frames", str(13000 + minimum)])
+            bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000",
+                                  *probe, "--frames", str(13000 + minimum - 1)], capture_output=True)
+            assert bad.returncode == 2 and f"allow at least {minimum} frames".encode() in bad.stderr
             assert demo.rsdx9_sw == sw and demo.rsdx9_mode == mode
-            schedule = list(app["demo_frames"](demo.frames))
-            assert len(schedule) == 11 and schedule[-1] == demo.frames
+            schedule = list(app["demo_frames"](demo.frames, taps=mode == "taps"))
+            assert len(schedule) == (17 if mode == "taps" else 11) and schedule[-1] == demo.frames
+            assert schedule[0] == 15400
             assert app["captures_at"](demo) == schedule[:-1]
             keys = app["demo_keys"](13000, demo.frames, sw, mode)
             assert keys.startswith(app["launch"](13000, "a", mode+".exe /still"+("sw" if sw else "")))
@@ -3782,6 +3804,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-resolve-alpha", "--rsdx9-aawin"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aa", "--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--rsdx9-aawin", "--flips"], b"Windowed AA uses blits"),
+        (["--rsdx9-taps"], b"Taps uses windowed blits"),
+        (["--rsdx9-taps", "--rsdx9-relief"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-tide"], b"Tide uses windowed blits"),
         (["--rsdx9-tide", "--rsdx9-normvs"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-relief"], b"Relief uses windowed blits"),
@@ -3792,6 +3816,41 @@ with TemporaryDirectory() as folder:
                               "--rsdx9-fd", "13900", "--llvm-mingw", folder, *extra],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
         assert bad.returncode == 2 and key in bad.stderr, bad.stderr
+# One wrong pixel anywhere on a tile, the wrong control channel, and
+# a stale phase marker must all fail, even with the other panels intact.
+def check_taps():
+    check = app["check_taps_frame"]
+    rows = [bytearray((55,38,19)*1024) for _ in range(768)]
+    def fill(x, y, w, h, bgr):
+        for j in range(y, y+h):
+            rows[j][x*3:(x+w)*3] = bytes(bgr)*w
+    for x, y in ((232,185), (536,185), (232,409)):
+        fill(x, y, 256, 192, (0,255,0))
+    fill(536,409,256,192,(0,0,255))
+    fill(728,389,64,8,(255,255,255))
+    fill(240,389,8,8,(255,255,255))
+    check(rows, 3, 1)
+    for x, y in ((232,185), (791,376), (378,532), (791,600), (728,389), (240,396)):
+        for component in range(3):
+            i = x*3 + component
+            rows[y][i] ^= 1
+            try:
+                check(rows, 3, 1)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError(f"Bad Taps pixel accepted at {x},{y}")
+            rows[y][i] ^= 1
+    for control in ((0,1), (3,0)):
+        try:
+            check(rows, *control)
+        except SystemExit:
+            continue
+        raise AssertionError("Stale Taps frame accepted")
+
+
+check_taps()
+
 # Distinguish a successful reset from an old image still visible on screen.
 sea = [(130, 50, 9)]*1800 + [(151, 209, 235)]*200
 height = [(k%256,)*3 for k in range(2000)]

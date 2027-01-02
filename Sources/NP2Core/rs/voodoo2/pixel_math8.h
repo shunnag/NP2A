@@ -23,8 +23,8 @@
         rs8_filter_grad(ram, &(m)->face[i], &(m)->stage, uv, lod, g, b))
 #define PS_FILTER_MIP(ram, m, uv, p) rs8_filter_mip(ram, &(m)->face[0], &(m)->stage, uv, p)
 #define PS_SLICE(ram, m, uv, level, linear, vs_sample) \
-        rs8_sample_at(ram, (m)->face, &(m)->stage, uv, level, linear, vs_sample, \
-                      (vs_sample) && (m)->face[0].format == RS8_CXV8U8)
+        rs8_sample_at(ram, (m)->face, &(m)->stage, uv, level, linear, \
+                      (vs_sample) ? RS8_TAP_VERTEX_SLICE : RS8_TAP_PIXEL)
 #define PS_RGBA rs8_rgba
 #define PS_FLOOR floorf
 #define PS_PITCH(im) rs8_pitch_at(&(im), 0)

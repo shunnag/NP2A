@@ -100,6 +100,49 @@ static double signed_reference(unsigned value, unsigned mask)
     return v < -maximum ? -1. : (double)v / maximum;
 }
 
+// Windows 2000 software VP returns the weighted taps in two different orders.
+// Compute integer products of the five-bit weights and round one scalar
+// operation at a time. The pixel sampler still blends rows independently.
+static void check_vertex_tap_order(void)
+{
+#pragma clang fp contract(off)
+    static const uint32_t texels[] = {0x3a53cf12, 0xe25eb478, 0x584c23fe, 0x07560d63};
+    static const unsigned shifts[] = {16,8,0,24};
+    const uint8_t *ram = (const uint8_t *)texels;
+    RS8Image im = {.width=2,.height=2,.format=RS8_8888,.levels=1,.pitch={8}};
+    RS8Stage s = {.u=1,.v=1,.min=2,.mag=2,.mip=1};
+    unsigned different = 0;
+    for (unsigned pass=0; pass<2; ++pass) {
+        im.format = pass ? RS8_X8888 : RS8_8888;
+        RS8PSMap plane = {.face={im,[4]=im},.stage=s};
+        for (unsigned y=0; y<32; ++y) for (unsigned x=0; x<32; ++x) {
+            RS8UV uv = {.25f+x/64.f-1, .25f+y/64.f+1};
+            unsigned weight[4] = {(32-x)*(32-y), x*(32-y), (32-x)*y, x*y};
+            RS8Color a = rs8_vs_filter(ram, &plane, 2, 0, uv, 0, 0);
+            RS8Color b = rs8_vs_filter(ram, &plane, 3, 4, uv, 0, 0);
+            RS8Color face0 = rs8_vs_filter(ram, &plane, 3, 0, uv, 0, 0);
+            RS8Color pixel = rs8_filter_texture(ram, &im, &s, uv, 0, true);
+            for (unsigned i=0; i<4; ++i) {
+                float v[4], q[4];
+                for (unsigned j=0; j<4; ++j) {
+                    unsigned code = (texels[j] >> shifts[i]) & 255;
+                    v[j] = i==3 && pass ? 1.f : code*(1.f/255);
+                    q[j] = (float)((double)v[j]*weight[j]/1024.);
+                }
+                float expected = ((q[0]+q[1])+q[3])+q[2];
+                float cube = ((q[0]+q[1])+q[2])+q[3];
+                assert(a[i] == expected && b[i] == cube && face0[i] == cube);
+                float top = v[0]+(v[1]-v[0])*(x/32.f);
+                float bottom = v[2]+(v[3]-v[2])*(x/32.f);
+                assert(pixel[i] == top+(bottom-top)*(y/32.f));
+                different += expected != pixel[i];
+            }
+        }
+    }
+    assert(different > 1024);
+    puts("RS-GPU: 1024 vertex weights per 8888 format, cube and pixel isolation OK");
+}
+
 // Vertex textures on Windows 2000 use five-bit weights on each axis,
 // including LOD. The pixel path keeps its own filter precision.
 static void check_vertex_filter_grid(void)
@@ -120,21 +163,21 @@ static void check_vertex_filter_grid(void)
         unsigned j = (i + 1 + ((i >> 2) & 1)) >> 2;
         float f = i / 128.f, w = j / 32.f;
         RS8UV uv = {.25f + .5f*f - 2.f, .75f - .5f*f};
-        RS8Color a = rs8_vs_filter(ram, &plane, 0, uv, 0, 0);
-        RS8Color b = rs8_vs_filter(ram, &plane, 5, uv, 0, 0);
-        RS8Color c = rs8_vs_filter(ram, &volume, 0, uv, uv.x, 0);
+        RS8Color a = rs8_vs_filter(ram, &plane, 2, 0, uv, 0, 0);
+        RS8Color b = rs8_vs_filter(ram, &plane, 3, 5, uv, 0, 0);
+        RS8Color c = rs8_vs_filter(ram, &volume, 4, 0, uv, uv.x, 0);
         assert(a.x == w && a.y == 1.f-w && !a.z && a.w == 1.f);
         assert(b.x == a.x && b.y == a.y && c.x == a.x && c.y == a.y && c.z == w);
-        RS8Color mix = rs8_vs_filter(ram, &volume, 0, uv, uv.x, .25f);
+        RS8Color mix = rs8_vs_filter(ram, &volume, 4, 0, uv, uv.x, .25f);
         assert(mix.x == .75f*w && mix.y == .75f*(1.f-w) && mix.z == .75f*w);
         RS8Color pixel = rs8_ps_filter(ram, &volume, 0, uv, uv.x, 0, (RS8Color)0, 0);
         assert(pixel.x == f && pixel.y == 1.f-f && pixel.z == f);
         // The mip coordinate uses the same grid, including carry into
         // the last level. The pixel sampler retains the exact fraction.
         RS8UV corner = {.75f,.75f};
-        a = rs8_vs_filter(ram, &plane, 0, corner, 0, f);
-        b = rs8_vs_filter(ram, &plane, 5, corner, 0, f);
-        c = rs8_vs_filter(ram, &volume, 0, corner, .75f, f);
+        a = rs8_vs_filter(ram, &plane, 2, 0, corner, 0, f);
+        b = rs8_vs_filter(ram, &plane, 3, 5, corner, 0, f);
+        c = rs8_vs_filter(ram, &volume, 4, 0, corner, .75f, f);
         assert(a.x == 1.f-w && b.y == a.x && c.z == a.x && c.w == 1.f);
         pixel = rs8_ps_filter(ram, &volume, 0, corner, .75f, f, (RS8Color)0, 0);
         assert(pixel.z == 1.f-f);
@@ -145,7 +188,7 @@ static void check_vertex_filter_grid(void)
     }
     // Point samples on opposite sides of a texel boundary must not merge.
     plane.stage.mag = plane.stage.min = 1;
-    RS8Color point = rs8_vs_filter(ram, &plane, 0, (RS8UV){.499f,.501f}, 0, 0);
+    RS8Color point = rs8_vs_filter(ram, &plane, 2, 0, (RS8UV){.499f,.501f}, 0, 0);
     assert(!point.x && point.y == 1.f);
     // A half-step bias must be added before rounding. MAXMIPLEVEL
     // limits the levels but cannot turn a minifying sample into MAG.
@@ -189,7 +232,7 @@ static void check_cxv8u8(void)
         double z = sqrt(fmax(0., 1. - u*u - t*t));
         assert(fabs(c.x-u) < 0x1p-24 && fabs(c.y-t) < 0x1p-24 && c.w == 1.f);
         assert(fabs(c.z-z) < 0x1p-17);
-        RS8Color vtx = rs8_vs_filter(v + 1, &lookup, 0, center, 0.f, 0.f);
+        RS8Color vtx = rs8_vs_filter(v + 1, &lookup, 2, 0, center, 0.f, 0.f);
         assert(vtx.x == c.x && vtx.y == c.y && vtx.z == c.z && vtx.w == c.w);
     }
 
@@ -207,17 +250,17 @@ static void check_cxv8u8(void)
     // Vertex filtering operates on decoded normals, including Z. Mix
     // opposing endpoints across U, between mips and between slices.
     lookup.face[0] = im;
-    assert(rs8_pack(rs8_vs_filter(p, &lookup, 0, center, 0.f, 0.f)) == 0xff000000);
-    assert(rs8_pack(rs8_vs_filter(p, &lookup, 0, (RS8UV){.25f,.5f}, 0.f, .5f)) == 0xff000000);
-    assert(rs8_pack(rs8_vs_filter(p, &volume, 0, center, .5f, 0.f)) == 0xff000000);
+    assert(rs8_pack(rs8_vs_filter(p, &lookup, 2, 0, center, 0.f, 0.f)) == 0xff000000);
+    assert(rs8_pack(rs8_vs_filter(p, &lookup, 2, 0, (RS8UV){.25f,.5f}, 0.f, .5f)) == 0xff000000);
+    assert(rs8_pack(rs8_vs_filter(p, &volume, 4, 0, center, .5f, 0.f)) == 0xff000000);
     // Decode the selected cube face. Its top row points straight at
     // the viewer and its bottom row runs along X.
     const uint8_t texels[] = {0,0, 0,0, 127,0, 127,0};
     lookup.face[4] = (RS8Image){.width=2, .height=2, .levels=1, .format=fmt, .pitch={4}};
-    RS8Color mid = rs8_vs_filter(texels, &lookup, 4, center, 0.f, 0.f);
+    RS8Color mid = rs8_vs_filter(texels, &lookup, 3, 4, center, 0.f, 0.f);
     assert(mid.x == .5f && mid.y == 0 && mid.z == .5f && mid.w == 1.f);
     lookup.stage.min = lookup.stage.mag = 1;
-    assert(rs8_pack(rs8_vs_filter(texels, &lookup, 4, center, 0.f, 0.f)) == 0xffff0000);
+    assert(rs8_pack(rs8_vs_filter(texels, &lookup, 3, 4, center, 0.f, 0.f)) == 0xffff0000);
     s.min = 3;
     rs8_set_anisotropy(&s, 2);
     assert(rs8_pack(rs8_filter_grad(p, &im, &s, center, 1.f, g, 0.f)) == 0xff0000ff);
@@ -582,12 +625,12 @@ static void check_channel_textures(void)
             memcpy(ram + 6*n, &inv, n);
             memcpy(ram + 9*n, &inv, n);
             RS8UV left = {.25f,.75f}, center = {.5f,.75f};
-            RS8Color result = rs8_vs_filter(ram, &map, 3, left, 0.f, 0.f);
+            RS8Color result = rs8_vs_filter(ram, &map, 3, 3, left, 0.f, 0.f);
             assert(rs8_pack(result) == channel_reference(f, v));
             if (f == RS8_L16) assert(fabs((double)result.x - v / 65535.) < 0x1p-24);
-            assert(rs8_pack(rs8_vs_filter(ram, &map, 3, left, 0.f, 1.f)) == channel_reference(f, inv));
-            RS8Color mid = rs8_vs_filter(ram, &map, 3, center, 0.f, 0.f);
-            RS8Color mip = rs8_vs_filter(ram, &map, 3, left, 0.f, .5f);
+            assert(rs8_pack(rs8_vs_filter(ram, &map, 3, 3, left, 0.f, 1.f)) == channel_reference(f, inv));
+            RS8Color mid = rs8_vs_filter(ram, &map, 3, 3, center, 0.f, 0.f);
+            RS8Color mip = rs8_vs_filter(ram, &map, 3, 3, left, 0.f, .5f);
             unsigned zero = channel_reference(f, 0);
             for (unsigned k = 0; k < 4; ++k) {
                 float expect = k == 3 ? (zero ? 1.f : .5f) : f == RS8_A8 ? 0.f : .5f;
@@ -600,6 +643,7 @@ static void check_channel_textures(void)
     assert(!rs8_channel_bytes(RS8_CHANNEL_END) && !rs8_matches_image(2, UINT32_MAX));
     check_wide_normalized();
     check_vertex_filter_grid();
+    check_vertex_tap_order();
     check_cxv8u8();
     check_indexed_textures();
     check_422_textures();

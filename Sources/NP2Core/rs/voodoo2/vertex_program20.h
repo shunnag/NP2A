@@ -81,15 +81,16 @@ static inline RS8Mip rs8_vs_mip(const RS8Stage *s, unsigned levels, float lod)
 
 // Use five-bit spatial weights independently of the pixel raster profile.
 // Decode CxV8U8 per texel so opposite horizontal normals still give zero Z.
-static inline RS8Color rs8_vs_filter(const uint8_t *ram, const RS8PSMap *m, unsigned face,
-                                      RS8UV uv, float z, float lod)
+static inline RS8Color rs8_vs_filter(const uint8_t *ram, const RS8PSMap *m, unsigned type,
+                                      unsigned face, RS8UV uv, float z, float lod)
 {
     const RS8Image *im = &m->face[face];
     if (!im->levels) return (RS8Color)0;
     const RS8Stage *s = &m->stage;
     RS8Mip p = rs8_vs_mip(s, im->levels, lod);
+    RS8TapMode mode = type == 3 ? RS8_TAP_VERTEX_CUBE : RS8_TAP_VERTEX;
     return m->depth ? rs8_volume_mip(ram, m, uv, z, p, 1)
-                    : rs8_filter_levels(ram, im, s, uv, p, true, im->format == RS8_CXV8U8);
+                    : rs8_filter_levels(ram, im, s, uv, p, mode);
 }
 
 static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,
@@ -107,7 +108,7 @@ static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,
         if (!rs8_finite(a)) return (RS8Vec)0;
         RS8UV uv = a.xy;
         unsigned face = type == 3 ? rs8_ps_cube(a, &uv) : 0;
-        RS8Color texel = rs8_vs_filter(vs->ram, m, face, uv, a.z, a.w);
+        RS8Color texel = rs8_vs_filter(vs->ram, m, type, face, uv, a.z, a.w);
         return rs8_swizzle(texel, reg >> 16);
     }
     RS8Vec b = n >= 2 ? rs8_vs20_arg(vs, r, address, i->arg[1]) : (RS8Vec)0;

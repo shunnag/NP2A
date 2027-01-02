@@ -994,16 +994,29 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     float rw = 1.f / p->p.w;
     if (!(rw > 1.e-18f && rw <= 1.e18f)) return false;
     RS8Vec ndc = p->p * rw;
-    // Coverage uses the rounded reciprocal. For D24 a second rounding
-    // in Z can change a comparison even on the same projected plane.
+    // Keep Z/W for the finite test and for distant depth planes.
     ndc.z = p->p.z / p->p.w;
     if (!rs8_finite(ndc) || fabsf(ndc.x) > rs8_guard + .01f || fabsf(ndc.y) > rs8_guard + .01f)
         return false;
-    // The viewport scale and offset, on the other hand, round once.
-    // Adding 1 to NDC first loses precision on e.g. a 480-line image.
     float half_w = .5f * t->width, half_h = .5f * t->height;
-    v->x = fmaf(ndc.x, half_w, t->x + half_w);
-    v->y = fmaf(-ndc.y, half_h, t->y + half_h);
+    // Match the Direct3D 9 software vertex stage before rasterization.
+    // Guard-band intersections are generated here, after the shader,
+    // and still need the bounded Metal coverage adjustment below.
+    if (!(p->outside & RS8_CUT_COVERAGE) && c->program && c->program->extended &&
+        c->program->extended->program.extended == RS8_VS30_MODE) {
+        v->x = rs8_legacy_axis(c, p, 0, rw, half_w, t->x);
+        v->y = rs8_legacy_axis(c, p, 1, rw, -half_h, t->y + t->height);
+        v->z = rs8_legacy_depth(fmaxf(0.f, p->p.z), p->p.w, rw, c->z0, c->z1);
+        v->rw = rs8_legacy_reciprocal(p->p.w, rw);
+    } else {
+        // Coverage uses the rounded reciprocal and one viewport rounding.
+        // For D24 a second rounding in Z can move a depth comparison.
+        v->x = fmaf(ndc.x, half_w, t->x + half_w);
+        v->y = fmaf(-ndc.y, half_h, t->y + half_h);
+        v->z = fmaf(c->z1 - c->z0, fmaxf(0.f, fminf(1.f, ndc.z)), c->z0);
+        v->rw = c->sampled || c->q->style.shade == RS8_SHADE_PERSPECTIVE
+             || rs8_eye_fog(c->q->style.fog) ? rw : 1.f;
+    }
     if (p->outside & RS8_CUT_COVERAGE) {
         // The Metal viewport starts at a half pixel. Bound the adjustment
         // in case two very large coordinates nearly cancel.
@@ -1017,8 +1030,6 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
             v->y = roundf(y * 256.f) * (1.f/256.f) - .5f;
         }
     }
-    v->z = fmaf(c->z1 - c->z0, fmaxf(0.f, fminf(1.f, ndc.z)), c->z0);
-    v->rw = c->sampled || c->q->style.shade == RS8_SHADE_PERSPECTIVE || rs8_eye_fog(c->q->style.fog) ? rw : 1.f;
     v->u = p->uv.x;
     v->v = p->uv.y;
     v->u1 = p->uv.z;

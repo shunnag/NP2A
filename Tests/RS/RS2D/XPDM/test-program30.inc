@@ -7,6 +7,17 @@ static void vs30_math(void)
     RS8VS20 s = {0};
     RS8Vec r[RS8_VS30_END] = {[RS8_VS_V]={-2,.25f,0,1},[RS8_VS_V+1]={5,-3,2,1}};
 #define VS30(code) rs8_vs20_decode_mode(&s.program,code,sizeof(code)/sizeof(unsigned),3,RS8_VS30_MODE)
+    // vs_3_0 TEXLDL may only target a temporary register, even when
+    // sampling a value that goes directly to the next stage.
+    unsigned taps[] = {
+        dcl,pos,o, dcl,tex,o+2, dcl,0x90000000,0xa00f0800,
+        mov,o,vin, 0x0300005f,0x800f0000,vin+1,0xa0e40800,
+        mov,o+2,0x80e40000
+    };
+    assert(VS30(taps));
+    taps[13] = o+2;
+    assert(!rs8_vs20_decode_mode(&s.program,taps,16,3,RS8_VS30_MODE));
+
     // Position need not be o0. Two distinct semantics occupy o11.
     unsigned packed[] = {
         dcl,color,0xe003000b, dcl,tex,0xe00c000b, dcl,pos,o+4,

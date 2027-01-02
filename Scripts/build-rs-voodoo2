@@ -15,8 +15,8 @@ SOURCE = ROOT / "Guest/Windows2000/Voodoo2"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, desktop16=False, ddkey=False, ddi9=False, tide=False, relief=False):
-    if sum(map(bool, (d3d7, d3d8, d3d9, desktop16, ddkey, tide, relief))) > 1 or (hold_last and not (d3d8 or d3d9)):
+def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, desktop16=False, ddkey=False, ddi9=False, tide=False, relief=False, taps=False):
+    if sum(map(bool, (d3d7, d3d8, d3d9, desktop16, ddkey, tide, relief, taps))) > 1 or (hold_last and not (d3d8 or d3d9)):
         raise ValueError("select one floppy, hold_last is for Direct3D 8 or 9 only")
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
@@ -40,6 +40,8 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, des
         if hold_last:
             flags.append(f"-DRS{version}_HOLD_LAST")
         programs = ((f"RSDX{version}.EXE", f"d3d{version}/demo.c"),)
+    if taps:
+        programs = (("TAPS.EXE", "d3d9/taps.c"),)
     if tide or relief:
         # #embed keeps the HLSL in the EXE without installing a compiler or assets.
         flags.append("-std=c23")
@@ -61,7 +63,7 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, des
         else:
             mode = ["/subsystem:windows,5.00", "/entry:start"]
             libs = ["kernel32", "user32", "setupapi"]
-            if d3d8 or d3d9 or desktop16 or tide or relief:
+            if d3d8 or d3d9 or desktop16 or tide or relief or taps:
                 libs = ["kernel32", "user32"]
             elif d3d7 or ddkey:
                 libs = ["kernel32", "user32", "gdi32", "ddraw", "dxguid"]
@@ -77,7 +79,7 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, des
         if not deps or deps - allowed:
             raise SystemExit(f"{name} unexpected imports {sorted(deps)}")
         files[name] = exe.read_bytes()
-    if d3d8 or d3d9 or desktop16 or ddkey or tide or relief:
+    if d3d8 or d3d9 or desktop16 or ddkey or tide or relief or taps:
         return files
     docs = (("README.TXT", "d3d7/readme-ja.txt", "cp932"),) if d3d7 else (
         ("RS3D.INF", "RS3D.INF", "ascii"), ("README.TXT", "readme-ja.txt", "cp932"))
@@ -320,6 +322,8 @@ def main():
     p.add_argument("--llvm-mingw", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path, help="new, blank .hdm path")
     mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--taps", action="store_true",
+                      help="build the SM3 vertex filtering test disk without the driver or runtime")
     mode.add_argument("--tide", action="store_true",
                       help="build the Tide Shader Model 3.0 demo disk without a driver or runtime")
     mode.add_argument("--relief", action="store_true",
@@ -372,7 +376,7 @@ def main():
                                 pixel_shader=args.pixel_shader, rs_gpu=args.rs_gpu, ddi9=args.rs_gpu_ddi9)
         else:
             files = build(Path(work), args.llvm_mingw.resolve(), d3d7=args.d3d7, d3d9=args.d3d9,
-                          tide=args.tide, relief=args.relief)
+                          tide=args.tide, relief=args.relief, taps=args.taps)
         for name, blob in files.items():
             print(f"{name} {len(blob)} bytes  SHA-256 {hashlib.sha256(blob).hexdigest()}")
         data = MEDIA["floppy"](files)
