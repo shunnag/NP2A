@@ -37,6 +37,7 @@ origin:
 	jne bad
 	cmpb $1, OFF(no_clock)
 	jne bad
+	call check_totals
 	say success
 	movw $0x4c00, %ax
 	int $0x21
@@ -44,7 +45,28 @@ bad:	say error
 	movw $0x4c01, %ax
 	int $0x21
 
+/* First the retry limit above, then RAM totals 0, 1, 256 and 65536.
+ * Mirror DOS output so the host can check the real formatter. */
+check_totals:
+	movw $2, OFF(vr_planes)
+	movw $1, OFF(vr_times+4)
+	call vr_report
+	movb $0, OFF(no_clock)
+	movw $0, OFF(vr_times+4)
+	call vr_report
+	movw $1, OFF(vr_times+4)
+	call vr_report
+	movw $8, OFF(vr_planes)
+	movw $256, OFF(vr_times+4)
+	movw $0xabcd, OFF(vr_times+28)
+	movb $0xef, OFF(vr_times+30)
+	call vr_report
+	movw $0, OFF(vr_times+4)
+	movb $1, OFF(vr_times+6)
+	jmp vr_report
+
 #include "clock.inc"
+#include "vr-report.inc"
 
 port_words:
 	/* Stable outer pair, wrong overlap. Retry and accept FFFFF4. */

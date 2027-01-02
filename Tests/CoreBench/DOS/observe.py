@@ -4,6 +4,54 @@ Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 import re
 
 
+TRANSFER_NAMES = ("base", "RAM", "toB", "BtoB", "fill", "TDW", "RMW", "EGC")
+
+
+def transfers(rows, extended):
+    """Read N98 10+ totals. The COM emits either all counts or all N/A."""
+    if len(rows) != 2:
+        raise ValueError("expected two /V rows")
+    tick = r" (?:[0-9A-F]{6}|N/A)"
+    first = re.fullmatch(r"VR 32K words base RAM toB BtoB fill=((?:" + tick + r"){5})", rows[0])
+    second = re.fullmatch(r"VR check=([0-9A-F]{2}) restore=(0[01])(?: TDW RMW EGC=((?:" + tick + r"){3}))?", rows[1])
+    if not first or not second or bool(second[3]) != extended:
+        raise ValueError("invalid /V rows or missing /E results")
+    fields = (first[1] + (second[3] or "")).split()
+    mask, restore = int(second[1], 16), int(second[2])
+    if mask >= 1 << len(fields):
+        raise ValueError("unexpected /V check bits")
+    if "N/A" in fields:
+        if set(fields) != {"N/A"}:
+            raise ValueError("mixed /V counts and N/A")
+        return mask, restore, None
+    times = dict(zip(TRANSFER_NAMES, (int(v, 16) for v in fields)))
+    if not times["RAM"]:
+        raise ValueError("expected /V RAM time or N/A")
+    return mask, restore, times
+
+
+def transfer_report(rows, extended, version):
+    mask, restore, times = transfers(rows, extended)
+    failed = [name for i, name in enumerate(TRANSFER_NAMES) if mask & (1 << i)]
+    report = [f"VR check={mask:02X} restore={restore:02X}"]
+    if failed:
+        report.append("  transfer mismatch: " + ", ".join(failed))
+    if restore:
+        report.append("  VRAM restoration mismatch")
+    if times is None:
+        report.append("  ARTIC N/A")
+        if version == "10":
+            report.append("  N98 10 can hide a valid count. Repeat with N98 11.")
+    else:
+        report.append("  32768 words per transfer. Raw times include overhead.")
+        for name, ticks in times.items():
+            row = f"  {name:<4} {ticks:8d} ticks  {ticks / 307.2:10.3f} ms"
+            if name != "base" and not (mask or restore):
+                row += f"  time/RAM={ticks / times['RAM']:.3f}"
+            report.append(row)
+    return bool(mask or restore), report
+
+
 # Derive a step from the data independently of the address returned by
 # CSRR. Leave unfamiliar patterns undecoded rather than guessing a pitch.
 def steps(kind, words, ead):
@@ -25,14 +73,14 @@ def steps(kind, words, ead):
 def compare(text, dgd_results, bus_results):
     """Return (DOS failed or observations differ, printable report).
 
-    Only /H and /B are compared. N98:OK is independent of both groups.
+    Only /H and /B use NP2A predictions. /V reports its own checks and timings.
     """
     lines = text.rstrip("\r\n\x1a").splitlines()
     marks = [s for s in lines if s.startswith("N98:")]
-    banner = r"N98:BEGIN  PC-98 DOS ([89]|10)  hex ARTIC ticks \(307200 Hz\)"
+    banner = r"N98:BEGIN  PC-98 DOS ([89]|1[01])  hex ARTIC ticks \(307200 Hz\)"
     begin = re.fullmatch(banner, lines[0]) if lines else None
     if not begin or len(marks) != 2 or lines[-1] not in ("N98:OK", "N98:FAIL"):
-        raise ValueError("expected one complete redirected N98 8, 9 or 10 log")
+        raise ValueError("expected one complete redirected N98 log (versions 8 through 11)")
     version = begin[1]
     sync = [s for s in lines if s.startswith("SYNC ")]
     timing = r"SYNC 54D\.2=(00|04) changes=[0-9A-F]{4} high=[0-9A-F]{4} t=([0-9A-F]{6}|N/A)"
@@ -54,12 +102,20 @@ def compare(text, dgd_results, bus_results):
 
     dgd = [s for s in lines if s.startswith("DGD")]
     bus = [s for s in lines if s.startswith("BUS")]
-    if not dgd and not bus:
-        raise ValueError("no /H or /B observations")
+    vr = [s for s in lines if s.startswith("VR ")]
+    if not dgd and not bus and not vr:
+        raise ValueError("no /H, /B or /V observations")
+    vr_failed = False
+    if vr:
+        if int(version) < 10:
+            raise ValueError("expected N98 10 or later for /V")
+        extended = any(s.startswith("EGC first=") for s in lines)
+        vr_failed, rows = transfer_report(vr, extended, version)
+        report.extend(rows)
     if dgd:
         expected = dgd_results(clock)
         if version == "8" or len(dgd) != len(expected):
-            raise ValueError("expected all four /H pairs from N98 9 or 10")
+            raise ValueError("expected all four /H pairs from N98 9 or later")
         for line, model in zip(dgd, expected):
             label, values = model.split("=")
             kind = label.split()[1]
@@ -96,8 +152,9 @@ def compare(text, dgd_results, bus_results):
                 positions = [str(i) for i in range(1, 6) if data[i*4:i*4+4] == "00F0"]
                 note(f"{label} {plane}", data, value,
                      f"first={data[:4]} 00F0={','.join(positions) or '-'}")
-    report.append(f"{changed} of {samples} observations differ from NP2A")
-    return changed != 0 or lines[-1] != "N98:OK", "\n".join(report)
+    if samples:
+        report.append(f"{changed} of {samples} observations differ from NP2A")
+    return vr_failed or changed != 0 or lines[-1] != "N98:OK", "\n".join(report)
 
 def check(dgd_results, bus_results):
     """Run with the N98 build, including CI hosts with no DOS image."""
@@ -118,9 +175,36 @@ def check(dgd_results, bus_results):
     changed, text = read(altered)
     if not changed or "data-step=20 EAD-step=40" not in text or "BUS CPU p02" not in text or text.count("DIFF") != 2:
         raise ValueError("N98 log comparison missed a difference")
-    for invalid in (log.replace("DOS 9 ", "DOS 8 "), log.replace("DOS 9 ", "DOS 11 "),
+    head = start.replace("DOS 9 ", "DOS 11 ")
+    base = "VR 32K words base RAM toB BtoB fill= 000000 000100 000200 000300 000400"
+    checks = "VR check=00 restore=00"
+    extra = " TDW RMW EGC= 000500 000600 000700"
+    vr = "\r\n".join([head, base, checks, sync, "N98:OK"])
+    all_rows = log.replace(start, head).replace(sync, "\r\n".join(["EGC first=C35A rows=694B2ACFBD4413F8 ctrl=2D5A3CA7", base, checks + extra, sync]))
+    changed, text = read(all_rows)
+    if changed or "time/RAM=7.000" not in text or "0 of 14 observations" not in text:
+        raise ValueError("lost a mixed /H /B /V /E observation")
+    if read(vr)[0] or "256 ticks" not in read(vr)[1]:
+        raise ValueError("missing /V time")
+    no_timer = vr.replace("DOS 11 ", "DOS 10 ").replace(base, base.partition("=")[0] + "=" + " N/A"*5)
+    changed, text = read(no_timer)
+    if changed or "ARTIC N/A" not in text or "time/RAM" in text or "Repeat" not in text:
+        raise ValueError("expected missing timer on N98 10")
+    for i, name in enumerate(TRANSFER_NAMES):
+        bad = all_rows.replace("check=00", f"check={1 << i:02X}").replace("N98:OK", "N98:FAIL")
+        changed, text = read(bad)
+        if not changed or "transfer mismatch: " + name not in text or "time/RAM" in text:
+            raise ValueError("missing /V mismatch")
+    if not read(vr.replace("restore=00", "restore=01"))[0]:
+        raise ValueError("missed /V restoration failure")
+    for invalid in (log.replace("DOS 9 ", "DOS 8 "), log.replace("DOS 9 ", "DOS 12 "),
                     log + log, log.replace("N98:OK", ""), log.replace(bus_results[4], ""),
-                    log.replace("DGD RDAT", "DGD WDAT"), log.replace("007F90", "007F9")):
+                    log.replace("DGD RDAT", "DGD WDAT"), log.replace("007F90", "007F9"),
+                    vr.replace("DOS 11 ", "DOS 9 "), vr.replace(checks, ""),
+                    vr.replace("000100", "000000"), vr.replace("000100", "N/A"),
+                    vr.replace("check=00", "check=20"), vr.replace("restore=00", "restore=02"),
+                    vr.replace(checks, checks + extra), all_rows.replace(extra, ""),
+                    vr.replace(base, base + "\n" + base), vr.replace("000400", "00400")):
         try:
             read(invalid)
         except ValueError:

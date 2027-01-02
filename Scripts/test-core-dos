@@ -19,6 +19,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
 DOS = BENCH["TEST"] / "DOS"
+OBSERVE = runpy.run_path(str(DOS / "observe.py"))
 KEEP = b"N98 must preserve this existing DOS file.\r\n"
 EGC_RESULT = "EGC first=C35A rows=694B2ACFBD4413F8 ctrl=2D5A3CA7"
 
@@ -337,7 +338,14 @@ def run_clock(exe, folder, source, cpu, bus, program):
     before = BENCH["disk_hash"](disk)
     r = subprocess.run([exe, cpu, folder, disk, bus, "72020", "5", "8"],
                        stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
+    prefix = "VR 32K words base RAM toB BtoB fill="
+    check = "VR check=00 restore=00"
+    expected = [prefix + " N/A"*5, check]*2
+    for total in ("000001", "000100", "010000"):
+        expected.append(f"{prefix} 000000 {total} 000000 000000 000000")
+        expected.append(check if total == "000001" else check + " TDW RMW EGC= 000000 000000 EFABCD")
     if (r.returncode or "N98:OK ARTIC overlap carry wrap limit" not in r.stdout or
+            [s for s in r.stdout.splitlines() if s.startswith("VR ")] != expected or
             "N98:DONE" not in r.stdout or "N98:BAD" in r.stdout or before != BENCH["disk_hash"](disk)):
         raise SystemExit(f"{cpu}: ARTIC reader self-test failed\n{r.stdout}")
 
@@ -345,20 +353,12 @@ def run_clock(exe, folder, source, cpu, bus, program):
 def transfer_times(screen, extended):
     """The host needs complete timings. Physical machines may lack ARTIC."""
     rows = [line for line in screen.splitlines() if line.startswith("VR ")]
-    check = "VR check=00 restore=00"
-    if len(rows) != 2 or (not extended and rows[1] != check):
-        raise ValueError("incomplete transfer check or failed restoration")
-    labels = [("VR 32K words base RAM toB BtoB fill", 5)]
-    if extended:
-        labels.append((check + " TDW RMW EGC", 3))
-    ticks = []
-    for (label, count), line in zip(labels, rows):
-        if not re.fullmatch(re.escape(label) + "=( [0-9A-F]{6}){" + str(count) + "}", line):
-            raise ValueError(f"invalid {label} times")
-        ticks.extend(int(s, 16) for s in line.rsplit("=", 1)[1].split())
-    if not all(ticks[1:]):
+    mask, restore, times = OBSERVE["transfers"](rows, extended)
+    if mask or restore:
+        raise ValueError("transfer check or restoration failed")
+    if not times or not all(v for k, v in times.items() if k != "base"):
         raise ValueError("missing ARTIC measurements")
-    return " ".join(f"{k}={v}" for k, v in zip(("base", "RAM", "toB", "BtoB", "fill", "TDW", "RMW", "EGC"), ticks))
+    return " ".join(f"{k}={v}" for k, v in times.items())
 
 
 def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, collision=False, readonly=None,
@@ -451,7 +451,7 @@ def run(exe, directory, source, cpu, bus, chip, clock, multiplier, program, coll
         print(f"{bus}: existing N98TEST.TMP preserved", flush=True)
         return
     expected = [
-        "N98:BEGIN  PC-98 DOS 10 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
+        "N98:BEGIN  PC-98 DOS 11 ", "CPU flags=08940814 sum=67C7", "RAM 1MiB sum=782A",
         "ALU product=FFFEA070 DAA+DAS=3458 PUSH SP delta=" + ("0002" if cpu == "v30" else "0000"),
         shift_line,
         "SEEK 16 cross-tag + EOF=OK",
@@ -523,7 +523,7 @@ def main():
     kind.add_argument("--blitperf", type=Path, metavar="ZIP",
                       help="run the September 2025 ReC98 xfade386 and wide386 with --freedos")
     kind.add_argument("--read-n98", type=Path, metavar="FILE",
-                      help="compare /H or /B output from N98 8, 9 or 10 with NP2A without running DOS")
+                      help="inspect N98 8-11 /H, /B and /V output without running DOS")
     p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
     p.add_argument("--capture-cursor", type=Path, help="save the verified T98 underline frame as a PNG")
     p.add_argument("--capture-pitch", type=Path, help="save the verified G98 or T98 pitch frame as a PNG")
@@ -541,7 +541,7 @@ def main():
     if options.read_n98 is not None:
         if any(value for key, value in vars(options).items() if key != "read_n98"):
             p.error("--read-n98 takes only a redirected log")
-        compare = runpy.run_path(str(DOS / "observe.py"))["compare"]
+        compare = OBSERVE["compare"]
         try:
             changed, report = compare(options.read_n98.read_text(encoding="ascii"), dgd_results, BUS_RESULTS)
         except (OSError, ValueError) as e:
@@ -602,7 +602,7 @@ def main():
         program = BENCH["assemble_text"](DOS / "n98.S")
         clock_test = BENCH["assemble_text"](DOS / "clock-test.S")
         check_egc_vectors(program)
-        runpy.run_path(str(DOS / "observe.py"))["check"](dgd_results, BUS_RESULTS)
+        OBSERVE["check"](dgd_results, BUS_RESULTS)
         runpy.run_path(str(DOS / "blitperf.py"))["check"]()
         if not 0 < len(program) <= 32768:
             raise ValueError("N98.COM must leave room for buffers and the stack")
@@ -698,7 +698,7 @@ def main():
         for cpu in ("ia32", "i286", "v30"):
             with tempfile.TemporaryDirectory(dir=tmp) as folder:
                 run_clock(exe, Path(folder), media[bus], cpu, bus, clock_test)
-        print("ARTIC overlap, carry, 24-bit wrap and retry limit OK on three CPU paths")
+        print("ARTIC overlap, carry, wrap, retry limit and 24-bit transfer totals OK on three CPU paths")
         for cpu, bus, chip, clock, multiplier in cases:
             with tempfile.TemporaryDirectory(dir=tmp) as folder:
                 run(exe, Path(folder), media[bus], cpu, bus, chip, clock, multiplier, program)

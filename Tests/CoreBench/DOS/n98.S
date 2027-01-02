@@ -300,7 +300,7 @@ fpu_check:
 #include "bus.inc"
 #include "vrtime.inc"
 
-banner: .ascii "N98:BEGIN  PC-98 DOS 10  hex ARTIC ticks (307200 Hz)\r\n$"
+banner: .ascii "N98:BEGIN  PC-98 DOS 11  hex ARTIC ticks (307200 Hz)\r\n$"
 usage: .ascii "N98 [/F 287+] [/P 387+] [/G /L /H /C /E /B /X /V] [/D] [/R] [/W N98TEST.TMP]\r\n$"
 small: .ascii "Insufficient DOS memory.\r\n$"
 error: .ascii "N98:FAIL\r\n$"
