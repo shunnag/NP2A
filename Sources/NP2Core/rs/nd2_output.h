@@ -38,7 +38,7 @@ static inline void output_span(ND2 *d, unsigned row, Rect clip, int x, int end,
 // RS-GPU only. The Windows driver reduced an unhooked GDI bitmap
 // to four half-open endpoints per scanline. Snapshot and check all
 // rows before the first write so a rejected packet can be replayed.
-enum { OVAL_ROWS = 9, OVAL_LIMIT = 512 };
+enum { OVAL_ROWS = 9, OVAL_MIX = 10, OVAL_LIMIT = 512 };
 typedef struct { uint16_t a, b, c, d; } OvalRow;
 _Static_assert(sizeof(OvalRow) == 8, "review RS-GPU scanline ABI");
 
@@ -53,7 +53,7 @@ static bool oval_enabled(const ND2 *d)
 static unsigned oval(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, unsigned count)
 {
     unsigned width = q->value[2], height = q->value[3];
-    uint32_t pen = q->value[4], fill = q->value[5];
+    uint32_t pen = q->value[4], fill = q->value[5], keep = 0;
     int x = (int32_t)q->value[0], y = (int32_t)q->value[1];
     if (!oval_enabled(d) || q->surfaces != 9 || !q->arg[1] ||
         q->dst_origin.x || q->dst_origin.y || !width || !height ||
@@ -61,12 +61,19 @@ static unsigned oval(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, unsigne
         x > INT32_MAX - OVAL_LIMIT || y > INT32_MAX - OVAL_LIMIT ||
         pen > 0xffffff || (fill > 0xffffff && fill != UINT32_MAX))
         return UNSUPPORTED;
+    // Operation 10 carries one colour and its MIX. The presence bit
+    // for the brush is enough. Never fetch a Windows BRUSHOBJ here.
+    if (q->operation == OVAL_MIX) {
+        if (!nd2_solid_rop2(q->value[5], q->arg[2] != 0, &pen, &keep)) return UNSUPPORTED;
+        fill = UINT32_MAX;
+    }
     OvalRow rows[OVAL_LIMIT];
     if (!fetch(d, q->arg[1], rows, height * sizeof(*rows))) return INVALID;
     for (unsigned i = 0; i < height; ++i) {
         OvalRow r = rows[i];
         if (r.a > r.b || r.b > r.c || r.c > r.d || r.d > width) return INVALID;
     }
+    if (keep == UINT32_MAX && !pen) return OK;
     Rect box = {x, y, x + (int)width, y + (int)height};
     for (unsigned i = 0; i < count; ++i) {
         Rect c;
@@ -74,9 +81,9 @@ static unsigned oval(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, unsigne
         for (int j = c.top; j < c.bottom; ++j) {
             OvalRow r = rows[j - y];
             unsigned row = j * w;
-            output_span(d, row, c, x+r.a, x+r.b, pen, 0);
+            output_span(d, row, c, x+r.a, x+r.b, pen, keep);
             if (fill != UINT32_MAX) output_span(d, row, c, x+r.b, x+r.c, fill, 0);
-            output_span(d, row, c, x+r.c, x+r.d, pen, 0);
+            output_span(d, row, c, x+r.c, x+r.d, pen, keep);
         }
     }
     return OK;
@@ -140,7 +147,7 @@ static unsigned output_rect(ND2 *d)
         q.stroke > 0xffffff || (fill && (q.fill > 0xffffff || q.fill_mix != COPY))) return UNSUPPORTED;
     uint32_t keep = 0;
     if (q.pen_mix != COPY && (fill || q.flags != RECT ||
-        !solid_rop2(q.pen_mix, q.pen_brush != 0, &q.stroke, &keep))) return UNSUPPORTED;
+        !nd2_solid_rop2(q.pen_mix, q.pen_brush != 0, &q.stroke, &keep))) return UNSUPPORTED;
     const uint8_t *radius = q.flags & ROUND ? output_round(q.width) : NULL;
     if ((q.flags & ROUND) && !radius) return UNSUPPORTED;
     // The path is 28.4 fixed point. Use device pixel centres for

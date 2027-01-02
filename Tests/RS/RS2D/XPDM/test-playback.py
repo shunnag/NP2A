@@ -485,7 +485,8 @@ assert app["gdi_traffic"]([
     b"RS-GDI op=2 accepted=18 declined=4\n", b"RS-GDI op=6 accepted=4294967298 declined=0\n",
     b"RS-GDI op=2 accepted=3 declined=2\n", b"RS-GDI op=2 accepted=19 declined=9 extra\n",
     b"RS-GDI op=5 accepted=2 declined=3\n", b"unrelated line",
-    b"RS-GDI op=9 accepted=5 declined=2\n",
+    b"RS-GDI op=9 accepted=5 declined=2\n", b"RS-GDI op=10 accepted=60 declined=4\n",
+    b"RS-GDI op=11 accepted=9 declined=9\n", b"RS-GDI op=010 accepted=90 declined=8\n",
     b"RS-OUTPUT accepted=11 declined=2\n", b"RS-OUTPUT accepted=1 declined=1\n",
     b"RS-OUTPUT accepted=1 declined=2 extra\n",
     b"RS-SCALE limit=xlate count=2\n", b"RS-SCALE limit=xlate count=3\n",
@@ -494,7 +495,8 @@ assert app["gdi_traffic"]([
     b"RS-DD source-key=2\n", b"RS-DD stretch=7\n", b"RS-DD source-key=4294967296\n",
     b"RS-DD dest-key=3\n", b"RS-DD dual-key=2", b"RS-DD source-key=19 extra\n",
     b"RS-DD other=3\n", b"RS-DD dest-key=-3\n", b"RS-DD dual-key=123456789012345678901\n",
-], limits, directdraw) == {"stretch": (21, 6), "colour-key": (4294967298, 0), "oval": (5, 2), "output": (12, 3)}
+], limits, directdraw) == {"stretch": (21, 6), "colour-key": (4294967298, 0), "oval": (5, 2),
+                            "oval-mix": (60, 4), "output": (12, 3)}
 assert limits == {"xlate": 5, "halftone": 4294967298}
 assert directdraw == {"stretch": 7, "source-key": 4294967298, "dest-key": 3, "dual-key": 2}
 assert app["gdi_traffic"]([b"RS-DD source-key=2\n"]) == {}

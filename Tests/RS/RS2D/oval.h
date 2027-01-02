@@ -1,7 +1,7 @@
 /* RS-GPU DDI 9. Reuse GDI's own rasterization of a solid cosmetic
  * ellipse under integer translation. Keep no GDI pointers or colors
  * between calls. Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
-enum { OV_LIMIT = 512, OV_SLOTS = 32, OV_ROWS = 9, OV_POINTS = 128 };
+enum { OV_LIMIT = 512, OV_SLOTS = 32, OV_ROWS = 9, OV_MIX = 10, OV_POINTS = 128 };
 enum { OV_EMPTY, OV_SEEN, OV_BUSY, OV_READY, OV_REJECTED };
 typedef struct { USHORT a, b, c, d; } Scan;
 _Static_assert(sizeof(Scan) == 8, "RS-GPU scanline ABI");
@@ -38,6 +38,49 @@ static BOOL stroke_bitmap(SURFOBJ *dst, const Stroke *s, LINEATTRS *attrs)
     return EngStrokePath(dst, s->path, s->clip, s->transform, s->pen, s->origin, attrs, s->mix);
 }
 
+// A translated single-colour path may retrace a pixel. Cache the
+// union for idempotent operations, and odd coverage for XOR/NOT.
+// If an operation both sets and inverts bits, a double hit must
+// be distinguishable from a single hit and from untouched pixels.
+typedef struct {
+    ULONG kind, colour, clear, mark, inside;
+    BOOL brush;
+} OvalInk;
+
+static BOOL oval_ink(const Stroke *s, OvalInk *ink)
+{
+    BOOL both = !s->fillOnly && s->fill;
+    if ((both && s->mix != 0x0d0d) || !solid_pen(s->mix, s->pen, &ink->colour, &ink->brush))
+        return FALSE;
+    if (s->mix == 0x0d0d) {
+        ULONG fill = both ? s->fill->iSolidColor : ink->colour;
+        if (fill > 0xffffff) return FALSE;
+        ink->kind = s->fillOnly ? 3 : !both ? 0 : ink->colour == fill ? 1 : 2;
+        ink->clear = 0;
+        while (ink->clear == ink->colour || ink->clear == fill) ++ink->clear;
+        ink->mark = ink->colour;
+        ink->inside = s->fill ? fill : ink->clear;
+        return TRUE;
+    }
+    // For f(d) = (d & k) ^ x choose d = ~x. Then f(d) = x | k
+    // and f(f(d)) = x ^ k. A third colour fails extract_rows.
+    // The class depends on the actual ink, even for the same MIX.
+    uint32_t x = ink->colour, k;
+    if (!nd2_solid_rop2(s->mix, ink->brush, &x, &k)) return FALSE;
+    ink->clear = ~x;
+    ink->mark = x | k;
+    ink->inside = s->fillOnly ? ink->mark : ink->clear;
+    ink->kind = (s->fillOnly ? 5 : 4) + (!(k & x) ? 0 : k == UINT32_MAX ? 2 : 4);
+    return TRUE;
+}
+
+static BOOL oval_supported(const Stroke *s)
+{
+    return primary && nd2_features7(primary->registers[ND2_GPU_FEATURES7 / 4], ND2_OVAL_ROWS) &&
+           (s->mix == 0x0d0d ||
+            nd2_features9(primary->registers[ND2_GPU_FEATURES9 / 4], ND2_GDI_OVAL_MIX));
+}
+
 /* Each row must be background, pen, interior, pen, background. The
  * interior must stay untouched for an outline without a brush. Empty
  * intervals are legal. Reject a gap, a stray color or a changed guard. */
@@ -68,7 +111,8 @@ static BOOL extract_rows(Outline *o, ULONG *pixels, LONG stride, ULONG clear, UL
 /* The original PATHOBJ uses screen coordinates. Let GDI draw to a
  * temporary unhooked bitmap in exactly that coordinate system. Only
  * fully visible paths can teach us the entire outline. */
-static BOOL sample_outline(const Stroke *s, Outline *o, LONG x, LONG y, HSURF surface)
+static BOOL sample_outline(const Stroke *s, const OvalInk *ink, Outline *o,
+                           LONG x, LONG y, HSURF surface)
 {
     SIZEL size = s->dst->sizlBitmap;
     // This bitmap never leaves GDI. Initialize every pixel we inspect,
@@ -80,16 +124,14 @@ static BOOL sample_outline(const Stroke *s, Outline *o, LONG x, LONG y, HSURF su
     SURFOBJ *bitmap = EngLockSurface(surface);
     BOOL ok = FALSE;
     if (bitmap && bitmap->pvScan0 && bitmap->lDelta == size.cx*4) {
-        ULONG pen = s->pen->iSolidColor, fill = s->fill ? s->fill->iSolidColor : pen;
-        ULONG clear = 0;
-        while (clear == pen || clear == fill) ++clear;
+        ULONG clear = ink->clear;
         ULONG *pixels = (ULONG *)bitmap->pvScan0 + y*size.cx + x;
         for (LONG j = -1; j <= (LONG)o->height; ++j)
             for (LONG i = -1; i <= (LONG)o->width; ++i) pixels[j*size.cx+i] = clear;
         LINEATTRS attrs;
         if (!s->fillOnly) attrs = *s->attrs;
         if (stroke_bitmap(bitmap, s, &attrs))
-            ok = extract_rows(o, pixels, size.cx, clear, pen, s->fill ? fill : clear);
+            ok = extract_rows(o, pixels, size.cx, clear, ink->mark, ink->inside);
     }
     if (bitmap) EngUnlockSurface(bitmap);
     // Return only a valid, unlocked scratch bitmap. The display may
@@ -152,10 +194,8 @@ static BOOL same_contour(const Contour *a, const Contour *b)
 /* Called with the packet lock. First sight only records a key so that
  * animation changing size every frame does not allocate a bitmap per
  * path. A busy slot belongs to the sampling thread until publication. */
-static Outline *find_outline(const Stroke *s, ULONG w, ULONG h, const Contour *key)
+static Outline *find_outline(const Stroke *s, ULONG w, ULONG h, ULONG kind, const Contour *key)
 {
-    ULONG kind = s->fillOnly ? 3 : !s->fill ? 0 :
-                 s->pen->iSolidColor == s->fill->iSolidColor ? 1 : 2;
     for (unsigned i = 0; i < OV_SLOTS; ++i) {
         Outline *o = &outlines[i];
         if (o->state && o->width == w && o->height == h && o->kind == kind &&
@@ -186,14 +226,14 @@ static BOOL try_oval(const Stroke *s)
     // Let the engine handle that path. A cached fill would skip the
     // flattening step that a later geometric stroke can depend on.
     // GDI may leave the brush undefined for a brush-independent MIX.
-    if (s->mix != 0x0d0d || !s->path || !(s->path->fl & PO_ELLIPSE) ||
+    if (!s->path || !(s->path->fl & PO_ELLIPSE) ||
         (s->path->fl & ~(PO_ELLIPSE | PO_ALL_INTEGERS)) ||
         (!s->fillOnly && (!s->attrs || s->attrs->fl || s->attrs->elWidth.l != 1)) ||
-        !s->pen || s->pen->iSolidColor > 0xffffff ||
-        (s->fill && s->fill->iSolidColor > 0xffffff) ||
         !s->dst || s->dst->iBitmapFormat != BMF_32BPP ||
         s->dst->sizlBitmap.cx != XRES || s->dst->sizlBitmap.cy != YRES) return FALSE;
 
+    OvalInk ink;
+    if (!oval_ink(s, &ink)) return FALSE;
     RECTFX box;
     PATHOBJ_vGetBounds(s->path, &box);
     /* NT5 uses an exclusive 28.4 maximum one unit past the last
@@ -213,26 +253,30 @@ static BOOL try_oval(const Stroke *s)
     }
     EngAcquireSemaphore(lock);
     if (!primary || (DHPDEV)primary != s->dst->dhpdev || primary->surface != s->dst->hsurf ||
-        primary->bits != s->dst->pvScan0 ||
-        !nd2_features7(primary->registers[ND2_GPU_FEATURES7 / 4], ND2_OVAL_ROWS)) {
+        primary->bits != s->dst->pvScan0 || !oval_supported(s)) {
         EngReleaseSemaphore(lock);
         return FALSE;
     }
-    Outline *o = find_outline(s, w, h, &key);
+    if (ink.clear == ink.mark) {
+        EngReleaseSemaphore(lock);
+        return TRUE; // Identity for every destination, including the high byte.
+    }
+    Outline *o = find_outline(s, w, h, ink.kind, &key);
     if (o && o->state == OV_SEEN && full) {
         o->state = OV_BUSY;
         HSURF surface = primary->oval_bitmap;
         primary->oval_bitmap = NULL;
         EngReleaseSemaphore(lock);
-        BOOL ok = sample_outline(s, o, x, y, surface);
+        BOOL ok = sample_outline(s, &ink, o, x, y, surface);
         EngAcquireSemaphore(lock);
         o->state = ok ? OV_READY : OV_REJECTED;
     }
     BOOL done = FALSE;
-    if (o && o->state == OV_READY && primary &&
-        nd2_features7(primary->registers[ND2_GPU_FEATURES7 / 4], ND2_OVAL_ROWS)) {
-        Effect fx = {OV_ROWS, 0x106, {[1]=o->rows},
-                     {x, y, w, h, s->pen->iSolidColor, s->fill ? s->fill->iSolidColor : 0xffffffff}};
+    if (o && o->state == OV_READY && oval_supported(s)) {
+        BOOL mix = s->mix != 0x0d0d;
+        Effect fx = {mix ? OV_MIX : OV_ROWS, 0x106,
+                     {[1]=o->rows, [2]=mix && ink.brush ? s->pen : NULL},
+                     {x, y, w, h, ink.colour, mix ? s->mix : s->fill ? ink.inside : 0xffffffff}};
         done = submit_effect(s->dst, NULL, s->clip, &fx, NULL);
     }
     EngReleaseSemaphore(lock);

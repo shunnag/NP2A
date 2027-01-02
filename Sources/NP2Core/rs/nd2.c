@@ -898,7 +898,8 @@ static unsigned gdi(ND2 *d, unsigned *operation)
     } else if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP) {
         if (!d->scale || !q.arg[0]) return UNSUPPORTED;
     } else if (!d->effects || !q.arg[0] ||
-               (q.operation != LINE_TO && q.operation != GRADIENT && q.operation != OVAL_ROWS &&
+               (q.operation != LINE_TO && q.operation != GRADIENT &&
+                q.operation != OVAL_ROWS && q.operation != OVAL_MIX &&
                 q.operation != COLOR_KEY && q.operation != ALPHA_BLEND))
         return UNSUPPORTED;
     Rect clip[MAX_CLIPS], opaque = {0};
@@ -916,7 +917,7 @@ static unsigned gdi(ND2 *d, unsigned *operation)
     }
     if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP)
         return stretch(d, &q, w, h, clip, count);
-    if (q.operation == OVAL_ROWS) return oval(d, &q, w, clip, count);
+    if (q.operation == OVAL_ROWS || q.operation == OVAL_MIX) return oval(d, &q, w, clip, count);
     if (q.operation == LINE_TO) return solid_line(d, &q, w, clip, count);
     if (q.operation == GRADIENT) return gradient(d, &q, w, h, clip, count);
     if (q.operation != 1) return composite(d, &q, w, h, clip, count);
@@ -1781,7 +1782,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         return drawing_ports(d) ? ND2_GDI_RESULT | s->status : 0;
     case ND2_GPU_FEATURES9: return d->gpu ? ND2_FEATURE_TAG9 | ND2_GLIDE_EYE_FOG | ND2_MRT_SRGB |
                                            (d->effects ? ND2_GDI_LINE_MIX : 0) |
-                                           (oval_enabled(d) ? ND2_GDI_BOX_MIX : 0) |
+                                           (oval_enabled(d) ? ND2_GDI_BOX_MIX | ND2_GDI_OVAL_MIX : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_OFFSCREEN_565_MS : 0) : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |

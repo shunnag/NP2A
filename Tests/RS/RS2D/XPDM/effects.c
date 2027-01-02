@@ -125,7 +125,11 @@ static BOOL send_gdi(Display *d, const void *packet, ULONG command)
     GdiPacket q = *(const GdiPacket *)packet;
     assert(q.arg[0] == ID(&screen) && q.count <= MAX_RECTS);
     assert(q.size == 156+16*q.count && q.offset == 156);
-    if (q.operation == 9) {
+    if (q.operation == 9 || q.operation == 10) {
+        if (q.operation == 10) {
+            assert((q.arg[2] != 0) == !unused_brush);
+            if (unused_brush) assert(!q.value[4]);
+        }
         wire_rows(&q);
     } else if (q.operation == 4) {
         assert(q.arg[1] == (unused_brush ? 0 : ID(&pen)));
@@ -207,7 +211,8 @@ static ULONG sample[W*H];
 static SURFOBJ scratch = {NULL,NULL,sample,0,6,{W,H},W*4};
 static int created, allocations, pinned, sampled, invalid;
 enum { PO_BEZIERS = 1 };
-static int cubic;
+static int cubic, double_hit;
+static unsigned pen_rop(unsigned mode, unsigned p, unsigned d);
 typedef POINTL POINTFIX;
 typedef struct { ULONG flags, count; POINTFIX *pptfx; } PATHDATA;
 enum { PD_BEGINSUBPATH = 1, PD_ENDSUBPATH = 2, PD_RESETSTYLE = 4, PD_CLOSEFIGURE = 8 };
@@ -264,7 +269,7 @@ static BOOL EngStrokeAndFillPath(SURFOBJ *dst, PATHOBJ *p, CLIPOBJ *c, XFORMOBJ 
 {
     assert(!lock && !xf && !origin && stroke == &pen && attrs && c == &clip);
     if (dst == &screen) return punt(9, dst, c);
-    assert(dst == &scratch && created && pinned && mix == 0xd0d && options == (brush ? 1u : 0u));
+    assert(dst == &scratch && created && pinned && options == (brush ? 1u : 0u));
     assert(!attrs->fl && p->fl == PO_ELLIPSE);
     sampled++;
     ULONG *ptr = sample+(p->box.yTop/16)*W+p->box.xLeft/16;
@@ -276,7 +281,11 @@ static BOOL EngStrokeAndFillPath(SURFOBJ *dst, PATHOBJ *p, CLIPOBJ *c, XFORMOBJ 
         if (!y) continue;
         int left = y % 3, right = w-1-y%4;
         for (int x=left; x<=right; ++x) {
-            if (x == left || x == right || y == 1) ptr[y*W+x] = stroke->iSolidColor;
+            if (x == left || x == right || y == 1) {
+                ptr[y*W+x] = pen_rop(mix & 255,stroke->iSolidColor,ptr[y*W+x]);
+                if (double_hit && x == 4 && y == 1)
+                    ptr[y*W+x] = pen_rop(mix & 255,stroke->iSolidColor,ptr[y*W+x]);
+            }
             else if (brush) ptr[y*W+x] = brush->iSolidColor;
         }
     }
@@ -289,13 +298,14 @@ static BOOL EngFillPath(SURFOBJ *dst, PATHOBJ *p, CLIPOBJ *c, BRUSHOBJ *brush,
 {
     assert(!lock && !origin && brush && c == &clip);
     if (dst == &screen) return punt(9,dst,c);
-    assert(dst == &scratch && created && pinned && mix == 0xd0d && options == 1);
+    assert(dst == &scratch && created && pinned && options == 1);
     sampled++;
     ULONG *ptr = sample+(p->box.yTop/16)*W+p->box.xLeft/16;
     LONG h = (p->box.yBottom - p->box.yTop)/16 + 1;
     LONG w = (p->box.xRight - p->box.xLeft)/16 + 1;
     for (int y=1; y<h; ++y)
-        for (int x=1+y%3; x<w-1-y%4; ++x) ptr[y*W+x] = brush->iSolidColor;
+        for (int x=1+y%3; x<w-1-y%4; ++x)
+            ptr[y*W+x] = pen_rop(mix & 255,brush->iSolidColor,ptr[y*W+x]);
     return TRUE;
 }
 #define iSolidColor colour[brush_index()]
@@ -319,6 +329,13 @@ static void wire_rows(GdiPacket *q)
     else if (invalid == 10) q->value[5] = 0x01000000;
     else if (invalid == 11) q->dstOrigin.x = 1;
     else if (invalid == 12) q->surfaces |= 2;
+    else if (invalid == 13) q->value[5] = 0x070d;
+    else if (invalid == 14) q->value[5] = 0x010707;
+    else if (invalid == 15) q->value[5] = 0;
+    else if (invalid == 16) q->value[5] = 0x1111;
+    else if (invalid == 17) q->arg[2] = 0;
+    else if (invalid == 18) q->rectangles[1] = q->rectangles[0];
+    else if (invalid == 19) q->value[4] |= 0x1000000;
 }
 
 static unsigned long checked;
@@ -493,11 +510,12 @@ static void declined(void)
     EXPECT_GDI(2,0,STRETCH(&memory,NULL,NULL,NULL,3));
 }
 
-static void check_oval(int x, int y, int w, int h, int kind, ULONG complexity, int expect, int packets)
+static void draw_oval(int x, int y, int w, int h, int kind, ULONG complexity, int expect, int packets,
+                      MIX mix, ULONG colour)
 {
     reset(complexity);
-    pen.iSolidColor = (unsigned)(x + 31*y) & 0xffffff;
-    BRUSHOBJ brush = {kind == 1 ? pen.iSolidColor : 0};
+    pen.iSolidColor = colour;
+    BRUSHOBJ brush = {kind == 1 || kind == 3 ? pen.iSolidColor : 0};
     if (kind == 2 && !pen.iSolidColor) brush.iSolidColor = 1;
     PATHOBJ path = {PO_ELLIPSE, 4, {16*x,16*y,16*(x+w-1)+1,16*(y+h-1)+1}};
     // Supply the points for this call only. Never borrow storage
@@ -515,9 +533,12 @@ static void check_oval(int x, int y, int w, int h, int kind, ULONG complexity, i
     if (contour_variant == 6) points[1].y--;
     if (cubic) { path.fl |= PO_BEZIERS; path.cCurves = 5; }
     LINEATTRS attrs = {0,{1}};
-    BOOL result = kind == 3 ? DrvFillPath(&screen,&path,&clip,&brush,NULL,0xd0d,1) :
-                  kind ? DrvStrokeAndFillPath(&screen,&path,&clip,NULL,&pen,&attrs,&brush,NULL,0xd0d,1)
-                       : DrvStrokePath(&screen,&path,&clip,NULL,&pen,NULL,&attrs,0xd0d);
+    unsigned mode = mix & 255;
+    unused_brush = mode == 1 || mode == 6 || mode == 11 || mode == 16;
+    BOOL result = kind == 3 ? DrvFillPath(&screen,&path,&clip,&brush,NULL,mix,1) :
+                  kind ? DrvStrokeAndFillPath(&screen,&path,&clip,NULL,&pen,&attrs,&brush,NULL,mix,1)
+                       : DrvStrokePath(&screen,&path,&clip,NULL,&pen,NULL,&attrs,mix);
+    unused_brush = FALSE;
     assert(!enumerated);
     record = (PATHDATA){0};
     if (requests != packets || !!result != expect)
@@ -534,12 +555,19 @@ static void check_oval(int x, int y, int w, int h, int kind, ULONG complexity, i
             (i>=8 && i<31 && j>=7 && j<16) : (i<7*clips && i%7<5 && j>=2 && j<21));
         if (visible && b>0 && b<h && a>=b%3 && a<w-b%4) {
             if (kind == 3) {
-                if (a > b%3 && a < w-1-b%4) expected = brush.iSolidColor;
-            } else if (a == b%3 || a == w-1-b%4 || b == 1) expected = pen.iSolidColor;
-            else if (kind) expected = brush.iSolidColor;
+                if (a > b%3 && a < w-1-b%4) expected = pen_rop(mode,brush.iSolidColor,expected);
+            } else if (a == b%3 || a == w-1-b%4 || b == 1) {
+                expected = pen_rop(mode,pen.iSolidColor,expected);
+                if (double_hit && a == 4 && b == 1) expected = pen_rop(mode,pen.iSolidColor,expected);
+            } else if (kind) expected = brush.iSolidColor;
         }
         assert(device.pixels[n] == expected);
     }
+}
+
+static void check_oval(int x, int y, int w, int h, int kind, ULONG complexity, int expect, int packets)
+{
+    draw_oval(x,y,w,h,kind,complexity,expect,packets,0x0d0d,(unsigned)(x+31*y)&0xffffff);
 }
 static unsigned pen_rop(unsigned mode, unsigned p, unsigned d)
 {
@@ -708,6 +736,74 @@ static void ovals(void)
     puts("NT5 ellipse rows: 6451200 pixels, 4 styles, ordered points, split paths, cubic fallback, late errors and unlocked fallback OK");
 }
 
+static void oval_mixes(void)
+{
+    const unsigned reg = ND2_GPU_FEATURES9 / 4;
+    put(24,ND2_XRGB);
+    regs[ND2_GPU_FEATURES7/4] = nd2_read(&device,ND2_CONTROL+ND2_GPU_FEATURES7,4);
+    unsigned features = nd2_read(&device,ND2_CONTROL+4*reg,4);
+    assert(nd2_features9(features, ND2_GDI_OVAL_MIX));
+    regs[reg] = features;
+    static const ULONG colours[] = {0x112233,0,0xffffff};
+    unsigned draws = 0;
+    for (int kind=0; kind<=3; kind+=3) for (unsigned mode=1; mode<=16; ++mode)
+        for (int i=0; i<3; ++i) {
+            memset(outlines,0,sizeof outlines);
+            replaceOutline = 0;
+            int n = sampled;
+            ULONG colour = colours[i];
+            MIX mix = mode * 257;
+            int identity = !pen_rop(mode,colour,0) && pen_rop(mode,colour,~0u) == ~0u;
+            draw_oval(3,4,31,20,kind,DC_TRIVIAL,identity,0,mix,colour);
+            assert(sampled == n);
+            draw_oval(2,3,31,20,kind,DC_TRIVIAL,1,!identity,mix,colour);
+            draw_oval(-4,-3,31,20,kind,DC_TRIVIAL,1,!identity,mix,colour);
+            draw_oval(5,6,31,20,kind,DC_RECT,1,!identity,mix,colour);
+            draw_oval(6,5,31,20,kind,DC_COMPLEX,1,!identity,mix,colour);
+            assert(sampled == n+!identity);
+            draws += 4 + identity;
+        }
+
+    // The same outline crosses one pixel twice. AND needs the union,
+    // XOR needs the odd visits. NAND with a nonuniform pen leaves
+    // three distinct values on the sampling bitmap and must punt.
+    memset(outlines,0,sizeof outlines);
+    replaceOutline = 0;
+    double_hit = 1;
+    int n = sampled;
+    draw_oval(3,4,31,20,0,0,0,0,0x0909,0x112233);
+    draw_oval(4,3,31,20,0,0,1,1,0x0909,0x112233);
+    draw_oval(4,3,31,20,0,0,0,0,0x0707,0x112233);
+    draw_oval(3,4,31,20,0,0,1,1,0x0707,0x112233);
+    draw_oval(2,3,31,20,0,0,0,0,0x0808,0x112233);
+    draw_oval(3,4,31,20,0,0,0,0,0x0808,0x112233);
+    draw_oval(4,5,31,20,0,0,0,0,0x0808,0x224466);
+    draw_oval(5,6,31,20,0,0,1,1,0x0808,0);
+    draw_oval(5,6,31,20,0,0,1,1,0x0606,0);
+    assert(sampled == n+3);
+
+    for (invalid=6; invalid<=19; ++invalid)
+        draw_oval(5,4,31,20,0,DC_COMPLEX,0,1,0x0707,0x112233);
+    invalid = 0;
+    cubic = 1;
+    draw_oval(3,4,31,20,0,0,0,0,0x0707,0x112233);
+    cubic = 0;
+    draw_oval(3,4,31,20,2,0,0,0,0x0707,0x112233);
+    regs[reg] = ~0u;
+    draw_oval(3,4,31,20,0,0,0,0,0x0707,0x112233);
+    regs[reg] = features & ~ND2_GDI_OVAL_MIX;
+    draw_oval(3,4,31,20,0,0,0,0,0x0707,0x112233);
+    regs[reg] = features;
+    device.effects = false;
+    assert(!nd2_features9(nd2_read(&device,ND2_CONTROL+4*reg,4), ND2_GDI_OVAL_MIX));
+    draw_oval(3,4,31,20,0,0,0,1,0x0707,0x112233);
+    device.effects = true;
+    draw_oval(3,4,31,20,0,0,1,1,0x0707,0x112233);
+    assert(sampled == n+3 && device.gdi_calls[10].declined == 15);
+    double_hit = 0;
+    printf("NT5 ellipse mixes: %u full-frame checks, 16 ROP2 modes, re-traces and rollback OK\n",draws);
+}
+
 static void line_mixes(void)
 {
     put(24,ND2_XRGB);
@@ -800,6 +896,7 @@ int main(void)
         assert(device.gdi_calls[i].declined == rejected[i]);
     }
     ovals();
+    oval_mixes();
     line_mixes();
     nd2_destroy(&device);
     assert(!device.gdi_calls[FX_ALPHA].accepted && !device.gdi_calls[FX_STRETCH].declined);

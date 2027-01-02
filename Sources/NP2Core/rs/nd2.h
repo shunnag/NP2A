@@ -186,11 +186,29 @@ static inline bool nd2_features8(uint32_t value, uint32_t bits)
 }
 
 enum { ND2_FEATURE_TAG9 = 0x52390000, ND2_OFFSCREEN_565_MS = 1, ND2_GLIDE_EYE_FOG = 2,
-       ND2_GDI_LINE_MIX = 4, ND2_GDI_BOX_MIX = 8, ND2_MRT_SRGB = 16 };
+       ND2_GDI_LINE_MIX = 4, ND2_GDI_BOX_MIX = 8, ND2_MRT_SRGB = 16, ND2_GDI_OVAL_MIX = 32 };
 
 static inline bool nd2_features9(uint32_t value, uint32_t bits)
 {
     return (value & 0xffff0000u) == ND2_FEATURE_TAG9 && (value & bits) == bits;
+}
+
+// Restrict the fast path to equal foreground and background mixes.
+// ROP2 - 1 is a four-bit table indexed by (pen, destination). Resolve
+// both possible results once per primitive, including the high byte.
+// The pixel operation becomes (destination & keep) ^ colour.
+static inline bool nd2_solid_rop2(uint32_t mix, bool brush, uint32_t *colour, uint32_t *keep)
+{
+    unsigned mode = mix & 255;
+    if (!mode || mode > 16 || (mix >> 8) != mode) return false;
+    unsigned op = mode - 1;
+    if ((op & 3) != (op >> 2) && !brush) return false;
+    uint32_t p = *colour;
+    uint32_t zero = (~p & (0u - (op & 1))) | (p & (0u - ((op >> 2) & 1)));
+    uint32_t one = (~p & (0u - ((op >> 1) & 1))) | (p & (0u - (op >> 3)));
+    *keep = zero ^ one;
+    *colour = zero;
+    return true;
 }
 
 // The high word counts starts of active scanout modulo 65536. Lines
@@ -366,7 +384,7 @@ typedef struct ND2 {
         uint64_t xlate, surface, source, mask, adjustment, rop;
         uint64_t blackonwhite, whiteonblack, halftone, other, extent, snapshot;
     } scale_limits;
-    struct { uint64_t accepted, declined; } gdi_calls[10], output_calls;
+    struct { uint64_t accepted, declined; } gdi_calls[11], output_calls;
 } ND2;
 
 static inline unsigned nd2_texture_end(const ND2 *d)

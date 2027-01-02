@@ -8,13 +8,14 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.53 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.53 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.181 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.182 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で DDI 9 版 0.8.156、16 ビット表示で 0.8.157 以降を使います。
+DDI 9 版 0.8.182 は、[楕円の輪郭だけ、または塗りだけ](windows2000-effects.md#楕円の同じ画素を2回通るとき)の場合にも、対応する Mac 版で 16 種類の合成を使います。
 DDI 9 版 0.8.181 と対応する Mac 版では、[8 ビットの色と浮動小数点の描画先](windows2000-dx9.md#複数の描画先での-srgb-書き込み)を同時に使うとき、並び順によらず 8 ビットの RGB に sRGB 変換を適用できます。
 DDI 9 版 0.8.180 は、対応する Mac 版で [幅 1 画素の矩形の輪郭](windows2000-effects.md#幅1画素の輪郭をmacで合成する)にも 16 種類の合成を使います。
 DDI 9 版 0.8.179 は、対応する Mac 版で [16 種類の線の合成](windows2000-effects.md#16種類の線の合成を比べる)を処理します。

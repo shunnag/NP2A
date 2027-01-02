@@ -2994,7 +2994,7 @@ def gdi_traffic(stream, scale_limits=None, directdraw=None, uploads=None):
     # A mode change or reset can close a device. Aggregate the numeric
     # diagnostics across all devices without copying arbitrary log lines.
     names = {1: "text", 2: "stretch", 3: "stretch-rop", 4: "line", 6: "colour-key",
-             7: "alpha", 8: "gradient", 9: "oval"}
+             7: "alpha", 8: "gradient", 9: "oval", 10: "oval-mix"}
     totals = {}
     limits = re.compile(rb"RS-SCALE limit=(xlate|surface|source|mask|adjustment|rop|blackonwhite|"
                         rb"whiteonblack|halftone|other|extent|snapshot) count=([0-9]{1,20})\n?")
@@ -3002,7 +3002,7 @@ def gdi_traffic(stream, scale_limits=None, directdraw=None, uploads=None):
     # A stretched keyed transfer contributes to two counters.
     dd = re.compile(rb"RS-DD (stretch|source-key|dest-key|dual-key)=([0-9]{1,20})\n?")
     output = re.compile(rb"RS-OUTPUT accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
-    pattern = re.compile(rb"RS-GDI op=([12346789]) accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
+    pattern = re.compile(rb"RS-GDI op=([12346789]|10) accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
     for line in stream:
         match = pattern.fullmatch(line)
         if match:
