@@ -70,6 +70,22 @@ func reference(_ x: Int, _ y: Int, _ phase: Phase, _ chain: Bool) -> Int {
         if row >= 34 && column % 2 == 1 { return [0xb30000, 0x006900, 0x0000e2, 0][index] }
         return [0xff0000, 0x00ff01, 0x0000ff, 0xffffff][index]
     }
+    // The two reduction cases cover exact groups of 5 x 5 and 8 x 8
+    // source pixels. Accumulate them directly, before round-to-nearest.
+    if phase == .eighth || phase == .fifth {
+        let n = phase == .eighth ? 8 : 5
+        var red = 0, green = 0, blue = 0
+        for j in 0..<n {
+            for i in 0..<n {
+                let pixel = rgb(3 + n * (x - left) + i, 2 + n * (y - top) + j)
+                red += (pixel >> 16) & 255
+                green += (pixel >> 8) & 255
+                blue += pixel & 255
+            }
+        }
+        func mean(_ sum: Int) -> Int { (sum + n*n/2) / (n*n) }
+        return (mean(red) << 16) | (mean(green) << 8) | mean(blue)
+    }
     let (columns, rows) = phase.crop
     let sx = min(Double(columns + 2), max(3, 2.5 + (Double(x - left) + 0.5) * Double(columns) / Double(width)))
     let sy = min(Double(rows + 1), max(2, 1.5 + (Double(y - top) + 0.5) * Double(rows) / Double(height)))

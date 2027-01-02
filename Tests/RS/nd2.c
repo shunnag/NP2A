@@ -2651,6 +2651,109 @@ static unsigned overlay_request(ND2Overlay packet)
     return command(ND2_SET_OVERLAY);
 }
 
+// Area under one source texel, or the centre weight for a linear
+// axis. Integrate with doubles independently of the integer mixer.
+static double video_weight(unsigned sample, unsigned at, unsigned src, unsigned dst)
+{
+    double begin = (double)at*src/dst, end = (double)(at+1)*src/dst;
+    if (src > 2*dst) {
+        double a = begin > sample ? begin : sample;
+        double b = end < sample+1 ? end : sample+1;
+        return b > a ? (b-a) / (end-begin) : 0;
+    }
+    double centre = (begin+end-1)*0.5;
+    if (centre < 0) centre = 0;
+    if (centre > src-1) centre = src-1;
+    double d = centre > sample ? centre-sample : sample-centre;
+    return d < 1 ? 1-d : 0;
+}
+
+static void video_reduce(void)
+{
+    // Vary which single-pixel lines fall between sample centres.
+    // A padded pitch and a cropped origin keep the two axes distinct.
+    const int shapes[][4] = {{0,0,5,4}, {-2,-1,9,6}, {-4,3,42,5},
+                             {1,-3,7,26}, {635,474,9,7}, {0,0,1,1}, {7,5,15,10}};
+    ND2Overlay p = {.size=sizeof p, .width=32, .height=24, .pitch=68,
+        .base=ND2_DD_END-68*24, .left=1, .top=2, .columns=29, .rows=19};
+    uint8_t *video = (uint8_t *)pixels + p.base;
+    for (unsigned reverse=0; reverse<2; ++reverse) {
+        p.format = reverse ? ND2_RECT_UYVY : ND2_RECT_YUY2;
+        memset(video, 0, 68*24);
+        for (unsigned y=0; y<p.height; ++y) for (unsigned x=0; x<p.width; ++x) {
+            uint8_t *pixel = video+y*p.pitch+2*x;
+            pixel[reverse] = x%5 && y%7 ? 235 : 16;
+            pixel[1-reverse] = 128;
+        }
+        for (unsigned i=0; i<sizeof shapes/sizeof shapes[0]; ++i) {
+            p.x = shapes[i][0]; p.y = shapes[i][1];
+            p.dest_width = shapes[i][2]; p.dest_height = shapes[i][3];
+            assert(overlay_request(p) == ND2_OK);
+            const uint32_t *out = nd2_scanout(&device);
+            for (unsigned y=0; y<p.dest_height; ++y) for (unsigned x=0; x<p.dest_width; ++x) {
+                unsigned dx = x + p.x, dy = y + p.y;
+                if (dx >= 640 || dy >= 480) continue;
+                double value = 0;
+                for (unsigned j=0; j<p.rows; ++j) for (unsigned k=0; k<p.columns; ++k) {
+                    if ((k+p.left)%5 && (j+p.top)%7)
+                        value += 255 * video_weight(k, x, p.columns, p.dest_width)
+                                     * video_weight(j, y, p.rows, p.dest_height);
+                }
+                unsigned grey = (unsigned)(value + 0.500000001);
+                assert((out[dy*640+dx]&0xffffff) == grey*0x010101);
+            }
+        }
+    }
+    assert(command(ND2_HIDE_OVERLAY) == ND2_OK);
+}
+
+// For 1-pixel strokes on white, a large reduction changes contrast
+// but must not discard a complete stroke between sampling points.
+static void video_strokes(void)
+{
+    const unsigned percent[] = {60, 50, 35, 33, 25, 20, 13};
+    ND2Overlay p = {.size=sizeof p, .format=ND2_RECT_YUY2, .base=ND2_DD_END-4096};
+    uint8_t *video = (uint8_t *)pixels + p.base;
+    for (unsigned axis=0; axis<2; ++axis) {
+        p.columns = p.width = axis ? 2 : 720;
+        p.rows = p.height = axis ? 480 : 2;
+        p.pitch = 2*p.width;
+        unsigned count = axis ? 10 : 15, offset = axis ? 15 : 10;
+        for (unsigned y=0; y<p.rows; ++y) for (unsigned x=0; x<p.columns; ++x) {
+            uint8_t *sample = video + y*p.pitch + 2*x;
+            sample[0] = (axis ? y : x)%50 == offset ? 16 : 235;
+            sample[1] = 128;
+        }
+        for (unsigned i=0; i<sizeof percent/sizeof percent[0]; ++i) {
+            p.dest_width = axis ? 2 : (p.columns * percent[i]+50)/100;
+            p.dest_height = axis ? (p.rows * percent[i]+50)/100 : 2;
+            assert(overlay_request(p) == ND2_OK);
+            const uint32_t *out = nd2_scanout(&device);
+            unsigned visible = 0;
+            bool ink = false;
+            for (unsigned j=0; j<(axis ? p.dest_height : p.dest_width); ++j) {
+                bool dark = (out[axis ? 640*j : j] & 255) < 255;
+                if (dark && !ink) ++visible;
+                ink = dark;
+            }
+            assert(visible == count);
+        }
+    }
+    // Maximum horizontal linear denominator and vertical footprint.
+    // Clip all but one column, including its full set of source rows.
+    p.width = 2; p.columns = 1; p.left = 1;
+    p.height = p.rows = ND2_OVERLAY_EDGE;
+    p.pitch = 4; p.base = ND2_DD_END-p.rows*p.pitch;
+    p.dest_width = ND2_OVERLAY_EDGE; p.x = 1-ND2_OVERLAY_EDGE;
+    p.dest_height = 1;
+    video = (uint8_t *)pixels + p.base;
+    for (unsigned y=0; y<p.rows; ++y)
+        memcpy(video+y*p.pitch, (uint8_t[]){16,128,235,128}, 4);
+    assert(overlay_request(p) == ND2_OK);
+    assert((nd2_scanout(&device)[0]&0xffffff) == 0xffffff);
+    assert(command(ND2_HIDE_OVERLAY) == ND2_OK);
+}
+
 static void video_overlay(void)
 {
     assert(!device.gpu && !get(ND2_GPU_FEATURES9));
@@ -2665,6 +2768,8 @@ static void video_overlay(void)
         put(8, 640); put(12, 480); put(16, bits); put(20, 640 * bits/8);
         put(24, bits == 16 ? ND2_RGB565 : ND2_XRGB);
         assert(!device.overlay.format);
+        video_reduce();
+        video_strokes();
         const uint32_t offset = ND2_DD_END - 32;
         uint8_t *video = (uint8_t *)pixels + offset;
         const uint8_t source[32] = {
