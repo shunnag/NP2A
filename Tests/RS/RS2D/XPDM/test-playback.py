@@ -584,6 +584,26 @@ def check_delivery():
 check_delivery()
 
 
+def check_audio_trims():
+    parse = app["audio_trims"]
+    first = b"NP2A_AUDIO_DROP 120 800 10 400 23 1 4 19\n"
+    second = b"NP2A_AUDIO_DROP 125 850 10 0 14 2 4 10\n"
+    assert parse(b"") == []
+    assert parse(first+second) == [(120, 800, 10, 400, 23, 1, 4, 19), (125, 850, 10, 0, 14, 2, 4, 10)]
+    records = [f"NP2A_AUDIO_DROP {i} {i*10} 10 0 23 1 4 19\n".encode() for i in range(1, 15)]
+    assert len(parse(b"".join(records[:13]))) == 13
+    for bad in (first+first, second+first, b"".join(records), first[:-4], b"NP2A_AUDIO_DROP\n", first.replace(b" 19", b" 0"),
+                first.replace(b"400", b"791"), first.replace(b" 23 ", b" 18446744073709551616 ")):
+        try:
+            parse(bad)
+        except SystemExit:
+            continue
+        raise AssertionError("accepted an invalid queue trim")
+
+
+check_audio_trims()
+
+
 def check_publications():
     check = app["publication_times"]
     totals = {7: (100, 100_000_000), 8: (100, 900)}

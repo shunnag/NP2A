@@ -71,6 +71,20 @@ def report_delivery(renderer):
         print("Window timing" if window else "Renderer timing", *(f"{k}={v}" for k, v in values.items()))
 
 
+def audio_trims(log):
+    """Queue levels bracketing latency trims. Earlier builds have no records."""
+    events = []
+    for raw in re.findall(rb"^NP2A_AUDIO_DROP(?: (.*))?$", log, re.M):
+        require(re.fullmatch(rb"(?:[0-9]{1,20} ){7}[0-9]{1,20}", raw), "Invalid audio trim record")
+        row = tuple(map(int, raw.split()))
+        frame, end, interval, unchanged, before, after, target, dropped = row
+        require(len(events) < 13 and max(row) < 1 << 64 and interval + unchanged <= end
+                and 0 < frame and target > 0 and dropped > 0
+                and (not events or end - interval >= events[-1][1]), "Inconsistent audio trim")
+        events.append(row)
+    return events
+
+
 def publication_times(log, pacing):
     """Partition post-core time without requiring a copy on a clean flip."""
     samples = {}
@@ -3369,6 +3383,10 @@ def playback(args, binary, path, cpu_profile=None):
                   f"thread CPU {cpu/1e6:.2f} ms, publish {publish/1e6:.2f} ms, "
                   f"audio {before}->{queued}/{target}, underruns {count}")
         publication_times(log, pacing)
+        for frame, end, interval, unchanged, before, after, target, dropped in audio_trims(log):
+            print(f"Audio trim at frame {frame}, end_ns={end}, interval {interval/1e6:.2f} ms, "
+                  f"render counter unchanged through prior sample for {unchanged/1e6:.2f} ms, "
+                  f"queue {before}->{after}/{target}, dropped {dropped}")
     for row in audio_events(rows, audio, args.fast_until):
         missing = ("padded", row["audioUnderrunFrames"]) if "audioUnderrunFrames" in row else ()
         print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
@@ -3681,7 +3699,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
     p.add_argument("--issue", action="store_true", help="enable the experimental RS-CPU instruction costs")
     p.add_argument("--slice", type=int, choices=(1, 4, 16, 64), help="set the single-active-CPU slice experiment")
-    p.add_argument("--trace-pacing", action="store_true", help="report maximum frame costs, publication phases and underrun timings")
+    p.add_argument("--trace-pacing", action="store_true", help="report frame costs, publication phases, underruns and queue trims")
     p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
                    help="end silent fast forward at this frame, then measure normal playback separately")
     p.add_argument("--timeout", type=int, help="overall runner timeout per app in seconds (default 720, or longer for explicit playback)")

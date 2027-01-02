@@ -363,6 +363,7 @@ def main():
                                  "Sources/NP2Kit/Library/SettingsCatalog.swift", "Tests/NP2KitTests/SettingsTests.swift",
                                  "App/macOS/SelfTest.swift", "Sources/NP2Kit/Presentation/MetalFrame.swift",
                                  "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift",
+                                 "Sources/NP2Kit/Session/EmulationThread.swift",
                                  "Tests/NP2KitTests/KeyMappingTests.swift") or
                         (label != "core" and path in ("App/macOS/AppModel.swift",
                                                        "Sources/NP2Kit/Input/InputController.swift",
