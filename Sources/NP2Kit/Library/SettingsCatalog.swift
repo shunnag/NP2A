@@ -38,7 +38,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
              "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32"]
                 + Self.cpuPresetKeys
         case .display:
-            ["skipline", "skplight", "LCD_MODE", "DispSync", "Real_Pal", "uPD72020", "USEPEGCP", "GDCWOVRG",
+            ["skipline", "skplight", "LCD_MODE", "DispSync", "Real_Pal", "uPD72020", "VSIRQEND", "USEPEGCP", "GDCWOVRG",
              "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW"]
         case .sound:
             ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "volume_V",

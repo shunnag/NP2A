@@ -143,6 +143,7 @@ Scripts/patch-upstream --check
 | [0222](0222-gdc-attribute-pages.patch) | — | 属性合成で表裏を一度表示し、属性だけを変えてから切り替える。緑の選択ビットだけを変えた場合も両画面で確認する。 |
 | [0223](0223-gdc-text-output-mix.patch) | 0157 0158 0159 0160 0208 | 文字側の STOP・START、RESET と BIOS の 0Dh・0Ch の後に、属性色の表示を両画面で全描画と比較する。 |
 | [0226](0226-gdc-sync-pitch.patch) | — | [行幅の再設定](../../Docs/upstream-reports/27-gdc-reset-pitch.md#active-width-and-pitch)。PITCH が 96 のときに SYNC の第2引数へ 38 を書き、同じ再設定を繰り返しても 40 に戻ることを確認。RESET の検査には 0208、文字側の再描画には 0212 を使用。 |
+| [0227](0227-gdc-vsync-irq-edge.patch) | 0163 | [実機調査と同じ VSIRRCHK](../../Docs/ja/display-evidence.md#同じプログラムによる修正前後の比較) で両方の位置を比較。同期中に割り込みを再許可して保存・復元し、設定変更で要求が重複しないことを確認。 |
 
 ## タイマ・クロック
 

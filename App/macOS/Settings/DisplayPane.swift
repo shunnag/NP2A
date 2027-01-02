@@ -51,6 +51,11 @@ struct DisplayPane: View {
                     Text("µPD7220").tag(false)
                     Text("µPD72020").tag(true)
                 }
+                Picker("Vertical sync interrupt (IRQ2)", selection: editor.bool("VSIRQEND")) {
+                    Text("Pulse start").tag(false)
+                    Text("Pulse end").tag(true)
+                }
+                .help("Most models use the start. The Xa10/C, Xe10/4 and Xe10/C4 use the end.")
                 Toggle("Allow more than 80 columns", isOn: editor.bool("GDCWOVRG"))
                 if editor.catalog.availability(of: "USEPEGCP") == .live {
                     Toggle("PEGC plane mode", isOn: editor.bool("USEPEGCP"))

@@ -334,6 +334,7 @@ static int check_raster(const char *state)
     const unsigned multiple = pccore.multiple;
     const unsigned chip = np2cfg.uPD72020;
     const unsigned sync = np2cfg.DISPSYNC;
+    const unsigned irq_end = np2a_vsync_irq_end;
     const UINT8 wait[] = {1,2,3,4,5,6};
     UINT8 old_wait[6];
     memcpy(old_wait, np2cfg.wait, sizeof(old_wait));
@@ -343,7 +344,11 @@ static int check_raster(const char *state)
     for (unsigned mode = 0; mode < NELEMENTS(modes); mode++)
     /* Only the 72020 interprets the last row's zeroes as full counts. */
     for (unsigned advanced = mode == 4; advanced < 2; advanced++)
+    for (unsigned trailing = 0; trailing < 2; trailing++)
     for (unsigned speed = 0; speed < NELEMENTS(speeds); speed++) {
+        /* Change the setting before the pulse as well as during it. */
+        np2a_vsync_irq_end = mode == 3 ? !trailing : trailing;
+        int arm_inside = (mode == 1 && speed == 0) || (mode == 2 && speed == 2);
         pccore.multiple = speeds[speed];
         np2cfg.uPD72020 = advanced;
         GDC_PHASE = GDC_ACTIVE;
@@ -380,7 +385,17 @@ static int check_raster(const char *state)
              * place. Check every leading edge to within one CPU clock. */
             SINT64 error = (SINT64)t * lines - (SINT64)frame * boundary[phase];
             GDC_TEST(error > -(SINT64)lines && error < (SINT64)lines);
-            GDC_TEST(!!(pic.pi[0].irr & PIC_CRTV) == (phase >= GDC_PULSE && speed != 2));
+            if (phase == GDC_FRONT && mode == 3) np2a_vsync_irq_end = trailing;
+            if (phase == GDC_BACK && arm_inside) {
+                /* A write during the pulse is still armed on a leading-edge
+                 * machine, consumed on a trailing-edge machine. */
+                GDC_TEST(!!(pic.pi[0].irr & PIC_CRTV) == trailing);
+                GDC_TEST(gdc.vsyncint == !trailing);
+            } else {
+                int fired = speed != 2 && phase >= (trailing ? GDC_BACK : GDC_PULSE);
+                GDC_TEST(!!(pic.pi[0].irr & PIC_CRTV) == fired);
+                GDC_TEST(gdc.vsyncint == (speed != 2 && !fired));
+            }
             if (phase != GDC_ACTIVE) {
                 GDC_TEST(MEMWAIT_TRAM == 2 && MEMWAIT_VRAM == 4 && MEMWAIT_GRCG == 6);
             }
@@ -398,7 +413,28 @@ static int check_raster(const char *state)
                 gdc.m.para[2] ^= 0x80;
                 gdc.m.para[5] = 1;
             }
-            if (phase == GDC_PULSE) vertical = clocks;
+            if (phase == GDC_PULSE) {
+                vertical = clocks;
+                np2a_vsync_irq_end = !trailing;
+                if (arm_inside) {
+                    pic.pi[0].irr &= ~PIC_CRTV;
+                    gdc_o64(0x64, 0);
+                    GDC_TEST(gdc.vsyncint == 1);
+                }
+                if (mode == 1 && speed == 0) {
+                    /* A pending edge survives a save even after a live edit.
+                     * A consumed edge must not fire again on restore. */
+                    GDC_TEST(np2a_state_save(state) == NP2A_OK);
+                    gdc.m.reserved = !trailing;
+                    gdc.vsyncint = 0;
+                    nevent_allreset();
+                    GDC_TEST(np2a_state_load(state) == NP2A_OK);
+                    GDC_TEST(GDC_PHASE == GDC_PULSE && nevent_getremain(NEVENT_FLAMES) == clocks);
+                    GDC_TEST(g_nevent.item[NEVENT_FLAMES].proc == screenvsync);
+                    GDC_TEST(gdc.vsyncint && !(pic.pi[0].irr & PIC_CRTV));
+                    GDC_TEST(np2a_vsync_irq_end == !trailing);
+                }
+            }
             for (int i = 0; i < clocks; i++, t++) {
                 CPU_REMCLOCK = clocks - i;
                 unsigned v = phase == GDC_PULSE ? 0x20 : 0;
@@ -445,6 +481,7 @@ static int check_raster(const char *state)
     pccore.multiple = multiple;
     np2cfg.uPD72020 = chip;
     np2cfg.DISPSYNC = sync;
+    np2a_vsync_irq_end = irq_end;
     memcpy(np2cfg.wait, old_wait, sizeof(wait));
     return 1;
 }

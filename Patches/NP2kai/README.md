@@ -200,6 +200,7 @@
 | [0224](0224-i286-shift-results.patch) · [解説](0224-i286-shift-results.md) | バグ修正 | V30 の大きなシフト回数と、両 CPU の回転後のフラグを修正 | Use the full V30 shift count and match both chips’ shift and rotate flags |
 | [0225](0225-i286-shift-cycles.patch) · [解説](0225-i286-shift-cycles.md) | バグ修正 | 286 でシフト回数の上位 3 ビットによる余分な待ち時間を解消 | Charge only the effective 286 shift and rotate count |
 | [0226](0226-gdc-sync-pitch.patch) · [解説](0226-gdc-sync-pitch.md) | バグ修正 | 同期の設定後も古い行幅が残り、次の行の位置がずれる問題を修正 | Reload pitch from active line width on SYNC and RESET |
+| [0227](0227-gdc-vsync-irq-edge.patch) · [解説](0227-gdc-vsync-irq-edge.md) | 機能追加 | 垂直同期の開始時と終了時から IRQ2 の位置を選択 | Select the leading or trailing edge of vertical sync for IRQ2 |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)（[解説](retired/0010-ymfm-opl3-key-request.md)）は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

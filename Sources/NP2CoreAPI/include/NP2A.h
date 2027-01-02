@@ -85,7 +85,9 @@
  *   np2a_settings_save(). Settings that take effect at once run the update
  *   the core needs (volumes, LCD palette, ...). New keys: USE_BIOS, BIOSIOEM,
  *   MODELNUM, cpu_fxcx, USEPEGCP, USECDECC, CDDTSKIP, GDCWOVRG, KEY_MODE,
- *   XSHIFT. New: np2a_setting_info_get, np2a_setting_default,
+ *   XSHIFT, VSIRQEND. VSIRQEND selects IRQ2 at the end (true) or start
+ *   (default) of vertical sync, starting with the next pulse.
+ *   New: np2a_setting_info_get, np2a_setting_default,
  *   np2a_setting_choices, the CPU type presets (np2a_cpu_preset_*) and the
  *   calendar functions (np2a_calendar_get, np2a_calendar_set).
  *

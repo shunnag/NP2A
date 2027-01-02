@@ -410,6 +410,7 @@ NP2 Window Accelerator	MULTHREAD	menu	-	not-applicable:the main window shows the
 NP2 Window Accelerator	MULTIWND	menu	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section	-	-
 NP2 Window Accelerator	WindposX	state	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section	-	-
 NP2 Window Accelerator	WindposY	state	-	not-applicable:the main window shows the accelerator output	separate accelerator window of the Windows frontend; NP2A never reads this section	-	-
+NP2A	VSIRQEND	-	VSIRQEND	pane:Display	Select IRQ2 at vertical sync end (true) or start (default). Sampled once per pulse.	live	live
 NP2A	FONT_ROM	-	FONT_ROM	pane:General	Use PC-98 and alternative font images, including fontfile at reset.	live	live
 NP2A	SND_ROM	-	SND_ROM	pane:General	Use board-specific and generic sound BIOS images at reset.	live	live
 NP2A	SCSI_ROM	-	SCSI_ROM	pane:General	Use SCSI option ROM at reset.	live	live

@@ -70,6 +70,8 @@ extern "C" {
 #endif
 void np2a_port_msgbox(const char *title, const char *msg);
 UINT32 np2a_port_gettick(void);
+extern UINT8 np2a_vsync_irq_end;
+#define GDC_IRQ_AT_END np2a_vsync_irq_end
 #ifdef __cplusplus
 }
 #endif
