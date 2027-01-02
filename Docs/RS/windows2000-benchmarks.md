@@ -1,5 +1,7 @@
 # Windows 2000 で実測した描画と総合ベンチマーク
 
+[ゲーム、3DMark、PCMark などの確認項目](windows2000-targets.md)も参照してください。
+
 [HDBENCH 3.40 beta 6](https://github.com/HDBENCH/software/releases/tag/hdbench-v3.40beta6)
 と [CrystalMark Retro](https://crystalmark.info/ja/software/crystalmarkretro/) の
 [2.1.0 NT 版](https://sourceforge.net/projects/crystalmarkretro/files/2.1.0/CrystalMarkRetro2_1_0_NT.zip/)
