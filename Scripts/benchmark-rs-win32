@@ -130,7 +130,7 @@ def imports(tmp, apis):
 
 def desktop_tools(tmp, *, timing=False, display_probe=None, console=False):
     apis = DESKTOP_APIS
-    if display_probe == "oval":
+    if display_probe in ("oval", "omix"):
         apis = {**apis, "gdi32": {**apis["gdi32"], "ExtCreatePen": 20, "SetROP2": 8,
                                  "SetGraphicsMode": 8, "SetArcDirection": 8,
                                  "SetWorldTransform": 8}}

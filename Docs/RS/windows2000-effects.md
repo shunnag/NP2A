@@ -23,7 +23,7 @@ RS-GPU 0.8.129で、32ビットのデスクトップ用に次の6つの処理を
 ```sh
 Scripts/test-rs-xpdm --check --verify-metal
 Scripts/test-rs-nd2 --sanitize
-for probe in fx scale text lines index oval box upload rop lmix bmix
+for probe in fx scale text lines index oval box upload rop lmix bmix omix
 do
     Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
         --display rs-gpu --pci --memory-mb 256 --cpus 2 --cpu-multiplier 96 --mode auto \
@@ -32,7 +32,7 @@ do
 done
 ```
 
-それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host`、`--rsupload-no-host`、`--rsrop-no-host`、`--rslmix-no-host`、`--rsbmix-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host`、`--rsupload-no-host`、`--rsrop-no-host`、`--rslmix-no-host`、`--rsbmix-no-host`、`--rsomix-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
 
 ## 同じGDI試験を別の環境で実行する
 
@@ -272,6 +272,20 @@ Windows 側で処理を終えたものはこの件数に入りません。
 診断版では 1 回の楕円描画が塗りと線に分かれ、塗りの前後でパスの表現も変わりました。
 後から来る線を塗りの時点で確定できないため、通常版ではこの経路を有効にしていません。
 監視用の処理と Windows に任せる範囲も異なるため、この 2 回からは速度差を判断できません。
+
+### 楕円の輪郭と塗りで16種類の合成を比べる
+
+`--rsomix-fd` は専用の FD から [RSOMIX.EXE](../../Tests/RS/Work/win32-omix.c) を実行します。
+`--rsomix-no-host` を併用すると、ホストの描画支援を切った状態で照合できます。
+
+- [SetROP2](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-setrop2) の各モードで、
+  線幅 1 の輪郭だけを描く場合と、ペンを使わずに塗る場合を試します。
+- 大小 8 種類の楕円を使い、単独、ずらして重ねた場合、同じ場所に 2 回・3 回描いた場合で
+  切り取り、向き、左右・上下の反転を変えます。反転時は黒と白も試します。
+- 最後の一覧を含む 193 段階、12,416 個の楕円で [Windows の DIB](../../Tests/RS/Work/win32-shapes.h) と
+  6,540,963 画素の RGB を比較します。エラーのマスクは下位から順に合成番号 1～16、次のビットは一覧です。
+- 一覧は 1 行に 1 モードで輪郭と塗りを交互に 4 組並べます。最後に 237 × 143 画素の
+  画面をゲストで読み戻し、Mac 側の画像の照合値と比べます。
 
 ### 反転した楕円の輪郭
 

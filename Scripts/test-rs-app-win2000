@@ -717,7 +717,7 @@ def gdi_result(rows, probe):
     require(value == checksum, f"Visible {name} image differs from the guest readback")
     # win32-shapes.h reports the mismatch count and a bit per failing
     # group instead of the usual operation and pixel counts.
-    if magic == 0x4552524f and probe in ("oval", "box", "upload", "rop", "lmix", "bmix"):
+    if magic == 0x4552524f and probe in ("oval", "box", "upload", "rop", "lmix", "bmix", "omix"):
         detail = f" — {oval_failures(checked)}" if probe == "oval" and checked else ""
         raise SystemExit(f"{name} differs from the Windows DIB at {operations:,} pixels "
                          f"(group mask 0x{checked:08x}){detail}")

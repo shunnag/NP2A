@@ -332,7 +332,7 @@ def check_gdi(probe, tag, calls, checks):
             rows[-2][k:k+3] = bytes([ink])*3
             rows[-1][k:k+3] = bytes([255-ink])*3
 
-    if probe in ("oval", "box", "upload", "rop", "lmix", "bmix"):
+    if probe in ("oval", "box", "upload", "rop", "lmix", "bmix", "omix"):
         for corrupt in (False, True):
             record(0x4552524f, 1751, 0x80638063, 235, 0x31dedbad, checksum ^ corrupt)
             try:
@@ -439,6 +439,7 @@ check_gdi("upload", 0x52535550, 48, 48)
 check_gdi("rop", 0x52535250, 960, 48)
 check_gdi("lmix", 0x52534c4d, 6272, 49)
 check_gdi("bmix", 0x5253424d, 9344, 97)
+check_gdi("omix", 0x52534f4d, 12416, 193)
 
 
 def check_gdi_console():
@@ -2693,7 +2694,7 @@ with TemporaryDirectory() as folder:
                    ["--rskey-fd", "14000", "--rskey-mirror", "--rskey-no-mirror", "--display", "rs-gpu", "--llvm-mingw", folder],
                    ["--rskey-565"], ["--rskey-565", "--rskey-fd", "14000", "--display", "rs-gpu",
                                      "--llvm-mingw", folder, "--expect-size", "1024x768"],
-                   ["--rsbmix-no-host"], ["--rslmix-no-host"], ["--rsrop-no-host"], ["--rsupload-no-host"], ["--rsupload-fd", "14000", "--rsbox-fd", "14100"],
+                   ["--rsomix-no-host"], ["--rsbmix-no-host"], ["--rslmix-no-host"], ["--rsrop-no-host"], ["--rsupload-no-host"], ["--rsupload-fd", "14000", "--rsbox-fd", "14100"],
                    ["--rsscale-fd", "14000", "--rsfx-no-host"],
                    ["--rsindex-fd", "14000", "--rsscale-no-host"],
                    ["--rsfx-fd", "14000", "--rsscale-fd", "14100"],

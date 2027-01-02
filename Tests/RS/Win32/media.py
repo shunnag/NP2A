@@ -25,6 +25,7 @@ GDI_PROBES = {
 GDI_SCREEN_PROBES = {
     **GDI_PROBES,
     "bmix": (0x5253424d, 9344, 97, "EFFECTS", "clipped rectangle outlines in 16 mix modes"),
+    "omix": (0x52534f4d, 12416, 193, "EFFECTS", "overlapping solid and hollow ellipses in 16 mix modes"),
 }
 
 # One 1024-byte cluster per sector. Only the fixed geometry and short
