@@ -1,6 +1,7 @@
 /* Only appended to the test build of rs/display.c.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <stdio.h>
+#include "nd2_rect.h"
 
 #define VERIFY(expr) do { if (!(expr)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); return 0; } } while (0)
 
@@ -531,6 +532,21 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
             VERIFY(memp_read32(ND2_CONTROL + 0x3c) == ND2_OK);
         }
         VERIFY(rs_nd2.argb1555 && memp_read16(ND2_BASE + 0x300000) == 0x83e0);
+    } else if (phase == 15 || phase == 16) {
+        ND2Overlay video = {.size=sizeof video, .format=ND2_RECT_YUY2, .base=0x500000,
+            .pitch=4, .width=2, .height=1, .columns=2, .rows=1, .dest_width=2, .dest_height=1};
+        if (phase == 15) {
+            memp_write32(ND2_BASE + video.base, 0xf0915a51u);
+            VERIFY(!rs_nd2.overlay.format && nd2_overlay_valid(&rs_nd2.state, rs_nd2.scan_base, &video));
+            rs_nd2.overlay = video;
+            rs_nd2.composited = false;
+            rs_nd2.dirty = true;
+        } else {
+            VERIFY(!memcmp(&rs_nd2.overlay, &video, sizeof video));
+            VERIFY(memp_read32(ND2_BASE + video.base) == 0xf0915a51u);
+            memp_write32(ND2_CONTROL + 0x38, ND2_HIDE_OVERLAY);
+            VERIFY(memp_read32(ND2_CONTROL + 0x3c) == ND2_OK && !rs_nd2.overlay.format);
+        }
     } else if (phase == 7 || phase == 8) {
         if (phase == 7) {
             memp_write32(ND2_CONTROL + ND2_SWAP_CONTROL, ND2_HISTORY_START);

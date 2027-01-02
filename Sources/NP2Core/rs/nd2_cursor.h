@@ -228,7 +228,7 @@ static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned width, uns
 {
     if (d->composited && !d->dirty && !d->resized) return d->output;
     unsigned first = 0, last = count;
-    if (d->composited && !d->resized) {
+    if (d->composited && !d->resized && !d->overlay.format) {
         if (d->changed_start > base) first = (d->changed_start - base) / 2;
         if (d->changed_end < base + count * 2)
             last = d->changed_end <= base ? 0 : (d->changed_end - base + 1) / 2;
@@ -274,6 +274,7 @@ static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned width, uns
     d->composited = true;
     d->changed_start = ND2_SIZE;
     d->changed_end = 0;
+    video_plane(d, base, width, count / width);
     return overlay_pointer(d, width, count / width);
 }
 
@@ -285,6 +286,9 @@ const uint32_t *nd2_scanout(ND2 *d)
     if (!nd2_geometry(d, &w, &h)) return NULL;
     // During a cooperative wait all transfers still target hidden
     // pages. A guest access to VRAM will fence before modifying either.
+    // A queued transfer may update the video plane as well as the
+    // primary. Consume both planes from the same completed frame.
+    if (d->overlay.format) nd2_sync(d);
     unsigned base = d->scan_base;
     if (d->fence && d->fence->flipped) {
         if (d->fence->carried) base = d->fence->previous;
@@ -293,7 +297,7 @@ const uint32_t *nd2_scanout(ND2 *d)
     if (d->state.active == ND2_RGB565) return rgb565_scanout(d, base, w, w * h);
     const uint32_t *src = d->pixels + base / 4;
     const ND2Ramp *r = d->state.active == ND2_XRGB ? d->ramp : NULL;
-    if (!r && (!d->shape || (d->state.active == ND2_XRGB && d->cursor.x == UINT16_MAX))) {
+    if (!r && !d->overlay.format && (!d->shape || (d->state.active == ND2_XRGB && d->cursor.x == UINT16_MAX))) {
         d->composited = false;
         return src;
     }
@@ -305,7 +309,7 @@ const uint32_t *nd2_scanout(ND2 *d)
             d->output[i] = (p & 0xff000000u) | (r->red[(p >> 16) & 255] << 16) |
                            (r->green[(p >> 8) & 255] << 8) | r->blue[p & 255];
         }
-    } else if (!d->composited || d->resized) {
+    } else if (!d->composited || d->resized || d->overlay.format) {
         memcpy(d->output, src, bytes);
     } else {
         unsigned end = d->changed_end < base + bytes ? d->changed_end : base + bytes;
@@ -320,6 +324,7 @@ const uint32_t *nd2_scanout(ND2 *d)
     d->composited = true;
     d->changed_start = ND2_SIZE;
     d->changed_end = 0;
+    video_plane(d, base, w, h);
     return overlay_pointer(d, w, h);
 }
 #endif

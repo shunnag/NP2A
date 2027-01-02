@@ -2645,6 +2645,160 @@ static void video_filter(void)
     puts("RS-GPU: Glide video filter, byte stores, scanlines, DAC order, raw pages and reset OK");
 }
 
+static unsigned overlay_request(ND2Overlay packet)
+{
+    memcpy(ram + PACKET, &packet, sizeof packet);
+    return command(ND2_SET_OVERLAY);
+}
+
+static void video_overlay(void)
+{
+    assert(!device.gpu && !get(ND2_GPU_FEATURES9));
+    assert(command(ND2_SET_OVERLAY) == ND2_UNSUPPORTED);
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu && device.output && device.accelerate);
+    assert(nd2_features9(get(ND2_GPU_FEATURES9), ND2_DD_OVERLAY));
+    assert(!nd2_features9(ND2_FEATURE_TAG9 | 63, ND2_DD_OVERLAY));
+    for (unsigned bits = 16; bits <= 32; bits += 16) {
+        put(24, 2);
+        assert(command(ND2_SET_OVERLAY) == ND2_UNSUPPORTED);
+        put(8, 640); put(12, 480); put(16, bits); put(20, 640 * bits/8);
+        put(24, bits == 16 ? ND2_RGB565 : ND2_XRGB);
+        assert(!device.overlay.format);
+        const uint32_t offset = ND2_DD_END - 32;
+        uint8_t *video = (uint8_t *)pixels + offset;
+        const uint8_t source[32] = {
+            16,128,235,128, 81,90,145,240, 0,0,0,0, 0,0,0,0,
+            41,240,210,110, 32,65,200,169, 0,0,0,0, 0,0,0,0};
+        const uint32_t colors[] = {0,0xffffff,0xff0000,0xff4a4a,
+                                   0x0000ff,0xc5c5ff,0x540a00,0xffcd57};
+        unsigned bytes = bits / 8, stride = 640*bytes;
+        uint8_t *primary = (uint8_t *)pixels;
+        memset(primary, 0, stride*480);
+        ND2Overlay p = {.size=sizeof p, .format=ND2_RECT_YUY2, .base=offset, .pitch=16,
+            .width=4, .height=2, .columns=4, .rows=2, .x=7, .y=3, .dest_width=4, .dest_height=2};
+        ND2Overlay zero = {0};
+        for (unsigned reverse = 0; reverse < 2; ++reverse) {
+            p.format = reverse ? ND2_RECT_UYVY : ND2_RECT_YUY2;
+            for (unsigned i = 0; i < 32; ++i) video[i] = source[i ^ reverse];
+            readonly = ND2_PAGE;
+            assert(overlay_request(p) == ND2_OK);
+            readonly = UINT32_MAX;
+            const uint32_t *out = nd2_scanout(&device);
+            assert(out == device.output);
+            for (unsigned y = 0; y < 480; ++y) for (unsigned x = 0; x < 640; ++x) {
+                unsigned rgb = x-7 < 4 && y-3 < 2 ? colors[(y-3)*4+x-7] : 0;
+                assert((out[y*640+x] & 0xffffff) == rgb);
+                unsigned raw = 0;
+                memcpy(&raw, primary+y*stride+x*bytes, bytes);
+                assert(!raw);
+            }
+            for (unsigned i=0; i<32; ++i) assert(video[i] == source[i ^ reverse]);
+            device.dirty = device.resized = false;
+            assert(nd2_scanout(&device) == out);
+        }
+        // A nonzero destination key compares before the DAC. Ignore X
+        // in XRGB, and compare the native 565 value on the narrow page.
+        unsigned green = bits == 16 ? 0x7e0 : 0x005a00, rgb = bits == 16 ? 0xff00 : green;
+        for (unsigned y=0; y<480; ++y) for (unsigned x=0; x<640; ++x) {
+            unsigned v = ((x+3*y) & 1) ? green : 0;
+            if (bytes == 4) v |= 0x81000000u;
+            memcpy(primary+y*stride+x*bytes, &v, bytes);
+        }
+        // Odd crop in the first pair. Include negative and entirely
+        // offscreen destinations, the right edge, and one-pixel crops.
+        const int positions[][4] = {{-2,-1,7,5}, {635,477,9,7}, {0,0,1,1}, {3,5,18,14},
+                                    {INT32_MAX,0,1,2}, {0,INT32_MIN,1,2}, {-2044,-2045,2048,2048}};
+        p.flags = ND2_OVERLAY_DEST_KEY;
+        p.key = green;
+        p.left = 1;
+        for (unsigned i = 0; i < sizeof positions/sizeof *positions; ++i) {
+            p.columns = i == 3 ? 1 : 3;
+            p.x = positions[i][0]; p.y = positions[i][1];
+            p.dest_width = positions[i][2]; p.dest_height = positions[i][3];
+            device.resized = device.dirty = false;
+            assert(overlay_request(p) == ND2_OK && device.dirty);
+            const uint32_t *out = nd2_scanout(&device);
+            for (unsigned y=0; y<480; ++y) for (unsigned x=0; x<640; ++x) {
+                int64_t dx = (int64_t)x - p.x, dy = (int64_t)y - p.y;
+                bool keyed = (x+3*y)&1;
+                unsigned expected = keyed ? rgb : 0;
+                if (keyed && dx >= 0 && dx < p.dest_width && dy >= 0 && dy < p.dest_height) {
+                    double u = (dx+.5)*p.columns/p.dest_width - .5, v = (dy+.5)*2/p.dest_height - .5;
+                    u = u < 0 ? 0 : u > p.columns-1 ? p.columns-1 : u;
+                    v = v < 0 ? 0 : v > 1 ? 1 : v;
+                    unsigned left = 1+(unsigned)u, right = left + (left < p.columns);
+                    u -= (unsigned)u;
+                    expected = 0;
+                    for (unsigned k=0; k<24; k+=8) {
+                        double top = ((colors[left] >> k)&255)*(1-u) + ((colors[right] >> k)&255)*u;
+                        double lower = ((colors[left+4] >> k)&255)*(1-u) + ((colors[right+4] >> k)&255)*u;
+                        expected |= (unsigned)(top*(1-v) + lower*v + .50000001) << k;
+                    }
+                }
+                assert((out[y*640+x] & 0xffffff) == expected);
+            }
+        }
+
+        // Failed updates must leave the visible plane intact. In
+        // particular, validate all rows including the final packed pair.
+        device.resized = device.dirty = false;
+        blocked = ND2_PAGE;
+        assert(overlay_request(p) == ND2_INVALID);
+        blocked = UINT32_MAX;
+#define BAD_VIDEO(field, value) do { ND2Overlay bad = p; bad.field = (value); \
+    assert(overlay_request(bad) == ND2_INVALID && !device.dirty); \
+    assert(!memcmp(&device.overlay, &p, sizeof p)); } while (0)
+        BAD_VIDEO(size, 63); BAD_VIDEO(format, 0); BAD_VIDEO(flags, 2); BAD_VIDEO(key, 1u<<24);
+        if (bits == 16) BAD_VIDEO(key, 65536);
+        BAD_VIDEO(flags, 0); BAD_VIDEO(base, 0); BAD_VIDEO(base, ND2_DD_FIRST-4);
+        BAD_VIDEO(base, offset+4); BAD_VIDEO(base, offset-1); BAD_VIDEO(pitch, 4);
+        BAD_VIDEO(pitch, 9); BAD_VIDEO(pitch, UINT32_MAX-3); BAD_VIDEO(width, 3);
+        BAD_VIDEO(width, 0); BAD_VIDEO(width, 0x80000004u); BAD_VIDEO(height, 0);
+        BAD_VIDEO(height, 0x40000002u); BAD_VIDEO(left, UINT32_MAX); BAD_VIDEO(top, 1);
+        BAD_VIDEO(columns, 4); BAD_VIDEO(rows, 3); BAD_VIDEO(columns, 0); BAD_VIDEO(rows, 0);
+        BAD_VIDEO(dest_width, ND2_OVERLAY_EDGE+1); BAD_VIDEO(dest_height, UINT32_MAX);
+        BAD_VIDEO(dest_height, 0); BAD_VIDEO(dest_width, 0);
+#undef BAD_VIDEO
+        if (bits == 16) assert(command(ND2_1555_ON) == ND2_INVALID);
+        put(ND2_SCAN, ND2_DD_END - stride*480);
+        assert(!device.scan_base);
+        put(ND2_SCAN, ND2_DD_FIRST);
+        assert(device.scan_base == ND2_DD_FIRST);
+        ND2Overlay overlap = p;
+        overlap.base = ND2_DD_FIRST;
+        assert(overlay_request(overlap) == ND2_INVALID && !memcmp(&device.overlay, &p, sizeof p));
+        put(ND2_SCAN, 0);
+        p.x = p.y = 0;
+        p.left = p.top = 0;
+        p.columns = p.dest_width = 4;
+        p.rows = p.dest_height = 2;
+        p.flags = p.key = 0;
+        assert(overlay_request(p) == ND2_OK && (nd2_scanout(&device)[1] & 0xffffff) == 0xffffff);
+        device.resized = device.dirty = false;
+        nd2_write(&device, ND2_BASE + offset, 4, 0x10801080);
+        assert(device.dirty && !(nd2_scanout(&device)[1] & 0xffffff));
+        p.base -= 32;
+        memcpy(video-32, video, 32);
+        nd2_write(&device, ND2_BASE + p.base, 4, 0xeb80eb80);
+        assert(overlay_request(p) == ND2_OK && (nd2_scanout(&device)[1] & 0xffffff) == 0xffffff);
+        assert(command(ND2_HIDE_OVERLAY) == ND2_OK);
+        assert(device.dirty && !memcmp(&device.overlay, &zero, sizeof zero));
+        assert((nd2_scanout(&device)[1] & 0xffffff) == rgb);
+        assert(command(ND2_HIDE_OVERLAY) == ND2_OK);
+        device.accelerate = false;
+        assert(!nd2_features9(get(ND2_GPU_FEATURES9), ND2_DD_OVERLAY));
+        assert(overlay_request(p) == ND2_UNSUPPORTED);
+        device.accelerate = true;
+        assert(overlay_request(p) == ND2_OK);
+        put(24, 2);
+        assert(!device.overlay.format);
+    }
+    puts("RS-GPU video: keyed crops, 4:2:2, scaling, flips, 16/32-bit primary, clipping and recovery OK");
+    free(device.gpu);
+    device.gpu = NULL;
+}
+
 static void display_ramps(void)
 {
     uint16_t words[3][256];
@@ -4484,6 +4638,7 @@ int main(void)
     dd_rectangles(16);
     video_1555();
     video_filter();
+    video_overlay();
     display_ramps();
     paged_pointer();
     scan_timing();

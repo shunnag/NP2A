@@ -261,6 +261,9 @@ int main(int argc, char **argv)
                           strstr(argv[2], "-gpu1") ? 1 : 0;
         const char *color = ramp ? "\x33\x55\x42" : "\x00\xff\x00";
         if (smooth) color = ramp ? "\x37\x55\x42" : "\x04\xff\x00";
+        const char *primary = color;
+        int video = strstr(argv[2], "-video") != NULL;
+        if (video) color = ramp ? "\x33\x00\xbd" : "\x00\x00\xff";
         int overlay = strstr(argv[2], "-overlay") != NULL;
         const char *visible = overlay ? "\xef\xcd\xab" : color;
         if (paged && !strncmp(argv[2], "save-", 5)) {
@@ -274,6 +277,7 @@ int main(int argc, char **argv)
             if (linear) REQUIRE(nd2_lfb_test(0, paired, raw));
             if (planes) REQUIRE(nd2_planes_test(planes, layout, packed_ms, 0));
             if (banks) REQUIRE(nd2_banks_test(banks, 0));
+            if (video) REQUIRE(nd2_draw_test(15));
             if (overlay) REQUIRE(nd2_shape_test(2));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
             REQUIRE(!memcmp(fb.pixels, visible, 3));
@@ -307,6 +311,11 @@ int main(int argc, char **argv)
                     REQUIRE(nd2_shape_test(3));
                     REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.dirty);
                     REQUIRE(!memcmp(fb.pixels, color, 3));
+                }
+                if (video) {
+                    REQUIRE(nd2_draw_test(16));
+                    REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.dirty);
+                    REQUIRE(!memcmp(fb.pixels, primary, 3));
                 }
                 if (argb1555) REQUIRE(nd2_draw_test(14));
                 if (history) REQUIRE(nd2_draw_test(8));

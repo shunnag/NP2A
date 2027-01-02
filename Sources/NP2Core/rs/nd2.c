@@ -247,6 +247,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     d->counting_pixels = false;
     d->stipple = (ND2Stipple){0};
     d->lfb = (ND2Lfb){0};
+    d->overlay = (ND2Overlay){0};
     d->scan_base = 0;
     d->swap = (ND2Swap){0};
     free(d->ramp);
@@ -994,8 +995,6 @@ static unsigned gdi(ND2 *d, unsigned *operation)
     return OK;
 }
 
-#include "nd2_cursor.h"
-
 bool nd2_request(ND2 *d, void *packet, unsigned bytes)
 {
     return packet && fetch(d, d->state.address, packet, bytes);
@@ -1140,6 +1139,22 @@ static void extended_scale(uint8_t *dst, const uint8_t *a, const uint8_t *b, con
     }
 }
 
+static inline unsigned scale_packed(unsigned p, unsigned r, unsigned u, unsigned z,
+                                    unsigned sx, unsigned sy, unsigned dx, unsigned dy, unsigned bits)
+{
+    unsigned v = 0;
+    // (255 + 0.5) * (2*2048)^2 fits in a DWORD. Round once
+    // per channel, in the source's native 565 or XRGB range.
+    for (unsigned k = 0; k < bits;) {
+        unsigned width = bits == 32 ? 8 : k == 5 ? 6 : 5, mask = (1u << width) - 1;
+        unsigned top = ((p>>k)&mask)*(dx-sx) + ((r>>k)&mask)*sx;
+        unsigned bot = ((u>>k)&mask)*(dx-sx) + ((z>>k)&mask)*sx;
+        v |= ((top*(dy-sy) + bot*sy + dx*dy/2) / (dx*dy)) << k;
+        k += width;
+    }
+    return v;
+}
+
 static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
                        unsigned sw, unsigned sh, unsigned alpha_mask)
 {
@@ -1167,16 +1182,7 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
             if (s.weight || t.weight) {
                 unsigned p = v, r = scale_pixel(a, s.second, bytes, q);
                 unsigned u = scale_pixel(b, s.first, bytes, q), z = scale_pixel(b, s.second, bytes, q);
-                v = 0;
-                // (255 + 0.5) * (2*2048)^2 fits in a DWORD. Round once
-                // per channel, in the source's native 565 or XRGB range.
-                for (unsigned k = 0; k < bits;) {
-                    unsigned width = bits == 32 ? 8 : k == 5 ? 6 : 5, mask = (1u << width) - 1;
-                    unsigned top = ((p>>k)&mask)*(dx-s.weight) + ((r>>k)&mask)*s.weight;
-                    unsigned bot = ((u>>k)&mask)*(dx-s.weight) + ((z>>k)&mask)*s.weight;
-                    v |= ((top*(dy-t.weight) + bot*t.weight + dx*dy/2) / (dx*dy)) << k;
-                    k += width;
-                }
+                v = scale_packed(p, r, u, z, s.weight, t.weight, dx, dy, bits);
             }
             v |= alpha_mask;
             if (yuv && bytes == 2) v = ((v >> 8) & 0xf800) | ((v >> 5) & 0x7e0) | ((v >> 3) & 31);
@@ -1184,6 +1190,9 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
         }
     }
 }
+
+#include "nd2_overlay.h"
+#include "nd2_cursor.h"
 
 // DirectDraw's display and off-screen surfaces share one local heap.
 // A depth surface has one plane per sample, without a resolved
@@ -1582,13 +1591,14 @@ static unsigned command(ND2 *d, unsigned op)
         if (!d->gpu || !d->output || !nd2_paged(d->state.active)) return UNSUPPORTED;
         return pointer_command(d, op);
     }
+    if (op == ND2_SET_OVERLAY || op == ND2_HIDE_OVERLAY) return overlay_command(d, op);
     if (op == ND2_SET_RAMP) return set_ramp(d);
     if (op == ND2_FILTER_ON || op == ND2_FILTER_OFF || op == ND2_1555_ON || op == ND2_1555_OFF) {
         if (!d->gpu || !d->output || d->state.active != ND2_RGB565) return UNSUPPORTED;
         bool enabled = op == ND2_FILTER_ON || op == ND2_1555_ON;
         bool *flag = op == ND2_FILTER_ON || op == ND2_FILTER_OFF ? &d->smooth : &d->argb1555;
         if (enabled != *flag) {
-            if (flag == &d->argb1555 && (d->lfb.window || (enabled && d->swap.request))) return INVALID;
+            if (flag == &d->argb1555 && (d->lfb.window || (enabled && (d->swap.request || d->overlay.format)))) return INVALID;
             nd2_sync(d);
             *flag = enabled;
             d->composited = false;
@@ -1787,6 +1797,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_GPU_FEATURES9: return d->gpu ? ND2_FEATURE_TAG9 | ND2_GLIDE_EYE_FOG | ND2_MRT_SRGB |
                                            (d->effects ? ND2_GDI_LINE_MIX : 0) |
                                            (oval_enabled(d) ? ND2_GDI_BOX_MIX | ND2_GDI_OVAL_MIX : 0) |
+                                           (d->accelerate && d->output ? ND2_DD_OVERLAY : 0) |
                                            (d->gpu_capacity >= 4 ? ND2_OFFSCREEN_565_MS : 0) : 0;
     case ND2_GPU_FEATURES8: return d->gpu ? ND2_FEATURE_TAG8 | ND2_D32 | ND2_D32_SHADOW |
                                            ND2_GLIDE_WINDOW_PIPE | ND2_GLIDE_WINDOW565 | ND2_SIGNED_VOLUMES | ND2_AUTOGEN_16 |
@@ -1891,6 +1902,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             d->stipple = (ND2Stipple){0};
             if (s->mode >= DESKTOP_COUNT) s->mode = 0;
             d->lfb = (ND2Lfb){0};
+            d->overlay = (ND2Overlay){0};
             d->scan_base = 0;
             d->swap = (ND2Swap){0};
             free(d->ramp);
@@ -1951,7 +1963,8 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
     }
     case ND2_QUEUE_FLIP: {
         if (!d->gpu || !d->display_clock || !d->output || d->swap.request || d->lfb.window ||
-            (d->fence && d->fence->flipped) || !distinct_pages(s, d->scan_base, value)) break;
+            (d->fence && d->fence->flipped) || !distinct_pages(s, d->scan_base, value) ||
+            (d->overlay.format && !nd2_overlay_valid(s, value, &d->overlay))) break;
         uint32_t sample = raster(d, false, NULL);
         if (!(sample & ND2_RASTER_VALID)) break;
         // If the edge fell between the driver's sample and this write,
@@ -1962,7 +1975,8 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         break;
     }
     case ND2_SCAN:
-        if (!d->lfb.window && nd2_scan_valid(s, value)) {
+        if (!d->lfb.window && nd2_scan_valid(s, value) &&
+            (!d->overlay.format || nd2_overlay_valid(s, value, &d->overlay))) {
             // Explicit immediate switches (including return to GDI)
             // supersede a queued request, even to the old front.
             d->swap = (ND2Swap){0};

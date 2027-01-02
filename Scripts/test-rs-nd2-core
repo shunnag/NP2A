@@ -273,6 +273,32 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         run(f"restore-{mode}-ramp", malformed=bad)
         print(f"NPDISP {mode} display ramp and corrupt channel checks OK", flush=True)
 
+    # A visible 4:2:2 plane is independent of the primary format,
+    # the optional DAC and the shape composited on top of it.
+    for mode in ("565-video", "xrgb-video", "565-video-ramp-overlay", "xrgb-video-ramp-overlay"):
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        checksum = start + struct.unpack_from("<I", data, start - 4)[0] - 4
+        slot = data.index(struct.pack("<I4sII", 64, b"YUY2", 0x500000, 4), start, checksum)
+        if not data[start + 5] & 16 or slot + 64 > checksum:
+            raise SystemExit("Missing video overlay")
+        bad = []
+        broken = bytearray(data)
+        broken[slot + 40] ^= 4
+        invalid(mode + "-crc", broken)
+        for delta, value in ((0, 63), (8, 0x300000), (12, 0xfffffffc), (24, 1), (48, 0), (56, 2)):
+            broken = bytearray(data)
+            struct.pack_into("<I", broken, slot + delta, value)
+            struct.pack_into("<I", broken, checksum, crc32c(broken[start:checksum]) ^ 0xffffffff)
+            invalid(f"{mode}-bad-{delta}", broken)
+        broken = bytearray(data)
+        broken[start + 5] &= ~16
+        struct.pack_into("<I", broken, checksum, crc32c(broken[start:checksum]) ^ 0xffffffff)
+        invalid(mode + "-flag", broken)
+        run(f"restore-{mode}", malformed=bad)
+    print("RS-GPU video plane: RGB565/XRGB, cursor, DAC, hide, CRC and invalid records OK", flush=True)
+
     # Check the display-only filter with and without DAC correction.
     # A valid checksum cannot make that flag legal on a 32-bit mode.
     for suffix in ("", "-ramp"):

@@ -282,7 +282,7 @@ static unsigned nd2_lfb_command(ND2 *d, unsigned op)
     }
     ND2Lfb next;
     unsigned w, h;
-    if (d->lfb.window || d->swap.request || !nd2_geometry(d, &w, &h) ||
+    if (d->lfb.window || d->swap.request || d->overlay.format || !nd2_geometry(d, &w, &h) ||
         !nd2_request(d, &next, sizeof next) ||
         !nd2_lfb_active_valid(d, &d->state, d->scan_base, d->argb1555, &next)) return ND2_INVALID;
     nd2_sync(d);

@@ -199,10 +199,13 @@ _Static_assert(sizeof(ND2Stipple) == 8, "review Glide stipple record");
 // Active 565 samples use the narrow colour and depth planes even on
 // XRGB. Keep ordinary images byte-identical, including native 16 bpp.
 #define GPU_AA565_MODE 0x00002000u
+// Optional packed video plane after the paged records, before the
+// pointer. An inactive plane adds no bytes or mode bits.
+#define DD_OVERLAY_MODE 0x00001000u
 #define DISPLAY_MODE_FLAGS (VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | \
                             STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | GPU_LARGE_MODE | ARGB1555_MODE | \
                             GPU_AA9_MODE | GPU_BANKS_MODE | GPU_PRIMARY_BANKS_MODE | GPU_QUAD_BANKS_MODE | \
-                            GPU_AA8_MODE | GPU_EIGHT_BANKS_MODE | GPU_AA565_MODE)
+                            GPU_AA8_MODE | GPU_EIGHT_BANKS_MODE | GPU_AA565_MODE | DD_OVERLAY_MODE)
 _Static_assert(sizeof(ND2PixelStats) == 20, "review pixel statistics record");
 
 // The extended NPDISP aperture and the private 9x banks each have
@@ -307,6 +310,13 @@ bool rs_nd2_save(STFLAGH file)
         if (!rs_nd2.gpu || rs_nd2.swap.request ||
             !nd2_lfb_active_valid(&rs_nd2, &header.state, rs_nd2.scan_base, rs_nd2.argb1555, &rs_nd2.lfb)) return false;
         header.size |= LFB_IMAGE;
+    }
+    if (rs_nd2.overlay.format) {
+        if (!rs_nd2.gpu || !rs_nd2.accelerate || rs_nd2.argb1555 || rs_nd2.lfb.window ||
+            !nd2_overlay_valid(&header.state, rs_nd2.scan_base, &rs_nd2.overlay) ||
+            (rs_nd2.swap.request && !nd2_overlay_valid(&header.state, rs_nd2.swap.target, &rs_nd2.overlay)))
+            return false;
+        header.state.mode |= DD_OVERLAY_MODE;
     }
     if (layout == ND2_GPU_TALL) header.state.mode |= GPU_TALL_MODE;
     if (layout == ND2_GPU_LARGE) header.state.mode |= GPU_LARGE_MODE;
@@ -423,6 +433,10 @@ bool rs_nd2_save(STFLAGH file)
             if (statflag_write(file, &rs_nd2.lfb, sizeof(ND2Lfb))) return false;
             crc = update_crc(crc, &rs_nd2.lfb, sizeof(ND2Lfb));
         }
+        if (rs_nd2.overlay.format) {
+            if (statflag_write(file, &rs_nd2.overlay, sizeof(ND2Overlay))) return false;
+            crc = update_crc(crc, &rs_nd2.overlay, sizeof(ND2Overlay));
+        }
     }
     if (rs_nd2.shape) {
         unsigned bytes = nd2_pointer_size(&rs_nd2.cursor);
@@ -447,6 +461,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     ND2Layout layout = large ? ND2_GPU_LARGE : tall ? ND2_GPU_TALL : ND2_GPU_STANDARD;
     bool nine = !!(header.state.mode & GPU_AA9_MODE);
     bool eight = !!(header.state.mode & GPU_AA8_MODE);
+    bool video = !!(header.state.mode & DD_OVERLAY_MODE);
     bool aa565 = !!(header.state.mode & GPU_AA565_MODE);
     if ((nine || aa565) && eight) return false;
     bool banked = !!(header.state.mode & GPU_BANKS_MODE);
@@ -568,6 +583,12 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (extra < sizeof history) return false;
         extra -= sizeof history;
     }
+    ND2Overlay overlay = {0};
+    if (video) {
+        if (linear || argb1555 || !nd2_paged(header.state.active) || !rs_nd2.gpu ||
+            !rs_nd2.accelerate || extra < sizeof overlay) return false;
+        extra -= sizeof overlay;
+    }
     ND2Lfb lfb = {0};
     if (linear) {
         if (!nd2_paged(header.state.active) || !rs_nd2.gpu || extra < sizeof lfb) return false;
@@ -608,6 +629,12 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
             if (queued || statflag_read(file, &lfb, sizeof lfb) ||
                 !nd2_lfb_active_valid(&rs_nd2, &header.state, base, argb1555, &lfb)) return false;
             sum = update_crc(sum, &lfb, sizeof lfb);
+        }
+        if (video) {
+            if (statflag_read(file, &overlay, sizeof overlay) ||
+                !nd2_overlay_valid(&header.state, base, &overlay) ||
+                (queued && !nd2_overlay_valid(&header.state, swap.target, &overlay))) return false;
+            sum = update_crc(sum, &overlay, sizeof overlay);
         }
         extra = pointer_bytes;
     }
@@ -684,6 +711,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         rs_nd2.stipple = stipple;
         rs_nd2.counting_pixels = counting;
         rs_nd2.lfb = lfb;
+        rs_nd2.overlay = overlay;
         free(rs_nd2.shape);
         rs_nd2.cursor = cursor;
         rs_nd2.shape = shape;

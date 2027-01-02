@@ -186,7 +186,8 @@ static inline bool nd2_features8(uint32_t value, uint32_t bits)
 }
 
 enum { ND2_FEATURE_TAG9 = 0x52390000, ND2_OFFSCREEN_565_MS = 1, ND2_GLIDE_EYE_FOG = 2,
-       ND2_GDI_LINE_MIX = 4, ND2_GDI_BOX_MIX = 8, ND2_MRT_SRGB = 16, ND2_GDI_OVAL_MIX = 32 };
+       ND2_GDI_LINE_MIX = 4, ND2_GDI_BOX_MIX = 8, ND2_MRT_SRGB = 16, ND2_GDI_OVAL_MIX = 32,
+       ND2_DD_OVERLAY = 64 };
 
 static inline bool nd2_features9(uint32_t value, uint32_t bits)
 {
@@ -215,6 +216,19 @@ static inline bool nd2_solid_rop2(uint32_t mix, bool brush, uint32_t *colour, ui
 // include the vertical porch and sync pulse. Only full DWORD reads of
 // POLL may yield the remainder of a short CPU slice to the next event.
 enum { ND2_LINE = 0x3fff, ND2_RASTER_VALID = 0x4000, ND2_VBLANK = 0x8000 };
+
+// One packed 4:2:2 video plane. Addresses are byte offsets in the
+// DirectDraw heap. The crop is relative to the unscaled source. The
+// signed destination is clipped after mapping to the source rectangle.
+enum { ND2_SET_OVERLAY = 0x31564f53, ND2_HIDE_OVERLAY = 0x31564f48,
+       ND2_OVERLAY_DEST_KEY = 1, ND2_OVERLAY_EDGE = 2048 };
+typedef struct {
+    uint32_t size, format, base, pitch, width, height;
+    uint32_t left, top, columns, rows;
+    int32_t x, y;
+    uint32_t dest_width, dest_height, flags, key;
+} ND2Overlay;
+_Static_assert(sizeof(ND2Overlay) == 64, "RS-GPU video overlay packet");
 
 // The display driver passes the three 256-WORD arrays from NT5.
 // Only the upper eight bits of each entry reach the virtual DAC.
@@ -362,6 +376,7 @@ typedef struct ND2 {
     uint32_t scan_base;
     ND2Swap swap;
     ND2Lfb lfb;
+    ND2Overlay overlay;
     bool dirty, resized, accelerate, movsd, regions, text, effects, scale;
     ND2Pointer cursor;
     uint8_t *shape;
@@ -481,6 +496,7 @@ void nd2_destroy(ND2 *);
 bool nd2_request(ND2 *, void *packet, unsigned bytes);
 bool nd2_valid(const ND2State *);
 bool nd2_scan_valid(const ND2State *, uint32_t offset);
+bool nd2_overlay_valid(const ND2State *, uint32_t base, const ND2Overlay *);
 bool nd2_primary_banks_valid(const uint64_t *, bool primary);
 bool nd2_reserve_samples4(ND2 *);
 bool nd2_reserve_samples8(ND2 *);
