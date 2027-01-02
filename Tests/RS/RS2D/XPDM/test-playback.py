@@ -279,6 +279,16 @@ def check_gdi(probe, tag, calls, checks):
     for y in range(h):
         for x in range(w):
             color = (x+1)*599+y*1537
+            if probe == "lmix":
+                color = 0xab2481
+                if y < 128 and y%8 == 6:
+                    for j in range(8):
+                        start = 5 + j*28
+                        if (start < x <= start+20 if j%2 else start <= x < start+20):
+                            for k in range(24):
+                                slot = ((0x236df7 >> k & 1) << 1) | (color >> k & 1)
+                                if (y//8 >> slot ^ color >> k) & 1:
+                                    color ^= 1 << k
             if probe == "rop" and y <= 96:
                 color = 0x924792
                 if not (18 <= x < 78 or (147 <= x < 198 and y >= 8)):
@@ -309,7 +319,7 @@ def check_gdi(probe, tag, calls, checks):
             rows[-2][k:k+3] = bytes([ink])*3
             rows[-1][k:k+3] = bytes([255-ink])*3
 
-    if probe in ("oval", "box", "upload", "rop"):
+    if probe in ("oval", "box", "upload", "rop", "lmix"):
         for corrupt in (False, True):
             record(0x4552524f, 1751, 0x80638063, 235, 0x31dedbad, checksum ^ corrupt)
             try:
@@ -362,6 +372,17 @@ def check_gdi(probe, tag, calls, checks):
         else:
             raise AssertionError("accepted an incorrect final DIB image")
         rows[16+h-1][(16+w-1)*3] ^= 1
+    if probe == "lmix":
+        body = [row[16*3:] for row in rows[16:16+h]]
+        for x, y in ((5, 6), (25, 6), (33, 14), (53, 14), (75, 54), (221, 126)):
+            body[y][3*x] ^= 1
+            try:
+                app["check_lmix_panel"](body)
+            except SystemExit as e:
+                assert f"({x}, {y})" in str(e)
+            else:
+                raise AssertionError("accepted wrong line output")
+            body[y][3*x] ^= 1
     if probe == "rop":
         body = [row[16*3:] for row in rows[16:16+h]]
         for x, y in ((6, 6), (21, 5), (85, 36), (144, 73), (229, 96), (230, 96)):
@@ -400,6 +421,7 @@ check_gdi("oval", 0x52534f56, 6144, 768)
 check_gdi("box", 0x52534258, 1152, 96)
 check_gdi("upload", 0x52535550, 48, 48)
 check_gdi("rop", 0x52535250, 960, 48)
+check_gdi("lmix", 0x52534c4d, 6272, 49)
 
 limits, directdraw = {}, {}
 assert app["gdi_traffic"]([
@@ -2594,7 +2616,7 @@ with TemporaryDirectory() as folder:
                    ["--rskey-fd", "14000", "--rskey-mirror", "--rskey-no-mirror", "--display", "rs-gpu", "--llvm-mingw", folder],
                    ["--rskey-565"], ["--rskey-565", "--rskey-fd", "14000", "--display", "rs-gpu",
                                      "--llvm-mingw", folder, "--expect-size", "1024x768"],
-                   ["--rsrop-no-host"], ["--rsupload-no-host"], ["--rsupload-fd", "14000", "--rsbox-fd", "14100"],
+                   ["--rslmix-no-host"], ["--rsrop-no-host"], ["--rsupload-no-host"], ["--rsupload-fd", "14000", "--rsbox-fd", "14100"],
                    ["--rsscale-fd", "14000", "--rsfx-no-host"],
                    ["--rsindex-fd", "14000", "--rsscale-no-host"],
                    ["--rsfx-fd", "14000", "--rsscale-fd", "14100"],

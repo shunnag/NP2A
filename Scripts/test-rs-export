@@ -627,7 +627,8 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d7/demo.c", "Guest/Windows2000/Voodoo2/d3d7/tiles.h",
                          "Guest/Windows2000/Voodoo2/d3d7/setup.c", "Guest/Windows2000/Voodoo2/d3d7/setup-ja.txt",
                          "Scripts/test-rs-2d", "Tests/RS/RS2D/display.c", "Tests/RS/RS2D/video.c",
-                         "Tests/RS/Work/win32-rop.c", "Tests/RS/RS2D/rop.h", "Tests/RS/RS2D/XPDM/rop.c",
+                         "Tests/RS/Work/win32-rop.c", "Tests/RS/Work/win32-lmix.c",
+                         "Tests/RS/RS2D/rop.h", "Tests/RS/RS2D/XPDM/rop.c",
                          "Scripts/test-rs-voodoo2", "Sources/NP2Core/rs/voodoo2/texture.h",
                          "Sources/NP2Core/rs/voodoo2/texmap.h", "Sources/NP2Core/rs/voodoo2/posted.h",
                          "Tests/RS/Voodoo2/upload-test.inc", "Tests/RS/Voodoo2/upload-live.inc",
@@ -686,7 +687,7 @@ def main():
                          "Tests/RS/Work/win32-index.c", "Tests/RS/Work/win32-oval.c",
                          "Tests/RS/Work/win32-shapes.h", "Tests/RS/Work/win32-box.c",
                          "Tests/RS/Work/win32-copy.c", "Tests/RS/Work/win32-upload.c",
-                         "Tests/RS/Work/win32-rop.c"} <= paths,
+                         "Tests/RS/Work/win32-rop.c", "Tests/RS/Work/win32-lmix.c"} <= paths,
                         label + " lost NPDISP setup or live Windows checks")
                 require({"Patches/NP2kai/0126-rs-voodoo2.patch", "Sources/NP2Core/rs/voodoo2.c",
                          "Patches/NP2kai/9001-rs-voodoo2-retrace.patch",

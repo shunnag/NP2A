@@ -23,7 +23,7 @@ RS-GPU 0.8.129で、32ビットのデスクトップ用に次の6つの処理を
 ```sh
 Scripts/test-rs-xpdm --check --verify-metal
 Scripts/test-rs-nd2 --sanitize
-for probe in fx scale text lines index oval box upload rop
+for probe in fx scale text lines index oval box upload rop lmix
 do
     Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
         --display rs-gpu --pci --memory-mb 256 --cpus 2 --cpu-multiplier 96 --mode auto \
@@ -32,7 +32,7 @@ do
 done
 ```
 
-それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host`、`--rsupload-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host`、`--rsupload-no-host`、`--rsrop-no-host`、`--rslmix-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
 
 ## ROPで使う引数だけを読む
 
@@ -252,6 +252,14 @@ Windows 2000 SP4、PCI オン、2 CPU、倍率 96、256 MiB、1024×768、32 ビ
 時間は `GetTickCount` で最後の 512 回と `GdiFlush` だけを測った各 1 回の参考値です。タイマーの分解能や仮想時計の進み方の影響を受けます。RS-GPU のオンでは起動全体で `DrvStretchBltROP` が 1,328 件受理され、ホストが拒否したものは 0 件でした。ゲスト側で Windows に任せた要求はこの数に含まれません。 純正 NPDISP では同じ RS ホストが ROP 付き 1,320 件を処理しました。白黒の縮小規則を伴う要求は ROP 付き 16 件、通常 16 件を Windows に戻しました。
 
 [ホスト試験](../../Tests/RS/nd2.c) は 339,104 画素を別の計算で照合し、境界をまたぐ表、読み取れない最終行、不正な転送要求での差し戻しも検査します。[ドライバ試験](../../Tests/RS/RS2D/XPDM/effects.c) は通常の 32 ビット転送と 8 ビット画像の転送を交互に送り、変換表の有無や切り抜きが前の要求から持ち越されないことを確認します。
+
+## 16種類の線の合成を比べる
+
+`--rslmix-fd` で `RSLMIX.EXE` を実行します。[SetROP2](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-setrop2)
+の16通りを、8方向の線で試します。クリップなし、矩形、途中に穴がある領域の順で、合計6,272本です。
+Windows 2000 内では49画面、延べ1,660,659画素を32ビットDIBとRGBで比較します。
+最後の画面は往復する水平線です。Macでも合成式と端点から33,891画素を作り直し、
+表示した画面と照合します。`--rslmix-no-host` を併用すると、合成をWindows側だけで試せます。
 
 ## Windows 2000の直線を1画素ずつ照合する
 

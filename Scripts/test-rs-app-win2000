@@ -443,6 +443,7 @@ GDI_PROBES = {
     "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
     "oval": (0x52534f56, 6144, 768, "EFFECTS", "GDI ellipses, mirrored axes, pen widths and clips"),
     "box": (0x52534258, 1152, 96, "EFFECTS", "GDI rectangles, polygons and split clips"),
+    "lmix": (0x52534c4d, 6272, 49, "EFFECTS", "eight directions and clipped lines in 16 mix modes"),
     "rop": (0x52535250, 960, 48, "BLIT EFFECTS", "pattern and source copies, lines and ellipses in 16 mix modes"),
     "upload": (0x52535550, 48, 48, "BLIT", "bottom-up and top-down DIB copies across page boundaries"),
 }
@@ -666,6 +667,23 @@ def check_rop_panel(rows):
                 raise SystemExit(f"RSROP at ({x}, {y}): {got:06x}, expected {want & 0xffffff:06x}")
 
 
+def check_lmix_panel(rows):
+    # Explicit Win32 ROP2 formulas. The panel alternates the direction
+    # of each line, so every second line includes the right endpoint.
+    d, p = 0xab2481, 0x236df7
+    mix = (0, ~(d | p), d & ~p, ~p, p & ~d, ~d, d ^ p, ~(d & p),
+           d & p, ~(d ^ p), d, d | ~p, p, p | ~d, d | p, -1)
+    for y in range(143):
+        for x in range(237):
+            j, offset = divmod(x-5, 28)
+            pos = offset - (j & 1)
+            active = 0 <= j < 8 and 0 <= pos < 20 and y < 128 and y%8 == 6
+            want = mix[y//8] if active else d
+            got = int.from_bytes(rows[y][3*x:3*x+3], "little")
+            if got != want & 0xffffff:
+                raise SystemExit(f"RSLMIX at ({x}, {y}): {got:06x}, expected {want & 0xffffff:06x}")
+
+
 def gdi_result(rows, probe):
     tag, calls, checks, _, _ = GDI_PROBES[probe]
     name = "RS" + probe.upper()
@@ -690,12 +708,14 @@ def gdi_result(rows, probe):
     require(value == checksum, f"Visible {name} image differs from the guest readback")
     # win32-shapes.h reports the mismatch count and a bit per failing
     # group instead of the usual operation and pixel counts.
-    if magic == 0x4552524f and probe in ("oval", "box", "upload", "rop"):
+    if magic == 0x4552524f and probe in ("oval", "box", "upload", "rop", "lmix"):
         detail = f" — {oval_failures(checked)}" if probe == "oval" and checked else ""
         raise SystemExit(f"{name} differs from the Windows DIB at {operations:,} pixels "
                          f"(group mask 0x{checked:08x}){detail}")
     require((magic, operations, checked) == (tag, calls, width*height*checks),
             f"Unexpected {name} record")
+    if probe == "lmix":
+        check_lmix_panel(parts)
     if probe == "rop":
         check_rop_panel(parts)
     if probe == "upload":
