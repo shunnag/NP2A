@@ -306,6 +306,20 @@ V2_API void v2_gdc_swaps(unsigned count, int newer, int zero, int end, const cha
                 int step = CPU_BASECLOCK;
                 V2_REQUIRE(step > 0 && step <= left && step == CPU_REMCLOCK);
                 CPU_REMCLOCK = 0;
+                if (left == step) {
+                    // Complete each IN at this deadline. The port can see
+                    // the next pulse level before either board or PIC moves.
+                    extern unsigned rs_io_bus_clocks(void);
+                    unsigned high = phase == GDC_FRONT || (phase == GDC_ACTIVE && zero && !newer);
+                    for (unsigned port = 0x60; port <= 0xa0; port += 0x40) {
+                        CPU_REMCLOCK = rs_io_bus_clocks();
+                        unsigned status = iocore_inp8(port);
+                        V2_REQUIRE(!CPU_REMCLOCK && !!(status & 0x20) == high);
+                        V2_REQUIRE(GDC_PHASE == phase && !!gdc.vsync == (phase == GDC_PULSE));
+                        V2_REQUIRE(!!(pic.pi[0].irr & PIC_CRTV) == (i && phase >= (end ? GDC_BACK : GDC_PULSE)));
+                        V2_REQUIRE((rs_v2_read(base, 4) >> 28) == pending);
+                    }
+                }
                 nevent_progress();
                 left -= step;
                 if (left) {

@@ -28,7 +28,7 @@ def build(tmp, revision, label):
         run(ROOT, "git", "diff", "--exit-code", RELEASE, revision, "--", "Vendor",
             "Scripts/benchmark-core", "Tests/CoreBench", ":(exclude)Tests/CoreBench/Vectors",
             ":(exclude)Tests/CoreBench/Devices", ":(exclude)Tests/CoreBench/DOS")
-        for source in ("i286c/i286c.c", "i286c/i286c_mn.c", "io/gdc.c"):
+        for source in ("i286c/i286c.c", "i286c/i286c_mn.c", "io/gdc.c", "io/gdc_sub.h"):
             path = "Sources/NP2Core/patched/" + source
             require(run(ROOT, "git", "show", f"{revision}:{path}") == (ROOT / path).read_bytes(),
                     "Different shared core code in " + path)
