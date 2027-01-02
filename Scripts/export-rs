@@ -14,9 +14,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.86.104.260905.24"
 BASE = "ca946a285c21d0570fa1d1f56593d7fb9bb7c7c5"  # v0.86.104.260905.24^{}
-# N98 10 and G98 4, GDC pitch, IRQ2, raster state and edge reads, audio trim diagnostics.
-# Equivalent to 6d73a63e except for eaf2f973. Pin ymfm-fix to the release.
-SHARED_TIP = "fe034103b3695b173c4d2f19c9a41e07e246a228"
+# N98 11 and G98 4, GDC pitch, IRQ2, raster state and edge reads, audio trim diagnostics.
+# Equivalent to 6750672f except for eaf2f973. Pin ymfm-fix to the release.
+SHARED_TIP = "543fb1140a767d78af6e3b5efeae96ee3e41a534"
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
