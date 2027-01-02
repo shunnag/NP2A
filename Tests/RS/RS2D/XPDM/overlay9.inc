@@ -2,6 +2,10 @@
  * Access the current display under the display semaphore. Retain only
  * validated byte offsets and values, never a DirectDraw surface pointer.
  * Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
+// DirectDraw reports one range for both axes. Check the source
+// crop and destination before clipping, in the same ratio as GetCaps.
+enum { OVERLAY_SCALE9 = 8 };
+
 static BOOL overlay_primary9(Display *p, PDD_SURFACE_LOCAL s)
 {
     if (!s || !(s->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)) return FALSE;
@@ -77,7 +81,8 @@ static HRESULT overlay_update9(Display *p, PDD_UPDATEOVERLAYDATA d)
     DWORD w = (DWORD)b.right - (DWORD)b.left, h = (DWORD)b.bottom - (DWORD)b.top;
     DWORD columns = a.right - a.left, rows = a.bottom - a.top;
     if (w > ND2_OVERLAY_EDGE || h > ND2_OVERLAY_EDGE ||
-        4*w < columns || 4*h < rows || w > 4*columns || h > 4*rows) return DDERR_INVALIDRECT;
+        OVERLAY_SCALE9*w < columns || OVERLAY_SCALE9*h < rows ||
+        w > OVERLAY_SCALE9*columns || h > OVERLAY_SCALE9*rows) return DDERR_INVALIDRECT;
     ND2Overlay v = {sizeof v, g->ddpfSurface.dwFourCC, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight,
                     a.left, a.top, columns, rows, b.left, b.top, w, h, 0, 0};
     BOOL keyed = !!(flags & DDOVER_KEYDEST);

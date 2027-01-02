@@ -1178,8 +1178,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
         c->dwNumFourCCCodes = *fourcc;
         c->dwMaxVisibleOverlays = 1;
         c->dwCurrVisibleOverlays = p->video.format ? 1 : 0;
-        c->dwMinOverlayStretch = 250;
-        c->dwMaxOverlayStretch = 4000;
+        c->dwMinOverlayStretch = 1000 / OVERLAY_SCALE9;
+        c->dwMaxOverlayStretch = 1000 * OVERLAY_SCALE9;
     }
 #endif
     c->dwVidMemTotal = display_bytes(p);

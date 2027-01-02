@@ -146,7 +146,8 @@ static HRESULT open_mode(void)
     DWORD required = DDCAPS_OVERLAY | DDCAPS_OVERLAYFOURCC | DDCAPS_OVERLAYSTRETCH;
     TRY(7, IDirectDraw7_GetFourCCCodes(dd, &formats, NULL));
     if ((caps & required) != required || !(hw.ddsCaps.dwCaps & DDSCAPS_OVERLAY) ||
-        !hw.dwMaxVisibleOverlays || !(hw.dwCKeyCaps & DDCKEYCAPS_DESTOVERLAY))
+        !hw.dwMaxVisibleOverlays || !(hw.dwCKeyCaps & DDCKEYCAPS_DESTOVERLAY) ||
+        hw.dwMinOverlayStretch != 125 || hw.dwMaxOverlayStretch != 8000)
         return DDERR_NOOVERLAYHW;
     DWORD codes[128], count = 128;
     TRY(8, IDirectDraw7_GetFourCCCodes(dd, &count, codes));
@@ -192,6 +193,19 @@ static HRESULT probe(BOOL chain)
     TRY(23, IDirectDrawSurface7_GetOverlayPosition(overlay, &x, &y));
     if (x != 320 || y != 128) return E_FAIL;
     TRY(24, observe());
+    // Check the advertised limits and two intermediate ratios. Preserve
+    // the odd source origin, which does not start a new chroma pair.
+    static const struct { RECT crop, target; } scales[] = {
+        {{3, 2, 131, 66}, {22, 30, 38, 38}},   // 1/8
+        {{3, 2, 123, 62}, {91, 47, 115, 59}},  // 1/5
+        {{3, 2, 99, 66}, {32, 48, 608, 432}},  // 6
+        {{3, 2, 83, 58}, {0, 16, 640, 464}}    // 8
+    };
+    for (unsigned i = 0; i < sizeof scales / sizeof scales[0]; ++i) {
+        RECT crop = scales[i].crop, target = scales[i].target;
+        TRY(60 + 2*i, IDirectDrawSurface7_UpdateOverlay(overlay, &crop, primary, &target, DDOVER_SHOW, NULL));
+        TRY(61 + 2*i, observe());
+    }
     DDOVERLAYFX fx = {0};
     fx.dwSize = sizeof fx;
     fx.dckDestColorkey.dwColorSpaceLowValue = fx.dckDestColorkey.dwColorSpaceHighValue = pixel(0xff00ff);

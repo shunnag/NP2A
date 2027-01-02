@@ -166,15 +166,27 @@ static void exercise(unsigned bpp, DWORD format)
     RECTL dst = e.rDest;
     e.rDest = (RECTL){INT32_MIN, 0, INT32_MAX, 128};
     update(&e, DDERR_INVALIDRECT);
-    e.rDest = (RECTL){0, 0, 31, 16};
-    update(&e, DDERR_INVALIDRECT);
-    e.rDest = (RECTL){0, 0, 513, 256};
-    update(&e, DDERR_INVALIDRECT);
+    // Each axis has a separate 1/8 .. 8 limit on the unclipped rectangle.
+    const RECTL outside[] = {{0, 0, 15, 8}, {0, 0, 16, 7}, {0, 0, 1025, 512}, {0, 0, 1024, 513}};
+    for (unsigned i = 0; i < sizeof outside / sizeof outside[0]; ++i) {
+        e.rDest = outside[i];
+        update(&e, DDERR_INVALIDRECT);
+    }
     e.rDest = dst;
     e.dwFlags = 0;
     update(&e, DDERR_OVERLAYNOTVISIBLE);
     assert(packets == start);
     e.dwFlags = DDOVER_SHOW;
+    const RECTL inside[] = {{0, 0, 16, 8}, {-20, -10, 1004, 502}, {0, 0, 768, 13}, {0, 0, 26, 384}};
+    for (unsigned i = 0; i < sizeof inside / sizeof inside[0]; ++i) {
+        e.rDest = inside[i];
+        update(&e, DD_OK);
+        assert(v->dest_width == (DWORD)(e.rDest.right - e.rDest.left));
+        assert(v->dest_height == (DWORD)(e.rDest.bottom - e.rDest.top));
+    }
+    assert(packets == start + 4);
+    start = packets;
+    e.rDest = dst;
     update(&e, DD_OK);
     assert(v->x == -9 && v->y == 8 && v->dest_width == 256 && v->dest_height == 128);
     assert(v->base == FB_SIZE && v->left == 3 && v->columns == 128 && v->format == format);

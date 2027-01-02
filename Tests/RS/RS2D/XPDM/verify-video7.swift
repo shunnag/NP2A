@@ -1,6 +1,6 @@
 // Check the 640 x 480 scanout captured at each VIDEO7.EXE /step prompt.
 // Pass a filename prefix. The first and last suffixes are v01.png and
-// v60.png. Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
+// v92.png. Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 import Foundation
 import ImageIO
 import CoreGraphics
@@ -30,11 +30,23 @@ func readFrame(_ path: String) throws -> [UInt8] {
 }
 
 enum Phase: String, CaseIterable {
-    case show, move, mask, key, flip, hide, copy, free
+    case show, move, eighth, fifth, six, eight, mask, key, flip, hide, copy, free
+    var crop: (Int, Int) {
+        switch self {
+        case .fifth: return (120, 60)
+        case .six: return (96, 64)
+        case .eight: return (80, 56)
+        default: return (128, 64)
+        }
+    }
     var bounds: (Int, Int, Int, Int) {
         switch self {
         case .show: return (36, 50, 256, 128)
         case .move: return (320, 128, 256, 128)
+        case .eighth: return (22, 30, 16, 8)
+        case .fifth: return (91, 47, 24, 12)
+        case .six: return (32, 48, 576, 384)
+        case .eight: return (0, 16, 640, 448)
         case .mask, .key, .flip: return (148, 240, 200, 104)
         case .copy: return (0, 0, 128, 64)
         case .hide, .free: return (0, 0, 0, 0)
@@ -58,8 +70,9 @@ func reference(_ x: Int, _ y: Int, _ phase: Phase, _ chain: Bool) -> Int {
         if row >= 34 && column % 2 == 1 { return [0xb30000, 0x006900, 0x0000e2, 0][index] }
         return [0xff0000, 0x00ff01, 0x0000ff, 0xffffff][index]
     }
-    let sx = min(130, max(3, 2.5 + (Double(x - left) + 0.5) * 128 / Double(width)))
-    let sy = min(65, max(2, 1.5 + (Double(y - top) + 0.5) * 64 / Double(height)))
+    let (columns, rows) = phase.crop
+    let sx = min(Double(columns + 2), max(3, 2.5 + (Double(x - left) + 0.5) * Double(columns) / Double(width)))
+    let sy = min(Double(rows + 1), max(2, 1.5 + (Double(y - top) + 0.5) * Double(rows) / Double(height)))
     let i = Int(sx), j = Int(sy)
     let u = sx - Double(i), v = sy - Double(j)
     let a = rgb(i, j), b = rgb(i + 1, j), c = rgb(i, j + 1), d = rgb(i + 1, j + 1)
