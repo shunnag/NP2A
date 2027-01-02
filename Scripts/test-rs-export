@@ -715,9 +715,13 @@ def main():
                         label + " should move the NPDISP picker together with machine settings")
                 require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
                         b'path: "NP2A-RS"' not in patch, label + " changed defaults")
-                require(all(p not in released and ("-rs-" in p or p in updates)
-                            for p in paths if p.endswith(".patch")),
-                        label + " changed a released patch or added a patch missing from main and RS")
+                # A released patch can have a reviewed correction on main
+                # (e.g. 0164). Require its entire shared diff, including
+                # permissions and object IDs. RS-only overlays must be new.
+                for name in sorted(p for p in paths if p.endswith(".patch")):
+                    require(files[name] == updates[name] if name in updates else
+                            name not in released and "-rs-" in name,
+                            f"{label} has an unreviewed patch change: {name}")
             print(f"{label:12} {len(paths):3} paths, {len(patch):7} bytes, replay OK", flush=True)
             if label == "full":
                 continue  # The exporter checks the complete Git tree including binaries.
