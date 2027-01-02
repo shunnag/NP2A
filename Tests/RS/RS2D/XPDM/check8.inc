@@ -709,6 +709,64 @@ static void screen_sets8(void)
     free(m);
 }
 
+// NT5 RGB rasterizes the whole XYZRHW triangle even if one texture
+// component is NaN. Do not let it bleed into another stage or a second
+// triangle sharing the same indices. Keep the original guest bytes.
+static void screen_nan8(void)
+{
+    LongStream *m = calloc(1, sizeof *m);
+    assert(m);
+    uint16_t plane = 0;
+    ND2 d = {.context = m, .page = long_page, .gpu = &plane};
+    const uint16_t ix[] = {0,1,2, 0,2,3};
+    m->last = 0x10000;
+    memcpy(m->index + 1, ix, sizeof ix);
+    float raw[4][10] = {{0,0,0,1}, {8,0,0,1}, {8,8,0,1}, {0,8,0,1}};
+    RS8Layer next = {.image.levels=1, .stage.coord=1}, third = {.image.levels=1, .stage.coord=2};
+    RS8Packet q = {.width=8, .height=8, .fvf=0x304, .stride=sizeof raw[0],
+                   .vertices=0x4003, .bytes=sizeof raw, .count=2,
+                   .indices=0x10001, .index_stride=6, .primitive=RS8_SINGLE,
+                   .image.levels=1, .style={.cull=1, .shade=2}};
+    for (unsigned i = 0; i < 4; ++i)
+        for (unsigned j = 0; j < 6; ++j) raw[i][4+j] = (1 + i*6 + j) / 32.f;
+    for (unsigned mask = 1; mask < 64; ++mask) {
+        for (unsigned j = 0; j < 6; ++j)
+            raw[1][4+j] = mask & (1u << j) ? NAN : (7+j) / 32.f;
+        memcpy(m->vertices + 3, raw, sizeof raw);
+        RS8Packet copy = q;
+        RS8Vertex *out = rs8_vertices(&d, &copy, &next, &third, NULL);
+        assert(out && copy.count == 2);
+        for (unsigned i = 0; i < 6; ++i) {
+            const float uv[] = {out[i].u, out[i].v, out[i].u1, out[i].v1, out[i].u2, out[i].v2};
+            for (unsigned j = 0; j < 6; ++j)
+                assert(uv[j] == (i < 3 && (mask & (1u << j)) ? 0.f : raw[ix[i]][4+j]));
+        }
+        free(out);
+        assert(!memcmp(m->vertices + 3, raw, sizeof raw));
+    }
+    // A NaN may not hide a bad finite coordinate, infinity, invalid
+    // reciprocal W, invalid index or an unreadable subsequent page.
+    for (unsigned axis = 3; axis < 10; ++axis) {
+        const float bad[] = {INFINITY, -INFINITY, axis == 3 ? 0 : 0x1p28f};
+        float saved = raw[2][axis];
+        for (unsigned i = 0; i < 3; ++i) {
+            raw[2][axis] = bad[i];
+            memcpy(m->vertices + 3, raw, sizeof raw);
+            assert(!rs8_vertices(&d, &q, &next, &third, NULL));
+        }
+        raw[2][axis] = saved;
+    }
+    memcpy(m->vertices + 3, raw, sizeof raw);
+    m->index[1 + sizeof ix - 2] = 4;
+    assert(!rs8_vertices(&d, &q, &next, &third, NULL));
+    q.bytes += q.stride;
+    q.vertices = 0x5000 - sizeof raw;
+    memcpy(m->vertices + ND2_PAGE - sizeof raw, raw, sizeof raw);
+    assert(!rs8_vertices(&d, &q, &next, &third, NULL));
+    free(m);
+    puts("RS-GPU: 63 screen UV masks, adjacent triangles and strict ranges OK");
+}
+
 // Read the largest legal draw across page boundaries. The raw DWORDs
 // start unaligned and extend beyond the largest old WORD list.
 static void dword_indices(void)
@@ -1319,6 +1377,7 @@ static void stream_test(V2Card *pair, unsigned cards)
     check_address_modes();
     check_wrap();
     screen_sets8();
+    screen_nan8();
 
     long_indices();
     dword_indices();

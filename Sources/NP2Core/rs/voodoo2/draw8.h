@@ -428,6 +428,27 @@ static inline float rs8_snap_xy(float x, RS8MeshGrid grid)
     return rs8_legacy_profile && grid.step > 1 ? __builtin_roundevenf(scaled) : roundf(scaled);
 }
 
+// NT5's RGB device still shades a transformed triangle when one corner
+// has a NaN texture coordinate. The affected axis samples at zero across
+// the face. Keep interpolation on the other axis and on unrelated stages.
+// Check all three values before replacing any, even for a shared index.
+static bool rs8_screen_axis(float *a, float *b, float *c)
+{
+    if (fabsf(*a) > 0x1p27f || fabsf(*b) > 0x1p27f || fabsf(*c) > 0x1p27f) return false;
+    if (isnan(*a) || isnan(*b) || isnan(*c)) *a = *b = *c = 0.f;
+    return true;
+}
+
+static bool rs8_screen_axes(RS8Vertex *v)
+{
+    return rs8_screen_axis(&v[0].u, &v[1].u, &v[2].u) &&
+           rs8_screen_axis(&v[0].v, &v[1].v, &v[2].v) &&
+           rs8_screen_axis(&v[0].u1, &v[1].u1, &v[2].u1) &&
+           rs8_screen_axis(&v[0].v1, &v[1].v1, &v[2].v1) &&
+           rs8_screen_axis(&v[0].u2, &v[1].u2, &v[2].u2) &&
+           rs8_screen_axis(&v[0].v2, &v[1].v2, &v[2].v2);
+}
+
 // Set up interpolation on the same snapped positions as coverage.
 // The attributes belong to the vertices. Moving Z, reciprocal W or UV
 // to compensate for this last fractional step would move the plane a
@@ -435,8 +456,8 @@ static inline float rs8_snap_xy(float x, RS8MeshGrid grid)
 // Perform culling before evaluating attributes. Software T&L may leave
 // unused texture coordinates undefined on a back face. Never interpolate
 // an invalid coordinate on a visible face, even in a deferred draw.
-static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
-                              RS8PSUV *attr, unsigned *index, bool four_bits)
+static bool rs8_prepare_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
+                                RS8PSUV *attr, unsigned *index, bool four_bits, bool screen_uv)
 {
     V2Point p[3];
     int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
@@ -489,11 +510,12 @@ static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget
     // even on a small, visible triangle. Keep derivatives bounded here.
     // The sampler reduces the interpolated result before texel indexing.
     if (rs8_active(&q->image)) for (unsigned i = 0; i < 3; ++i) {
-        if (!isfinite(v[i].u) || !isfinite(v[i].v) || !isfinite(v[i].u1) || !isfinite(v[i].v1) ||
-            !isfinite(v[i].u2) || !isfinite(v[i].v2) ||
-            fabsf(v[i].u2) > 0x1p27f || fabsf(v[i].v2) > 0x1p27f ||
-            fabsf(v[i].u1) > 0x1p27f || fabsf(v[i].v1) > 0x1p27f || fabsf(v[i].u) > 0x1p27f ||
-            fabsf(v[i].v) > 0x1p27f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
+        if (!(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
+        if (!(fabsf(v[i].u) <= 0x1p27f && fabsf(v[i].v) <= 0x1p27f &&
+              fabsf(v[i].u1) <= 0x1p27f && fabsf(v[i].v1) <= 0x1p27f &&
+              fabsf(v[i].u2) <= 0x1p27f && fabsf(v[i].v2) <= 0x1p27f)) {
+            if (!screen_uv || !rs8_screen_axes(v)) return false;
+        }
     }
     for (unsigned i = 0; i < 3; ++i) {
         v[i].x = p[i].x / (float)RS8_GRID;
@@ -511,6 +533,12 @@ static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget
     }
     *keep = true;
     return true;
+}
+
+static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
+                              RS8PSUV *attr, unsigned *index, bool four_bits)
+{
+    return rs8_prepare_corners(q, v, budget, keep, attr, index, four_bits, false);
 }
 
 static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
@@ -617,7 +645,8 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
         if (wrap) rs8_wrap_screen(wrap, v);
         if (origins) (*origins)[visible] = rs8_projected_origin(q, v);
         bool keep;
-        if (!rs8_face(q, v, &budget, &keep)) goto bad;
+        if (!rs8_prepare_corners(q, v, &budget, &keep, NULL, NULL, rs8_four_bit_grid,
+                                 d->gpu && q->style.shade != RS8_SHADE_PERSPECTIVE)) goto bad;
         visible += keep;
     }
     q->count = visible;
