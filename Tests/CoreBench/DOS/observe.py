@@ -109,10 +109,114 @@ def bus_trace(line, label, paired):
     return traces
 
 
+# The COM reports words, not a machine identification. Share these
+# predictions with the core tests and keep the elapsed time out of them.
+EGC_RESULT = "EGC first=C35A rows=694B2ACFBD4413F8 ctrl=2D5A3CA7"
+CHARGER = "CHG gate=06 TDW=C35AB1B10303F0F0 RMW=425AC35A431AC2DA"
+FIFO = "FIFO CSRR=0101 EAD=7EC000 masks=00083CC3"
+LOGIC = "WDAT R/X/C/S=BDDB99998118BDDB DRAW line=FF1F00FC"
+STREAM = "WDAT burst=FFFFFFFF00009999 RDAT=9966A55A"
+MASKS = {"7220": "FFFFFF1F00FC", "72020": "3CC33C0300C0"}
+
+
+def dda_result(clock):
+    next_word = "7F29" if clock == "5" else "7ED9"
+    return f"DDA dots=030000F00008 next={next_word}00100020 restart=FFFF0000"
+
+
+def display_failures(lines, report):
+    """A stopped test has no sample. Keep its diagnostic in DOS order."""
+    gate = "09A0/EGC check failed, no charger transfer. gate="
+    no_ff2 = "/C /B /E need planar PC-9821, compatible EGC mode and 09A0h."
+    seen = False
+    for line in lines:
+        if line.startswith("09A0/EGC"):
+            if not re.fullmatch(re.escape(gate) + "0[0-9A-F]", line):
+                raise ValueError("invalid 09A0/EGC check")
+            # 00 can also mean the initial flip-flop checks failed.
+            # Do not infer four reads or any VRAM results here.
+            report.append(line)
+        elif line in (no_ff2, "GDC protocol timeout", " VRAM restore failed"):
+            report.append(line.lstrip())
+        elif line.startswith(("/C /B /E need", "GDC protocol", " VRAM restore")):
+            raise ValueError("invalid display diagnostic")
+        else:
+            continue
+        seen = True
+    if seen and lines[-1] != "N98:FAIL":
+        raise ValueError("expected N98:FAIL after a display failure")
+    return seen
+
+
+def egc_diagnostics(lines, report):
+    """Retain a failure even when all three blue-plane samples match."""
+    rows = [s for s in lines if s.startswith("EGC ")]
+    if not rows:
+        return
+    suffix = " VRAM restore failed"
+    if not rows[0].startswith("EGC first=") or len(rows) > 2:
+        raise ValueError("invalid /E rows")
+    restored = not rows[-1].endswith(suffix)
+    if not restored:
+        index = lines.index(rows[-1])
+        lines[index] = rows[-1] = rows[-1][:-len(suffix)]
+        report.append("EGC VRAM restoration mismatch")
+    if len(rows) == 2:
+        match = re.fullmatch(r"EGC word=([0-3][0-9A-F]) got=([0-9A-F]{4}) want=([0-9A-F]{4})", rows[1])
+        if not match or match[2] == match[3]:
+            raise ValueError("invalid /E first mismatch")
+        plane, word = divmod(int(match[1], 16), 16)
+        report.append(f"EGC plane={plane} word={word} got={match[2]} DOS expected={match[3]}")
+    if (not restored or len(rows) == 2) and lines[-1] != "N98:FAIL":
+        raise ValueError("expected N98:FAIL after an /E failure")
+
+
+def display_words(lines, clock, note):
+    """Read complete display records. The fields following '=' are hex."""
+    def fields(prefix, model, labels):
+        hits = [s for s in lines if s.startswith(prefix)]
+        if not hits:
+            return False
+        parts = re.split(r"(?<==)([0-9A-F]+)", model)
+        want = parts[1::2]
+        pattern = "".join(re.escape(s) if i % 2 == 0 else rf"([0-9A-F]{{{len(s)}}})"
+                          for i, s in enumerate(parts))
+        match = re.fullmatch(pattern, hits[0])
+        if len(hits) != 1 or not match or len(want) != len(labels):
+            raise ValueError(f"invalid or repeated {prefix} record")
+        for label, value, ref in zip(labels, match.groups(), want):
+            note(label, value, ref, value)
+        return True
+
+    egc = fields("EGC first", EGC_RESULT, ("EGC first", "EGC rows", "EGC ctrl"))
+    charge = fields("CHG ", CHARGER, ("CHG gate", "CHG TDW", "CHG RMW"))
+    dda = fields("DDA ", dda_result(clock), ("DDA dots", "DDA next", "DDA restart"))
+    common = [s for s in lines if s.startswith(("WDAT ", "FIFO "))]
+    if common:
+        if (len(common) != 4 or not common[1].startswith("FIFO ") or not common[2].startswith("WDAT R/") or
+                not re.fullmatch(r"WDAT 16384 masked t=([0-9A-F]{6}|N/A)", common[0]) or
+                not fields("FIFO ", FIFO, ("FIFO CSRR", "FIFO EAD", "FIFO masks")) or
+                not fields("WDAT R/", LOGIC, ("WDAT R/X/C/S", "DRAW line")) or
+                not fields("WDAT burst", STREAM, ("WDAT burst", "RDAT"))):
+            raise ValueError("expected all four /G rows")
+    masks = [s for s in lines if s.startswith("WMASK ")]
+    if not common and (masks or ((dda or charge) and "GDC protocol timeout" not in lines)):
+        raise ValueError("missing /G rows")
+    if masks:
+        match = re.fullmatch(r"WMASK word\+line=([0-9A-F]{12})", masks[0])
+        if len(masks) != 1 or not match:
+            raise ValueError("invalid or repeated WMASK record")
+        value = match[1]
+        chip = next((name for name, bits in MASKS.items() if bits == value), None)
+        detail = f"{value} matches NP2A uPD{chip} setting" if chip else value
+        note("WMASK", value, tuple(MASKS.values()), detail)
+    return egc, bool(common or masks or dda or charge)
+
+
 def compare(text, dgd_results, bus_results):
     """Return (DOS failed or observations differ, printable report).
 
-    Only /H and /B use NP2A predictions. /V reports its own checks and timings.
+    Compare display data with NP2A. /V reports its own checks and timings.
     """
     lines = text.rstrip("\r\n\x1a").splitlines()
     marks = [s for s in lines if s.startswith("N98:")]
@@ -132,24 +236,27 @@ def compare(text, dgd_results, bus_results):
     def note(label, actual, expected, detail):
         nonlocal changed, samples
         samples += 1
-        diff = actual != expected
+        choices = expected if isinstance(expected, tuple) else (expected,)
+        diff = actual not in choices
         changed += diff
         report.append(f"{label}  {detail}  {'DIFF' if diff else 'same'}")
         if diff:
             report.append(f"  log   {actual}")
-            report.append(f"  NP2A  {expected}")
+            report.append("  NP2A  " + " or ".join(choices))
 
     dgd = [s for s in lines if s.startswith("DGD")]
     bus = [s for s in lines if s.startswith("BUS")]
     vr = [s for s in lines if s.startswith("VR ")]
-    if not dgd and not bus and not vr:
-        raise ValueError("no /H, /B or /V observations")
+    failed = display_failures(lines, report)
+    egc_diagnostics(lines, report)
+    egc, graphics = display_words(lines, clock, note)
+    if not any((dgd, bus, vr, egc, graphics, failed)):
+        raise ValueError("no display words, /H, /B or /V observations")
     vr_failed = False
     if vr:
         if int(version) < 10:
             raise ValueError("expected N98 10 or later for /V")
-        extended = any(s.startswith("EGC first=") for s in lines)
-        vr_failed, rows = transfer_report(vr, extended, version)
+        vr_failed, rows = transfer_report(vr, egc, version)
         report.extend(rows)
     if dgd:
         expected = dgd_results(clock)
@@ -243,7 +350,7 @@ def check(dgd_results, bus_results):
     vr = "\r\n".join([head, base, checks, sync, "N98:OK"])
     all_rows = log.replace(start, head).replace(sync, "\r\n".join(["EGC first=C35A rows=694B2ACFBD4413F8 ctrl=2D5A3CA7", base, checks + extra, sync]))
     changed, text = read(all_rows)
-    if changed or "time/RAM=7.000" not in text or "0 of 14 observations" not in text:
+    if changed or "time/RAM=7.000" not in text or "0 of 17 observations" not in text:
         raise ValueError("lost a mixed /H /B /V /E observation")
     if read(vr)[0] or "256 ticks" not in read(vr)[1]:
         raise ValueError("missing /V time")
@@ -258,7 +365,65 @@ def check(dgd_results, bus_results):
             raise ValueError("missing /V mismatch")
     if not read(vr.replace("restore=00", "restore=01"))[0]:
         raise ValueError("missed /V restoration failure")
-    for invalid in (log.replace("DOS 9 ", "DOS 8 "), log.replace("DOS 9 ", "DOS 12 "),
+    # /E also runs on its own. Compare all three fields independently
+    # even when N98 reports OK; use a different bit in each group.
+    solo = "\n".join([start.replace("DOS 9 ", "DOS 8 "), sync, EGC_RESULT, "N98:OK"])
+    if read(solo)[0]:
+        raise ValueError("lost a standalone /E row")
+    graphics = [CHARGER, dda_result("2.5"), "WMASK word+line=" + MASKS["7220"],
+                "WDAT 16384 masked t=000E47", FIFO, LOGIC, STREAM]
+    block = "\n".join([start, sync, *graphics, "N98:OK"])
+    fast = block.replace("54D.2=00", "54D.2=04").replace("7ED9", "7F29")
+    if read(block)[0] or read(fast.replace("000E47", "N/A"))[0]:
+        raise ValueError("lost a /G /C /X /L record or compared its elapsed time")
+    if read(fast.replace("FFFFFF1F00FC", "3CC33C0300C0"))[0]:
+        raise ValueError("lost the uPD72020 mask")
+    for data, labels in [(solo, ["EGC first", "EGC rows", "EGC ctrl"]),
+                         (block, ["CHG gate", "CHG TDW", "CHG RMW", "DDA dots", "DDA next",
+                                  "DDA restart", "WMASK", "FIFO CSRR", "FIFO EAD", "FIFO masks",
+                                  "WDAT R/X/C/S", "DRAW line", "WDAT burst", "RDAT"])]:
+        offset = data.index(sync) + len(sync)
+        words = list(re.finditer(r"(?<==)(?<! t=)[0-9A-F]+", data[offset:]))
+        if len(words) != len(labels):
+            raise ValueError("invalid display fixture")
+        for m, label in zip(words, labels):
+            end = offset + m.end()
+            altered = data[:end-1] + format(int(data[end-1], 16) ^ 1, "X") + data[end:]
+            changed, text = read(altered)
+            if not changed or text.count("DIFF") != 1 or not any(
+                    s.startswith(label + " ") and s.endswith("DIFF") for s in text.splitlines()):
+                raise ValueError("missed a difference in " + label)
+    failure = solo.replace("N98:OK", "N98:FAIL")
+    suffix = " VRAM restore failed"
+    mismatch = "\nEGC word=3F got=0000 want=821A"
+    for err in (suffix, mismatch, mismatch + suffix):
+        failed, text = read(failure.replace(EGC_RESULT, EGC_RESULT + err))
+        if (not failed or ("EGC VRAM restoration mismatch" in text) != (suffix in err) or
+                ("EGC plane=3 word=15 got=0000 DOS expected=821A" in text) != (mismatch in err)):
+            raise ValueError("lost the EGC failure record")
+    stopped = "09A0/EGC check failed, no charger transfer. gate=0C"
+    timeout = "GDC protocol timeout"
+    abort = "\n".join([head, stopped, sync, timeout, stopped, *graphics[3:], "N98:FAIL"])
+    failed, text = read(abort)
+    if (not failed or text.count(stopped) != 2 or timeout not in text or
+            "0 of 7 observations" not in text or "CHG TDW" in text):
+        raise ValueError("lost an aborted charger transfer or GDC timeout")
+    for why in [stopped[:-1] + "0", timeout, suffix,
+                "/C /B /E need planar PC-9821, compatible EGC mode and 09A0h."]:
+        failed, text = read(failure.replace(EGC_RESULT, why))
+        if not failed or why.strip() not in text or "observations" in text:
+            raise ValueError("lost a standalone display failure")
+    for invalid in (abort.replace("N98:FAIL", "N98:OK"), abort.replace("0C", "1F"),
+                    abort.replace("gate=0C", "gate="), abort.replace(timeout, timeout[:-1]),
+                    solo.replace(EGC_RESULT, EGC_RESULT + suffix),
+                    failure.replace(EGC_RESULT, EGC_RESULT + mismatch.replace("3F", "40")),
+                    failure.replace(EGC_RESULT, EGC_RESULT + mismatch.replace("0000", "821A")),
+                    solo.replace("C35A", "C35"), solo.replace(" ctrl=", " end="),
+                    block.replace(FIFO, ""), block.replace(LOGIC, STREAM),
+                    block.replace(STREAM, STREAM + "\n" + STREAM),
+                    block.replace("3CC3", "3CC-"), block.replace("7ED9", "7ED"),
+                    block.replace("FFFFFF1F00FC", "FFFFFF1F00FC0"),
+                    log.replace("DOS 9 ", "DOS 8 "), log.replace("DOS 9 ", "DOS 12 "),
                     both.replace("DOS 12 ", "DOS 11 "), both.replace("DOS 12 ", "DOS 13 "),
                     both.replace(pairs[1], pairs[0]), both.replace(pairs[2], pairs[2][:-1]),
                     both.replace(pairs[5], ""), both.replace(pairs[4], pairs[4] + " p01=" + pairs[4].split("=")[1]),
