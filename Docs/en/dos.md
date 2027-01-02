@@ -72,6 +72,19 @@ N98 3 introduced `/L` and `/C` to check the [GDC and charger fixes](../upstream-
 
 Since N98 2, the test with `/P` reproduces the [x87 cases](../upstream-reports/22-x87-instructions.md) in DOS. Build 23 passed `/F` but returned `scale=00170003` and `PI low=C000C000` under `/P`.
 
+## Compare observations from a PC-98 with NP2A
+
+Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 9 for `/H` and 8 or 9 for `/B`. One log can include both groups. Copy the original file to the Mac and run the matching command from the repository with Python 3.
+
+```sh
+Scripts/test-core-dos --read-n98 STEP.TXT
+Scripts/test-core-dos --read-n98 BUS.TXT
+```
+
+- Each DGD setting has two independent step estimates in words. `data-step` uses the observed data and `EAD-step` uses the next address. A `?` means the pattern did not identify 20, 40 or 80. The mask is hexadecimal. The decimal `extra` counts changes outside the sampled words, or anywhere in the input for RDAT.
+- BUS shows blue as `p00` and lists any planes that differ. `00F0=4` locates the marker in the fourth of the five subsequent words. This alone cannot establish how many internal transfers occurred.
+- Only the DGD and BUS groups present in the log are compared. A difference from the [NP2A predictions](../ja/display-evidence.md) prints `DIFF` and both values, even after `N98:OK`. Exit status 0 means the observations match and DOS checks passed. Status 1 indicates a difference or a DOS failure. Status 2 indicates an unreadable or incomplete input. A difference does not establish a hardware fault.
+
 ## Reproducing a run on the Mac
 
 Use Xcode, Python 3 and the [DOS test script](../../Scripts/test-core-dos). The first command creates both a standalone executable and a ZIP with DOS-readable instructions. Existing files are never replaced.
