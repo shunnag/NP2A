@@ -1828,6 +1828,19 @@ Scripts/report-rs-gpu --window-log black.json gpu.log
 別の試行のログや、再送記録のない古い形式では集計を中止します。
 デスクトップの再描画は 3D の枚数に加えません。`--require-display-60` は引き続き初回の表示時刻で判定します。
 
+##### 送信時のウインドウの状態
+
+通常版の試験で `--presentation-window` と `--gpu-log` を両方指定すると、初回送信時に
+[AppKit のウインドウの状態](https://developer.apple.com/documentation/appkit/nswindow/occlusionstate-swift.struct/visible)も記録します。
+`delivery` と `window_longest_interval` にある `queue_visibility` は、一部でも見えると判定された
+`visible` と、それ以外の `occluded` に分けた集計です。各欄の `submitted` は初回送信、
+`skipped` は初回の[表示時刻](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime)が 0、
+`pending` は初回の表示通知が届かなかった枚数です。再送で表示を確認できても初回の分類は変わりません。
+
+送信と表示では時点が違います。たとえば `visible` の送信でも、時刻が 0 ならその回の表示は確認できません。
+この分類は原因の調査だけに使い、表示率や fps の判定には使いません。
+送信時の状態を記録していないログでは `queue_visibility` を省きます。
+
 ##### ウインドウに表示された黒い画像を調べる
 
 起動中の暗転や、DirectDraw の画面切り替え以外の更新を確かめるには、

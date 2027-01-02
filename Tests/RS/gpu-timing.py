@@ -428,6 +428,18 @@ assert skipped["shown"] == 2 and skipped["skipped"] == skipped["failed"] == skip
 assert skipped["display_late_60"] == 1 and not skipped["all_shown_at_60"]
 assert (skipped["display_worst_from"], skipped["display_worst_at"]) == (1, 3)
 assert skipped["display_pending"] == 0 and skipped["display_worst_ms"] == 20
+# AppKit's bounding-box visibility is only a sample at submission.
+# A covered window may emerge before display, and zero is still a
+# skipped draw on a visible one. No state means an older trace.
+assert "queue_visibility" not in skipped and "queue_visibility" not in headless
+seen = q1 + " visible=1"
+covered = q2 + " visible=0"
+traced = deliveries([a, seen, b, covered, c, q3 + " visible=1", d2, s2, d1, d3, "RS-Metal presented=1 ns=0"])
+assert traced["queue_visibility"] == dict(
+    visible=dict(submitted=2, skipped=1, pending=1),
+    occluded=dict(submitted=1, skipped=0, pending=0))
+assert traced["skipped"] == traced["display_pending"] == traced["shown"] == 1
+assert not traced["all_shown_at_60"]
 # A delayed panel must start before the first measured flip. A mixed
 # trace cannot report one display rate, even with a later --core-range.
 for lines, reason in (
@@ -441,6 +453,9 @@ for lines, reason in (
           "RS-Metal presented=1 ns=9", "RS-Metal presented=2 ns=7"],
          "count=2, first at frames 1 to 2 (delta=-2 ns)"),
         ([a, q1, b, q2[:-1]+"0"], "surface changed at submission 2"),
+        ([a, seen, b, q2], "partial window visibility"),
+        ([a, q1, b, covered], "partial window visibility"),
+        ([a, q1[:-1]+"0 visible=0"], "visibility requires a window"),
         ([a, q2], "submission 2 has no earlier flip"),
         ([a, q1, q1], "duplicate or unordered Metal submission 1"),
         ([a, q1.split(" window=")[0]], "missing Metal surface at submission 1")):
@@ -450,7 +465,9 @@ for lines, reason in (
         assert reason in str(error)
     else:
         raise AssertionError(reason)
-for bad in ([a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
+for bad in ([a, q1 + " visible=2"], [a, seen + " visible=0"], [a, seen + " path=private"],
+            [a, seen, s1 + " visible=1"], [a, seen, d1 + " window=1 visible=0"],
+            [a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
             [a, q1, "RS-Metal complete=1 ns=1"], [a, q1+" path=private"], [record(2, 1), q2]):
     try:
         deliveries(bad)
@@ -522,6 +539,18 @@ with TemporaryDirectory() as tmp:
         queue_span_ms=10, completion_max_ms=0.000001)
     assert subset["window_longest_interval"] == dict(
         longest, first=2, last=3, first_recovered=True, last_recovered=False, display_ms=9.99967)
+    # A recovered image retains the occlusion sample from its first
+    # submission. Only the submissions inside the interval count.
+    sampled = Path(tmp) / "sampled.log"
+    states = {q1: seen, q2: covered, q3: q3 + " visible=1"}
+    sampled.write_text("\n".join(states.get(row, row) for row in trace) + "\n", encoding="ascii")
+    observed = json.loads(subprocess.check_output([*view[:-1], str(sampled)]))
+    assert observed["window_longest_interval"] == dict(longest, queue_visibility=dict(
+        visible=dict(submitted=1, skipped=0, pending=0),
+        occluded=dict(submitted=1, skipped=1, pending=0)))
+    assert observed["delivery"]["queue_visibility"]["visible"]["submitted"] == 2
+    assert observed["window_coverage"] == joined["window_coverage"]
+    assert observed["window_timing"] == joined["window_timing"]
     for journal, recoveries, n in [({}, {}, 0), ({2: {"presented": 0}}, {2: 4}, 1)]:
         t = report["display_timing"](range(1, 4), journal, recoveries)
         assert t["shown"] == n and t["display_intervals"] == 0

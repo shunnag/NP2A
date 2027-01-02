@@ -568,7 +568,7 @@ def observe_delivery(lines, journal):
     """Bind asynchronous renderer events to a unique earlier rendered flip."""
     available = set()
     last_id = last_ns = 0
-    window = None
+    window = has_visibility = None
     for line in lines:
         if line.startswith("RS-GPU frame="):
             if "flip=1" in line.split():
@@ -576,10 +576,11 @@ def observe_delivery(lines, journal):
         if not line.startswith("RS-Metal "):
             yield line
             continue
-        match = re.fullmatch(r"RS-Metal (queue|complete|presented)=([0-9]+) ns=([0-9]+)(?: window=([01]))?\n?", line)
+        match = re.fullmatch(r"RS-Metal (queue|complete|presented)=([0-9]+) ns=([0-9]+)"
+                             r"(?: window=([01])(?: visible=([01]))?)?\n?", line)
         if not match:
             raise ValueError("invalid Metal presentation record")
-        kind, number, time, surface = match.groups()
+        kind, number, time, surface, visible = match.groups()
         i, ns = int(number), int(time)
         if kind == "queue":
             if i not in available:
@@ -591,8 +592,15 @@ def observe_delivery(lines, journal):
             if window is not None and surface != window:
                 hint = " (set --presentation-start before the first RS-GPU flip)" if surface == "1" else ""
                 raise ValueError(f"Metal surface changed at submission {i} (window={window} to {surface}){hint}")
+            if visible is not None and surface != "1":
+                raise ValueError("visibility requires a window")
+            if has_visibility is not None and has_visibility != (visible is not None):
+                raise ValueError("partial window visibility records")
+            has_visibility = visible is not None
             last_id, last_ns, window = i, ns, surface
             journal[i] = {"queue": ns, "window": window == "1"}
+            if has_visibility:
+                journal[i]["visible"] = visible == "1"
         else:
             event = journal.get(i)
             if event is None or kind in event or surface is not None:
@@ -730,6 +738,19 @@ def display_timing(frames, journal, recovered):
     }
 
 
+def queue_visibility(events):
+    """AppKit state on first submissions only. Never change the display verdict."""
+    if not events or "visible" not in events[0]:
+        return {}
+    counts = {}
+    for visible, name in ((True, "visible"), (False, "occluded")):
+        group = [event for event in events if event["visible"] is visible]
+        counts[name] = dict(submitted=len(group),
+                            skipped=sum(event.get("presented") == 0 for event in group),
+                            pending=sum("presented" not in event for event in group))
+    return {"queue_visibility": counts}
+
+
 def longest_window_interval(timing, data, journal, publications, recovered):
     """Trace one display interval back to its render IDs, without mixing clocks."""
     first, last = timing["display_worst_from"], timing["display_worst_at"]
@@ -756,6 +777,7 @@ def longest_window_interval(timing, data, journal, publications, recovered):
         "publication_max_ms": (max(y - x for x, y in zip(pages, pages[1:])) / 1e6
                                if len(pages) == len(ids) else None),
         "submitted": len(events), "completed": len(completions),
+        **queue_visibility(events),
         "queue_span_ms": (events[-1]["queue"] - events[0]["queue"]) / 1e6,
         "completion_max_ms": max(completions) / 1e6 if completions else None,
     }
@@ -775,6 +797,7 @@ def delivery(first, last, journal):
     failed = sum(e.get("complete") == 0 for e in events)
     return {
         "surface": "window" if window else "detached" if events else "none",
+        **queue_visibility(events),
         "rendered": frames, "submitted": len(events), "not_submitted": frames - len(events),
         "completed": complete, "failed": failed, "pending": len(events) - complete - failed,
         "skipped": sum(e.get("presented") == 0 for e in events),

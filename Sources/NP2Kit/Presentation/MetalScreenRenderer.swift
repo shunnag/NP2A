@@ -97,6 +97,7 @@ public final class MetalScreenRenderer: NSObject {
     private var currentTexture: (any MTLTexture)? { currentFrame?.texture }
     private var lastSequence: UInt64 = 0
     private var timedRender: UInt64 = 0
+    private static let traceVisibility = ProcessInfo.processInfo.environment["NP2A_RS_WINDOW_STATE"] == "1"
     private var needsRedraw = true
     private var windowPresentation = WindowPresentation()
     private var lastDrawableSize = CGSize.zero
@@ -459,7 +460,7 @@ extension MetalScreenRenderer: MTKViewDelegate {
     }
 
     private func drawFrame(in view: MTKView) {
-        drawRefresh(drawableSize: view.drawableSize, window: view.window != nil) {
+        drawRefresh(drawableSize: view.drawableSize, window: view.window != nil, view: view) {
             guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return nil }
             return (pass, drawable)
         }
@@ -488,10 +489,18 @@ extension MetalScreenRenderer {
 
     // Only enabled for timed RS-GPU flips. The self-test's detached
     // layer has no screen. Its GPU completion can never prove display.
-    private static func observe(_ id: UInt64, window: Bool, command: any MTLCommandBuffer,
-                                drawable: any MTLDrawable) {
+    private static func observe(_ id: UInt64, window: Bool, view: MTKView?,
+                                command: any MTLCommandBuffer, drawable: any MTLDrawable) {
+        var state = ""
+        #if os(macOS)
+        // Sample only a timed first submission. Occlusion at queue time
+        // cannot establish whether this particular picture was displayed.
+        if window, traceVisibility, let host = view?.window {
+            state = host.occlusionState.contains(.visible) ? " visible=1" : " visible=0"
+        }
+        #endif
         let queued = DispatchTime.now().uptimeNanoseconds
-        writeTiming("queue=\(id) ns=\(queued) window=\(window ? 1 : 0)")
+        writeTiming("queue=\(id) ns=\(queued) window=\(window ? 1 : 0)\(state)")
         command.addCompletedHandler { buffer in
             let ended = buffer.status == .completed ? DispatchTime.now().uptimeNanoseconds : 0
             writeTiming("complete=\(id) ns=\(ended)")
@@ -586,7 +595,7 @@ extension MetalScreenRenderer {
 
     /// One display refresh. acquire returns the render pass and drawable to
     /// present, or nil when there is no drawable.
-    func drawRefresh(drawableSize: CGSize, window: Bool,
+    func drawRefresh(drawableSize: CGSize, window: Bool, view: MTKView? = nil,
                      acquire: () -> (MTLRenderPassDescriptor, any MTLDrawable)?) {
         statistics.ticks += 1
         if drawableSize != lastDrawableSize {
@@ -632,7 +641,7 @@ extension MetalScreenRenderer {
         if drew && timedRender != 0 {
             // A resize, idle tick or filter change can draw the same texture
             // again. Observe only the first submission for this source.
-            Self.observe(timedRender, window: window, command: commandBuffer, drawable: drawable)
+            Self.observe(timedRender, window: window, view: view, command: commandBuffer, drawable: drawable)
             timedRender = 0
         }
         commandBuffer.present(drawable)
