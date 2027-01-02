@@ -1867,6 +1867,49 @@ static void test_ps9(void)
     puts("Direct3D 9: pixel DEF scope and global constants in state blocks OK");
 }
 
+// A mesh can retain many more declarations than vertex programs.
+// Exercise sparse odd handles, including reuse at the allocation limit.
+static void test_decl_table9(void)
+{
+    static Frame f;
+    f.fill = 3;
+    const unsigned limit = sizeof f.decl / sizeof *f.decl;
+    const DWORD step = 0x9e3779bau;
+    const DWORD last = 1u + (limit - 1) * step;
+    const DWORD spare = 1u + limit * step;
+    DWORD make[] = {0x10047, 1, 3, 0, 0x90003, 16<<16, 0xa0004, 20<<16, 0x10a0004};
+    for (unsigned i = 0; i < (limit > 128 ? limit : 129); ++i) {
+        make[1] = 1u + i * step;
+        assert(block_send8(&f, make, sizeof make, i & 3));
+    }
+    assert(f.decl_count == limit && !f.function_count && !f.vs_count);
+    make[1] = spare;
+    assert(!block_send8(&f, make, sizeof make, 2) && f.decl_count == limit);
+    assert(block_send8(&f, (DWORD[]){0x10049, last}, 8, 3) && f.stream.fvf == 0xc4);
+    // Reject a malformed replacement without disturbing the selected layout.
+    DWORD replace[] = {0x10047, last, 4, 0, 2, 12<<16, 0x30002, 24<<16, 0xa0004, 28<<16, 17};
+    assert(!block_send8(&f, replace, sizeof replace, 2));
+    assert(f.decl_count == limit && f.declaration == last && f.stream.fvf == 0xc4);
+    replace[10] = 0x50001;
+    assert(block_send8(&f, replace, sizeof replace, 1));
+    assert(f.decl_count == limit && f.declaration == last && f.stream.fvf == 0x152);
+    assert(block_send8(&f, (DWORD[]){0x10048, 1}, 8, 2));
+    assert(!block_send8(&f, (DWORD[]){0x10049, 1}, 8, 2));
+    assert(f.declaration == last && f.stream.fvf == 0x152);
+    assert(block_send8(&f, make, sizeof make, 0) && f.decl_count == limit);
+    for (unsigned i = limit; i; --i) {
+        DWORD key = 1u + i * step;
+        assert(block_send8(&f, (DWORD[]){0x10049, key}, 8, i & 3));
+        assert(f.stream.fvf == (key == last ? 0x152 : 0xc4));
+    }
+    assert(block_send8(&f, (DWORD[]){0x10048, 1u + step}, 8, 0));
+    assert(!f.declaration && !f.stream.fvf && f.decl_count == limit - 1 && !f.decl[limit - 1]);
+    free_programs8(&f);
+    free_programs8(&f);
+    for (unsigned i = 0; i < limit; ++i) assert(!f.decl[i]);
+    printf("Direct3D 9: %u declarations, full table, replacement, deletion and reuse OK\n", limit);
+}
+
 static void test_layout9(void)
 {
     static Frame f;

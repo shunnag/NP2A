@@ -778,8 +778,13 @@ static BOOL stage8(Frame *f, const BYTE *p)
         return scalar_state8(f, &s->min, v);
     case 18:
 #ifdef RS_XPDM_DDI8
-        // D3DTEXF_NONE/POINT/LINEAR are 0/1/2 on DDI8. The wire
-        // interface retains the 1/2/3 D3DTFP convention from DDI7.
+        // NT5 passes the caller's enum even to a newer driver. Convert
+        // to wire values (D3DTFP, 1..3) once, before recording a block.
+#ifdef RS_XPDM_CONTEXT9
+        if (f->legacy_dp2)
+            return v >= 1 && v <= 3 && scalar_state8(f, &s->mip, v);
+#endif
+        // D3DTEXF_NONE/POINT/LINEAR are 0/1/2 for D3D8 and D3D9.
         if (v > 2) return FALSE;
         return scalar_state8(f, &s->mip, v + 1);
 #else

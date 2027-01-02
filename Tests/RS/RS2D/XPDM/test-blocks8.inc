@@ -10,6 +10,34 @@ static BOOL block_send8(Frame *f, const DWORD *src, DWORD length, unsigned align
     return commands(f, buf + align, length, NULL, &error);
 }
 
+// The same DP2 opcode carries D3DTFP (1..3) for DirectX 6/7 and
+// D3DTEXF (0..2) for DirectX 8/9. State blocks store the wire value.
+static void test_mip_runtime(void)
+{
+    static Frame f;
+    for (unsigned v = 2; v <= 5; ++v) for (unsigned a = 0; a < 4; ++a) {
+        memset(&f, 0, sizeof f);
+        f.legacy_dp2 = legacy_runtime7(v);
+        unsigned base = v < 4 ? 1 : 0;
+        for (unsigned m = 0; m < 3; ++m) {
+            DWORD set[] = {0x30019, 18<<16, m+base, (18<<16)|1, m+base, (18<<16)|2, m+base};
+            assert(block_send8(&f, set, sizeof set, a));
+            assert(f.packet.style.stage.mip == m+1 && f.second.layer.stage.mip == m+1 &&
+                   f.third.layer.stage.mip == m+1);
+        }
+        assert(!block_send8(&f, (DWORD[]){0x10019, 18<<16, base+3}, 12, a));
+        assert(!block_send8(&f, (DWORD[]){0x10019, 18<<16, base-1}, 12, a));
+        assert(f.packet.style.stage.mip == 3);
+        DWORD save[] = {0x10027, 0, 7, 1, 0x10019, 18<<16, base, 0x10027, 1, 7, 1};
+        assert(block_send8(&f, save, sizeof save, a) && f.packet.style.stage.mip == 3);
+        DWORD apply[] = {0x10027, 3, 7, 0, 0x10027, 2, 7, 0};
+        assert(block_send8(&f, apply, sizeof apply, a) && f.packet.style.stage.mip == 1);
+        assert(!f.block_count);
+        free_blocks8(&f);
+    }
+    puts("Direct3D 6/7/8/9: mip filters, three stages, state blocks and unaligned DP2 OK");
+}
+
 static void test_blocks8(void)
 {
     static Frame f;

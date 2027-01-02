@@ -7,7 +7,7 @@ static VertexDecl9 **find_decl9(Frame *f, DWORD key, BOOL create)
 {
     for (unsigned i = 0; i < f->decl_count; ++i)
         if (f->decl[i]->handle == key) return &f->decl[i];
-    return create && f->decl_count < VS_HANDLES ? f->decl + f->decl_count : NULL;
+    return create && f->decl_count < DECL_HANDLES9 ? f->decl + f->decl_count : NULL;
 }
 
 // Translate only an exact fixed-function layout. Other valid declarations

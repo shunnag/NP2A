@@ -24,6 +24,7 @@ typedef struct {
 } VertexFunction8;
 #ifdef RS_XPDM_GPU
 #if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+#define RS_XPDM_CONTEXT9 1
 #define RS_XPDM_MANAGED_BUFFERS9 1
 #define RS_XPDM_PALETTE9 1
 #define RS_XPDM_VOLUME_ANISO9 1
@@ -49,6 +50,13 @@ typedef struct {
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
 #endif
 #include "program20.h"
+// D3D9 stream layouts live independently of the shader they feed.
+// Bound their pointer table separately. Allocate the elements only on CREATE.
+#ifdef RS_XPDM_CONTEXT9
+enum { DECL_HANDLES9 = 2048 };
+#else
+enum { DECL_HANDLES9 = VS_HANDLES };
+#endif
 enum { ELEMENTS9 = 64 };
 enum { QUERY_EVENT9 = 8, QUERY_OCCLUSION9 = 9, QUERY_TIMESTAMP9 = 10,
        QUERY_DISJOINT9 = 11, QUERY_FREQUENCY9 = 12, QUERY_LIMIT9 = 256 };
@@ -246,13 +254,17 @@ typedef struct {
     struct { DWORD fvf, vb, offset, stride, ib, index_size; BOOL user; } stream;
 #endif
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_CONTEXT9
+    BOOL legacy_dp2, display7;
+    DWORD front_key7, front_base7;
+#endif
     BOOL reload_target, pending_target;
     Samples8 sampling;
     DWORD antialias, sample_mask;
     DWORD pending_color, pending_depth;
     const void *dd_local; // identity only, valid until DestroyDDLocal
     DWORD decl_count, declaration;
-    VertexDecl9 *decl[VS_HANDLES];
+    VertexDecl9 *decl[DECL_HANDLES9];
     Stream9 additional[RS8_STREAMS - 1];
     DWORD frequency[RS8_STREAMS]; // instance count on stream 0, divisors elsewhere, 0 for per vertex
     RS8Gather gather;
@@ -380,6 +392,14 @@ typedef struct {
     RS8Image images[RS8_HANDLES];
 #endif
 } Frame;
+#ifdef RS_XPDM_CONTEXT9
+// D3DHAL_CONTEXTCREATEDATA.dwhContext on entry identifies the
+// user-mode runtime. GetDriverInfo2 can report DX9 even for D3D6.
+static inline BOOL legacy_runtime7(DWORD version)
+{
+    return version == 2 || version == 3;
+}
+#endif
 #ifdef RS_XPDM_GPU
 _Static_assert(__builtin_offsetof(Frame, planes) == __builtin_offsetof(Frame, packed_output) +
                __builtin_offsetof(RS8OutputClip9, planes), "contiguous user clip planes");

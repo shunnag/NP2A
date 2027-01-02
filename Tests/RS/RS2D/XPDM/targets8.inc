@@ -104,6 +104,10 @@ static Surface8 *surface8(Frame *f, DWORD key)
 
 static void release_surface8(Frame *f, DWORD key, DWORD base)
 {
+#ifdef RS_XPDM_CONTEXT9
+    if (key ? key == f->front_key7 && (!base || base == f->front_base7) : base == f->front_base7)
+        f->front_key7 = 0;
+#endif
     for (DWORD i = 0; i < f->surfaces;) {
         Surface8 *p = f->surface + i;
         if ((key && p->key == key && (!base || p->base == base)) ||
@@ -149,6 +153,10 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
         if (f->surfaces == RS8_TARGETS) return FALSE;
         p = f->surface + f->surfaces++;
     }
+#ifdef RS_XPDM_CONTEXT9
+    if (key == f->front_key7 && (base != f->front_base7 || depth || fp))
+        f->front_key7 = 0;
+#endif
     *p = (Surface8){.key=key, .base=base, .pitch=pitch, .width=width, .height=height,
                     .depth=depth, .alpha=target_alpha9(fp), .fp=fp};
     return TRUE;
@@ -298,12 +306,36 @@ static DWORD glide_version9(const Frame *f, DWORD base, DWORD packed)
 }
 #endif
 
+#ifdef RS_XPDM_CONTEXT9
+// DirectDraw can flip before NT5 submits the corresponding DP2 clears.
+// Only the current physical page may use a front transfer. The host
+// rechecks scanout, dimensions, pitch, outstanding flips and fences.
+static DWORD front_version7(const Frame *f, DWORD key, DWORD base, DWORD packed)
+{
+    if (!key || key != f->front_key7 || base != f->front_base7 || f->glide_front ||
+        f->glide_rgba || f->glide_samples) return 0;
+    if (f->target.rgb565) return packed ? 0 : XPDM_VERSION_FRONT565;
+    if (!packed) return XPDM_VERSION_FRONT8888;
+    return depth_op8(packed) == RS8_D24S8 ? XPDM_VERSION_FRONT8888_D24S8 : 0;
+}
+
+static DWORD current_front7(const Frame *f)
+{
+    if (!f->front_key7 || f->fp_target || f->sampling.type) return 0;
+    return front_version7(f, f->handle, f->target.base, f->packed_depth);
+}
+#endif
+
 static DWORD target_version8(const Frame *f)
 {
 #ifdef RS_XPDM_GLIDE_8888
     if (f->glide_rgba) return glide_version9(f, f->target.base, f->packed_depth);
 #endif
     if (f->glide_front) return XPDM_VERSION_FRONT565;
+#ifdef RS_XPDM_CONTEXT9
+    DWORD front = current_front7(f);
+    if (front) return front;
+#endif
     return depth_op8(f->packed_depth) == RS8_D24S8 ? XPDM_VERSION_D24S8 : XPDM_VERSION;
 }
 
@@ -354,6 +386,9 @@ static BOOL flip_registered8(Frame *f, DWORD nextBack, DWORD newFront, DWORD bac
     Surface8 *rendered = surface8(f, frontKey);
     DWORD type = rendered ? rendered->sample_type : 0, base = rendered ? rendered->sample_base : 0;
     flip_surface8(f, nextBack, newFront);
+#ifdef RS_XPDM_CONTEXT9
+    f->front_key7 = 0;
+#endif
     if (frontKey && frontKey != backKey &&
         !keep_surface8(f, frontKey, newFront, pitch, width, height, FALSE)) return FALSE;
     if (!backKey) return TRUE;
@@ -361,6 +396,12 @@ static BOOL flip_registered8(Frame *f, DWORD nextBack, DWORD newFront, DWORD bac
     Surface8 *p = surface8(f, backKey);
     p->sample_type = type;
     p->sample_base = base;
+#ifdef RS_XPDM_CONTEXT9
+    if (f->display7 && !type && frontKey != backKey && !f->glide_swap) {
+        f->front_key7 = frontKey;
+        f->front_base7 = newFront;
+    }
+#endif
     return TRUE;
 }
 
@@ -409,6 +450,12 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
                      depth, pitch, color->width, color->height};
 #ifdef RS_XPDM_GLIDE_8888
     if (f->glide_rgba) t.version = glide_version9(f, color->base, packed);
+#endif
+#ifdef RS_XPDM_CONTEXT9
+    if (f->front_key7 && !s.type && !color->fp) {
+        DWORD front = front_version7(f, handle, color->base, packed);
+        if (front) t.version = front;
+    }
 #endif
     if (!exchange_target8(f, &t, s, FALSE)) return FALSE;
     f->sampling = s;

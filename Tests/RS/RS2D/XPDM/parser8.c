@@ -487,13 +487,16 @@ int main(void)
 {
 #ifdef RS_XPDM_GPU
     test_targets8();
+    test_display_page7();
     test_reload8();
     test_multisample8();
+    test_mip_runtime();
     test_blocks8();
     test_disabled_planes();
     test_texture_inputs();
     test_disabled_stage9();
     test_events9();
+    test_decl_table9();
     test_layout9();
     test_ps9();
     test_functions9();

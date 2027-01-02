@@ -536,6 +536,11 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
 #ifdef RS_XPDM_GPU
         if ((caps & DDSCAPS_FLIP) && !type) register_flip_pages8(adapter, d->lpDDS);
 #endif
+#ifdef RS_XPDM_CONTEXT9
+        owner->legacy_dp2 = legacy_runtime7(d->dwhContext);
+        owner->display7 = owner->legacy_dp2 && (caps & DDSCAPS_FLIP) && !type &&
+                          (rgb565 ? primary->front565 : primary->front8888);
+#endif
         d->dwhContext = owner->id;
         d->ddrval = DD_OK;
         xpdm_report(XP_PITCH, s->lPitch);
@@ -1099,8 +1104,16 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
     // NT5 can enumerate our single 16-bit, stencil-free format from
     // DDBD_16 alone. Leave the optional extended format query to the
     // runtime. Inspect the actual Z surface again at context creation.
+#ifdef RS_XPDM_DDI9
+    // NT5 can replace the first Flip after recreating a chain with
+    // FlipToGDISurface(FALSE). That notification has no target address.
+    // There is no separate hardware GDI mode here. Leave it to the
+    // runtime to rotate the chain through DdFlip in both directions.
+    static const DD_NTCALLBACKS nt = {.dwSize = sizeof(nt)};
+#else
     static const DD_NTCALLBACKS nt = {
         .dwSize = sizeof(nt), .dwFlags = DDHAL_NTCB32_FLIPTOGDISURFACE, .FlipToGDISurface = rs_flip_gdi};
+#endif
 #ifdef RS_XPDM_DDI8
     // NT reuses GUID_DDStereoMode for GetDriverInfo2. Older stereo
     // queries have a different second DWORD, and are not capabilities.

@@ -642,6 +642,7 @@ static DWORD APIENTRY rs_flip_status(PDD_GETFLIPSTATUSDATA d)
 #endif
     return DDHAL_DRIVER_HANDLED;
 }
+#ifndef RS_XPDM_DDI9
 static DWORD APIENTRY rs_flip_gdi(PDD_FLIPTOGDISURFACEDATA d)
 {
     Display *p = d->lpDD->dhpdev;
@@ -657,6 +658,7 @@ static DWORD APIENTRY rs_flip_gdi(PDD_FLIPTOGDISURFACEDATA d)
     EngReleaseSemaphore(lock);
     return DDHAL_DRIVER_HANDLED;
 }
+#endif
 static ND2Plane plane(PDD_SURFACE_GLOBAL g, RECTL crop)
 {
     return (ND2Plane){g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, crop.left, crop.top};

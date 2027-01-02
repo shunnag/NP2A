@@ -8,7 +8,8 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.53 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.53 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.182 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.195 | RS-GPU | なし |
+| [Direct3D 6・7 の画面切り替えを試す](#direct3d-6と7のページ切り替え) | RS-GPU 0.8.195 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -77,6 +78,57 @@ DDI 9版0.8.134では、デスクトップより大きい描画先を作る[ウ�
 ```sh
 Scripts/test-rs-xpdm --check --llvm-mingw "$llvm" --ddi-headers "$headers"
 ```
+
+## Direct3D 6と7のページ切り替え
+
+DDI 9 版 0.8.195 の[コンテキスト作成](../../Tests/RS/RS2D/XPDM/d3d.inc)では、
+[Microsoft の対応表](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_contextcreatedata)に従い、
+入力時の `dwhContext` が 2、3 ならそれぞれ Direct3D 6、7 として扱います。
+Windows 2000 では新しい DirectX を導入していても、古いアプリから渡る
+`D3DTSS_MIPFILTER` の「なし・点・線形」は 1・2・3 です。8 と 9 の 0・1・2 と区別し、
+[ステートブロック](../../Tests/RS/RS2D/XPDM/test-blocks8.inc)にも同じ設定を保存します。
+
+Windows 2000 では、表示面を作り直した直後の最初の切り替えや GDI への復帰で、
+[`FlipToGDISurface`](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_fliptogdisurface) だけが届く場合があります。
+この通知には次の表示面のアドレスがありません。旧版は成功を返しても前の色が残ることがありました。
+RS-GPU では GDI 専用のハードウェアへの切り替えは不要なので、DDI 9 版はこの任意の通知を登録せず、
+Windows が表裏の情報を渡す `DdFlip` で切り替えます。
+
+[DirectDraw の Flip](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-idirectdrawsurface7-flip)
+の後に、Direct3D から表示中のページを指定する命令が来ることがあります。
+[ドライバ](../../Tests/RS/RS2D/XPDM/targets8.inc)は直前に表示したページのハンドルと
+ビデオメモリの位置が両方一致した場合だけ、表示面用の読み書きを選びます。
+[Mac 側](../../Sources/NP2Core/rs/voodoo2/transfer.h)でも実際の表示位置、寸法、行幅、色形式、
+切り替えや描画の完了待ちを検査します。表裏の入れ替えや深度バッファの検査は省きません。
+
+### PAGE7で確かめる
+
+Windows 2000 の複製に [DDI 9 版](windows2000-dx9.md#ddi-9の実験版)を導入し、再起動します。
+[試験用の FD](../../Tests/RS/RS2D/XPDM/page7.c) はドライバを含みません。
+
+```sh
+Scripts/build-rs-voodoo2 --page7 --llvm-mingw "$llvm" --output "$WORK/page7.hdm"
+```
+
+FD を入れ、ほかのアプリを閉じて `A:\PAGE7.EXE` を実行します。
+試験中は全画面で色が切り替わります。画面が戻るまでウインドウを切り替えないでください。
+
+- 640 × 480 の RGB565 と XRGB8888 で表示面を含む 2〜4 ページを使用し、描画前の切り替え回数を 0 から 1 周まで変えます。
+- 6 色を順に描き、表示前後の表裏をロックして RGB を全画素で照合します。続いて表示面を直接描き換え、裏面を更新した後も表の色が残ることを確かめます。
+- 別に、DirectDraw のロック中に CPU で塗り、GDI の表示面を経由して切り替えます。緑、GDI に書いた青、次の黄の順で表示を確認します。手順 106 は初回の切り替え、110 は GDI への復帰です。
+- Direct3D 7 の 24 条件と DirectDraw の 6 条件、計 570 回の全画面照合で合格です。失敗時は最初の 4 件まで、色深度、ページ数、最初の切り替え回数、手順番号、HRESULT を表示します。色の相違は不一致画素数と最初の実測値・期待値を表示します。
+
+同じ FD の [`A:\UV7.EXE`](../../Tests/RS/RS2D/XPDM/uv7.c) は 32 ビットのデスクトップで実行します。
+Windows 2000 標準の RGB と RS-GPU の HAL で、
+[NaN を含むテクスチャ座標](#変換済みの頂点に-nan-のテクスチャ座標がある場合)を調べます。
+各行の 3 つの数は、対照と比べて描画範囲、対象の軸、ほかの色成分が異なった画素数です。
+最初の 2 つを合否に使い、ほかの色成分は別に記録します。
+
+Windows 2000 SP4 で 1 CPU と 2 CPU、Metal と CPU 描画を組み合わせた 4 構成で確認しました。
+0.8.192 で 22 件だった PAGE7 の合格数は、0.8.195 で各 30 件になりました。
+UV7 はどの構成でも描画範囲と対象の軸の差が 0 で、ほかの成分の差は RGB で延べ 308 画素、
+HAL で 0 画素でした。RGB565 の青の最大値は RGB で 248、HAL で 255 です。
+このため RGB と HAL を直接比較せず、各デバイスで同じ軸を 0 にした画像と照合します。
 
 ## 導入手順
 

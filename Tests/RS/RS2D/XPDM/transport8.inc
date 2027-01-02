@@ -121,7 +121,7 @@ static BOOL present8(Frame *f)
     // scan-format copy would overwrite the shader's floating output.
     BOOL exchange = f->glide_front || f->sampling.type || f->fp_target;
 #ifdef RS_XPDM_DDI9
-    exchange |= f->glide_samples != 0;
+    exchange |= f->glide_samples != 0 || current_front7(f) != 0;
 #endif
     if (exchange) {
         if (f->glide_front) {

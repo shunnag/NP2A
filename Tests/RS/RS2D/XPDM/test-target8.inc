@@ -7,7 +7,11 @@ static XpdmSamples sampled;
 
 static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
 {
-    if (t->version == XPDM_VERSION_AA || t->version == XPDM_VERSION_AA_D24S8) {
+    if (f->display7 && (t->version == XPDM_VERSION_FRONT565 ||
+        t->version == XPDM_VERSION_FRONT8888 || t->version == XPDM_VERSION_FRONT8888_D24S8)) {
+        assert(f->front_key7 && t->base == f->front_base7 && !f->glide_front && !f->sampling.type);
+        assert(t->size == sizeof *t && t->code == op);
+    } else if (t->version == XPDM_VERSION_AA || t->version == XPDM_VERSION_AA_D24S8) {
         assert(t->size == sizeof sampled && t->code == op);
         memcpy(&sampled, t, sizeof sampled);
 #ifdef RS_XPDM_GLIDE_8888
@@ -587,6 +591,61 @@ static void test_tall_targets9(void)
     puts("RS-GPU: negotiated 1024/2048 targets, R32F, depth pairing, viewport, AA and front-page limits OK");
 }
 #endif
+
+// NT5 may submit clears for several pages after a run of flips.
+// A front-page exchange must name the current physical page and key.
+static void test_display_page7(void)
+{
+    static Frame f;
+    for (unsigned bits = 0; bits < 3; ++bits) {
+        const DWORD pitch = bits ? 2560 : 1280, z = 5 * FB_SIZE;
+        const DWORD version = bits == 0 ? XPDM_VERSION_FRONT565 :
+                              bits == 1 ? XPDM_VERSION_FRONT8888 : XPDM_VERSION_FRONT8888_D24S8;
+        const DWORD back = bits == 2 ? XPDM_VERSION_D24S8 : XPDM_VERSION;
+        memset(&f, 0, sizeof f);
+        f.target.rgb565 = !bits;
+        f.d24s8 = TRUE;
+        assert(keep_surface8(&f, 8, z, bits == 2 ? 2560 : 1280, 640, 480,
+                             bits == 2 ? SURFACE_D24S8 : SURFACE_D16));
+        assert(keep_surface8(&f, 1, 0, pitch, 640, 480, FALSE));
+        assert(keep_surface8(&f, 2, FB_SIZE, pitch, 640, 480, FALSE));
+        assert(keep_surface8(&f, 3, 2*FB_SIZE, pitch, 640, 480, FALSE));
+        // Normal D3D8/9 bindings keep using the hidden-page command.
+        assert(flip_registered8(&f, 0, 2*FB_SIZE, 1, 3, pitch, 640, 480));
+        assert(select_target8(&f, 3, 8) && last_bind_version == back);
+        assert(select_target8(&f, 1, 8));
+        f.display7 = TRUE;
+        for (unsigned i = 0; i < 7; ++i) {
+            unsigned front = (i+1)%3, writable = (i+2)%3;
+            assert(flip_registered8(&f, writable*FB_SIZE, front*FB_SIZE,
+                                    writable+1, front+1, pitch, 640, 480));
+            assert(select_target8(&f, writable+1, 8));
+            f.dirty = TRUE;
+            assert(select_target8(&f, front+1, 8));
+            assert(last_store_version == back && last_bind_version == version);
+            f.reload_target = TRUE;
+            assert(prepare_target8(&f, FALSE) && last_bind_version == version);
+            f.dirty = TRUE;
+            assert(select_target8(&f, writable+1, 8));
+            assert(last_store_version == version && last_bind_version == back);
+        }
+        assert(f.front_key7 == 2 && f.front_base7 == FB_SIZE);
+        release_surface8(&f, 2, 3*FB_SIZE);
+        assert(f.front_key7 == 2);
+        // Reuse of a handle at another location, or an alias at the
+        // same offset, does not grant a new front-page binding.
+        assert(keep_surface8(&f, 4, FB_SIZE, pitch, 640, 480, FALSE));
+        assert(select_target8(&f, 4, 8) && last_bind_version == back);
+        assert(keep_surface8(&f, 2, 3*FB_SIZE, pitch, 640, 480, FALSE));
+        assert(select_target8(&f, 2, 8) && last_bind_version == back);
+        assert(!f.front_key7);
+        assert(flip_registered8(&f, 0, FB_SIZE, 1, 2, pitch, 640, 480));
+        assert(f.front_key7 == 2);
+        release_surface8(&f, 2, 0);
+        assert(!f.front_key7);
+    }
+    puts("Direct3D 7: rotating RGB565/XRGB pages, shared depth, alias and handle reuse OK");
+}
 
 static void test_reload8(void)
 {
