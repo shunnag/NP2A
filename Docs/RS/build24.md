@@ -33,6 +33,12 @@
 VSIRRCHK の 312 条件で、同期開始・IRQ2・同期終了の読み取り番号が
 [main](https://github.com/shunnag/NP2A/commit/dd3b5d1885016b079e56f0d1a46816cf0ee18300) とすべて一致しました。
 
+[ReC98 の合成と横長転送](../ja/dos.md#rec98-で-egc-と-grcg-の所要時間を比べる)では、
+[main](https://github.com/shunnag/NP2A/commit/6e16918189bf70a02ffb2b6965f7361b5caa6122) と
+[RS](https://github.com/shunnag/NP2A/commit/87ec2056a606d5291563c1576604ef07bd3215c4) で
+幅 20 種 × 4 方式 × 2 試験 × 2 クロックの 320 件すべてで経過フレーム数が一致しました。
+RS 側は同じコマンドに `--rs` を付けます。[実機との所要時間の差](../ja/display-evidence.md#合成と横長転送の所要時間)は両方に残ります。
+
 [Voodoo2 の試験](../../Tests/RS/Voodoo2/bus.inc)では、1 枚・2 枚、両 GDC、前側の空白期間 2 種、IRQ2 の両設定で
 各 2 フレームを進めます。合計 120 回の境界で 60h と A0h をそれぞれ読みました。
 読み取りが境界に届くと、ステータスは新しい値を示します。

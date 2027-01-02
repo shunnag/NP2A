@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.86.104.260905.24"
 BASE = "ca946a285c21d0570fa1d1f56593d7fb9bb7c7c5"  # v0.86.104.260905.24^{}
 # N98 through version 9, GDC pitch, IRQ2, raster state and edge reads, audio trim diagnostics.
-# Equivalent to dd3b5d18 except for eaf2f973. Pin ymfm-fix to the release.
-SHARED_TIP = "8b9c06cedc5a4cb86e39bab9c475f631c6e84476"
+# Equivalent to 6e169181 except for eaf2f973. Pin ymfm-fix to the release.
+SHARED_TIP = "9de267783105217b6e70793a6d13edde5381aa0b"
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
