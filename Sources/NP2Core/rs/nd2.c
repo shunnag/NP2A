@@ -103,6 +103,13 @@ void nd2_destroy(ND2 *d)
         for (unsigned i = 0; i < sizeof limits / sizeof *limits; ++i)
             if (limits[i].value) fprintf(stderr, "RS-SCALE limit=%s count=%llu\n", limits[i].name,
                                          (unsigned long long)limits[i].value);
+        for (unsigned flip = 0; flip < 2; ++flip) {
+            for (unsigned rows = 0; rows < 2; ++rows) {
+                uint64_t n = d->dib_uploads[flip][rows];
+                if (n) fprintf(stderr, "RS-DIB %s %s=%llu\n", flip ? "bottom-up" : "top-down",
+                               rows ? "rows" : "range", (unsigned long long)n);
+            }
+        }
         if (d->dd_stretch_blits)
             fprintf(stderr, "RS-DD stretch=%llu\n", (unsigned long long)d->dd_stretch_blits);
         if (d->dd_keyed_blits)
@@ -420,6 +427,7 @@ static bool upload_bitmap(ND2 *d, const Bitmap *b, int64_t x, int64_t y,
             left -= n;
         }
     }
+    if (d->track_gdi) ++d->dib_uploads[stride < 0][slots != 0];
     return true;
 }
 

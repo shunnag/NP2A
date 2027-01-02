@@ -356,6 +356,10 @@ static void bitmap_uploads(void)
     // exactly on a page boundary and then three bytes beyond it.
     // A complete padding page must remain invisible to the callback.
     q[1] = 100; q[19] = q[20] = 0;
+    bool saved_tracking = device.track_gdi;
+    device.track_gdi = true;
+    uint64_t uploads[2][2];
+    memcpy(uploads, device.dib_uploads, sizeof uploads);
     enum { COLS = ND2_PAGE / 4 + 1 };
     memcpy(ram + RECT, (int32_t[]){0, 0, COLS, H}, 16);
     for (unsigned gap = ND2_PAGE - 1; gap <= ND2_PAGE + 1; ++gap) {
@@ -377,6 +381,8 @@ static void bitmap_uploads(void)
             dib_walks = 0;
             draw(q, ND2_OK);
             assert(dib_walks == (unsigned)__builtin_popcount(mask));
+            ++uploads[stride < 0][gap >= ND2_PAGE];
+            assert(!memcmp(uploads, device.dib_uploads, sizeof uploads));
             for (unsigned row = 0; row < H; ++row) {
                 const uint8_t *out = (const uint8_t *)(pixels + row * W);
                 for (unsigned j = 0; j < 4 * W; ++j) {
@@ -413,6 +419,8 @@ static void bitmap_uploads(void)
             device.texture_epoch = 12;
             draw(q, k == 2 ? ND2_UNSUPPORTED : ND2_OK);
             assert(dib_walks == pages);
+            if (k != 2) ++uploads[0][0];
+            assert(!memcmp(uploads, device.dib_uploads, sizeof uploads));
             if (k == 2) {
                 assert(!device.dirty && !device.written && !device.changed_end && device.texture_epoch == 12);
             } else {
@@ -432,6 +440,7 @@ static void bitmap_uploads(void)
     dib_swap = 0;
     blocked = UINT32_MAX;
     memcpy(ram + POINT, (int32_t[]){0, 0}, 8);
+    device.track_gdi = saved_tracking;
     puts("GDI packed uploads: 15 split, remapped and failed full-row copies, one lookup per page OK");
     // Map pages at both ends of the guest address space simultaneously.
     // An invalid second row must not wrap into the other valid mapping,

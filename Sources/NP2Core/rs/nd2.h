@@ -359,6 +359,7 @@ typedef struct ND2 {
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
     // Host diagnostics only. Never part of the saved state or guest counters.
     bool track_gdi;
+    uint64_t dib_uploads[2][2]; // [negative stride][mapped each row separately]
     uint64_t dd_keyed_blits, dd_dest_blits, dd_dual_blits, dd_stretch_blits;
     struct {
         uint64_t xlate, surface, source, mask, adjustment, rop;

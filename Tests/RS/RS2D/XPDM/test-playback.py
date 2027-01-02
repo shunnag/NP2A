@@ -193,6 +193,11 @@ def check_gdi(probe, tag, calls, checks):
     for y in range(h):
         for x in range(w):
             color = (x+1)*599+y*1537
+            if probe == "upload":
+                # The last bottom-up source has two holes in the destination.
+                color = (0x123457 + x*0x070921 + y*0x319317 + 47*0xd12107) & 0xffffff
+                if x == 109 or (17 <= x < 83 and 19 <= y < 117):
+                    color = 0
             checksum = ((checksum ^ color)*16777619) & 0xffffffff
             k = 3*(16+x)
             rows[16+y][k:k+3] = color.to_bytes(3, "little")
@@ -203,7 +208,7 @@ def check_gdi(probe, tag, calls, checks):
             rows[-2][k:k+3] = bytes([ink])*3
             rows[-1][k:k+3] = bytes([255-ink])*3
 
-    if probe in ("oval", "box"):
+    if probe in ("oval", "box", "upload"):
         for corrupt in (False, True):
             record(0x4552524f, 1751, 0x80638063, 235, 0x31dedbad, checksum ^ corrupt)
             try:
@@ -230,7 +235,33 @@ def check_gdi(probe, tag, calls, checks):
                 assert "pen" not in str(error)
         else:
             raise AssertionError("accepted intermediate shape errors")
-    words = (tag, calls, w*h*checks, 235, 0x31dedbad, checksum)
+    fingerprint = 0x31dedbad
+    if probe == "upload":
+        fingerprint = 0x081c2785
+        assert checksum == 0xed2fce62
+        record(tag, calls, w*h*checks, 235, fingerprint ^ 1, checksum)
+        try:
+            app["gdi_result"](iter(rows), probe)
+        except SystemExit as error:
+            assert "intermediate images" in str(error)
+        else:
+            raise AssertionError("accepted an incorrect intermediate DIB image")
+        # A wrong last pixel and matching guest readback still differ from
+        # the logical source. Return a consistent strip for that wrong image.
+        rows[16+h-1][(16+w-1)*3] ^= 1
+        changed = 2166136261
+        for row in rows[16:16+h]:
+            for col in range(16*3, (16+w)*3, 3):
+                changed = ((changed ^ int.from_bytes(row[col:col+3], "little"))*16777619) & 0xffffffff
+        record(tag, calls, w*h*checks, 235, fingerprint, changed)
+        try:
+            app["gdi_result"](iter(rows), probe)
+        except SystemExit as error:
+            assert "final pixels" in str(error)
+        else:
+            raise AssertionError("accepted an incorrect final DIB image")
+        rows[16+h-1][(16+w-1)*3] ^= 1
+    words = (tag, calls, w*h*checks, 235, fingerprint, checksum)
     record(*words)
     assert app["gdi_result"](iter(rows), probe) == words[1:]
     for row, x, pair in ((16, 16, False), (16+h-1, 16+w-1, False),
@@ -255,6 +286,7 @@ check_gdi("lines", 0x52534c4e, 2048, 18)
 check_gdi("index", 0x52534958, 512, 121)
 check_gdi("oval", 0x52534f56, 6144, 768)
 check_gdi("box", 0x52534258, 1152, 96)
+check_gdi("upload", 0x52535550, 48, 48)
 
 limits, directdraw = {}, {}
 assert app["gdi_traffic"]([
@@ -274,6 +306,15 @@ assert app["gdi_traffic"]([
 assert limits == {"xlate": 5, "halftone": 4294967298}
 assert directdraw == {"stretch": 7, "source-key": 4294967298, "dest-key": 3, "dual-key": 2}
 assert app["gdi_traffic"]([b"RS-DD source-key=2\n"]) == {}
+uploads = {}
+assert app["gdi_traffic"]([
+    b"RS-DIB top-down range=3\n", b"RS-DIB top-down range=4294967295\n",
+    b"RS-DIB bottom-up range=1\n", b"RS-DIB bottom-up rows=5\n", b"RS-DIB top-down rows=8\n",
+    b"RS-DIB side range=1\n", b"RS-DIB top-down region=7\n", b"RS-DIB top-down range=-1\n",
+    b"RS-DIB bottom-up rows=1 extra\n", b"RS-DIB bottom-up rows=123456789012345678901\n",
+], uploads=uploads) == {}
+assert uploads == {("top-down", "range"): 4294967298, ("top-down", "rows"): 8,
+                   ("bottom-up", "range"): 1, ("bottom-up", "rows"): 5}
 
 
 def check_processors():
@@ -2426,7 +2467,7 @@ with TemporaryDirectory() as folder:
     assert samples(0, 63, 5, mirror=False, vertical=True) == [6, 19, 31, 44, 56]
     assert samples(0, 63, 5, mirror=True, vertical=False) == [0, 12, 25, 37, 50]
     for display in ("rs-gpu", "npdisp"):
-        for name in ("text", "fx", "scale", "lines", "index", "oval", "box"):
+        for name in app["GDI_PROBES"]:
             gdi = app["options"](["--disk", str(dummy), "--display", display, "--pci",
                                   f"--rs{name}-fd", "14000", f"--rs{name}-no-host"])
             assert gdi.probe_frame == 14000 and gdi.gdi_probe == name
@@ -2440,6 +2481,7 @@ with TemporaryDirectory() as folder:
                    ["--rskey-fd", "14000", "--rskey-mirror", "--rskey-no-mirror", "--display", "rs-gpu", "--llvm-mingw", folder],
                    ["--rskey-565"], ["--rskey-565", "--rskey-fd", "14000", "--display", "rs-gpu",
                                      "--llvm-mingw", folder, "--expect-size", "1024x768"],
+                   ["--rsupload-no-host"], ["--rsupload-fd", "14000", "--rsbox-fd", "14100"],
                    ["--rsscale-fd", "14000", "--rsfx-no-host"],
                    ["--rsindex-fd", "14000", "--rsscale-no-host"],
                    ["--rsfx-fd", "14000", "--rsscale-fd", "14100"],

@@ -47,6 +47,7 @@ Scripts/test-rs-voodoo2 --software-only --asan
 | 実際のWindowsで確認する内容 | 手順と条件 |
 |---|---|
 | 2 CPU、Xe10から専用ディスプレイへの切り替え | [NPDISPの準備](windows2000-nd2.md#xe10の環境から設定済みの複製を作る)で `--output` を省略すると複製を残しません。 |
+| DIB の上下反転とページ境界 | [RSUPLOAD](windows2000-effects.md#画像の上下と行間の余白を照合する) で画面とメモリ上の画像を 48 回比べます。 |
 | 文字・線・半透明・画像の拡大縮小 | [GDIの比較](windows2000-nd2.md#比較する)でWindowsのメモリ上の画像と画面を照合します。 |
 | 左右のボタン、ホイール、キャプチャ、復元 | [RSMOUSEの試験](windows2000-wheel.md#作り方と試験)にはNPMOUSE 1.1のW2K版を入れた複製を使います。 |
 | 日本語のスクロール | [入力到着、描画の完了、画素の一致](windows2000-wheel.md#日本語のスクロールを測る)にはRSMOUSEを導入済みの複製を使います。 |

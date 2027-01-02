@@ -443,6 +443,7 @@ GDI_PROBES = {
     "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
     "oval": (0x52534f56, 6144, 768, "EFFECTS", "GDI ellipses, mirrored axes, pen widths and clips"),
     "box": (0x52534258, 1152, 96, "EFFECTS", "GDI rectangles, polygons and split clips"),
+    "upload": (0x52535550, 48, 48, "BLIT", "bottom-up and top-down DIB copies across page boundaries"),
 }
 
 
@@ -623,6 +624,26 @@ def oval_failures(mask):
     return ", ".join(failed)
 
 
+def upload_reference():
+    # Reconstruct the logical pixels independently of the bitmap storage
+    # order and offsets. Also check stages overwritten by later copies.
+    panel = bytearray()
+    fingerprint = 2166136261
+    for stage in range(48):
+        mode = stage % 4
+        for y in range(143):
+            for x in range(237):
+                pixel = (0x123457 + x*0x070921 + y*0x319317 + stage*0xd12107) & 0xffffff
+                if mode == 2 and not (11 <= x < 230 and 9 <= y < 140):
+                    pixel = 0
+                if mode == 3 and (x == 109 or (17 <= x < 83 and 19 <= y < 117)):
+                    pixel = 0
+                fingerprint = ((fingerprint ^ pixel)*16777619) & 0xffffffff
+                if stage == 47:
+                    panel.extend(pixel.to_bytes(3, "little"))
+    return fingerprint, panel
+
+
 def gdi_result(rows, probe):
     tag, calls, checks, _, _ = GDI_PROBES[probe]
     name = "RS" + probe.upper()
@@ -647,12 +668,16 @@ def gdi_result(rows, probe):
     require(value == checksum, f"Visible {name} image differs from the guest readback")
     # win32-shapes.h reports the mismatch count and a bit per failing
     # group instead of the usual operation and pixel counts.
-    if magic == 0x4552524f and probe in ("oval", "box"):
+    if magic == 0x4552524f and probe in ("oval", "box", "upload"):
         detail = f" — {oval_failures(checked)}" if probe == "oval" and checked else ""
         raise SystemExit(f"{name} differs from the Windows DIB at {operations:,} pixels "
                          f"(group mask 0x{checked:08x}){detail}")
     require((magic, operations, checked) == (tag, calls, width*height*checks),
             f"Unexpected {name} record")
+    if probe == "upload":
+        expected, pixels = upload_reference()
+        require(fingerprint == expected, "RSUPLOAD intermediate images differ from the reference")
+        require(b"".join(parts[:height]) == pixels, "RSUPLOAD final pixels differ from the reference")
     return operations, checked, elapsed, fingerprint, checksum
 
 
@@ -2899,7 +2924,7 @@ def playback_streams(path, timed):
         yield output, log
 
 
-def gdi_traffic(stream, scale_limits=None, directdraw=None):
+def gdi_traffic(stream, scale_limits=None, directdraw=None, uploads=None):
     # A mode change or reset can close a device. Aggregate the numeric
     # diagnostics across all devices without copying arbitrary log lines.
     names = {1: "text", 2: "stretch", 3: "stretch-rop", 4: "line", 6: "colour-key",
@@ -2907,6 +2932,7 @@ def gdi_traffic(stream, scale_limits=None, directdraw=None):
     totals = {}
     limits = re.compile(rb"RS-SCALE limit=(xlate|surface|source|mask|adjustment|rop|blackonwhite|"
                         rb"whiteonblack|halftone|other|extent|snapshot) count=([0-9]{1,20})\n?")
+    dib = re.compile(rb"RS-DIB (top-down|bottom-up) (range|rows)=([0-9]{1,20})\n?")
     # A stretched keyed transfer contributes to two counters.
     dd = re.compile(rb"RS-DD (stretch|source-key|dest-key|dual-key)=([0-9]{1,20})\n?")
     output = re.compile(rb"RS-OUTPUT accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
@@ -2922,6 +2948,9 @@ def gdi_traffic(stream, scale_limits=None, directdraw=None):
             accepted, declined = map(int, match.groups())
             a, d = totals.get("output", (0, 0))
             totals["output"] = a + accepted, d + declined
+        elif uploads is not None and (copy := dib.fullmatch(line)):
+            key = (copy[1].decode("ascii"), copy[2].decode("ascii"))
+            uploads[key] = uploads.get(key, 0) + int(copy[3])
         elif directdraw is not None and (blit := dd.fullmatch(line)):
             key = blit[1].decode("ascii")
             directdraw[key] = directdraw.get(key, 0) + int(blit[2])
@@ -3147,14 +3176,16 @@ def playback(args, binary, path, cpu_profile=None):
     check_raster_options(path / "log", args)
     if args.gdi_counts or args.gdi_probe:
         with (path / "log").open("rb") as stream:
-            limits, directdraw = {}, {}
-            totals = gdi_traffic(stream, limits, directdraw)
+            limits, directdraw, uploads = {}, {}, {}
+            totals = gdi_traffic(stream, limits, directdraw, uploads)
         if args.gdi_counts:
             require(totals, "No GDI packet counters found in the app log")
         for name, (accepted, declined) in totals.items():
             print(f"GDI packets (whole boot): {name} accepted={accepted} declined={declined}")
         for name, count in sorted(limits.items()):
             print(f"GDI stretch constraint (whole boot): {name}={count}")
+        for (direction, mapping), count in sorted(uploads.items()):
+            print(f"DIB uploads (whole boot): {direction} {mapping}={count}")
         for name, count in sorted(directdraw.items()):
             print(f"DirectDraw blits (whole boot, overlapping categories): {name}={count}")
     if args.texture_heap:
