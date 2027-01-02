@@ -34,6 +34,38 @@ done
 
 それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host`、`--rsupload-no-host`、`--rsrop-no-host`、`--rslmix-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
 
+## 同じGDI試験を別の環境で実行する
+
+[比較用ディスク](../../Scripts/benchmark-rs-win32)は専用ドライバなしで使えます。
+Macで作るには Xcode の `clang` と `lld-link` または `rust-lld` が必要です。
+未使用の出力先を指定します。
+
+```sh
+Scripts/benchmark-rs-win32 --gdi --output out/check-gdi
+```
+
+`RSGDI.HDM` は1,232 KiBのデータ用FDです。Windows 2000を32ビットカラーにし、
+左上を覆うウインドウやスクリーンセーバーを止めます。書き込み可能なフォルダで
+コマンドプロンプトを開き、FDのドライブ名と新しい保存名を指定します。
+
+```bat
+cmd /a /c A:\RUN.CMD > GDI.TXT
+```
+
+文字、合成、拡大縮小、線、パレット、楕円、矩形、線の合成、ラスタ演算、DIB転送の10本が順に動きます。
+失敗するとそこで止まります。完走したログをMacに戻し、1本なら内容を確認し、
+複数なら先頭のログと各試験のRGBチェックサムを比べます。
+
+```sh
+Scripts/benchmark-rs-win32 --check-gdi GDI.TXT OTHER.TXT
+```
+
+`RGB all` は試験中の全段階、`RGB last` は最後の画面です。各段階で画面から読み戻したRGBを
+同じWindowsのDIBと照合します。モニターに届いた画像の確認には、上の撮影手順が必要です。
+`guest_ms` はWindowsの時計で測った描画時間です。短い処理では0になることがあります。
+OS、CPU数、解像度、色数、フォントとスムージングの条件、ドライバ名と版を一緒に控えてください。
+
+
 ## ROPで使う引数だけを読む
 
 DDI 9 版 0.8.178 と DDI 8 版 0.7.53 では、[DrvBitBlt](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvbitblt) の演算に必要な入力を[真理値表から判定](../../Tests/RS/RS2D/rop.h)します。

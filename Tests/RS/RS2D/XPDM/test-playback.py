@@ -423,6 +423,45 @@ check_gdi("upload", 0x52535550, 48, 48)
 check_gdi("rop", 0x52535250, 960, 48)
 check_gdi("lmix", 0x52534c4d, 6272, 49)
 
+
+def check_gdi_console():
+    tools = runpy.run_path(str(root / "Scripts/benchmark-rs-win32"))
+    cpu = "Windows processors=2 active_mask=3 process_mask=1"
+    lines = ["RSGDI 1"]
+    for n, (magic, calls, panels, _, _) in enumerate(app["GDI_PROBES"].values()):
+        tag = magic.to_bytes(4, "big").decode("ascii")
+        lines.extend([cpu, f"{tag} calls={calls} checked={panels * 33891} guest_ms={n} rgb=4294967295 last={n}"])
+    lines.append("RSGDI complete")
+    data = "\r\n".join(lines) + "\r\n"
+    parse = tools["gdi_log"]
+    assert parse(data) == (cpu, {key: (n, 0xffffffff, n) for n, key in enumerate(app["GDI_PROBES"])})
+    for bad in (data + data, data[:100], data.replace("complete", "failed"),
+                data.replace("RSFX", "RSTX"), data.replace("calls=8192", "calls=1"),
+                data.replace("checked=", "checked=9", 1), data.replace("4294967295", "4294967296"),
+                data.replace("process_mask=1", "process_mask=2", 1),
+                data.replace("process_mask=1", "process_mask=5")):
+        try:
+            parse(bad)
+        except ValueError:
+            continue
+        raise AssertionError("accepted an invalid GDI console record")
+    with TemporaryDirectory() as tmp, patch("builtins.print"):
+        a, b = Path(tmp) / "a", Path(tmp) / "b"
+        a.write_bytes(data.encode("ascii"))
+        b.write_text(data.replace("guest_ms=0", "guest_ms=55"), encoding="ascii")
+        tools["check_gdi"]([a, b])
+        for field in ("rgb=4294967295", "last=0"):
+            b.write_text(data.replace(field, field[:-1]+"2", 1), encoding="ascii")
+            try:
+                tools["check_gdi"]([a, b])
+            except ValueError as exc:
+                assert "RSTEXT" in str(exc)
+            else:
+                raise AssertionError("ignored different console RGB results")
+
+
+check_gdi_console()
+
 limits, directdraw = {}, {}
 assert app["gdi_traffic"]([
     b"RS-GDI op=2 accepted=18 declined=4\n", b"RS-GDI op=6 accepted=4294967298 declined=0\n",

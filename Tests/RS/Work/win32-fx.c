@@ -128,10 +128,12 @@ void mainCRTStartup(void)
     release(expected);
     if (!ReleaseDC(window, dc) || !DestroyWindow(window)) fail(0xa0d);
     mark(45, fingerprint);
+#ifndef RS_GDI_CONSOLE
     show_count("Effects OK checked=", width*height*(stages + 1));
     show_count(" calls=", calls);
     show_count(" guest ms=", elapsed);
     show_count(" checksum=", fingerprint);
     write_line("\r\n");
+#endif
     ExitProcess(0);
 }

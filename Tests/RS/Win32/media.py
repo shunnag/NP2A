@@ -5,6 +5,21 @@ import re
 import struct
 import zlib
 
+# The Win32 console kit and the Mac window reader check the same records.
+# Each entry lists the display tag, calls, checked panels, features and task.
+GDI_PROBES = {
+    "text": (0x52535458, 8192, 7, "TEXT", "Japanese and Latin text"),
+    "fx": (0x52534658, 1024, 8, "EFFECTS", "gradients, alpha, colour keys and lines"),
+    "scale": (0x52535343, 1024, 8, "SCALE", "clipped and overlapping stretches"),
+    "lines": (0x52534c4e, 2048, 18, "EFFECTS", "integer lines in eight directions and split clips"),
+    "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
+    "oval": (0x52534f56, 6144, 768, "EFFECTS", "GDI ellipses, mirrored axes, pen widths and clips"),
+    "box": (0x52534258, 1152, 96, "EFFECTS", "GDI rectangles, polygons and split clips"),
+    "lmix": (0x52534c4d, 6272, 49, "EFFECTS", "eight directions and clipped lines in 16 mix modes"),
+    "rop": (0x52535250, 960, 48, "BLIT EFFECTS", "pattern and source copies, lines and ellipses in 16 mix modes"),
+    "upload": (0x52535550, 48, 48, "BLIT", "bottom-up and top-down DIB copies across page boundaries"),
+}
+
 # One 1024-byte cluster per sector. Only the fixed geometry and short
 # names present in the checked NP21/W disks are needed. No host paths.
 SIZE = 1232 * 1024

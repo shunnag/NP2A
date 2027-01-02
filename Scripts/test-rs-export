@@ -682,6 +682,7 @@ def main():
                 require({"Scripts/prepare-rs-win2000-display", "Tests/RS/ND2/setup.c",
                          "Patches/NP2kai/0125-rs-nd2-movsd.patch", "Tests/RS/ND2/span.inc",
                          "Tests/RS/ND2/test-setup.py", "Tests/RS/Win32/dialog.h",
+                         "Scripts/benchmark-rs-win32", "Tests/RS/Win32/media.py", "Tests/RS/Work/win32-dib.h",
                          "Tests/RS/Mouse/trial.h", "Tests/RS/Work/win32-text.c",
                          "Tests/RS/Work/win32-fx.c", "Tests/RS/Work/win32-scale.c",
                          "Tests/RS/Work/win32-lines.c",

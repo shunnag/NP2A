@@ -8,6 +8,7 @@ import hashlib
 from io import BytesIO
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import struct
@@ -20,6 +21,7 @@ W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
 TOOLS = W["WORK"]
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 floppy = MEDIA["floppy"]
+GDI_PROBES = MEDIA["GDI_PROBES"]
 APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0,
         "CreateThread": 24, "WaitForSingleObject": 8, "GetExitCodeThread": 8, "CloseHandle": 4,
         "GetCurrentProcess": 0, "GetCurrentThread": 0, "GetSystemInfo": 4,
@@ -126,7 +128,7 @@ def imports(tmp, apis):
     return libs + aliases
 
 
-def desktop_tools(tmp, *, timing=False, display_probe=None):
+def desktop_tools(tmp, *, timing=False, display_probe=None, console=False):
     apis = DESKTOP_APIS
     if display_probe == "oval":
         apis = {**apis, "gdi32": {**apis["gdi32"], "ExtCreatePen": 20, "SetROP2": 8,
@@ -144,14 +146,16 @@ def desktop_tools(tmp, *, timing=False, display_probe=None):
     (tmp / "pcm-values.h").write_bytes(pcm["pcm_header"]("fir"))
     cases = ("info", "desktop", "gdi", "text", "fx", "scale", "copy", "pcm")
     if display_probe is not None:
-        if display_probe not in (*cases, "lines", "index", "oval", "box", "upload", "rop", "lmix"):
+        if display_probe not in (*cases, *GDI_PROBES):
             raise ValueError("Unknown display probe")
         cases = (display_probe,)
     for case in cases:
         exe = "RS" + case.upper() + ".EXE" if case != "desktop" else "RSDESK.EXE"
         header = ["-include", "pcm-values.h"] if case == "pcm" else []
-        if display_probe in ("text", "fx", "scale", "lines", "index", "oval", "box", "upload", "rop", "lmix"):
+        if display_probe in GDI_PROBES:
             header = ["-DRS_GDI_DISPLAY"]
+            if console:
+                header.append("-DRS_GDI_CONSOLE")
         subprocess.run(["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-march=i386",
                         "-ffreestanding", "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror",
                         "-Wno-unused-function", *flags, *header, "-c", TOOLS / f"win32-{case}.c", "-o", "desktop.obj"],
@@ -268,9 +272,91 @@ def build(tmp, groups, rounds, *, timing=False, desktop=False, loops=False):
     return data
 
 
+def gdi_disk(tmp):
+    files = {}
+    batch = ["@echo off", "setlocal EnableExtensions", 'set "ERRORLEVEL="', "echo RSGDI 1"]
+    for name in GDI_PROBES:
+        tool = desktop_tools(tmp, display_probe=name, console=True)
+        files.update(tool)
+        exe, = tool
+        batch += [f'"%~dp0{exe}"', 'if not "%ERRORLEVEL%"=="0" goto failed']
+    batch += ["echo RSGDI complete", "exit /b 0", ":failed", "echo RSGDI failed", "exit /b 1"]
+    guide = ["PC-98 Windows 2000, 32-bit colour. Use a windowed command prompt.",
+             "Keep the top-left panel uncovered. Disable screen savers.",
+             "Start in a writable directory. Replace B: with your floppy drive.",
+             r"  cmd /a /c B:\RUN.CMD > GDI.TXT",
+             "Choose a new log file. The tests only read this disk. No driver is installed.",
+             "Each EXE compares the displayed pixels with a DIB on this system.",
+             "The RGB checksums cover all stages and the last panel respectively.",
+             "guest_ms uses coarse guest ticks. Zero is possible.",
+             "Keep the OS, fonts, smoothing, CPU and display mode with each log.",
+             "Compare only like configurations. The console cannot verify scanout.",
+             "", "On the host, check a log or compare complete runs with",
+             "  Scripts/benchmark-rs-win32 --check-gdi GDI.TXT [OTHER.TXT ...]",
+             "", *(f"RS{name.upper()}.EXE   {data[4]}" for name, data in GDI_PROBES.items())]
+    notice = (ROOT / "LICENSE").read_text(encoding="ascii").splitlines()
+    notice += ["", "Additional GDI probes Copyright (c) 2027 shunnag. MIT licence as above."]
+    for filename, lines in (("RUN.CMD", batch), ("README.TXT", guide), ("LICENSE.TXT", notice)):
+        files[filename] = ("\r\n".join(lines) + "\r\n").encode("ascii")
+    return files
+
+
+def gdi_log(data):
+    lines = data.splitlines()
+    if (len(lines) != 2*len(GDI_PROBES)+2 or lines[0] != "RSGDI 1" or
+            lines[-1] != "RSGDI complete"):
+        raise ValueError("Incomplete GDI run, expected one complete RUN.CMD log")
+    cpu = lines[1]
+    match = re.fullmatch(r"Windows processors=([0-9]{1,2}) active_mask=([0-9]{1,10}) process_mask=([0-9]{1,10})", cpu)
+    if not match:
+        raise ValueError("Invalid CPU description")
+    count, active, allowed = map(int, match.groups())
+    if not (0 < count <= 32 and 0 < active <= 0xffffffff and bin(active).count("1") == count
+            and allowed and not (allowed & ~active)):
+        raise ValueError("Invalid CPU mask")
+    rows = {}
+    for n, (name, (magic, calls, stages, _, _)) in enumerate(GDI_PROBES.items()):
+        tag = magic.to_bytes(4, "big").decode("ascii")
+        pattern = (rf"{tag} calls={calls} checked={stages*237*143}"
+                   r" guest_ms=([0-9]{1,10}) rgb=([0-9]{1,10}) last=([0-9]{1,10})")
+        m = re.fullmatch(pattern, lines[2+2*n])
+        if cpu != lines[1+2*n] or not m or max(map(int, m.groups())) > 0xffffffff:
+            raise ValueError(f"Unexpected RS{name.upper()} record or CPU change")
+        rows[name] = tuple(map(int, m.groups()))
+    return cpu, rows
+
+
+def check_gdi(paths):
+    reference = None
+    different = []
+    for path in paths:
+        cpu, rows = gdi_log(path.read_text(encoding="ascii"))
+        print(f"{path}  {cpu}")
+        print("         guest_ms  RGB all   RGB last")
+        for name, (elapsed, rgb, last) in rows.items():
+            print(f"{name:<7} {elapsed:9d}  {rgb:08x}  {last:08x}")
+            if reference and (rgb, last) != reference[name][1:]:
+                different.append(f"{path} RS{name.upper()}")
+        if reference is None:
+            reference = rows
+    if different:
+        raise ValueError("RGB checksums differ from first run for " + ", ".join(different))
+
+
+def write_output(folder, files):
+    folder.mkdir(parents=True)
+    for name, raw in files.items():
+        with (folder / name).open("xb") as target:
+            target.write(raw)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--output", type=Path, required=True)
+    action = p.add_mutually_exclusive_group(required=True)
+    action.add_argument("--output", type=Path)
+    action.add_argument("--check-gdi", type=Path, nargs="+", metavar="LOG",
+                        help="check one console log or compare RGB checksums across runs")
+    p.add_argument("--gdi", action="store_true", help="build only the portable GDI comparison disk")
     p.add_argument("--groups", type=int, default=512, help="groups per round, as in benchmark-rs")
     p.add_argument("--rounds", type=int, default=16, help="repeat the same input for a longer host interval")
     p.add_argument("--desktop", action="store_true", help="add Windows 2000 display, audio, FIR and disk tests")
@@ -279,6 +365,25 @@ def main():
     p.add_argument("--kit", action="store_true",
                    help="add RSSETUP.HDM with desktop tests and local copies of the selected drivers")
     args = p.parse_args()
+    if args.gdi or args.check_gdi:
+        if args.kit or args.driver or args.desktop or args.groups != 512 or args.rounds != 16:
+            p.error("GDI mode does not use CPU loop, desktop or driver settings")
+        if args.check_gdi:
+            if args.gdi:
+                p.error("use --gdi with --output")
+            try:
+                check_gdi(args.check_gdi)
+            except (OSError, ValueError) as error:
+                p.error(str(error))
+            return
+        if args.output.exists():
+            p.error("choose a new directory")
+        with tempfile.TemporaryDirectory(prefix="np2a-gdi-") as d:
+            files = gdi_disk(Path(d).resolve())
+        files["RSGDI.HDM"] = floppy(files)
+        write_output(args.output, files)
+        print("Use RSGDI.HDM as a data disk. See README.TXT for instructions.")
+        return
     if args.kit and not args.driver:
         p.error("--kit requires at least one --driver ZIP")
     if args.output.exists() or not 1 <= args.groups <= 65534 or not 1 <= args.rounds <= 256:
@@ -299,10 +404,7 @@ def main():
         disks["RSSETUP.HDM"] = MEDIA["setup_disk"](files, drivers)
     files.update(disks)
     files.update(drivers)
-    args.output.mkdir(parents=True)
-    for name, raw in files.items():
-        with (args.output / name).open("xb") as target:
-            target.write(raw)
+    write_output(args.output, files)
     print("Verified three loop bodies and both x87 tables. Use RSWIN32.HDM as a data disk.", flush=True)
     if args.kit:
         print("For local use only. Open START.TXT on RSSETUP.HDM after Windows starts.")

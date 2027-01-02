@@ -449,18 +449,7 @@ def check_demo(result, total, mode):
 
 # Each guest writes its own tag, operation count and number of DIB comparisons.
 # Require an exact match before accepting a capture from the requested test.
-GDI_PROBES = {
-    "text": (0x52535458, 8192, 7, "TEXT", "Japanese and Latin text"),
-    "fx": (0x52534658, 1024, 8, "EFFECTS", "gradients, alpha, colour keys and lines"),
-    "scale": (0x52535343, 1024, 8, "SCALE", "clipped and overlapping stretches"),
-    "lines": (0x52534c4e, 2048, 18, "EFFECTS", "integer lines in eight directions and split clips"),
-    "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
-    "oval": (0x52534f56, 6144, 768, "EFFECTS", "GDI ellipses, mirrored axes, pen widths and clips"),
-    "box": (0x52534258, 1152, 96, "EFFECTS", "GDI rectangles, polygons and split clips"),
-    "lmix": (0x52534c4d, 6272, 49, "EFFECTS", "eight directions and clipped lines in 16 mix modes"),
-    "rop": (0x52535250, 960, 48, "BLIT EFFECTS", "pattern and source copies, lines and ellipses in 16 mix modes"),
-    "upload": (0x52535550, 48, 48, "BLIT", "bottom-up and top-down DIB copies across page boundaries"),
-}
+GDI_PROBES = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))["GDI_PROBES"]
 
 
 def probe_floppy(path, *, probe=None):

@@ -98,10 +98,12 @@ void mainCRTStartup(void)
     release(expected);
     if (!ReleaseDC(window, dc) || !DestroyWindow(window)) fail(0xb0c);
     mark(50, sum);
+#ifndef RS_GDI_CONSOLE
     show_count("Scaling OK checked=", width*height*(stages + 1));
     show_count(" calls=", calls);
     show_count(" guest ms=", elapsed);
     show_count(" checksum=", sum);
     write_line("\r\n");
+#endif
     ExitProcess(0);
 }

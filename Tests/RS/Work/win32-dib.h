@@ -46,6 +46,19 @@ static void report_gdi(void *dc, Canvas actual, unsigned magic, unsigned count,
     unsigned hash = 2166136261u;
     for (unsigned i = 0; i < width*height; ++i)
         hash = (hash ^ (pixels[i] & 0xffffffu)) * 16777619u;
+#ifdef RS_GDI_CONSOLE
+    // Write the same six fields after the readback, without waiting for
+    // the host to photograph the window. A failed run has no footer.
+    (void)dc;
+    char tag[5] = {(char)(magic>>24), (char)(magic>>16), (char)(magic>>8), (char)magic, 0};
+    write_line(tag);
+    show_count(" calls=", count);
+    show_count(" checked=", checked);
+    show_count(" guest_ms=", elapsed);
+    show_count(" rgb=", fingerprint);
+    show_count(" last=", hash);
+    write_line("\r\n");
+#else
     unsigned words[] = {magic, count, checked, elapsed, fingerprint, hash};
     for (unsigned bit = 0; bit < 8*sizeof(words); ++bit) {
         unsigned ink = (words[bit/32] >> (bit%32)) & 1 ? 0xffffffu : 0;
@@ -55,6 +68,7 @@ static void report_gdi(void *dc, Canvas actual, unsigned magic, unsigned count,
     if (!BitBlt(dc,0,height,8*sizeof(words),gdi_strip,actual.dc,0,0,srccopy) || !GdiFlush())
         fail(0x632);
     Sleep(120000);
+#endif
 }
 #else
 enum { gdi_strip = 0 };
