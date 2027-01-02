@@ -16,7 +16,11 @@ typedef int32_t LONG;
 typedef void *DHPDEV;
 typedef struct { LONG x,y; } POINTL;
 typedef struct { LONG left,top,right,bottom; } RECTL;
-typedef struct { ULONG iSolidColor; } BRUSHOBJ;
+// Keep the value available to the GDI stubs. Detect a driver read
+// even when the operation is subsequently declined without a packet.
+typedef union { ULONG iSolidColor, colour[1]; } BRUSHOBJ;
+static BOOL unused_brush;
+static unsigned brush_index(void) { assert(!unused_brush); return 0; }
 typedef struct { ULONG flXlate; ULONG *pulXlate; } XLATEOBJ;
 typedef struct { uint8_t op,flags,opacity,alpha; } BLENDFUNCTION;
 typedef struct { BLENDFUNCTION BlendFunction; } BLENDOBJ;
@@ -174,7 +178,9 @@ static BOOL send_gdi(Display *d, const void *packet, ULONG command)
     put(0x38,command);
     return nd2_read(&device,ND2_CONTROL+0x3c,4) == ND2_OK;
 }
+#define iSolidColor colour[brush_index()]
 #include "../effects.h"
+#undef iSolidColor
 
 /* Unhooked bitmap stub. A deliberately asymmetric contour makes any
  * analytic substitute, including a reflected row, fail this test. */
@@ -280,7 +286,9 @@ static BOOL EngFillPath(SURFOBJ *dst, PATHOBJ *p, CLIPOBJ *c, BRUSHOBJ *brush,
         for (int x=1+y%3; x<w-1-y%4; ++x) ptr[y*W+x] = brush->iSolidColor;
     return TRUE;
 }
+#define iSolidColor colour[brush_index()]
 #include "../oval.h"
+#undef iSolidColor
 
 static void wire_rows(GdiPacket *q)
 {
@@ -440,6 +448,19 @@ static void declined(void)
     EXPECT_GDI(3,0,DrvStretchBltROP(&screen,&memory,NULL,&clip,NULL,NULL,NULL,&target,&source,NULL,3,NULL,0x6666));
     EXPECT_GDI(4,1,DrvLineTo(&screen,&clip,&pen,INT32_MIN,0,INT32_MAX,31,NULL,0x0d0d));
     EXPECT_GDI(4,0,DrvLineTo(&screen,&clip,&pen,0,0,10,0,NULL,0x0707));
+    PATHOBJ oval = {PO_ELLIPSE, 4, {16, 16, 257, 257}};
+    LINEATTRS attrs = {0, {1}};
+    // R2_BLACK, R2_NOT, R2_NOP and R2_WHITE ignore the brush.
+    static const MIX mixes[] = {0x0101, 0x0606, 0x0b0b, 0x1010};
+    unused_brush = TRUE;
+    for (unsigned i = 0; i < sizeof mixes / sizeof *mixes; ++i) {
+        MIX mix = mixes[i];
+        EXPECT_GDI(4,0,DrvLineTo(&screen,&clip,&pen,0,0,10,0,NULL,mix));
+        EXPECT_GDI(9,0,DrvFillPath(&screen,&oval,&clip,&pen,NULL,mix,1));
+        EXPECT_GDI(9,0,DrvStrokePath(&screen,&oval,&clip,NULL,&pen,NULL,&attrs,mix));
+        EXPECT_GDI(9,0,DrvStrokeAndFillPath(&screen,&oval,&clip,NULL,&pen,&attrs,&pen,NULL,mix,1));
+    }
+    unused_brush = FALSE;
     EXPECT_GDI(6,0,DrvTransparentBlt(&screen,&memory,&clip,NULL,&target,&source,0,1));
     blend.BlendFunction.alpha = 1;
     EXPECT_GDI(7,1,ALPHA());

@@ -185,10 +185,11 @@ static BOOL try_oval(const Stroke *s)
     // On NT5 a fill may carry PO_BEZIERS and PO_ELLIPSE together.
     // Let the engine handle that path. A cached fill would skip the
     // flattening step that a later geometric stroke can depend on.
-    if (!s->path || !(s->path->fl & PO_ELLIPSE) ||
+    // GDI may leave the brush undefined for a brush-independent MIX.
+    if (s->mix != 0x0d0d || !s->path || !(s->path->fl & PO_ELLIPSE) ||
         (s->path->fl & ~(PO_ELLIPSE | PO_ALL_INTEGERS)) ||
         (!s->fillOnly && (!s->attrs || s->attrs->fl || s->attrs->elWidth.l != 1)) ||
-        !s->pen || s->pen->iSolidColor > 0xffffff || s->mix != 0x0d0d ||
+        !s->pen || s->pen->iSolidColor > 0xffffff ||
         (s->fill && s->fill->iSolidColor > 0xffffff) ||
         !s->dst || s->dst->iBitmapFormat != BMF_32BPP ||
         s->dst->sizlBitmap.cx != XRES || s->dst->sizlBitmap.cy != YRES) return FALSE;

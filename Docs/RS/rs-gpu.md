@@ -6,15 +6,16 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.52 | RS-GPU | なし |
-| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.52 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.177 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.53 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.53 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.178 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
 Voodoo2用の3dfx公式ドライバやRS3D.SYSはRS-GPUには不要です。[DOSのGlide実験](glide-at.md)は別の環境で行っています。DirectX 8.1の全機能や既存のGlide作品の互換性は未検証です。
 
 Glide 3 の[ウインドウ内の半透明の重ね書き](glide-windows.md#ウインドウ内の半透明の重ね書き)には、32 ビット表示で DDI 9 版 0.8.156、16 ビット表示で 0.8.157 以降を使います。
+DDI 8 版 0.7.53 と DDI 9 版 0.8.178 は、[画面転送に使わない引数の参照](windows2000-effects.md#ropで使う引数だけを読む)を防ぎます。
 DDI 9 版 0.8.177 は、[透視投影の線形の霧](opengl-windows.md#透視投影で距離に応じた霧を描く)で、遠くの物体に元の色が残る問題を改善します。対応する Mac 版と MesaFX、Glide 3 の組み合わせで有効です。
 DDI 9 版 0.8.176 は、[固定機能の先頭の段を無効にしたとき](windows2000-dx9.md#固定機能の先頭の段を無効にしたとき)、結び付けたままの画像や不要な座標変換を参照しません。
 DDI 9 版 0.8.172 と対応する Mac 版では、32 ビット表示中に [R5G6B5 の画面外描画先で MSAA](windows2000-dx9.md#r5g6b5-の画面外描画先で-msaa-を使う) を使えます。

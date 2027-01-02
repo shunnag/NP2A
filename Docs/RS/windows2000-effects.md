@@ -23,7 +23,7 @@ RS-GPU 0.8.129で、32ビットのデスクトップ用に次の6つの処理を
 ```sh
 Scripts/test-rs-xpdm --check --verify-metal
 Scripts/test-rs-nd2 --sanitize
-for probe in fx scale text lines index oval box upload
+for probe in fx scale text lines index oval box upload rop
 do
     Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
         --display rs-gpu --pci --memory-mb 256 --cpus 2 --cpu-multiplier 96 --mode auto \
@@ -33,6 +33,23 @@ done
 ```
 
 それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host`、`--rsupload-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+
+## ROPで使う引数だけを読む
+
+DDI 9 版 0.8.178 と DDI 8 版 0.7.53 では、[DrvBitBlt](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvbitblt) の演算に必要な入力を[真理値表から判定](../../Tests/RS/RS2D/rop.h)します。
+たとえば PATCOPY では転送元を、SRCCOPY ではブラシを参照しません。
+マスク付きの転送や未対応の組み合わせでは、元の引数を保ったまま Windows に処理を戻します。
+DDI 9 版は、線、[塗りつぶし](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvfillpath)、文字描画でも使わないブラシを読みません。
+
+- [引数の試験](../../Tests/RS/RS2D/XPDM/rop.c)では ROP4 の全 65,536 通りに対し、マスクの有無と転送の成否を変えて調べます。
+- [RSROP](../../Tests/RS/Work/win32-rop.c) は転送 15 種、線 1 本、楕円 4 種を、16 の合成モードと 3 通りの切り取りで繰り返します。
+  `--rsrop-fd 16100` で起動し、`--rsrop-no-host` を加えると転送と線・合成の補助を両方無効にできます。
+- Windows で 48 枚の画面とメモリ上の DIB を比べ、Mac で最終画像の上 97 行を演算式から照合します。
+  最終画像全体は、Windows が読み返した画像の検査値とも比較します。
+
+Windows 2000 SP4 での 960 回の描画は、純正 NPDISP 0.4、DDI 9 版 0.8.176、上記の 2 版で一致しました。
+1 CPU と 2 CPU、補助の有効・無効を含む計 8 条件で、各 1,626,768 画素の検査値は `b373e9df`、最終画像は `3b15fe1e` です。
+この試験の旧版でも絵は一致していました。今回修正したのは、演算によって Windows が値を保証しない引数へのアクセスです。
 
 ## 画像の上下と行間の余白を照合する
 

@@ -58,7 +58,7 @@ BOOL APIENTRY DrvTextOut(SURFOBJ *dst, STROBJ *s, FONTOBJ *font, CLIPOBJ *clip,
     if (s && s->cGlyphs && s->cGlyphs <= MAX_TEXT_GLYPHS && !extra && !(s->flAccel & SO_DXDY) &&
         font && (font->flFontType & FO_TYPE_RASTER) &&
         !(font->flFontType & (FO_GRAY16 | FO_CLEARTYPE_X | FO_CLEARTYPE_Y)) &&
-        fore && fore->iSolidColor != 0xffffffff && mix == 0x0d0d &&
+        mix == 0x0d0d && fore && fore->iSolidColor != 0xffffffff &&
         (!opaque || (back && back->iSolidColor != 0xffffffff))) {
         EngAcquireSemaphore(lock);
         BOOL done = submit_text(dst, s, clip, opaque, fore, back, mix);

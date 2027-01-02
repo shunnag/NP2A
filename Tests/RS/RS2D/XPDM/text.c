@@ -22,7 +22,11 @@ typedef struct { ULONG hg, pgdf; POINTL ptl; } GLYPHPOS;
 typedef struct { POINTL origin, size; uint8_t aj[2]; } GLYPHBITS;
 typedef struct { ULONG flAccel, cGlyphs, ulCharInc; GLYPHPOS *pgp; } STROBJ;
 typedef struct { ULONG flFontType; } FONTOBJ;
-typedef struct { ULONG iSolidColor; } BRUSHOBJ;
+// Keep the value available to the GDI stubs. Detect a driver read
+// even when the operation is subsequently declined without a packet.
+typedef union { ULONG iSolidColor, colour[1]; } BRUSHOBJ;
+static BOOL unused_brush;
+static unsigned brush_index(void) { assert(!unused_brush); return 0; }
 typedef struct { void *dhpdev, *hsurf, *pvScan0; } SURFOBJ;
 typedef struct { ULONG *registers; void *surface, *bits; } Display;
 typedef struct { ULONG iDComplexity; RECTL rclBounds; } CLIPOBJ;
@@ -118,7 +122,9 @@ static BOOL send_gdi(Display *d, const void *p, ULONG command)
     put(0x38,command);
     return nd2_read(&device, ND2_CONTROL+0x3c, 4) == ND2_OK;
 }
+#define iSolidColor colour[brush_index()]
 #include "../text.h"
+#undef iSolidColor
 
 static SURFOBJ screen;
 static STROBJ run;
@@ -426,6 +432,12 @@ int main(void)
     clip.iDComplexity = DC_TRIVIAL;
     declined(&opaque,MIX_COPY,0);
     declined(NULL,0x0d07,0);
+    unused_brush = TRUE;
+    declined(NULL,0x0101,0);
+    declined(NULL,0x0606,0);
+    declined(NULL,0x0b0b,0);
+    declined(NULL,0x1010,0);
+    unused_brush = FALSE;
     fg.iSolidColor = UINT32_MAX;
     declined(NULL,MIX_COPY,0);
     fg.iSolidColor = FG;

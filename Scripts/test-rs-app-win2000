@@ -443,6 +443,7 @@ GDI_PROBES = {
     "index": (0x52534958, 512, 121, "SCALE", "colour tables, scan directions and stretch modes"),
     "oval": (0x52534f56, 6144, 768, "EFFECTS", "GDI ellipses, mirrored axes, pen widths and clips"),
     "box": (0x52534258, 1152, 96, "EFFECTS", "GDI rectangles, polygons and split clips"),
+    "rop": (0x52535250, 960, 48, "BLIT EFFECTS", "pattern and source copies, lines and ellipses in 16 mix modes"),
     "upload": (0x52535550, 48, 48, "BLIT", "bottom-up and top-down DIB copies across page boundaries"),
 }
 
@@ -644,6 +645,27 @@ def upload_reference():
     return fingerprint, panel
 
 
+def check_rop_panel(rows):
+    """Compute the last 15 transfers and line without using either GDI surface."""
+    d, p = 0x924792, 0x52da52
+    for y in range(97):
+        for x in range(237):
+            want = d
+            if not ((18 <= x < 78) or (147 <= x < 198 and y >= 8)):
+                i, u = divmod(x-5, 46)
+                j, v = divmod(y-4, 30)
+                if 0 <= i < 5 and 0 <= j < 3 and u < 41 and v < 23:
+                    s = (0x654321 + x*0x114b03 + y*0x6d43d1 + 47*0x210713) & 0xffffff
+                    want = (0, -1, ~d, p, p ^ d,
+                            s, s | d, s & d, s ^ d, s & ~d,
+                            ~s, ~(s | d), p & s, ~s | d, p | ~s | d)[5*j+i]
+                if y == 96 and 5 <= x < 230:
+                    want = -1  # R2_WHITE excludes the final point
+            got = int.from_bytes(rows[y][3*x:3*x+3], "little")
+            if got != want & 0xffffff:
+                raise SystemExit(f"RSROP at ({x}, {y}): {got:06x}, expected {want & 0xffffff:06x}")
+
+
 def gdi_result(rows, probe):
     tag, calls, checks, _, _ = GDI_PROBES[probe]
     name = "RS" + probe.upper()
@@ -668,12 +690,14 @@ def gdi_result(rows, probe):
     require(value == checksum, f"Visible {name} image differs from the guest readback")
     # win32-shapes.h reports the mismatch count and a bit per failing
     # group instead of the usual operation and pixel counts.
-    if magic == 0x4552524f and probe in ("oval", "box", "upload"):
+    if magic == 0x4552524f and probe in ("oval", "box", "upload", "rop"):
         detail = f" — {oval_failures(checked)}" if probe == "oval" and checked else ""
         raise SystemExit(f"{name} differs from the Windows DIB at {operations:,} pixels "
                          f"(group mask 0x{checked:08x}){detail}")
     require((magic, operations, checked) == (tag, calls, width*height*checks),
             f"Unexpected {name} record")
+    if probe == "rop":
+        check_rop_panel(parts)
     if probe == "upload":
         expected, pixels = upload_reference()
         require(fingerprint == expected, "RSUPLOAD intermediate images differ from the reference")
@@ -3120,8 +3144,8 @@ def playback(args, binary, path, cpu_profile=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
     env["NP2A_RS_STATS"] = "1"
     if args.gdi_probe and getattr(args, f"rs{args.gdi_probe}_no_host"):
-        feature = GDI_PROBES[args.gdi_probe][3]
-        env[f"NP2A_RS_NPDISP_{feature}"] = "0"
+        for feature in GDI_PROBES[args.gdi_probe][3].split():
+            env[f"NP2A_RS_NPDISP_{feature}"] = "0"
     if cpu_profile is not None:
         env["LLVM_PROFILE_FILE"] = str(path / "cpu.profraw")
     if args.black_log:

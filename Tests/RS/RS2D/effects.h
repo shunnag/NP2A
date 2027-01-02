@@ -92,7 +92,7 @@ BOOL APIENTRY DrvStretchBltROP(SURFOBJ *dst, SURFOBJ *src, SURFOBJ *mask, CLIPOB
                                BRUSHOBJ *brush, DWORD op)
 {
     Effect fx = {FX_STRETCH_ROP, 0x86, {[1]=src, [6]=target, [7]=source}, {mode, op}};
-    return (src && target && source && !mask && !adjust && replicate(target, source, mode) && op == 0xcccc &&
+    return (op == 0xcccc && src && target && source && !mask && !adjust && replicate(target, source, mode) &&
             forward_effect(dst, src, clip, xlate, &fx)) ||
            EngStretchBltROP(dst, src, mask, clip, xlate, adjust, origin, target, source, maskPos, mode, brush, op);
 }
@@ -126,7 +126,7 @@ BOOL APIENTRY DrvGradientFill(SURFOBJ *dst, CLIPOBJ *clip, XLATEOBJ *xlate, TRIV
 BOOL APIENTRY DrvLineTo(SURFOBJ *dst, CLIPOBJ *clip, BRUSHOBJ *brush, LONG x0, LONG y0,
                         LONG x1, LONG y1, RECTL *bounds, MIX mix)
 {
-    if (brush && brush->iSolidColor <= 0xffffff && mix == 0x0d0d) {
+    if (mix == 0x0d0d && brush && brush->iSolidColor <= 0xffffff) {
         Effect fx = {FX_LINE, 0x306, {[1]=brush}, {x0, y0, x1, y1, mix, brush->iSolidColor}};
         if (forward_effect(dst, NULL, clip, NULL, &fx)) return TRUE;
     }

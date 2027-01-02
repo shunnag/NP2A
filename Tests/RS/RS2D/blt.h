@@ -98,10 +98,4 @@ BOOL APIENTRY DrvCopyBits(SURFOBJ *dst, SURFOBJ *src, CLIPOBJ *clip, XLATEOBJ *x
            EngCopyBits(dst, src, clip, xlate, target, source);
 }
 
-BOOL APIENTRY DrvBitBlt(SURFOBJ *dst, SURFOBJ *src, SURFOBJ *mask, CLIPOBJ *clip, XLATEOBJ *xlate,
-                        RECTL *target, POINTL *source, POINTL *maskPos, BRUSHOBJ *brush,
-                        POINTL *pattern, ROP4 op)
-{
-    return (!mask && forward(dst, src, clip, xlate, target, source, brush, pattern, op)) ||
-           EngBitBlt(dst, src, mask, clip, xlate, target, source, maskPos, brush, pattern, op);
-}
+#include "rop.h"
