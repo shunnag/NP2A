@@ -312,6 +312,21 @@ static int check_drawing_clock(void)
     return 1;
 }
 
+/* Return VSYNC and HBLANK in bits 5 and 6. On the 72020, read
+ * again with VH selected and keep vertical blank in bit 7. */
+static unsigned sample_raster_flags(int slave, int advanced)
+{
+    unsigned flags = (slave ? gdc_ia0(0xa0) : gdc_i60(0x60)) & 0x60;
+    if (advanced) {
+        UINT8 *p = slave ? gdc.s.para : gdc.m.para;
+        UINT8 old = p[5];
+        p[5] |= 0x80;
+        flags |= ((slave ? gdc_ia0(0xa0) : gdc_i60(0x60)) & 0x40) << 1;
+        p[5] = old;
+    }
+    return flags;
+}
+
 /* Exercise the real frame event and both status ports, without running
  * an instruction between probes. Durations are in guest CPU clocks. */
 static int check_raster(const char *state)
@@ -508,11 +523,36 @@ static int check_raster(const char *state)
                     }
                 }
             }
-            CPU_REMCLOCK = -1;
-            GDC_TEST((gdc_i60(0x60) & 0x20) == (phase == GDC_FRONT ? 0x20 : 0));
-            GDC_TEST((gdc_ia0(0xa0) & 0x20) == (phase == GDC_FRONT ? 0x20 : 0));
+            /* IN charges the CPU before reading the port. The same
+             * instant must give the same bits whether the pending
+             * frame event has run or not. Probe the edge, the -1
+             * sentinel, the cost of an IN, and the first line end. */
+            const int delay[] = {0, 1, 12, (int)gdc.rasterclock-1};
+            unsigned early[NELEMENTS(delay)][2];
+            unsigned armed = gdc.vsyncint, irq = pic.pi[0].irr;
+            unsigned samples = phase == GDC_BACK ? 1 : NELEMENTS(delay);
+            for (unsigned k = 0; k < samples; ++k) {
+                CPU_REMCLOCK = -delay[k];
+                GDC_TEST(nevent_getremain(NEVENT_FLAMES) == -delay[k]);
+                early[k][0] = sample_raster_flags(0, advanced);
+                early[k][1] = sample_raster_flags(1, advanced);
+            }
+            GDC_TEST(GDC_PHASE == phase && gdc.vsyncint == armed && pic.pi[0].irr == irq);
             CPU_REMCLOCK = 0;
             nevent_progress();
+            int saved = CPU_REMCLOCK;
+            for (unsigned k = 0; k < samples; ++k) {
+                CPU_REMCLOCK = saved - delay[k];
+                GDC_TEST(phase == GDC_BACK || nevent_getremain(NEVENT_FLAMES) > 0);
+                unsigned pulse = phase == GDC_FRONT ? 0x20 : 0;
+                GDC_TEST((early[k][0] & 0x20) == pulse && (early[k][1] & 0x20) == pulse);
+                unsigned vertical_blank = advanced && phase != GDC_BACK ? 0x80 : 0;
+                GDC_TEST((early[k][0] & 0x80) == vertical_blank);
+                GDC_TEST((early[k][1] & 0x80) == vertical_blank);
+                GDC_TEST(early[k][0] == sample_raster_flags(0, advanced));
+                GDC_TEST(early[k][1] == sample_raster_flags(1, advanced));
+            }
+            CPU_REMCLOCK = saved;
         }
         GDC_TEST(t == frame && !pcstat.screendispflag && GDC_PHASE == GDC_ACTIVE);
         if (mode == 1 && speed == 1) {
@@ -527,6 +567,20 @@ static int check_raster(const char *state)
         int blank = (UINT64)frame * (modes[mode].x - 80) / modes[mode].x;
         GDC_TEST(abs((int)high - blank) <= lines);
     }
+    /* Zero VFP on a 7220 starts VSYNC directly at the end of video.
+     * With no frame event, -1 is a sentinel and not a late read. */
+    GDC_TEST(!nevent_iswork(NEVENT_FLAMES) && nevent_getremain(NEVENT_FLAMES) == -1);
+    np2cfg.uPD72020 = 0;
+    UINT8 old = gdc.m.para[5];
+    UINT8 sync3 = gdc.m.para[3];
+    gdc.m.para[5] = 0;
+    gdc.m.para[3] |= 1;
+    GDC_TEST(!(gdc_raster_status(1, gdc.m.para) & 0x20));
+    GDC_TEST(gdc_raster_status(0, gdc.m.para) & 0x20);
+    GDC_TEST(!(gdc_i60(0x60) & 0x60) && !(gdc_ia0(0xa0) & 0x60));
+    gdc.m.para[3] = sync3;
+    gdc.m.para[5] = old;
+    np2cfg.uPD72020 = 1;
     /* A previous save lacks the additional counters. */
     STOREINTELWORD(GDC_LINES, 0);
     gdc.rasterclock = 106;

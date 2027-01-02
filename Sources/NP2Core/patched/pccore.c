@@ -1709,8 +1709,7 @@ static void gdc_start_pulse(void) {
 
 void screenvsync(NEVENTITEM item) {
 
-  UINT fp, pulse, bp, lines;
-  UINT32 start, end, blank;
+  UINT32 start, end;
 
   if (GDC_PHASE == GDC_FRONT) {
     gdc_start_pulse();
@@ -1731,20 +1730,10 @@ void screenvsync(NEVENTITEM item) {
   MEMWAIT_GRCG = np2cfg.wait[5];
   gdc_work(GDCWORK_MASTER);
 
-  /* Latch both boundaries before drawscreen or guest writes change SYNC.
-   * Divide positions, not lengths, to preserve every cycle in the frame. */
-  fp = gdc.m.para[GDC_SYNC + 5] & 63;
-  pulse = (LOADINTELWORD(gdc.m.para + GDC_SYNC + 2) >> 5) & 31;
-  bp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6) >> 10;
-  fp = GDC_VLINES(fp, 64);
-  pulse = GDC_VLINES(pulse, 32);
-  bp = GDC_VLINES(bp, 64);
-  lines = fp + pulse + bp;
-  blank = gdc.vsyncclock;
-  start = lines ? (UINT32)((UINT64)blank * fp / lines) : 0;
-  end = lines ? (UINT32)((UINT64)blank * (fp + pulse) / lines) : blank;
+  /* Latch both boundaries before drawscreen or guest writes change SYNC. */
+  gdc_sync_edges(&start, &end);
   STOREINTELDWORD(GDC_WIDTH, end - start);
-  STOREINTELDWORD(GDC_TRAIL, blank - end);
+  STOREINTELDWORD(GDC_TRAIL, gdc.vsyncclock - end);
   if (start) {
     GDC_PHASE = GDC_FRONT;
     nevent_set(NEVENT_FLAMES, start, screenvsync, NEVENT_RELATIVE);
