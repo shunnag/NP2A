@@ -41,6 +41,8 @@ typedef struct {
     DWORD shadow_depths; // bit per SURFACE_* shared by caps, allocation and sampling
     BOOL dd_source_key, dd_dest_key, dd_dual_key, dd_submit, dd_mirror, dd_stretch;
     ULONG videoBytes;
+    ND2Overlay video;
+    BOOL video_uses_key;
 #endif
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample, texture4k, projected, sm3, lines, polygon_fill, smooth_lines, float_textures, fp_targets, independent_bits;
@@ -63,6 +65,9 @@ static HSEMAPHORE lock;
 static Display *primary;
 #ifdef RS_XPDM_LAB
 static void clear_context(void);
+#ifdef RS_XPDM_DDI9
+static HRESULT overlay_hide9(Display *p);
+#endif
 #ifdef RS_XPDM_GPU
 static void release_staging9(const void *);
 #endif
@@ -236,6 +241,11 @@ BOOL APIENTRY DrvAssertMode(DHPDEV display, BOOL enable)
 #ifdef RS_XPDM_GPU
         p->last_blank = 0;
         p->pending_flip = FALSE;
+#ifdef RS_XPDM_DDI9
+        // The miniport has reset the scanout hardware.
+        p->video.format = 0;
+        p->video_uses_key = FALSE;
+#endif
 #endif
 #ifdef RS_XPDM_LAB
         if (primary != active) clear_context();
@@ -251,6 +261,9 @@ void APIENTRY DrvDisableSurface(DHPDEV display)
     Display *p = (Display *)display;
     EngAcquireSemaphore(lock);
     if (primary == p) {
+#ifdef RS_XPDM_DDI9
+        overlay_hide9(p);
+#endif
 #ifdef RS_XPDM_LAB
         clear_context();
 #endif

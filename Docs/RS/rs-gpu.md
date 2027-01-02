@@ -8,8 +8,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.53 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.53 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.195 | RS-GPU | なし |
-| [Direct3D 6・7 の画面切り替えを試す](#direct3d-6と7のページ切り替え) | RS-GPU 0.8.195 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.196 | RS-GPU | なし |
+| [Direct3D 6・7 の画面切り替えを試す](#direct3d-6と7のページ切り替え) | RS-GPU 0.8.196 | RS-GPU | なし |
+| [DirectDraw 7 の動画を重ねて表示する](#動画を重ねて表示する) | RS-GPU 0.8.196 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -371,6 +372,43 @@ RS-GPU の表示部は、RGB565 または XRGB8888 の画面に YUY2 / UYVY の
 `Scripts/test-rs-nd2 --sanitize` で両形式、色指定、切り出し、画面外への
 移動と消去を、`Scripts/test-rs-nd2-core` で表示中の保存と復元、破損時の
 受付拒否を確認できます。
+
+### Windows 2000 で動画の表示を確認する
+
+DDI 9 版 0.8.196 は [DirectDraw](../../Tests/RS/RS2D/XPDM/overlay9.inc)
+からの表示、移動、色指定、バッファ切り替え、非表示を扱います。
+表示先は現在のプライマリ面、入力は最大 1024×768 のローカル面です。
+各方向の倍率は 1/4〜4 倍、拡大後の幅と高さの上限は各 2048 画素です。
+背景色は 1 色だけ指定できます。動画デコーダーと音声は含みません。
+
+```sh
+Scripts/build-rs-voodoo2 --video7 --llvm-mingw "$llvm" --output "$WORK/video7.hdm"
+```
+
+この FD に入るのは [VIDEO7.EXE](../../Tests/RS/RS2D/XPDM/video7.c) だけです。
+ドライバの導入後、Windows 2000 で `A:\VIDEO7.EXE` を実行します。
+16・32 ビット、YUY2・UYVY、動画バッファ 1 枚・2 枚の 8 通りで、
+動画の一部と、表示先に残っている市松模様の全画素を読み戻します。
+この読出しだけでは動画の色は確認できません。
+
+`A:\VIDEO7.EXE /step` では Enter を押すごとに次の状態へ進みます。
+各画面の待ち時間は 45 秒までです。Mac 側の表示を拡大前の 640×480 で
+PNG に記録し、順に `v01.png`〜`v60.png` として同じディレクトリに置きます。
+[比較プログラム](../../Tests/RS/RS2D/XPDM/verify-video7.swift)は
+4 組の色と浮動小数点の補間で期待値を計算します。ファイル名の先頭に
+共通の文字列があれば、引数のディレクトリ名の後に続けます。
+
+```sh
+swift Tests/RS/RS2D/XPDM/verify-video7.swift "$WORK/frames/"
+```
+
+検証用 Windows 2000 の同じ構成で、0.8.195 は `DDERR_NOOVERLAYHW` を返し、
+0.8.196 は 8 条件とも完走しました。背景は 60 回とも一致し、
+Mac で合成した 60 画面にも差はありませんでした（計 18,432,000 画素）。
+[非表示の呼び出し](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-idirectdrawsurface7-updateoverlay)でも
+アプリからは表示先を渡します。ドライバは非表示時に限り表示先の省略も受け付けます。
+この試験で確認するのは色と位置、バッファの選択、背景の保存です。
+切り替え時刻と動画再生の滑らかさは測定しません。
 
 ## DirectDrawで描いた背景をDirect3Dに引き継ぐ
 

@@ -777,6 +777,14 @@ static DWORD APIENTRY rs_destroy(PDD_DESTROYSURFACEDATA d)
     PDD_SURFACE_LOCAL s = d->lpDDSurface;
     DWORD base = s && s->lpGbl ? s->lpGbl->fpVidMem : 0;
     EngAcquireSemaphore(lock);
+#ifdef RS_XPDM_DDI9
+    // An overlay can be the only DirectDraw object. No D3D device
+    // need exist when a visible allocation is returned to the heap.
+    if (primary && primary->video.format && s && s->lpGbl &&
+        !(s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
+        (s->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE || base == primary->video.base))
+        overlay_hide9(primary);
+#endif
 #ifdef RS_XPDM_DDI8
     if (owner && s && s->lpSurfMore && (s->ddsCaps.dwCaps & DDSCAPS_EXECUTEBUFFER))
         release_buffer8(owner, s->lpSurfMore->dwSurfaceHandle, base);

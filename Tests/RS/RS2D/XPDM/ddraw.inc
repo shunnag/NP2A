@@ -87,24 +87,7 @@ static BOOL depth_format(const DDPIXELFORMAT *p)
 #ifdef RS_XPDM_DX8
 #include "images8.inc"
 #ifdef RS_XPDM_DDI9
-static BOOL packed_yuv9(const DDPIXELFORMAT *format)
-{
-    return format->dwSize == sizeof *format && (format->dwFlags & ~DDPF_YUV) == DDPF_FOURCC &&
-           nd2_rect_yuv(format->dwFourCC);
-}
-
-static BOOL local_yuv9(PDD_SURFACE_LOCAL s)
-{
-    return (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) && packed_yuv9(&s->lpGbl->ddpfSurface);
-}
-
-static BOOL plain_yuv9(DWORD caps, DWORD width, DWORD height)
-{
-    return yuv_available9() && (caps & DDSCAPS_OFFSCREENPLAIN) &&
-           !(caps & (DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_FLIP |
-                     DDSCAPS_PRIMARYSURFACE | DDSCAPS_OVERLAY | DDSCAPS_NONLOCALVIDMEM)) &&
-           width && !(width & 1) && width <= XRES && height && height <= YRES;
-}
+#include "packed9.inc"
 
 static BOOL automatic9(PDD_SURFACE_LOCAL s);
 static DWORD cube_flags8(PDD_SURFACE_LOCAL s);
@@ -159,7 +142,10 @@ static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
 {
     const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
 #ifdef RS_XPDM_DDI9
-    if (s && (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
+    if (s && (s->ddsCaps.dwCaps & DDSCAPS_OVERLAY))
+        d->ddRVal = packed_yuv9(&s->ddpfPixelFormat) &&
+                    packed_surface9(s->ddsCaps.dwCaps, s->dwWidth, s->dwHeight) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
+    else if (s && (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
         d->ddRVal = depth_texture9(primary, &s->ddpfPixelFormat, s->ddsCaps.dwCaps, s->dwWidth, s->dwHeight)
                         ? DD_OK : DDERR_INVALIDPIXELFORMAT;
     else
@@ -173,7 +159,7 @@ static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
         d->ddRVal = depth_format(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
 #ifdef RS_XPDM_DDI9
     else if (s && packed_yuv9(&s->ddpfPixelFormat))
-        d->ddRVal = plain_yuv9(s->ddsCaps.dwCaps, s->dwWidth, s->dwHeight) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
+        d->ddRVal = packed_surface9(s->ddsCaps.dwCaps, s->dwWidth, s->dwHeight) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
     else if (s && primary && primary->fp_targets &&
              (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
              !(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)) &&
@@ -219,6 +205,13 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
     for (unsigned i = 0; i < d->dwSCnt; i++) {
         PDD_SURFACE_LOCAL p = d->lplpSList[i];
         PDD_SURFACE_GLOBAL g = p->lpGbl;
+#ifdef RS_XPDM_DDI9
+        if ((p->ddsCaps.dwCaps & DDSCAPS_OVERLAY) &&
+            (!local_yuv9(p) || !packed_surface9(p->ddsCaps.dwCaps, g->wWidth, g->wHeight))) {
+            d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+            return DDHAL_DRIVER_HANDLED;
+        }
+#endif
         if (p->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_SYSTEMMEMORY)) continue;
         unsigned max_x = XRES, max_y = YRES;
 #ifdef RS_XPDM_TL
@@ -259,7 +252,7 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         unsigned bytes = z ? depth_size8(&g->ddpfSurface) : (tex || display->bpp == 16 ? 2 : 4);
 #ifdef RS_XPDM_DDI9
         if (!tex && local_yuv9(p)) {
-            if (!plain_yuv9(p->ddsCaps.dwCaps, g->wWidth, g->wHeight) || sample_type8(p)) {
+            if (!packed_surface9(p->ddsCaps.dwCaps, g->wWidth, g->wHeight) || sample_type8(p)) {
                 d->ddRVal = DDERR_INVALIDPIXELFORMAT;
                 return DDHAL_DRIVER_HANDLED;
             }
@@ -456,7 +449,7 @@ static DWORD APIENTRY rs_lock(PDD_LOCKDATA d)
         DWORD caps = s->ddsCaps.dwCaps;
         BOOL valid = depth ? primary && primary->d32f && (caps & DDSCAPS_ZBUFFER) &&
                              !(caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM)) && !sample_type8(s)
-                           : plain_yuv9(caps, g->wWidth, g->wHeight);
+                           : packed_surface9(caps, g->wWidth, g->wHeight);
         if (valid && heap_rows_valid(g->fpVidMem, g->wWidth, g->wHeight, g->lPitch,
                                      bytes, depth ? surface_rows9(primary) : YRES) &&
             r.left >= 0 && r.right > r.left && (DWORD)r.right <= g->wWidth &&
@@ -523,6 +516,10 @@ static DWORD APIENTRY rs_wait_blank(PDD_WAITFORVERTICALBLANKDATA d)
 #endif
 #ifdef RS_XPDM_GPU
 #include "flip8.inc"
+#ifdef RS_XPDM_DDI9
+static BOOL packet8(volatile ULONG *port, DWORD op, const void *p);
+#include "overlay9.inc"
+#endif
 #endif
 static void flip_target(DWORD nextBack, DWORD newFront, DWORD backHandle, DWORD frontHandle, BOOL rotating);
 static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
@@ -538,6 +535,10 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
         allowed |= DDFLIP_INTERVAL2 | DDFLIP_INTERVAL3 | DDFLIP_INTERVAL4;
 #endif
     if (d->dwFlags & ~allowed) return DDHAL_DRIVER_NOTHANDLED;
+#ifdef RS_XPDM_DDI9
+    if (d->lpSurfCurr && (d->lpSurfCurr->ddsCaps.dwCaps & DDSCAPS_OVERLAY))
+        return flip_overlay9(p, d);
+#endif
     RECTL full = {0, 0, (LONG)p->width, (LONG)p->height};
     PDD_SURFACE_GLOBAL front = video_surface(p, d->lpSurfCurr, &full);
     PDD_SURFACE_GLOBAL back = video_surface(p, d->lpSurfTarg, &full);
@@ -632,6 +633,11 @@ static DWORD APIENTRY rs_flip_status(PDD_GETFLIPSTATUSDATA d)
 #ifdef RS_XPDM_GPU
     Display *p = d->lpDD->dhpdev;
     EngAcquireSemaphore(lock);
+#ifdef RS_XPDM_DDI9
+    if (d->lpDDSurface && (d->lpDDSurface->ddsCaps.dwCaps & DDSCAPS_OVERLAY)) {
+        if (overlay_available9(p) && overlay_source9(d->lpDDSurface)) d->ddRVal = DD_OK;
+    } else
+#endif
     if (can_flip(p)) {
         ULONG state = p->registers[ND2_GPU_STATE / 4];
         d->ddRVal = rs_flip_ready(state, d->dwFlags == DDGFS_CANFLIP) ? DD_OK : DDERR_WASSTILLDRAWING;
@@ -1079,6 +1085,15 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     *n = 1;
 #endif
     *fourcc = 0;
+#ifdef RS_XPDM_DDI9
+    if (overlay_available9(p)) {
+        *fourcc = 2;
+        if (codes) {
+            codes[0] = ND2_RECT_YUY2;
+            codes[1] = ND2_RECT_UYVY;
+        }
+    }
+#endif
     if (mem) {
 #ifdef RS_XPDM_DDI9
         if (*n == 2) {
@@ -1151,6 +1166,22 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
 #ifdef RS_XPDM_DX8
     c->ddsCaps.dwCaps |= DDSCAPS_MIPMAP | DDSCAPS_COMPLEX;
 #endif
+#ifdef RS_XPDM_DDI9
+    if (*fourcc) {
+        c->ddsCaps.dwCaps |= DDSCAPS_OVERLAY;
+        c->dwCaps |= DDCAPS_OVERLAY | DDCAPS_OVERLAYFOURCC | DDCAPS_OVERLAYSTRETCH | DDCAPS_COLORKEY;
+        c->dwCKeyCaps |= DDCKEYCAPS_DESTOVERLAY | DDCKEYCAPS_DESTOVERLAYONEACTIVE;
+        c->dwFXCaps |= DDFXCAPS_OVERLAYSHRINKX | DDFXCAPS_OVERLAYSHRINKY |
+                       DDFXCAPS_OVERLAYSHRINKXN | DDFXCAPS_OVERLAYSHRINKYN |
+                       DDFXCAPS_OVERLAYSTRETCHX | DDFXCAPS_OVERLAYSTRETCHY |
+                       DDFXCAPS_OVERLAYSTRETCHXN | DDFXCAPS_OVERLAYSTRETCHYN;
+        c->dwNumFourCCCodes = *fourcc;
+        c->dwMaxVisibleOverlays = 1;
+        c->dwCurrVisibleOverlays = p->video.format ? 1 : 0;
+        c->dwMinOverlayStretch = 250;
+        c->dwMaxOverlayStretch = 4000;
+    }
+#endif
     c->dwVidMemTotal = display_bytes(p);
     c->dwVidMemFree = display_bytes(p) - FB_SIZE;
     c->dwRops[0xcc >> 5] |= 1u << (0xcc & 31);
@@ -1176,6 +1207,15 @@ BOOL APIENTRY DrvEnableDirectDraw(DHPDEV dh, DD_CALLBACKS *drv, DD_SURFACECALLBA
     surface->dwFlags = DDHAL_SURFCB32_BLT | DDHAL_SURFCB32_DESTROYSURFACE;
     surface->DestroySurface = rs_destroy;
     surface->Blt = rs_blt;
+#ifdef RS_XPDM_DDI9
+    if (overlay_available9((Display *)dh)) {
+        surface->dwFlags |= DDHAL_SURFCB32_UPDATEOVERLAY | DDHAL_SURFCB32_SETOVERLAYPOSITION |
+                            DDHAL_SURFCB32_SETCOLORKEY;
+        surface->UpdateOverlay = rs_update_overlay9;
+        surface->SetOverlayPosition = rs_move_overlay9;
+        surface->SetColorKey = rs_overlay_key9;
+    }
+#endif
 #ifdef RS_XPDM_GPU
     if (queue_supported((Display *)dh)) {
         surface->dwFlags |= DDHAL_SURFCB32_LOCK;
@@ -1194,6 +1234,9 @@ void APIENTRY DrvDisableDirectDraw(DHPDEV dh)
 {
     EngAcquireSemaphore(lock);
     if (primary == (Display *)dh) {
+#ifdef RS_XPDM_DDI9
+        overlay_hide9(primary);
+#endif
 #ifdef RS_XPDM_GPU
         primary->last_blank = 0;
         primary->pending_flip = FALSE;
