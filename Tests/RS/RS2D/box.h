@@ -49,10 +49,12 @@ static BOOL try_box(const Stroke *s)
     // NT5 can omit PO_ALL_INTEGERS even for Rectangle. Check all
     // four corners ourselves in 28.4 units, never in integer enum mode.
     if (!s->path || (s->path->fl & ~PO_ALL_INTEGERS) || !s->attrs ||
-        s->attrs->fl || s->attrs->elWidth.l != 1 || s->mix != 0x0d0d ||
-        !s->pen || s->pen->iSolidColor > 0xffffff || !s->dst ||
+        s->attrs->fl || s->attrs->elWidth.l != 1 || !s->dst ||
         s->dst->iBitmapFormat != BMF_32BPP || s->dst->sizlBitmap.cx != XRES ||
         s->dst->sizlBitmap.cy != YRES) return FALSE;
+    ULONG colour;
+    BOOL paint;
+    if (!solid_pen(s->mix, s->pen, &colour, &paint)) return FALSE;
     RECTL path;
     if (!box_vertices(s->path, &path)) return FALSE;
     BOOL done = FALSE;
@@ -61,6 +63,8 @@ static BOOL try_box(const Stroke *s)
     if (primary && (DHPDEV)primary == s->dst->dhpdev && primary->surface == s->dst->hsurf &&
         primary->bits == s->dst->pvScan0 &&
         nd2_features7(primary->registers[ND2_GPU_FEATURES7 / 4], ND2_BOX_STROKE) &&
+        (s->mix == 0x0d0d ||
+         nd2_features9(primary->registers[ND2_GPU_FEATURES9 / 4], ND2_GDI_BOX_MIX)) &&
         collect_clips(s->clip, &q->type, &q->count, &q->clip, q->rectangles)) {
         q->version = 0x10000;
         q->size = offsetof(BoxRequest, rectangles) + q->count * sizeof(RECTL);
@@ -68,9 +72,10 @@ static BOOL try_box(const Stroke *s)
         q->operation = q->surfaces = 1;
         q->flags = 4;
         q->path = path;
-        q->stroke = s->pen->iSolidColor;
+        q->stroke = colour;
         q->penMix = s->mix;
-        q->width = q->penBrush = 1;
+        q->width = 1;
+        q->penBrush = paint ? 1 : 0;
         done = (q->type == 2 && !q->count) || send_gdi(primary, q, q->command);
     }
     EngReleaseSemaphore(lock);

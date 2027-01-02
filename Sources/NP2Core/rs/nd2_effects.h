@@ -74,6 +74,24 @@ static void sloped_line(ND2 *d, unsigned w, Rect r, uint32_t colour, uint32_t ke
     touched(d, (unsigned)a * 4, (unsigned)(b + 1) * 4);
 }
 
+// Restrict the fast path to equal foreground and background mixes.
+// ROP2 - 1 is a four-bit table indexed by (pen, destination). Resolve
+// both possible results once per primitive, including the high byte.
+// The pixel operation becomes (destination & keep) ^ colour.
+static bool solid_rop2(uint32_t mix, bool brush, uint32_t *colour, uint32_t *keep)
+{
+    unsigned mode = mix & 255;
+    if (!mode || mode > 16 || (mix >> 8) != mode) return false;
+    unsigned op = mode - 1;
+    if ((op & 3) != (op >> 2) && !brush) return false;
+    uint32_t p = *colour;
+    uint32_t zero = (~p & (0u - (op & 1))) | (p & (0u - ((op >> 2) & 1)));
+    uint32_t one = (~p & (0u - ((op >> 1) & 1))) | (p & (0u - (op >> 3)));
+    *keep = zero ^ one;
+    *colour = zero;
+    return true;
+}
+
 // Keep the constant-stride path for axes and 45-degree lines.
 static unsigned solid_line(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, unsigned count)
 {
@@ -82,18 +100,7 @@ static unsigned solid_line(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, u
     if (q->value[4] == 0x0d0d) {
         if (!q->arg[1]) return UNSUPPORTED;
     } else {
-        // NPDISP passes the standard NT5 MIX in value[4]. DrvLineTo
-        // supplies the same operation in both bytes, even on a solid pen.
-        unsigned mode = q->value[4] & 255;
-        if (!mode || mode > 16 || (q->value[4] >> 8) != mode) return UNSUPPORTED;
-        // ROP2 - 1 is a four-bit table indexed by (pen, destination).
-        // Compute the two possible results once per line, including X.
-        unsigned op = mode - 1;
-        if ((op & 3) != (op >> 2) && !q->arg[1]) return UNSUPPORTED;
-        uint32_t zero = (~colour & (0u - (op & 1))) | (colour & (0u - ((op >> 2) & 1)));
-        uint32_t one = (~colour & (0u - ((op >> 1) & 1))) | (colour & (0u - (op >> 3)));
-        keep = zero ^ one;
-        colour = zero;
+        if (!solid_rop2(q->value[4], q->arg[1] != 0, &colour, &keep)) return UNSUPPORTED;
         if (keep == UINT32_MAX && !colour) return OK;
     }
     int64_t x = (int32_t)q->value[0], y = (int32_t)q->value[1];

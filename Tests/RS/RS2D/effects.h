@@ -126,19 +126,27 @@ BOOL APIENTRY DrvGradientFill(SURFOBJ *dst, CLIPOBJ *clip, XLATEOBJ *xlate, TRIV
            EngGradientFill(dst, clip, xlate, vertex, vertices, mesh, count, bounds, origin, mode);
 }
 
+// A brush-independent ROP2 can arrive without a usable BRUSHOBJ.
+// Keep unequal foreground and background mixes in the engine.
+static BOOL solid_pen(MIX mix, BRUSHOBJ *brush, ULONG *colour, BOOL *paint)
+{
+    ULONG mode = mix & 255;
+    if (!mode || mode > 16 || (mix >> 8) != mode) return FALSE;
+    *paint = mode != 1 && mode != 6 && mode != 11 && mode != 16;
+    if (*paint && (!brush || brush->iSolidColor > 0xffffff)) return FALSE;
+    *colour = *paint ? brush->iSolidColor : 0;
+    return TRUE;
+}
+
 BOOL APIENTRY DrvLineTo(SURFOBJ *dst, CLIPOBJ *clip, BRUSHOBJ *brush, LONG x0, LONG y0,
                         LONG x1, LONG y1, RECTL *bounds, MIX mix)
 {
-    // NT5 supplies matching foreground and background ROP2 codes.
-    // BLACK, NOT, NOP and WHITE do not require a pen colour.
-    ULONG mode = mix & 255;
-    if (mode && mode <= 16 && (mix >> 8) == mode) {
-        BOOL paint = mode != 1 && mode != 6 && mode != 11 && mode != 16;
-        if (!paint || (brush && brush->iSolidColor <= 0xffffff)) {
-            Effect fx = {FX_LINE, 0x306, {[1]=paint ? brush : NULL},
-                         {x0, y0, x1, y1, mix, paint ? brush->iSolidColor : 0}};
-            if (forward_effect(dst, NULL, clip, NULL, &fx)) return TRUE;
-        }
+    ULONG colour;
+    BOOL paint;
+    if (solid_pen(mix, brush, &colour, &paint)) {
+        Effect fx = {FX_LINE, 0x306, {[1]=paint ? brush : NULL},
+                     {x0, y0, x1, y1, mix, colour}};
+        if (forward_effect(dst, NULL, clip, NULL, &fx)) return TRUE;
     }
     return EngLineTo(dst, clip, brush, x0, y0, x1, y1, bounds, mix);
 }

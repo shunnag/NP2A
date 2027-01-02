@@ -186,7 +186,7 @@ static inline bool nd2_features8(uint32_t value, uint32_t bits)
 }
 
 enum { ND2_FEATURE_TAG9 = 0x52390000, ND2_OFFSCREEN_565_MS = 1, ND2_GLIDE_EYE_FOG = 2,
-       ND2_GDI_LINE_MIX = 4 };
+       ND2_GDI_LINE_MIX = 4, ND2_GDI_BOX_MIX = 8 };
 
 static inline bool nd2_features9(uint32_t value, uint32_t bits)
 {

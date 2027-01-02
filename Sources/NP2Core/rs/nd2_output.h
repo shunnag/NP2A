@@ -21,12 +21,17 @@ static bool output_enabled(const ND2 *d)
     return d->shapes && d->effects && d->page && !nd2_paged(d->state.active);
 }
 
-static void output_span(ND2 *d, unsigned row, Rect clip, int x, int end, uint32_t color)
+static inline void output_span(ND2 *d, unsigned row, Rect clip, int x, int end,
+                               uint32_t color, uint32_t keep)
 {
     if (x < clip.left) x = clip.left;
     if (end > clip.right) end = clip.right;
     if (x >= end) return;
-    for (int i = x; i < end; ++i) d->pixels[row+i] = color;
+    if (keep) {
+        for (int i = x; i < end; ++i) d->pixels[row+i] = (d->pixels[row+i] & keep) ^ color;
+    } else {
+        for (int i = x; i < end; ++i) d->pixels[row+i] = color;
+    }
     touched(d, (row+x)*4, (row+end)*4);
 }
 
@@ -69,9 +74,9 @@ static unsigned oval(ND2 *d, const Gdi *q, unsigned w, const Rect *clip, unsigne
         for (int j = c.top; j < c.bottom; ++j) {
             OvalRow r = rows[j - y];
             unsigned row = j * w;
-            output_span(d, row, c, x+r.a, x+r.b, pen);
-            if (fill != UINT32_MAX) output_span(d, row, c, x+r.b, x+r.c, fill);
-            output_span(d, row, c, x+r.c, x+r.d, pen);
+            output_span(d, row, c, x+r.a, x+r.b, pen, 0);
+            if (fill != UINT32_MAX) output_span(d, row, c, x+r.b, x+r.c, fill, 0);
+            output_span(d, row, c, x+r.c, x+r.d, pen, 0);
         }
     }
     return OK;
@@ -122,8 +127,8 @@ static unsigned output_rect(ND2 *d)
     ND2Output q;
     if (!fetch(d, address, &q, sizeof q) || q.version != COMMAND_VERSION || q.command != OUTPUT ||
         q.size < sizeof q || q.size-1 > UINT32_MAX-address) return INVALID;
-    // Defer paths, patterned brushes and raster operations
-    // other than copy to Windows. No partial work before a fallback.
+    // Only a cosmetic outline covers each corner exactly once here.
+    // Keep geometric and filled shapes on their existing copy paths.
     if (nd2_paged(d->state.active) && (q.operation != STROKE || q.flags != RECT ||
         q.origin.x || q.origin.y)) return UNSUPPORTED;
     bool fill = (q.operation & FILL) != 0;
@@ -132,8 +137,10 @@ static unsigned output_rect(ND2 *d)
         (q.flags != RECT && q.flags != (RECT|GEOMETRIC) &&
          q.flags != (RECT|GEOMETRIC|BEVEL) && q.flags != (RECT|GEOMETRIC|ROUND)) ||
         !q.width || q.width > 256 || (q.flags == RECT && q.width != 1) ||
-        q.stroke > 0xffffff || q.pen_mix != COPY ||
-        (fill && (q.fill > 0xffffff || q.fill_mix != COPY))) return UNSUPPORTED;
+        q.stroke > 0xffffff || (fill && (q.fill > 0xffffff || q.fill_mix != COPY))) return UNSUPPORTED;
+    uint32_t keep = 0;
+    if (q.pen_mix != COPY && (fill || q.flags != RECT ||
+        !solid_rop2(q.pen_mix, q.pen_brush != 0, &q.stroke, &keep))) return UNSUPPORTED;
     const uint8_t *radius = q.flags & ROUND ? output_round(q.width) : NULL;
     if ((q.flags & ROUND) && !radius) return UNSUPPORTED;
     // The path is 28.4 fixed point. Use device pixel centres for
@@ -162,6 +169,7 @@ static unsigned output_rect(ND2 *d)
     }
     Point offset = q.clip_type ? q.origin : (Point){0,0};
     if (!regions(clip, &n, offset, outer, w, h)) return UNSUPPORTED;
+    if (keep == UINT32_MAX && !q.stroke) return OK;
     for (unsigned i = 0; i < n; ++i) {
         Rect c = clip[i];
         for (int y = c.top; y < c.bottom; ++y) {
@@ -179,11 +187,11 @@ static unsigned output_rect(ND2 *d)
                     x0 += edge;
                     x1 -= edge;
                 }
-                output_span(d, row, c, x0, x1, q.stroke);
+                output_span(d, row, c, x0, x1, q.stroke, keep);
             } else {
-                output_span(d, row, c, outer.left, inner.left, q.stroke);
-                if (fill) output_span(d, row, c, inner.left, inner.right, q.fill);
-                output_span(d, row, c, inner.right, outer.right, q.stroke);
+                output_span(d, row, c, outer.left, inner.left, q.stroke, keep);
+                if (fill) output_span(d, row, c, inner.left, inner.right, q.fill, 0);
+                output_span(d, row, c, inner.right, outer.right, q.stroke, keep);
             }
         }
     }

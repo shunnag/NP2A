@@ -109,6 +109,7 @@ static BOOL send_gdi(Display *d, const void *packet, ULONG command)
         memcpy(q,packet,116);
         assert(q[1] == 116 + 16*q[8] && q[1] <= sizeof q && q[2] == command);
         assert(q[3] == 1 && q[4] == 1 && q[13] == 4 && q[24] == 1);
+        assert(q[25] == !unused_brush && q[20] == (unused_brush ? 0 : 0x112233));
         memcpy(q,packet,q[1]);
         if (box_error == 1) q[3] = 3;
         if (box_error == 2) q[5] = 1;
@@ -540,6 +541,13 @@ static void check_oval(int x, int y, int w, int h, int kind, ULONG complexity, i
         assert(device.pixels[n] == expected);
     }
 }
+static unsigned pen_rop(unsigned mode, unsigned p, unsigned d)
+{
+    const unsigned results[] = {0, ~(p|d), ~p&d, ~p, p&~d, ~d, p^d, ~(p&d),
+                                p&d, ~(p^d), d, ~p|d, p, p|~d, p|d, ~0u};
+    return results[mode-1];
+}
+
 static void boxes(void)
 {
     const unsigned reg = ND2_GPU_FEATURES7 / 4;
@@ -547,31 +555,49 @@ static void boxes(void)
     PATHOBJ path = {PO_ALL_INTEGERS,4,{0}};
     POINTFIX p[4];
     LINEATTRS attrs = {0,{1}};
-    #define STROKE() DrvStrokePath(&screen,&path,&clip,NULL,&pen,NULL,&attrs,0xd0d)
+    const unsigned reg9 = ND2_GPU_FEATURES9 / 4;
+    regs[reg9] = nd2_read(&device,ND2_CONTROL+4*reg9,4);
+    assert(nd2_features9(regs[reg9], ND2_GDI_BOX_MIX));
+    MIX mix = 0;
+    #define STROKE() DrvStrokePath(&screen,&path,&clip,NULL,&pen,NULL,&attrs,mix)
     unsigned total = 0;
     // Every start point and both directions. Boundaries are inclusive,
     // and a clip must not add new edges to the original stroke.
     for (unsigned n=0; n<48; ++n) {
-        reset(n<16 ? DC_TRIVIAL : n<32 ? DC_RECT : DC_COMPLEX);
         int l = (n&8) ? -7 : 12, t = (n&8) ? -8 : 9, r = 27, b = 15;
         POINTFIX corners[] = {{l*16,t*16},{r*16,t*16},{r*16,b*16},{l*16,b*16}};
         for (int i=0; i<4; ++i) p[i] = corners[(n + (n&4 ? -i : i)) & 3];
         path.fl = n&2 ? PO_ALL_INTEGERS : 0;
         record = (PATHDATA){(n&1) ? 15u : 11u,4,p};
-        assert(STROKE() && !lock && !fallback && requests == 1 && !enumerated);
-        for (int y=0; y<H; ++y) for (int x=0; x<W; ++x) {
-            unsigned i = y*W+x;
-            BOOL visible = n<16 || (n<32 ? (x>=8 && x<31 && y>=7 && y<16)
-                                         : (x<7*clips && x%7<5 && y>=2 && y<21));
-            BOOL edge = ((x==l || x==r) && y>=t && y<=b) ||
-                        ((y==t || y==b) && x>=l && x<=r);
-            assert(device.pixels[i] == (visible && edge ? 0x112233 : before[i]));
+        for (unsigned mode=1; mode<=16; ++mode) {
+            reset(n<16 ? DC_TRIVIAL : n<32 ? DC_RECT : DC_COMPLEX);
+            mix = mode * 257;
+            unused_brush = mode==1 || mode==6 || mode==11 || mode==16;
+            device.dirty = false;
+            assert(STROKE() && !lock && !fallback && requests == 1 && !enumerated);
+            unused_brush = FALSE;
+            if (mode==11) assert(!device.dirty);
+            for (int y=0; y<H; ++y) for (int x=0; x<W; ++x) {
+                unsigned i = y*W+x;
+                BOOL visible = n<16 || (n<32 ? (x>=8 && x<31 && y>=7 && y<16)
+                                             : (x<7*clips && x%7<5 && y>=2 && y<21));
+                BOOL edge = ((x==l || x==r) && y>=t && y<=b) ||
+                            ((y==t || y==b) && x>=l && x<=r);
+                unsigned expected = visible && edge ? pen_rop(mode,0x112233,before[i]) : before[i];
+                assert(device.pixels[i] == expected);
+            }
+            ++total;
         }
-        total++;
     }
     assert(device.output_calls.accepted == total && !device.output_calls.declined);
     #define MISS(packets) do { reset(DC_RECT); assert(!STROKE() && !lock && !enumerated && \
         requests == (packets) && fallback == 9); } while(0)
+    mix = 0x0707;
+    regs[reg9] ^= ND2_GDI_BOX_MIX; MISS(0);
+    regs[reg9] ^= ND2_GDI_BOX_MIX;
+    mix = 0x070d; MISS(0);
+    mix = 0x1111; MISS(0);
+    mix = 0x0d0d;
     extra_record = 1; MISS(0); extra_record = 0;
     record.flags = 3; MISS(0);
     record.flags = 27; MISS(0); record.flags = 11;
@@ -601,7 +627,7 @@ static void boxes(void)
     #undef MISS
     #undef STROKE
     record = (PATHDATA){0};
-    printf("NT5 rectangle strokes: %u pixels, both windings, clips, rollback and old hosts OK\n", total*W*H);
+    printf("NT5 rectangle strokes: %u pixels, 16 mixes, both windings, clips, rollback and old hosts OK\n", total*W*H);
 }
 
 static void ovals(void)
@@ -680,13 +706,6 @@ static void ovals(void)
     check_oval(5,5,31,20,2,0,0,0);
     assert(device.gdi_calls[9].accepted == 21 && device.gdi_calls[9].declined == 8);
     puts("NT5 ellipse rows: 6451200 pixels, 4 styles, ordered points, split paths, cubic fallback, late errors and unlocked fallback OK");
-}
-
-static unsigned pen_rop(unsigned mode, unsigned p, unsigned d)
-{
-    const unsigned results[] = {0, ~(p|d), ~p&d, ~p, p&~d, ~d, p^d, ~(p&d),
-                                p&d, ~(p^d), d, ~p|d, p, p|~d, p|d, ~0u};
-    return results[mode-1];
 }
 
 static void line_mixes(void)

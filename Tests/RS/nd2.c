@@ -4245,6 +4245,46 @@ static void shape_commands(void)
         bool edge = ((x==20 || x==60) && y>=20 && y<=60) || ((y==20 || y==60) && x>=20 && x<=60);
         assert(device.pixels[y*640+x] == (edge ? PEN : 0));
     }
+    // Feed NT5 words directly, with a nonzero origin. An XOR at
+    // any visible corner must be applied exactly once.
+    q[1] = sizeof q; q[7] = q[8] = 2;
+    for (unsigned mode = 1; mode <= 16; ++mode) {
+        bool paint = mode != 1 && mode != 6 && mode != 11 && mode != 16;
+        q[20] = paint ? PEN : 0;
+        q[22] = 257*mode;
+        q[25] = paint ? 1 : 0;
+        for (unsigned i=0; i<80*640; ++i) device.pixels[i] = i * 0x4f6dd6c3u;
+        memcpy(ram + PACKET, q, sizeof q);
+        device.dirty = false;
+        assert(command(OP) == ND2_OK && device.dirty == (mode != 11));
+        for (unsigned y=0; y<80; ++y) for (unsigned x=0; x<640; ++x) {
+            unsigned i = y*640+x;
+            uint32_t expected = i * 0x4f6dd6c3u;
+            bool edge = ((x==20 || x==60) && y>=20 && y<=60) ||
+                        ((y==20 || y==60) && x>=20 && x<=60);
+            if (edge && (x<33 || x>=39)) {
+                uint32_t old = expected;
+                expected = 0;
+                for (unsigned k=0; k<32; ++k) {
+                    unsigned index = (((unsigned)PEN >> k & 1) << 1) | (old >> k & 1);
+                    expected |= ((mode-1) >> index & 1u) << k;
+                }
+            }
+            assert(device.pixels[i] == expected);
+        }
+    }
+    q[20] = PEN; q[22] = 0x0707; q[25] = 1;
+    const uint32_t broken[][2] = {{22,0}, {22,0x1111}, {22,0x070d}, {22,0x10707},
+                                   {25,0}, {3,3}, {13,12}, {24,2}, {33,12}};
+    memset(device.pixels, 0x88, 640*80*4);
+    device.dirty = false;
+    for (unsigned i=0; i<sizeof broken/sizeof *broken; ++i) {
+        memcpy(ram + PACKET, q, sizeof q);
+        store(PACKET + 4*broken[i][0], broken[i][1]);
+        assert(command(OP) != ND2_OK && !device.dirty);
+    }
+    for (unsigned i=0; i<80*640; ++i) assert(device.pixels[i] == 0x88888888);
+    q[22] = 0x0d0d;
     q[1] = sizeof q; q[3] = 3; q[7] = q[8] = 2; q[13] = 12; q[24] = 4;
     const uint32_t bad[][2] = {{0,1}, {1,SIZE+31}, {2,0x12}, {3,0}, {4,0}, {5,INT32_MAX},
         {6,INT32_MIN}, {7,3}, {8,65}, {13,28}, {13,60}, {13,36}, {14,1}, {15,2},
