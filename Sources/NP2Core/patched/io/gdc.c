@@ -1379,9 +1379,51 @@ void gdc_reset(const NP2CFG *pConfig) {
 	(void)pConfig;
 }
 
+/* The SYNC registers can already describe the next frame. At bind,
+ * prefer the running counters if they match a complete timing that
+ * gdc_updateclock could have produced. A reset or an older save
+ * without fractional raster counters still needs gdc_updateclock. */
+static BOOL gdc_resumeclock(void) {
+
+	UINT lines = LOADINTELWORD(GDC_LINES);
+	UINT32 hz = gdc.hclock;
+	UINT32 blank = LOADINTELDWORD(GDC_HBLANK);
+	UINT i;
+
+	if (!hz || !lines) return FALSE;
+	for (i = 0; i < NELEMENTS(gdcclk); i++) {
+		const GDCCLK *clk = gdcclk + i;
+		UINT x = clk->clock / hz;
+		UINT lf, hb;
+		UINT64 cnt;
+
+		if (x < clk->minx || x > clk->maxx || clk->clock / x != hz ||
+				lines < clk->miny || lines > clk->maxy) continue;
+		cnt = (UINT64)pccore.baseclock * lines / hz * pccore.multiple;
+		if (cnt < lines || cnt > 0x7fffffff || !gdc.dispclock ||
+				!gdc.vsyncclock || blank >= cnt ||
+				cnt != (UINT64)gdc.dispclock + gdc.vsyncclock ||
+				gdc.rasterclock != cnt / lines ||
+				gdc.vclock != hz * 10 / lines) return FALSE;
+
+		/* Recover whole visible lines and blank characters, undoing
+		 * the round-up and round-down respectively, then verify both. */
+		lf = (UINT)((UINT64)gdc.dispclock * lines / cnt);
+		hb = (UINT)(((UINT64)blank * x + cnt - 1) / cnt);
+		if (!hb || gdc.dispclock != (cnt * lf + lines - 1) / lines ||
+				blank != cnt * hb / x ||
+				gdc.hsyncclock != (gdc.rasterclock * (x - hb)) / x) return FALSE;
+		timing_setrate(lines, hz);
+		return TRUE;
+	}
+	return FALSE;
+}
+
 void gdc_bind(void) {
 
-	gdc_updateclock();
+	if (!gdc_resumeclock()) {
+		gdc_updateclock();
+	}
 #if defined(SUPPORT_PC9821)
 	iocore_attachout(0x09a0, gdc_o9a0);
 	iocore_attachinp(0x09a0, gdc_i9a0);
