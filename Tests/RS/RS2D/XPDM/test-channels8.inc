@@ -143,6 +143,60 @@ static void check_vertex_tap_order(void)
     puts("RS-GPU: 1024 vertex weights per 8888 format, cube and pixel isolation OK");
 }
 
+// Across two levels, the Windows 2000 software vertex pipeline sums
+// eight products. Use integer weights for each dimension and rounded
+// scalar additions, separately from the SIMD sampling implementation.
+static void check_vertex_mip_taps(void)
+{
+#pragma clang fp contract(off)
+    uint32_t texels[20];
+    for (unsigned i = 0; i < 20; ++i) texels[i] = 0x38912ffau + i * 0x47ef129bu;
+    const uint8_t *ram = (const uint8_t *)texels;
+    RS8Image im = {.width=4, .height=4, .levels=2, .pitch={16,8}, .offset={0,64}};
+    RS8Stage s = {.u=3, .v=3, .min=2, .mag=2, .mip=3};
+    static const unsigned shift[] = {16,8,0,24};
+    for (unsigned pass=0; pass<2; ++pass) {
+        im.format = pass ? RS8_X8888 : RS8_8888;
+        RS8PSMap plane = {.face={im,[4]=im}, .stage=s};
+        unsigned different = 0;
+        for (unsigned y=0; y<32; ++y) for (unsigned x=0; x<32; ++x) {
+            RS8UV uv = {.25f+x/64.f, .25f+y/64.f};
+            unsigned a = 16 + 2*x, b = 16 + 2*y;
+            unsigned start[] = {4*(b/32)+a/32,16};
+            for (unsigned z=0; z<=32; ++z) {
+                float lod = z/32.f;
+                RS8Color flat = rs8_vs_filter(ram, &plane, 2, 0, uv, 0, lod);
+                RS8Color cube = rs8_vs_filter(ram, &plane, 3, 4, uv, 0, lod);
+                RS8Color pixel = rs8_filter_texture(ram, &im, &s, uv, lod, false);
+                for (unsigned c=0; c<4; ++c) {
+                    float xy[2], expected=0.f, face=0.f;
+                    for (unsigned k=0; k<2; ++k) {
+                        unsigned u=k ? x : a%32, v=k ? y : b%32, w=k ? z : 32-z;
+                        float q[4], t[4];
+                        for (unsigned j=0; j<4; ++j) {
+                            unsigned n = start[k] + (j&1) + (j>>1)*(4>>k);
+                            unsigned byte = (texels[n] >> shift[c]) & 255;
+                            unsigned weight = (j&1 ? u : 32-u)*(j&2 ? v : 32-v)*w;
+                            t[j] = c==3 && pass ? 1.f : byte*(1.f/255);
+                            q[j] = (float)((double)t[j]*weight/32768.);
+                        }
+                        expected = (((expected+q[0])+q[1])+q[3])+q[2];
+                        face = (((face+q[0])+q[1])+q[2])+q[3];
+                        float top=t[0]+(t[1]-t[0])*(u/32.f);
+                        float bottom=t[2]+(t[3]-t[2])*(u/32.f);
+                        xy[k] = top+(bottom-top)*(v/32.f);
+                    }
+                    assert(pixel[c] == (z==32 ? xy[1] : xy[0]+(xy[1]-xy[0])*lod));
+                    assert(flat[c] == expected && cube[c] == face);
+                    different += expected != face;
+                }
+            }
+        }
+        assert(different > 1024);
+    }
+    puts("RS-GPU: 33 mip weights across 1024 positions, 2D, cube and pixel isolation OK");
+}
+
 // Vertex textures on Windows 2000 use five-bit weights on each axis,
 // including LOD. The pixel path keeps its own filter precision.
 static void check_vertex_filter_grid(void)
@@ -644,6 +698,7 @@ static void check_channel_textures(void)
     check_wide_normalized();
     check_vertex_filter_grid();
     check_vertex_tap_order();
+    check_vertex_mip_taps();
     check_cxv8u8();
     check_indexed_textures();
     check_422_textures();

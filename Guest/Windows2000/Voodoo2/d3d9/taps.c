@@ -15,36 +15,47 @@ static const DWORD colors[] = {0x3a53cf12,0xe25eb478,0x584c23fe,0x07560d63};
 typedef struct { float p[4], uv[4], ref[4]; } Point;
 
 // Give every face a different set of colors. The first view uses +Z.
-static DWORD texel(unsigned i, unsigned page)
+static DWORD texel(unsigned i, unsigned page, unsigned level)
 {
-    return colors[i] ^ (page * 0x070f0501u);
+    return colors[i] ^ (page * 0x070f0501u) ^ (level * 0x1735010bu);
 }
 
-// Each product of two 5-bit fractions is exact. Force the final conversions
-// and additions to binary32 even on an x87 build of the test.
-static float reference(unsigned component, unsigned x, unsigned y, unsigned pass, unsigned page)
+// Each 16, 8, 4 or 2 texel level repeats its own 2x2 pattern.
+// Use integer coordinates and a 15-bit denominator for the reference.
+// Round each product and each addition to binary32 even on x87.
+static float reference(unsigned component, unsigned x, unsigned y, unsigned pass, unsigned page,
+                       unsigned pair, unsigned blend)
 {
     static const unsigned shift[] = {16,8,0,24};
-    unsigned weights[] = {(32-x)*(32-y),x*(32-y),(32-x)*y,x*y};
-    volatile float q[4], sum;
-    for (unsigned i=0; i<4; ++i) {
-        unsigned code = (texel(i, page) >> shift[component]) & 255;
-        volatile float value = code * (1.f/255);
-        q[i] = (component == 3 && pass == 1 ? 1.f : value) * (weights[i] / 1024.f);
+    volatile float sum = 0.f;
+    for (unsigned k=0; k<=(pair!=0); ++k) {
+        unsigned level = pair ? pair-1+k : 0;
+        unsigned u = pair && !k ? 16+2*x : x;
+        unsigned v = pair && !k ? 16+2*y : y;
+        // The finer footprint can start at texel 2. Match the
+        // two-texel period on each axis before exchanging corners.
+        unsigned first = ((u/32)&1) + 2*((v/32)&1);
+        u %= 32;
+        v %= 32;
+        for (unsigned i=0; i<4; ++i) {
+            // Clockwise for 2D textures, row order for the cube.
+            unsigned j = pass != 2 && i >= 2 ? i^1 : i;
+            unsigned code = (texel(first^j, page, level) >> shift[component]) & 255;
+            unsigned weight = (j&1 ? u : 32-u)*(j&2 ? v : 32-v)*(k ? blend : 32-blend);
+            volatile float value = component == 3 && pass == 1 ? 1.f : code * (1.f/255);
+            volatile float tap = value * (weight / 32768.f);
+            sum = sum + tap;
+        }
     }
-    sum = q[0] + q[1];
-    // Clockwise for 2D textures, row order for the cube.
-    sum = sum + q[pass == 2 ? 2 : 3];
-    sum = sum + q[pass == 2 ? 3 : 2];
     return sum;
 }
 
-static void upload(D3DLOCKED_RECT r, unsigned page)
+static void upload(D3DLOCKED_RECT r, unsigned page, unsigned level)
 {
-    for (unsigned y=0; y<2; ++y) {
+    for (unsigned y=0; y<(16u>>level); ++y) {
         DWORD *row = (DWORD *)((BYTE *)r.pBits + y*r.Pitch);
-        row[0] = texel(2*y, page);
-        row[1] = texel(2*y+1, page);
+        for (unsigned x=0; x<(16u>>level); ++x)
+            row[x] = texel((x&1)+2*(y&1), page, level);
     }
 }
 
@@ -96,16 +107,18 @@ static BOOL setup_scene(HMODULE d3dx)
     D3DPOOL pool = software ? D3DPOOL_SCRATCH : D3DPOOL_MANAGED;
     D3DLOCKED_RECT r;
     for (unsigned i=0; i<2; ++i) {
-        SET(CreateTexture,2,2,1,0,i ? D3DFMT_X8R8G8B8 : D3DFMT_A8R8G8B8,pool,&tile[i],NULL);
-        TRY("Lock tile",IDirect3DTexture9_LockRect(tile[i],0,&r,NULL,0));
-        upload(r, 0);
-        TRY("Unlock tile",IDirect3DTexture9_UnlockRect(tile[i],0));
+        SET(CreateTexture,16,16,4,0,i ? D3DFMT_X8R8G8B8 : D3DFMT_A8R8G8B8,pool,&tile[i],NULL);
+        for (unsigned j=0; j<4; ++j) {
+            TRY("Lock tile",IDirect3DTexture9_LockRect(tile[i],j,&r,NULL,0));
+            upload(r, 0, j);
+            TRY("Unlock tile",IDirect3DTexture9_UnlockRect(tile[i],j));
+        }
     }
-    SET(CreateCubeTexture,2,1,0,D3DFMT_A8R8G8B8,pool,&cube,NULL);
-    for (unsigned i=0; i<6; ++i) {
-        TRY("Lock cube",IDirect3DCubeTexture9_LockRect(cube,(D3DCUBEMAP_FACES)i,0,&r,NULL,0));
-        upload(r, (i+2)%6);
-        TRY("Unlock cube",IDirect3DCubeTexture9_UnlockRect(cube,(D3DCUBEMAP_FACES)i,0));
+    SET(CreateCubeTexture,16,4,0,D3DFMT_A8R8G8B8,pool,&cube,NULL);
+    for (unsigned i=0; i<6; ++i) for (unsigned j=0; j<4; ++j) {
+        TRY("Lock cube",IDirect3DCubeTexture9_LockRect(cube,(D3DCUBEMAP_FACES)i,j,&r,NULL,0));
+        upload(r, (i+2)%6, j);
+        TRY("Unlock cube",IDirect3DCubeTexture9_UnlockRect(cube,(D3DCUBEMAP_FACES)i,j));
     }
     return TRUE;
 }
@@ -140,8 +153,16 @@ static BOOL panel(unsigned pass, unsigned phase)
     for (unsigned y=0; y<32; ++y) {
         for (unsigned x=0; x<32; ++x) {
             unsigned sx = (x + phase) & 31, sy = (y + phase*3) & 31;
-            float u = .25f + sx/64.f, v = .25f + sy/64.f;
-            Point a = { .uv = {u,v,0,0} };
+            // Home samples just the top level. The next three views
+            // cover all adjacent pairs. In the coarser level the first
+            // texel centre is at 1/size in finer-level coordinates.
+            // Shift once per revolution so every face sees every pair.
+            unsigned pair = (phase + phase/6)%4, level = pair ? pair-1 : 0;
+            unsigned blend = pair ? (x+3*y+phase)&31 : 0;
+            float size = (float)(16u >> level);
+            float u = (pair ? 1.f+sx/16.f : .5f+sx/32.f) / size;
+            float v = (pair ? 1.f+sy/16.f : .5f+sy/32.f) / size;
+            Point a = { .uv = {u,v,0,level+blend/32.f} };
             if (is_cube) {
                 float s = 2*u-1, t = 2*v-1;
                 const float directions[][3] = {
@@ -149,7 +170,7 @@ static BOOL panel(unsigned pass, unsigned phase)
                 };
                 for (unsigned i=0; i<3; ++i) a.uv[i] = directions[page][i];
             }
-            for (unsigned i=0; i<4; ++i) a.ref[i] = reference(i,sx,sy,pass,page);
+            for (unsigned i=0; i<4; ++i) a.ref[i] = reference(i,sx,sy,pass,page,pair,blend);
             if (pass == 3) {
                 // Negative control. One component differs by one binary32 step.
                 union { float f; DWORD bits; } t = {a.ref[mode-1]};
@@ -183,6 +204,7 @@ static BOOL paint(void)
     SET(SetVertexShaderConstantF,0,constants,3);
     SET(SetSamplerState,unit,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
     SET(SetSamplerState,unit,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+    SET(SetSamplerState,unit,D3DSAMP_MIPFILTER,D3DTEXF_LINEAR);
     SET(SetSamplerState,unit,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
     SET(SetSamplerState,unit,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
     SET(Clear,0,NULL,D3DCLEAR_TARGET,0xff132637,1,0);
@@ -193,7 +215,9 @@ static BOOL paint(void)
     // A step left from Home reaches the face before +Z.
     unsigned phase = ((LONG)ticks / step % 96 + 96) % 96;
     LONG bar = 344 + 64*(mode-1), dot = 40 + 8*(phase&31);
-    D3DRECT mark = {bar,236,bar+64,244}, point = {dot,236,dot+8,244};
+    // A single row would alias three phases with different faces.
+    LONG y = 228 + 8*(phase/32);
+    D3DRECT mark = {bar,236,bar+64,244}, point = {dot,y,dot+8,y+8};
     SET(Clear,1,&mark,D3DCLEAR_TARGET,channel[mode],1,0);
     SET(Clear,1,&point,D3DCLEAR_TARGET,0xffffffff,1,0);
     for (unsigned i=0; i<4; ++i) if (!panel(i, phase)) return FALSE;

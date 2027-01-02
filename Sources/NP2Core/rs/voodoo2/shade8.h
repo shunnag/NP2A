@@ -172,8 +172,17 @@ typedef enum {
     RS8_TAP_PIXEL, RS8_TAP_PIXEL_5, RS8_TAP_VERTEX, RS8_TAP_VERTEX_CUBE, RS8_TAP_VERTEX_SLICE
 } RS8TapMode;
 
-static inline RS8Color rs8_sample_at(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
-                                     RS8UV uv, unsigned level, bool linear, RS8TapMode mode)
+static inline bool rs8_vertex_weights(unsigned format, RS8TapMode mode, bool srgb)
+{
+    return (mode == RS8_TAP_VERTEX || mode == RS8_TAP_VERTEX_CUBE) &&
+           (format == RS8_8888 || format == RS8_X8888) && !srgb;
+}
+
+// Only linear, unencoded 8888 vertex textures use the incoming sum.
+// The ordinary single-level sampler starts at zero with unit weight.
+static inline RS8Color rs8_sample_level(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
+                                        RS8UV uv, unsigned level, bool linear, RS8TapMode mode,
+                                        float weight, RS8Color sum)
 {
 #pragma clang fp contract(off)
     int w = (int)(m->width >> level), h = (int)(m->height >> level);
@@ -200,18 +209,25 @@ static inline RS8Color rs8_sample_at(const uint8_t *ram, const RS8Image *m, cons
     RS8Color right = rs8_tap(p, table, m->format, pitch, step, x1, y0, border, srgb, vertex_normal);
     RS8Color bottom = rs8_tap(p, table, m->format, pitch, step, x0, y1, border, srgb, vertex_normal);
     RS8Color corner = rs8_tap(p, table, m->format, pitch, step, x1, y1, border, srgb, vertex_normal);
-    // Windows software VP sums the TEXLDL taps clockwise for a 2D
-    // texture and in row order for a cube. Two lerps round differently.
-    if (vtx && !srgb && (m->format == RS8_8888 || m->format == RS8_X8888)) {
-        RS8Color sum = top * ((1.f - sx) * (1.f - sy));
-        sum += right * (sx * (1.f - sy));
-        corner *= sx * sy;
-        bottom *= (1.f - sx) * sy;
+    // Software VP visits a 2D texture clockwise and a cube in row
+    // order. Apply the LOD weight to each tap before adding it. Rounding
+    // either level to a single colour first changes TEXLDL comparisons.
+    if (rs8_vertex_weights(m->format, mode, srgb)) {
+        sum += top * ((1.f - sx) * (1.f - sy) * weight);
+        sum += right * (sx * (1.f - sy) * weight);
+        corner *= sx * sy * weight;
+        bottom *= (1.f - sx) * sy * weight;
         return mode == RS8_TAP_VERTEX_CUBE ? (sum + bottom) + corner : (sum + corner) + bottom;
     }
     top += (right - top) * sx;
     bottom += (corner - bottom) * sx;
     return top + (bottom - top) * sy;
+}
+
+static inline RS8Color rs8_sample_at(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
+                                     RS8UV uv, unsigned level, bool linear, RS8TapMode mode)
+{
+    return rs8_sample_level(ram, m, stage, uv, level, linear, mode, 1.f, (RS8Color)0.f);
 }
 
 static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
@@ -230,6 +246,12 @@ static inline RS8Color rs8_filter_levels(const uint8_t *ram, const RS8Image *m, 
     // keeps the integer conversion in range for far larger coordinates.
     if (fabsf(uv.x) >= 2048.f) uv.x = rs8_reduce(uv.x, s->u);
     if (fabsf(uv.y) >= 2048.f) uv.y = rs8_reduce(uv.y, s->v);
+    if (p.fraction && p.linear &&
+        rs8_vertex_weights(m->format, mode, rs8_srgb_sampler(m->format, s->u, s->v))) {
+        RS8Color sum = rs8_sample_level(ram, m, s, uv, p.level, true, mode,
+                                        1.f - p.fraction, (RS8Color)0.f);
+        return rs8_sample_level(ram, m, s, uv, p.level + 1, true, mode, p.fraction, sum);
+    }
     RS8Color a = rs8_sample_at(ram, m, s, uv, p.level, p.linear, mode);
     if (!p.fraction) return a;
     return a + (rs8_sample_at(ram, m, s, uv, p.level + 1, p.linear, mode) - a) * p.fraction;

@@ -1267,7 +1267,8 @@ with TemporaryDirectory() as folder:
                     assert calls == count
     # Even internally consistent counters are too short with a lost Reset.
     for renderer in ("cpu", "metal"):
-        for ends in (16, 17, 18):
+        for ends in (16, 17, 18, 112, 113, 114):
+            minimum = 113 if ends >= 112 else 17
             faces = 8192 * ends
             batches, metal, direct = (ends, faces, 0) if renderer == "metal" else (0, 0, faces)
             stream = (f"RS8 ends={ends} draws={128*ends} batches={batches} metal={metal} "
@@ -1277,11 +1278,11 @@ with TemporaryDirectory() as folder:
                            stream.replace("replays=0", "replays=1"), stream.replace("replayed=0", "replayed=1")):
                 (path / "log").write_text(broken)
                 try:
-                    app["check_raster"](path, 0, renderer, d3d9=True, taps=True)
+                    app["check_raster"](path, 0, renderer, d3d9=True, taps=True, taps_all=minimum == 113)
                 except SystemExit as error:
-                    assert (ends < 17 or broken != stream) and "Incomplete Taps" in str(error), error
+                    assert (ends < minimum or broken != stream) and "Incomplete Taps" in str(error), error
                 else:
-                    assert ends >= 17 and broken == stream
+                    assert ends >= minimum and broken == stream
     base_log = "RS8 ends=24 draws=48 batches=24 metal=96 direct=0 replays=0 replayed=0 refused=0\n"
     depth = "RS8 ends=42 draws=60 batches=36 metal=120 direct=0 replays=0 replayed=0 refused=0\n"
     for stream in (depth.replace("ends=42", "ends=41"), depth.replace("draws=60", "draws=59"),
@@ -2738,21 +2739,28 @@ with TemporaryDirectory() as folder:
         assert bad.returncode == 2 and (b"--cpus:" in bad.stderr or
                                         b"CPU and memory options" in bad.stderr), bad.stderr
     for sw in (False, True):
-        for mode, minimum in (("tide", 4200), ("relief", 4200), ("taps", 5280)):
+        for mode, minimum in (("tide", 4200), ("relief", 4200), ("taps", 5280), ("taps-all", 22560)):
             probe = [*window_args, "--rsdx9-fd", "13000", "--llvm-mingw", folder,
                      f"--rsdx9-{mode}", *(["--rsdx9-sw"] if sw else [])]
+            full = mode == "taps-all"
+            if full:
+                mode = "taps"
             demo = app["options"]([*probe, "--frames", str(13000 + minimum)])
             bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000",
                                   *probe, "--frames", str(13000 + minimum - 1)], capture_output=True)
             assert bad.returncode == 2 and f"allow at least {minimum} frames".encode() in bad.stderr
             assert demo.rsdx9_sw == sw and demo.rsdx9_mode == mode
-            schedule = list(app["demo_frames"](demo.frames, taps=mode == "taps"))
-            assert len(schedule) == (17 if mode == "taps" else 11) and schedule[-1] == demo.frames
+            schedule = list(app["demo_frames"](demo.frames, taps=mode == "taps", taps_all=full))
+            assert len(schedule) == (113 if full else 17 if mode == "taps" else 11) and schedule[-1] == demo.frames
             assert schedule[0] == 15400
             assert app["captures_at"](demo) == schedule[:-1]
-            keys = app["demo_keys"](13000, demo.frames, sw, mode)
+            keys = app["demo_keys"](13000, demo.frames, sw, mode, taps_all=full)
             assert keys.startswith(app["launch"](13000, "a", mode+".exe /still"+("sw" if sw else "")))
-            assert keys.endswith(f"{schedule[-2]+30}:left+5")
+            key = "right" if full else "left"
+            assert keys.endswith(f"{schedule[-2]+30}:{key}+5")
+            if full:
+                assert keys.count(":right+5") == 103
+                assert app["tap_steps"](True)[-96:] == tuple(("right", 0, i % 96) for i in range(1, 97))
     iq = log.parent / "iq"
     assert app["options"]([*base_args, "--quality-images", str(iq)]).quality_images == iq
     for renderer in ("cpu", "metal"):
@@ -3828,9 +3836,9 @@ def check_taps():
         fill(x, y, 256, 192, (0,255,0))
     fill(536,409,256,192,(0,0,255))
     fill(728,389,64,8,(255,255,255))
-    fill(240,389,8,8,(255,255,255))
+    fill(240,381,8,8,(255,255,255))
     check(rows, 3, 1)
-    for x, y in ((232,185), (791,376), (378,532), (791,600), (728,389), (240,396)):
+    for x, y in ((232,185), (791,376), (378,532), (791,600), (728,389), (240,388), (240,389), (240,397)):
         for component in range(3):
             i = x*3 + component
             rows[y][i] ^= 1
@@ -3841,12 +3849,16 @@ def check_taps():
             else:
                 raise AssertionError(f"Bad Taps pixel accepted at {x},{y}")
             rows[y][i] ^= 1
-    for control in ((0,1), (3,0)):
+    for control in ((0,1), (3,0), (3,33), (3,65), (3,96)):
         try:
             check(rows, *control)
         except SystemExit:
             continue
         raise AssertionError("Stale Taps frame accepted")
+    for phase in range(96):
+        fill(232,381,256,24,(55,38,19))
+        fill(232 + 8*(phase%32),381 + 8*(phase//32),8,8,(255,255,255))
+        check(rows, 3, phase)
 
 
 check_taps()
