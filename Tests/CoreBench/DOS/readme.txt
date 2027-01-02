@@ -1,4 +1,4 @@
-N98 10  PC-9800 DOS 検証プログラム
+N98 11  PC-9800 DOS 検証プログラム
 Copyright (c) 2027 shunnag  MIT License
 
 実行例
@@ -40,6 +40,8 @@ N98 自体は既定ではファイルを書きません。DOS や ROM は含み�
       /E では TDW、RMW、EGC も続きます。各 128 ワードを 256 回。
       base は計時の負担。設定・解除を除く合計時間から引いていません。
       check はこの順のビット (0-7)、restore は復元後の不一致。正常は 00。
+      第 11 版で RAM 計時が 000100h などのときの N/A 誤表示を修正。
+      第 10 版で N/A が出た場合はこの版で測り直してください。
   /G  640 x 400 ドットの標準プレーン画面に切り替えます。画面外の
       青プレーン 8 バイトで GDC を検査します。画面モードと一部の
       描画設定は元に戻りません。テキスト DOS から実行してください。
@@ -126,7 +128,9 @@ VR shows empty, RAM copy, RAM to blue, blue copy and blue fill.
 With /E it also reports TDW, RMW and EGC. Each transfer uses 256
 blocks of 128 words. Raw times exclude setup and include overhead.
 check bits 0-7 follow that order. restore flags failed restoration.
-Both should be 00. N98 10 checks overlap on two ARTIC word ports.
+Both should be 00. N98 checks overlap on two ARTIC word ports.
+N98 11 fixes spurious N/A for RAM totals such as 000100h.
+If N98 10 reported N/A, repeat the measurement with this version.
 /E (version 8) requires the same hardware and initial state as /C.
 It checks aligned CPU transfers and EGC prefetch without running /G.
 It restores 32 off-screen bytes per plane, leaves the charger off
