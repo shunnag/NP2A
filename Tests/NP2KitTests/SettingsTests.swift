@@ -74,9 +74,9 @@ extension BootTests {
             #expect(Set(keys).count == keys.count)
             if kind == .pc9821 {
                 let new = ["USE_BIOS", "BIOSIOEM", "MODELNUM", "cpu_fxcx", "USEPEGCP", "USECDECC", "CDDTSKIP",
-                           "GDCWOVRG", "KEY_MODE", "XSHIFT", "PCI_ROM", "FONT_ROM", "GPIB_ROM", "SND_ROM", "SCSI_ROM"]
+                           "GDCWOVRG", "VSIRQEND", "KEY_MODE", "XSHIFT", "PCI_ROM", "FONT_ROM", "GPIB_ROM", "SND_ROM", "SCSI_ROM"]
                 #expect(Set(new).isSubset(of: keys))
-                #expect(keys.count == 169 - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
+                #expect(keys.count == 170 - (catalog.hasFeature(.soundBlaster16) ? 0 : 4)
                         - (catalog.hasFeature(.fmgen) ? 0 : 1) - (catalog.hasFeature(.midi) ? 0 : 5))
             }
             #expect(!keys.contains("CD_ASYNC"))
@@ -144,6 +144,7 @@ extension BootTests {
                 #expect(defaults["IDE2TYPE"] == (kind == .pc9821 ? "2" : nil))
                 #expect(defaults["SYSIOMSK"] == (kind == .pc9821 ? "00d1" : "ff00"))
                 #expect(defaults["USEPEGCP"] == "true")
+                #expect(defaults["VSIRQEND"] == "false")
                 #expect(defaults["SampleHz"] == "44100")
                 #expect(defaults["pc_model"] == "VX")
 
@@ -283,7 +284,7 @@ extension BootTests {
         @Test(arguments: CoreKind.allCases) func applyTiming(kind: CoreKind) throws {
             let catalog = CoreCatalog(kind)
             let live = ["volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "BEEP_vol", "SND14vol",
-                        "LCD_MODE", "BG_COLOR", "FG_COLOR", "skipline", "skplight", "uPD72020", "GDCWOVRG",
+                        "LCD_MODE", "BG_COLOR", "FG_COLOR", "skipline", "skplight", "uPD72020", "GDCWOVRG", "VSIRQEND",
                         "KEY_MODE", "XSHIFT", "DispSync", "Real_Pal", "RPal_tim", "btnRAPID", "btn_MODE",
                         "MS_RAPID", "SLOWMOUS", "calendar", "DAVOLUME", "CONSTTSC", "VRAMwait", "NBEEPOFS",
                         "keyrepeat_enable", "keyrepeat_delay", "keyrepeat_interval", "ANLG_JOY", "USECDECC",
@@ -719,8 +720,8 @@ extension BootTests {
             for feature in CoreFeature.allCases {
                 #expect(EmulatorCore.hasFeature(feature, kind: .pc9801) == EmulatorCore.hasFeature(feature, kind: .pc9821))
             }
-            #expect(keys21.count == 169 - optional)
-            #expect(keys98.count == 150 - optional)
+            #expect(keys21.count == 170 - optional)
+            #expect(keys98.count == 151 - optional)
             #expect(Self.absentInPC9801.isSubset(of: keys21))
             #expect(keys98 == keys21.filter { !Self.absentInPC9801.contains($0) })
             for key in keys21 {

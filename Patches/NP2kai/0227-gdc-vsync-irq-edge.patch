@@ -1,0 +1,60 @@
+Subject: pccore: allow IRQ2 on the trailing edge of the GDC sync pulse
+Upstream-Status: not reported
+
+What: After 0163, a port can define GDC_IRQ_AT_END to select the
+falling transition of status bit 5. Default to its rising edge.
+Latch the choice once per pulse in an unused master byte. Keep
+the event IDs, pulse width, display schedule and _GDC layout.
+
+Why: The PC-98 VSIRRCHK survey found the trailing edge on the
+Xa10/C and Xe10/4 and /C4, and the leading edge on the Xa10/K
+and BX2. This is not a distinction between GDC chip types.
+https://simk98.github.io/np21w/docs/vsync.html
+
+Check: Run the same VSIRRCHK.COM on both settings. Compare the
+IRQ2 request with both status transitions. Test rearming and
+restoring a state inside a pulse separately in the core.
+
+--- a/pccore.c
++++ b/pccore.c
+@@ -1664,12 +1664,26 @@
+   (void)item;
+ }
+ 
++/* PC-98 boards differ in which transition of status bit 5 requests
++ * IRQ2. Sample once so a live preference change cannot lose or repeat
++ * a request. The reserved byte follows the master into a saved state. */
++#ifndef GDC_IRQ_AT_END
++#define GDC_IRQ_AT_END 0
++#endif
++
++static void gdc_request_irq(void) {
++  if (gdc.vsyncint) {
++    gdc.vsyncint = 0;
++    pic_setirq(2);
++  }
++}
++
+ static void gdc_start_pulse(void) {
+   GDC_PHASE = GDC_PULSE;
+   gdc.vsync = 0x20;
+-  if (gdc.vsyncint) {
+-    gdc.vsyncint = 0;
+-    pic_setirq(2);
++  gdc.m.reserved = !!GDC_IRQ_AT_END;
++  if (!gdc.m.reserved) {
++    gdc_request_irq();
+   }
+   nevent_set(NEVENT_FLAMES, LOADINTELDWORD(GDC_WIDTH), screenvsync, NEVENT_RELATIVE);
+ }
+@@ -1686,6 +1700,10 @@
+   if (GDC_PHASE == GDC_PULSE) {
+     gdc.vsync = 0;
+     GDC_PHASE = GDC_BACK;
++    if (gdc.m.reserved) {
++      gdc.m.reserved = 0;
++      gdc_request_irq();
++    }
+     nevent_set(NEVENT_FLAMES, LOADINTELDWORD(GDC_TRAIL), screendisp, NEVENT_RELATIVE);
+     return;
+   }

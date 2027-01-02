@@ -108,6 +108,7 @@ NP2kai が同じ修正を取り込んだら、重複する差分だけを外せ�
 | [0223](0223-gdc-text-output-mix.patch) | rev108β8 | 文字面の停止・再開・初期化とグラフィックの合成方法 | `vram/palettes.c` `pccore.c` | `test-core-devices` |
 | [0224](0224-i286-shift-results.patch) | rev108β8 | 286 と V30 のシフト回数、1 周後のキャリーと最終ビットの OF。V30 専用テーブルが使われる構成も区別 | `i286c/i286c_sf.mcr` `i286c/v30patch.c` `i286c/i286c_mn.c` | `test-core-vectors` |
 | [0225](0225-i286-shift-cycles.patch) | rev108β8 | C0、C1、D2、D3 の実行時間に加える回数。V30 も共通経路を使う場合に注意 | `i286c/v30patch.c` `i286c/i286c_sf.mcr` | `test-core-devices` |
+| [0227](0227-gdc-vsync-irq-edge.patch) | rev108β8 | `GDC_VSYNC_IRQ_ON_FALL` と実行中の切り替え。再許可とパルス内での復元を含める | `io/gdc.h` `io/gdc.c` | `test-core-devices` |
 
 β6 の変更は β8 のソースと照合しました。今回比較した `np21w-src-rev108-scanlines-v2.zip` の SHA-256 は
 β7 が `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482`、
@@ -166,6 +167,7 @@ Scripts/review-np21w --simulate 0151
 Scripts/review-np21w --simulate 0156
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156
 Scripts/review-np21w --simulate 0166 0167 0168 0169 0170 0171
+Scripts/review-np21w --simulate 0163 0227
 Scripts/review-np21w --simulate 0224 0225
 Scripts/review-np21w --simulate 0025 0151 0153 0154 0155 0156 0166 0167 0168 0169 0170 0171 0172 0173 0174 0175 0176 0177
 Scripts/review-np21w --simulate 0117 0142 0144 0157 0158 0159 0160 0161 0162 0163 0164 0165 0193 0194 0195 0196 0197 0198 0199 0200 0201 0208 0209 0210 0211 0212 0213 0214 0215 0216 0217 0218 0219 0220 0221 0222 0223
@@ -214,6 +216,13 @@ Scripts/review-np21w "$candidate" --without 0117 0142
 全パッチの対象と表の追加ファイルを改行ごと比べます。別の有用な変更でも差が出ます。
 不一致の場合は該当ファイルを確認し、適用に失敗したら依存する差分を分け直します。
 一致しても別ファイルや実行時の同等性は保証しません。サブモジュールや作業ツリーは書き換えません。
+
+0163 を外すときは、[0227](0227-gdc-vsync-irq-edge.md) が使う同期の開始と終了の処理を新しい実装に合わせます。
+[実機調査](https://simk98.github.io/np21w/docs/vsync.html)の両方の位置に対応するため、
+rev108β8 の `pccore.c` は `GDC_VSYNC_IRQ_ON_FALL` で `screenvsyncrise` と
+`screenvsyncfall` のどちらが IRQ2 を出すかをビルド時に決めます。標準は前者です。
+NP2A の `VSIRQEND` は実行中に変更できるため、取り込み時はその分岐をパルスごとの判定に置き換えます。
+両方の経路で IRQ2 を要求しないよう、同期中に 64h で再許可した場合も確認します。
 
 最後に別の統合作業ツリーで重複だけを外し、残す機能の差分を作り直します。
 [廃止手順](README.md#上流更新と廃止) に従い、番号を再利用せず、取り込み先のコミットと試験結果を記録します。

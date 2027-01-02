@@ -115,6 +115,10 @@ static const UINT32 s_samplerates[] = {11025, 22050, 44100, 48000, 88200, 96000}
 static const UINT32 s_dma013[] = {0, 1, 3};
 static const UINT32 s_dma03[] = {0, 3};
 
+/* The IRQ2 edge is a property of the board, independent of uPD72020. */
+UINT8 np2a_vsync_irq_end;
+static UINT8 s_default_irq_end;
+
 /* Per core, like the INI section. These preferences select files,
    not the corresponding boards or memory switches. */
 UINT8 np2a_external_rom[NP2A_ROM_COUNT];
@@ -322,6 +326,7 @@ static const INITBL s_items[] = {
 	U8("Real_Pal", INITYPE_BOOL, np2cfg.RASTER, 0, LIVE),
 	U8("RPal_tim", INITYPE_UINT8 | INIFLAG_MAX, np2cfg.realpal, 64, LIVE, RANGE(0, 64)),
 	U8("uPD72020", INITYPE_BOOL, np2cfg.uPD72020, 0, LIVE, HOOK(GRAPHICS)),
+	U8("VSIRQEND", INITYPE_BOOL, np2a_vsync_irq_end, 0, LIVE),
 	U8("GRCG_EGC", INITYPE_UINT8 | INIFLAG_AND, np2cfg.grcg, 3, RESET, RANGE(0, 3), FLAGS(PC9801_ONLY)),
 	U8("color16b", INITYPE_BOOL, np2cfg.color16, 0, RESET, FLAGS(PC9801_ONLY)),
 	U8("USEPEGCP", INITYPE_BOOL, np2cfg.usepegcplane, 0, RESET, FLAGS(PC9821_ONLY)),
@@ -1280,6 +1285,7 @@ void np2a_ini_setdefault(void)
 {
 	pthread_mutex_lock(&s_defaults_lock);
 	apply_and_snapshot_defaults();
+	np2a_vsync_irq_end = s_default_irq_end;
 	memcpy(np2a_external_rom, s_default_rom, sizeof(np2a_external_rom));
 	pthread_mutex_unlock(&s_defaults_lock);
 }
@@ -1310,6 +1316,10 @@ static BRESULT default_item(const INITBL *p, INITBL *out)
 			out->value = &s_default_rom[i];
 			return SUCCESS;
 		}
+	}
+	if (p->value == &np2a_vsync_irq_end) {
+		out->value = &s_default_irq_end;
+		return SUCCESS;
 	}
 	if (p->value == (void *)&np2a_sample_rate_setting) {
 		out->value = &s_default_rate;
