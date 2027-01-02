@@ -6,7 +6,8 @@ blank when a 72020 asks for VH. Round once at the visible boundary;
 carry the line fraction when sampling the two status ports. Keep
 legacy integer raster clocks for drawing. Handle a zero raster and
 old saves with no fractional timing. Decode zero 72020 vertical
-parameters as the full counter range.
+parameters as the full counter range. Label SYNC P5 correctly
+as HBP. This has no effect on the sum used for horizontal blank.
 
 Why: 80 active characters out of 106 used to assert blank for about
 75% of each line. Dropping partial clocks on every visible line also
@@ -16,6 +17,9 @@ Data Book (1989), pp. 3-15 and 3-21, status register and SYNC.
 Check: Sweep whole frames and read before and after both edges at
 15, 24 and 31 kHz; check VH separately per controller. On the built-in
 24 kHz mode, N98 SCAN should find H around 26/106 and V around 8/440.
+Also check the 7/8/25 vertical intervals separately. See the
+7220AD scope traces at https://diarywind.com/blog/e/nec-7220-sync-format.html
+for porch lengths. These do not measure IRQ2 or the two status ports.
 
 --- a/io/gdc_sub.h
 +++ b/io/gdc_sub.h
@@ -38,9 +42,10 @@ Check: Sweep whole frames and read before and after both edges at
  	hfbs = tmp & 0x1f;									// HS
  	hfbs += tmp >> 10;									// HFP
 -	vfbs = (tmp >> 5) & 0x1f;							// VS
-+	vfbs = GDC_VLINES((tmp >> 5) & 0x1f, 32);							// VS
- 	hfbs += gdc.m.para[GDC_SYNC + 4] & 0x3f;			// HFP
+-	hfbs += gdc.m.para[GDC_SYNC + 4] & 0x3f;			// HFP
 -	vfbs += gdc.m.para[GDC_SYNC + 5] & 0x3f;			// VFP
++	vfbs = GDC_VLINES((tmp >> 5) & 0x1f, 32);							// VS
++	hfbs += gdc.m.para[GDC_SYNC + 4] & 0x3f;			// HBP
 +	vfbs += GDC_VLINES(gdc.m.para[GDC_SYNC + 5] & 0x3f, 64);			// VFP
  	tmp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6);
  	lf = ((tmp - 1) & 0x3ff) + 1;

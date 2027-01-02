@@ -326,6 +326,10 @@ static int check_raster(const char *state)
         { {0x10,0x4e,0x4b,0x0c,0x03,0x06,0xe0,0x95}, 100,480, 6,2,37 },
         { {0x10,0x4e,0x07,0x24,0x07,0x00,0x90,0x01}, 106,400,64,32,64 }
     };
+    /* Measured 7220AD setup, also found in a PC-9801F ROM.
+     * https://diarywind.com/blog/e/nec-7220-sync-format.html
+     * The status ports expose all 10+8+8 blank characters together. */
+    GDC_TEST(!memcmp(defsyncm24, modes[1].sync, 8));
     const unsigned speeds[] = {1, 8, 96};
     const unsigned multiple = pccore.multiple;
     const unsigned chip = np2cfg.uPD72020;
@@ -337,9 +341,11 @@ static int check_raster(const char *state)
     np2cfg.DISPSYNC = 0;
     pcstat.drawframe = 0;
     for (unsigned mode = 0; mode < NELEMENTS(modes); mode++)
+    /* Only the 72020 interprets the last row's zeroes as full counts. */
+    for (unsigned advanced = mode == 4; advanced < 2; advanced++)
     for (unsigned speed = 0; speed < NELEMENTS(speeds); speed++) {
         pccore.multiple = speeds[speed];
-        np2cfg.uPD72020 = mode == 4;
+        np2cfg.uPD72020 = advanced;
         GDC_PHASE = GDC_ACTIVE;
         gdc.vsync = 0;
         gdc.vsyncint = speed != 2;
@@ -354,6 +360,13 @@ static int check_raster(const char *state)
         unsigned lines = modes[mode].visible + modes[mode].front + modes[mode].pulse + modes[mode].back;
         unsigned frame = gdc.dispclock + gdc.vsyncclock;
         unsigned t = 0, high = 0, vertical = 0;
+        const unsigned boundary[] = {0, modes[mode].visible, modes[mode].visible + modes[mode].front,
+                                     lines - modes[mode].back};
+        if (mode == 1) {
+            /* 21.0526 MHz / 8 / 106, 440 lines. vclock is in tenths of a Hz. */
+            GDC_TEST(gdc.hclock == 24826 && gdc.vclock == 564);
+            GDC_TEST(LOADINTELDWORD(GDC_HBLANK) == (UINT64)frame * 26 / 106);
+        }
         GDC_TEST(LOADINTELWORD(GDC_LINES) == lines);
         GDC_TEST(frame && gdc.rasterclock == frame / lines);
         GDC_TEST(gdc.dispclock == ((UINT64)frame * modes[mode].visible + lines - 1) / lines);
@@ -363,6 +376,10 @@ static int check_raster(const char *state)
         nevent_set(NEVENT_FLAMES, gdc.dispclock, screenvsync, NEVENT_ABSOLUTE);
         for (unsigned phase = 0; phase < 4; phase++) {
             GDC_TEST(GDC_PHASE == phase);
+            /* A pulse of the correct width can still be in the wrong
+             * place. Check every leading edge to within one CPU clock. */
+            SINT64 error = (SINT64)t * lines - (SINT64)frame * boundary[phase];
+            GDC_TEST(error > -(SINT64)lines && error < (SINT64)lines);
             GDC_TEST(!!(pic.pi[0].irr & PIC_CRTV) == (phase >= GDC_PULSE && speed != 2));
             if (phase != GDC_ACTIVE) {
                 GDC_TEST(MEMWAIT_TRAM == 2 && MEMWAIT_VRAM == 4 && MEMWAIT_GRCG == 6);
