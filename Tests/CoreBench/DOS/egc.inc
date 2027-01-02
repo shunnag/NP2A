@@ -53,7 +53,7 @@ egc_transfer:
 	ret
 
 /* /E and /B use the same off-screen window. For /B the first
- * word is nonzero to expose unintended reads. Five zero words
+ * word is nonzero to expose unintended reads. Five or six zero words
  * after it record the transfer boundary. */
 egc_prepare:
 	cld
