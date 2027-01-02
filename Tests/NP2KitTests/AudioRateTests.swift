@@ -85,7 +85,15 @@ extension BootTests {
             #expect(EmulatorCore.audioAvailable == 512)
             #expect(NP2AAudioRenderGetStats().droppedFrames == skipped)
             NP2AAudioRenderSetLatencyLimit(511, 384)
+            var trims = AudioDropTrace()
+            func observe(_ tick: UInt64) {
+                let stats = NP2AAudioRenderGetStats()
+                trims.record(frame: tick, end: tick*10, rendered: stats.renderedFrames,
+                             dropped: stats.droppedFrames, queued: EmulatorCore.audioAvailable, target: 384)
+            }
+            observe(1)
             try render()
+            observe(2)
             #expect(EmulatorCore.audioAvailable == 128)
             #expect(NP2AAudioRenderGetStats().droppedFrames == skipped + 128)
             #expect(NP2AAudioRenderGetStats().underruns == 0)
@@ -96,6 +104,11 @@ extension BootTests {
             let starved = NP2AAudioRenderGetStats()
             #expect(starved.underruns == 2 && starved.underrunFrames == 384)
             #expect(starved.droppedFrames == skipped + 128)
+            observe(3)
+            #expect(trims.events.count == 1)
+            let trim = try #require(trims.events.first)
+            #expect(trim.dropped == 128 && trim.previousQueued == 512 && trim.queued == 128)
+            #expect(trim.frame == 2 && trim.unchanged == 0)
 
             // Neither intentional silence nor priming after a speed change
             // is missing audio, even though the earlier stream was playing.
