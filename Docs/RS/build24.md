@@ -22,7 +22,7 @@
 
 ### 同期と割り込みの設定
 
-[共通部分 550ddf25](https://github.com/shunnag/NP2A/commit/550ddf2538e2c78a102cfcbd8bc21d35f2bb2fc2) はビルド24の依存を維持し、[main の 270b2ce1](https://github.com/shunnag/NP2A/commit/270b2ce1d1deacf102b2322d5f8f02de20703f2f) までの同期処理を含みます。
+[共通部分 097d9891](https://github.com/shunnag/NP2A/commit/097d9891d5218e7cc5b5b5aeaf5b966033dfbf2e) はビルド24の依存を維持し、[同期処理](https://github.com/shunnag/NP2A/commit/270b2ce1d1deacf102b2322d5f8f02de20703f2f) と[両コアのシンボル一覧](https://github.com/shunnag/NP2A/commit/c9689ddc5425325b0e864cf57e77b93a9a38483e) を含みます。
 
 - [IRQ2 の位置](../ja/display-evidence.md#同期終了時に-irq2-を要求する)を「画面」で選べます。標準は同期開始時です。終了時を選んでも Voodoo2 の画面切り替えは同期開始時のままです。
 - RS を有効にして FreeDOS(98) 上で VSIRRCHK を実行すると、同期開始と終了の各 156 条件で main と同じ結果になりました。同期終了時を選んだ IA-32 の 2 倍速の 4 条件では、PIC の要求を検出したループが同期終了より 1 回早い点も共通です。
