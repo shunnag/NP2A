@@ -1,6 +1,7 @@
 /* Compare an unhooked 32-bit DIB with the visible desktop in Windows 2000.
  * The default reproduces the original 768-ellipse run. Build with
- * ELLIPSE_TRANSFORMS for the RSOVAL winding and reflected-axis cases.
+ * ELLIPSE_TRANSFORMS for winding and reflected axes, or ELLIPSE_MIXES
+ * for solid and hollow ellipses in all sixteen ROP2 modes.
  * Copyright (c) 2027 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -39,6 +40,72 @@ static void release(Image image)
         fail(3);
 }
 
+#if defined(ELLIPSE_TRANSFORMS) && defined(ELLIPSE_MIXES)
+#error Select one ellipse test at a time
+#endif
+
+#ifdef ELLIPSE_MIXES
+enum { variants = 6, repeats = 2*variants, overview = 16*repeats,
+       stages = overview+1, calls = overview*8*(1+2+2+3) + 16*8 };
+_Static_assert(overview/repeats < 32, "one failure bit per mode plus the overview");
+
+static void shape(HDC dc, int x, int y, int w, int h)
+{
+    if (!Ellipse(dc,x,y,x+w,y+h)) fail(0xf41);
+}
+
+static void paint(HDC dc, unsigned stage)
+{
+    static const int sizes[8][2] = {
+        {22,6}, {21,21}, {22,22}, {3,24}, {24,3}, {15,18}, {23,10}, {9,23}
+    };
+    int saved = SaveDC(dc);
+    unsigned v = stage%variants, filled = (stage/variants)&1;
+    unsigned colour = v==4 ? 0 : v==5 ? 0xffffff : 0xf76d23;
+    HBRUSH ground = CreateSolidBrush(0x8124ab);
+    HBRUSH brush = CreateSolidBrush(colour);
+    HPEN pen = CreatePen(PS_SOLID,1,colour);
+    HGDIOBJ hollow = GetStockObject(NULL_BRUSH), none = GetStockObject(NULL_PEN);
+    if (!saved || !ground || !brush || !pen || !hollow || !none ||
+        !SelectObject(dc,ground) || !PatBlt(dc,0,0,width,height,PATCOPY)) fail(0xf42);
+    if (stage == overview) {
+        // Each pair shows the same mix on the contour and on the solid.
+        for (int i=0; i<16; ++i) {
+            if (!SetROP2(dc,i+1)) fail(0xf43);
+            for (int j=0; j<8; ++j) {
+                if (!SelectObject(dc,j&1 ? brush : hollow) || !SelectObject(dc,j&1 ? none : pen))
+                    fail(0xf44);
+                shape(dc,5+j*28,4+i*8,22,6);
+            }
+        }
+    } else {
+        if (!SelectObject(dc,filled ? brush : hollow) || !SelectObject(dc,filled ? none : pen) ||
+            !SetROP2(dc,1+stage/repeats)) fail(0xf45);
+        if (v==1 && !IntersectClipRect(dc,14,10,212,121)) fail(0xf46);
+        if (v==2 && (ExcludeClipRect(dc,29,12,103,92)!=3 ||
+                     ExcludeClipRect(dc,141,40,207,111)!=3)) fail(0xf47);
+        if (v==3 && !SetArcDirection(dc,AD_CLOCKWISE)) fail(0xf48);
+        if (v>=4) {
+            static const XFORM mirror[2] = {
+                {-1,0,0,1,width-1,0}, {1,0,0,-1,0,height-1}
+            };
+            if (!SetGraphicsMode(dc,GM_ADVANCED) || !SetWorldTransform(dc,&mirror[v-4])) fail(0xf49);
+        }
+        for (int i=0; i<8; ++i) {
+            int x=5+i*28, w=sizes[i][0], h=sizes[i][1];
+            if (v>=4) { --w; --h; } // GM_ADVANCED includes both edges.
+            // Single, translated overlap, exact retrace twice, then three times.
+            shape(dc,x,4,w,h);
+            shape(dc,x,38,w,h);
+            shape(dc,x+2,41,w,h);
+            for (int n=0; n<2; ++n) shape(dc,x,72,w,h);
+            for (int n=0; n<3; ++n) shape(dc,x,106,w,h);
+        }
+    }
+    if (!RestoreDC(dc,saved) || !GdiFlush() || !DeleteObject(ground) ||
+        !DeleteObject(pen) || !DeleteObject(brush)) fail(0xf4a);
+}
+#else
 #ifdef ELLIPSE_TRANSFORMS
 enum { groups = 16, repeats = 24 };
 #else
@@ -97,6 +164,7 @@ static void paint(HDC dc, unsigned stage)
     if (!RestoreDC(dc,saved) || !GdiFlush() || !DeleteObject(pen) ||
         (!hollow && !DeleteObject(brush))) fail(0xd05);
 }
+#endif
 
 void start(void)
 {

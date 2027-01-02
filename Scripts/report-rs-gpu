@@ -893,6 +893,10 @@ def main():
             print(json.dumps(result, indent=2))
             return int(bool(result["refused"] or result["replays"]))
         result = suite_2001(data, modes, args.selected_2001) if scenes else summary(data)
+        if args.core_range:
+            # Different requests may select the same surrounding flips.
+            # Keep the original bounds so a later comparison can tell.
+            result["requested_core_range"] = args.core_range
         if ((args.first is not None and args.first != result["first"]) or
                 (args.last is not None and args.last != result["last"])):
             raise ValueError("requested range was not recorded in full")

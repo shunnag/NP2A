@@ -662,6 +662,12 @@ with TemporaryDirectory() as tmp:
     measure = [sys.executable, str(script), str(plain), "--core-range", "101"]
     interval = json.loads(subprocess.check_output([*measure, "119"]))
     assert interval["max_core_gap"] == 17 and (interval["first"], interval["last"]) == (1, 3)
+    assert interval.pop("requested_core_range") == [101, 119]
+    assert (interval["core_first"], interval["core_last"]) == (100, 120)
+    exact = json.loads(subprocess.check_output([*measure[:-1], "100", "120"]))
+    assert exact.pop("requested_core_range") == [100, 120] and exact == interval
+    frames = json.loads(subprocess.check_output([*measure[:-2], "--first", "1", "--last", "3"]))
+    assert frames == interval
     for extra in (["130"], ["119", "--first", "1"], ["119", "--suite-2001"]):
         rejected = subprocess.run([*measure, *extra], capture_output=True)
         assert rejected.returncode == 2 and not rejected.stdout

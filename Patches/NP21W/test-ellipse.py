@@ -26,6 +26,11 @@ def extract(root, archive, patched):
 
     # Use the real clip walker, solid row stores and ellipse dispatch.
     # The test supplies already decoded brush and clipping records.
+    def routine(suffix):
+        name = "npdisp_w2k_output" + suffix + "("
+        start = output.rindex("\nstatic ", 0, output.index(name)) + 1
+        return output[start:output.index("\n}", start)+2]
+
     span = output.index("static void npdisp_w2k_outputSpan(")
     first = output.index("#ifndef NPDISP_W2K_ENABLE_HOST_ELLIPSE" if patched else
                          "static UINT64 npdisp_w2k_outputSolidSpanFast(")
@@ -37,7 +42,8 @@ def extract(root, archive, patched):
     return "\n".join([
         *(s for s in header.splitlines() if s.startswith(("#define NPDISP_W2K_OUTPUT_",
                                                           "#define NPDISP_W2K_HOSTCALL_"))),
-        *(s for s in output.splitlines() if s.startswith("#define NPDISP_W2K_R2_COPYPEN")),
+        *(s for s in output.splitlines() if s.startswith("#define NPDISP_W2K_R2_")),
+        *(routine(name) for name in ("PixelMask", "EvalRop2", "ReadPixel", "WritePixel", "SpanRaw")),
         record("RECT"), record("RECTFX"), record("HOSTCALL_OUTPUT_REQUEST"),
         "[[maybe_unused]] " + output[span:output.index("\n}", span)+2], output[first:last],
         "static UINT32 dispatch(const NPDISP_W2K_HOSTCALL_OUTPUT_REQUEST &request,",

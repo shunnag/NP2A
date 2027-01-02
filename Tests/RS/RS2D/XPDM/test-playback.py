@@ -279,19 +279,23 @@ def check_gdi(probe, tag, calls, checks):
     for y in range(h):
         for x in range(w):
             color = (x+1)*599+y*1537
-            if probe == "bmix":
+            if probe in ("bmix", "omix"):
                 color = 0xab2481
-                k = (y-4)//8
-                if 0 <= k < 16:
-                    for j in range(8):
-                        l, t = 5+28*j, 4+8*k
-                        if not (l <= x <= l+21 and t <= y <= t+5):
-                            continue
-                        if x in (l, l+21) or y in (t, t+5):
-                            for bit in range(24):
-                                slot = ((0x236df7 >> bit & 1) << 1) | (color >> bit & 1)
-                                if (k >> slot ^ color >> bit) & 1:
-                                    color ^= 1 << bit
+                k, dy = divmod(y-4, 8)
+                j, dx = divmod(x-5, 28)
+                if 0 <= k < 16 and 0 <= j < 8 and dx < 22 and dy < 6:
+                    if probe == "bmix":
+                        draw = dx in (0, 21) or dy in (0, 5)
+                    else:
+                        # Read the two DIB shapes from left (bit 0) to right.
+                        mask = ((0x01ffe0, 0x1e001e, 0x200001, 0x200001, 0x1e001e, 0x01ffe0),
+                                (0x007fc0, 0x0ffffe, 0x1fffff, 0x0ffffe, 0x007fc0, 0))
+                        draw = (mask[j & 1][dy] >> dx) & 1
+                    if draw:
+                        for bit in range(24):
+                            slot = ((0x236df7 >> bit & 1) << 1) | (color >> bit & 1)
+                            if (k >> slot ^ color >> bit) & 1:
+                                color ^= 1 << bit
             if probe == "lmix":
                 color = 0xab2481
                 if y < 128 and y%8 == 6:
@@ -385,11 +389,14 @@ def check_gdi(probe, tag, calls, checks):
         else:
             raise AssertionError("accepted an incorrect final DIB image")
         rows[16+h-1][(16+w-1)*3] ^= 1
-    if probe in ("lmix", "bmix"):
+    if probe in ("lmix", "bmix", "omix"):
         body = [row[16*3:] for row in rows[16:16+h]]
         tests = ((5, 6), (25, 6), (33, 14), (53, 14), (75, 54), (221, 126))
         if probe == "bmix":
             tests = ((4, 4), (5, 4), (6, 5), (26, 9), (33, 12), (222, 129))
+        if probe == "omix":
+            tests = ((4, 4), (10, 4), (5, 7), (38, 4), (39, 4), (47, 4),
+                     (48, 4), (53, 6), (54, 6), (44, 9), (5, 86), (221, 126))
         for x, y in tests:
             body[y][3*x] ^= 1
             try:

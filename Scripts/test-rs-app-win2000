@@ -679,10 +679,19 @@ def check_mix_panel(rows, probe):
     for y in range(143):
         for x in range(237):
             j, offset = divmod(x-5, 28)
-            if probe == "bmix":
+            if probe in ("bmix", "omix"):
                 k, dy = divmod(y-4, 8)
-                active = (0 <= j < 8 and 0 <= k < 16 and offset < 22 and dy < 6 and
-                          (offset in (0, 21) or dy in (0, 5)))
+                active = 0 <= j < 8 and 0 <= k < 16 and offset < 22 and dy < 6
+                if active and probe == "bmix":
+                    active = offset in (0, 21) or dy in (0, 5)
+                elif active:
+                    # Windows 2000 SP4, 22 x 6, screen aligned. A null
+                    # pen leaves the last row of the solid untouched.
+                    if j & 1:
+                        active = dy < 5 and min(offset, 20-offset) >= (6, 1, 0, 1, 6)[dy]
+                    else:
+                        edge = min(offset, 21-offset)
+                        active = (edge >= 5, 1 <= edge < 5, edge == 0)[min(dy, 5-dy)]
             else:
                 k = y//8
                 pos = offset - (j & 1)
@@ -723,7 +732,7 @@ def gdi_result(rows, probe):
                          f"(group mask 0x{checked:08x}){detail}")
     require((magic, operations, checked) == (tag, calls, width*height*checks),
             f"Unexpected {name} record")
-    if probe in ("lmix", "bmix"):
+    if probe in ("lmix", "bmix", "omix"):
         check_mix_panel(parts, probe)
     if probe == "rop":
         check_rop_panel(parts)
