@@ -36,6 +36,8 @@ done
 
 ## 同じGDI試験を別の環境で実行する
 
+[NP2A-RS での測定例](windows2000-benchmarks.md#同じ-10-項目を各-3-回実行する)では、各ドライバを固定して Mac 側の処理を比較しました。
+
 [比較用ディスク](../../Scripts/benchmark-rs-win32)は専用ドライバなしで使えます。
 Macで作るには Xcode の `clang` と `lld-link` または `rust-lld` が必要です。
 未使用の出力先を指定します。
