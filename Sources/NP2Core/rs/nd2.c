@@ -110,6 +110,8 @@ void nd2_destroy(ND2 *d)
                                rows ? "rows" : "range", (unsigned long long)n);
             }
         }
+        if (d->dib_batches)
+            fprintf(stderr, "RS-DIB top-down batches=%llu\n", (unsigned long long)d->dib_batches);
         if (d->dd_stretch_blits)
             fprintf(stderr, "RS-DD stretch=%llu\n", (unsigned long long)d->dd_stretch_blits);
         if (d->dd_keyed_blits)
@@ -382,6 +384,33 @@ static bool map_upload(ND2 *d, uint8_t **pages, uint32_t first, uint32_t last)
     return true;
 }
 
+static void copy_span(uint8_t *out, uint8_t *const *src, unsigned offset, unsigned bytes)
+{
+    for (unsigned left = bytes; left; offset = 0) {
+        unsigned n = ND2_PAGE - offset;
+        if (n > left) n = left;
+        memcpy(out, *src++ + offset, n);
+        out += n;
+        left -= n;
+    }
+}
+
+// Only the issuing thread walks guest memory. The validated page list
+// is immutable until all four disjoint output ranges have been copied.
+enum { UPLOAD_PARTS = 4 };
+typedef struct {
+    uint8_t *dst, **pages;
+    unsigned offset, bytes;
+} Upload;
+
+static void upload_part(void *context, size_t i)
+{
+    const Upload *u = context;
+    unsigned first = u->bytes / UPLOAD_PARTS * i;
+    unsigned pos = u->offset + first;
+    copy_span(u->dst + first, u->pages + pos / ND2_PAGE, pos % ND2_PAGE, u->bytes / UPLOAD_PARTS);
+}
+
 // A screen SRCCOPY can read ordinary RAM directly. The callback exposes
 // no VRAM. Validate both ends of the signed stride in wide arithmetic
 // and resolve every source page before changing a single pixel.
@@ -419,17 +448,17 @@ static bool upload_bitmap(ND2 *d, const Bitmap *b, int64_t x, int64_t y,
         }
     } else if (!map_upload(d, pages, (uint32_t)lo, (uint32_t)hi)) return false;
 
-    for (unsigned row = 0; row < h; ++row) {
-        uint32_t a = (uint32_t)(start + row * stride);
-        uint8_t **src = pages + (slots ? row * slots : a / ND2_PAGE - base);
-        uint8_t *out = (uint8_t *)(dst + row * pitch);
-        unsigned offset = a % ND2_PAGE;
-        for (unsigned left = bytes; left; offset = 0) {
-            unsigned n = ND2_PAGE - offset;
-            if (n > left) n = left;
-            memcpy(out, *src++ + offset, n);
-            out += n;
-            left -= n;
+    // A packed row contains complete 32-bit pixels. Keep short and
+    // strided requests serial, as well as hosts without a helper pool.
+    Upload upload = {(uint8_t *)dst, pages, (uint32_t)start % ND2_PAGE, bytes};
+    if (h == 1 && bytes >= 1024 * 1024 && !(bytes % (4 * UPLOAD_PARTS)) &&
+        d->upload_jobs && d->upload_jobs(UPLOAD_PARTS, &upload, upload_part)) {
+        if (d->track_gdi) ++d->dib_batches;
+    } else {
+        for (unsigned row = 0; row < h; ++row) {
+            uint32_t a = (uint32_t)(start + row * stride);
+            uint8_t **src = pages + (slots ? row * slots : a / ND2_PAGE - base);
+            copy_span((uint8_t *)(dst + row * pitch), src, a % ND2_PAGE, bytes);
         }
     }
     if (d->track_gdi) ++d->dib_uploads[stride < 0][slots != 0];

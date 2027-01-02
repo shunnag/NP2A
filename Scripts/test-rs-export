@@ -113,6 +113,8 @@ def test_build(tree, label):
         for name in names:
             for script in X["PARTS"][name][1].split():
                 verify("Scripts/test-rs-" + script, *options.get(script, []))
+                if script == "nd2":
+                    verify("Scripts/test-rs-nd2", "--benchmark-upload-jobs")
         return
     verify("Scripts/patch-upstream", "--check")
     verify("Scripts/test-patch-order")
@@ -414,7 +416,8 @@ def main():
             # Inspect the headers too, e.g. float9.h -> stream.h -> mip8.h.
             if label == "nd2":
                 require({"Tests/RS/ND2/blend.c", "Tests/RS/ND2/upload.c", "Tests/RS/ND2/key.c",
-                         "Tests/RS/ND2/restore-blt.h"} <= paths,
+                         "Tests/RS/ND2/restore-blt.h", "Sources/NP2Core/rs/workers.c",
+                         "Sources/NP2Core/rs/workers.h", "Sources/NP2Core/rs/apic.h"} <= paths,
                         "Missing standalone NPDISP benchmark or restore helper")
                 root = Path("Sources/NP2Core/rs")
                 for source, diff in files.items():

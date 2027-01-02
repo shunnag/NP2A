@@ -500,6 +500,91 @@ static void bitmap_uploads(bool batch)
     puts("GDI DIB uploads: 112 clipped, top-down/bottom-up, split-page, address limit and late failure cases OK");
 }
 
+// Many virtual rows can share the same ordinary RAM page. Keep each
+// read-only alias live and remap it between commands. No thread may
+// walk the guest address space or touch the status registers.
+static unsigned upload_calls, upload_ranges, upload_shift;
+static bool refuse_jobs;
+
+static bool upload_pages(void *ctx, uint32_t start, unsigned count, uint8_t **pages)
+{
+    assert(ctx == ram && start == IMAGE && count >= 2 && count <= 768);
+    ++upload_ranges;
+    for (unsigned i = 0; i < count; ++i) {
+        if (start + i*ND2_PAGE == blocked) return false;
+        pages[i] = ram + IMAGE + ((5*i + upload_shift) % 8)*ND2_PAGE;
+    }
+    return true;
+}
+
+static bool reverse_jobs(unsigned count, void *ctx, void (*run)(void *, size_t))
+{
+    assert(count == 4 && upload_ranges == 1 && !device.dirty);
+    ++upload_calls;
+    if (refuse_jobs) return false;
+    for (size_t i = count; i > 0; --i) {
+        run(ctx, i-1);
+        assert(!device.dirty && !device.written && device.texture_epoch == 12);
+    }
+    return true;
+}
+
+static void large_uploads(void)
+{
+    enum { W = 1024, H = 768 };
+    assert(nd2_create(&device, page, ram) && !device.upload_jobs);
+    device.read_pages = upload_pages;
+    device.upload_jobs = reverse_jobs;
+    put(8, W); put(12, H); put(16, 32); put(20, W*4); put(0x18, 1);
+    uint32_t q[25] = {0x10000, 100, 16, 9, 1, SURFACE, 0, 0, 0, RECT, POINT, 0, BRUSH, 0, 0xcccc};
+    memcpy(ram + POINT, (int32_t[]){0, 0}, 8);
+    for (unsigned i = 0; i < 8*ND2_PAGE; ++i) ram[IMAGE+i] = (uint8_t)sample(i, i / ND2_PAGE);
+    const unsigned cases[][2] = {{255, 15}, {256, 0}, {257, 1}, {375, 8}, {766, 4095}};
+    for (unsigned j = 0; j < sizeof cases / sizeof cases[0]; ++j) {
+        unsigned h = cases[j][0], pad = cases[j][1], base = IMAGE + pad;
+        uint32_t b[13] = {0, 0, 0, 0, W, h, W*h*4, base, base, 4*W, 0, 6, 0};
+        memcpy(ram + SURFACE, b, sizeof b);
+        memcpy(ram + RECT, (int32_t[]){0, 1, W, (int)h+1}, 16);
+        for (unsigned k = 0; k < 4; ++k) {
+            upload_calls = upload_ranges = 0;
+            upload_shift = k;
+            device.track_gdi = k != 2;
+            uint64_t before = device.dib_batches;
+            refuse_jobs = k == 3;
+            blocked = k == 1 ? (base + 4*W*h - 1) & ~(ND2_PAGE-1u) : UINT32_MAX;
+            memset(device.pixels, 0x5c, (h+2)*4*W);
+            device.dirty = false;
+            device.texture_epoch = 12;
+            device.changed_start = ND2_SIZE;
+            device.changed_end = device.written = 0;
+            draw(q, k == 1 ? ND2_UNSUPPORTED : ND2_OK);
+            assert(upload_ranges == 1 && upload_calls == (unsigned)(h >= 256 && k != 1));
+            assert(device.dib_batches == before + (h >= 256 && k == 0));
+            if (k == 1) {
+                assert(!device.dirty && !device.written && device.texture_epoch == 12);
+                assert(device.changed_start == ND2_SIZE && !device.changed_end);
+            } else {
+                assert(device.dirty && device.written == (h+1)*4*W && !device.texture_epoch);
+                assert(device.changed_start == 4*W && device.changed_end == device.written);
+            }
+            for (unsigned i = 0; i < (h+2)*4*W; ++i) {
+                uint8_t expected = 0x5c;
+                if (k != 1 && i >= 4*W && i < (h+1)*4*W) {
+                    unsigned pos = pad + i - 4*W;
+                    unsigned page = ((pos / ND2_PAGE)*5 + k) % 8;
+                    expected = ram[IMAGE + page*ND2_PAGE + pos%ND2_PAGE];
+                }
+                assert(((uint8_t *)device.pixels)[i] == expected);
+            }
+        }
+    }
+    assert(device.dib_batches == 4);
+    device.track_gdi = false;
+    nd2_destroy(&device);
+    memset(ram, 0, sizeof ram);
+    puts("GDI packed uploads: 20 cases with split pages, remaps, late rejection and serial fallback OK");
+}
+
 static void regions(void)
 {
     uint32_t q[25] = {0x10000, 100 + 4*16, 16, 11, 1, SURFACE, 0, 0, 0, RECT, POINT,
@@ -4724,6 +4809,7 @@ int main(void)
 {
     bitmap_uploads(false);
     bitmap_uploads(true);
+    large_uploads();
     assert(nd2_create(&device, page, ram));
     pixels = device.pixels;
     transport();

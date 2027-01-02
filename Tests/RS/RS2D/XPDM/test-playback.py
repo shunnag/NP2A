@@ -509,12 +509,14 @@ assert directdraw == {"stretch": 7, "source-key": 4294967298, "dest-key": 3, "du
 assert app["gdi_traffic"]([b"RS-DD source-key=2\n"]) == {}
 uploads = {}
 assert app["gdi_traffic"]([
+    b"RS-DIB top-down batches=7\n", b"RS-DIB top-down batches=1\n",
     b"RS-DIB top-down range=3\n", b"RS-DIB top-down range=4294967295\n",
     b"RS-DIB bottom-up range=1\n", b"RS-DIB bottom-up rows=5\n", b"RS-DIB top-down rows=8\n",
+    b"RS-DIB bottom-up batches=2\n", b"RS-DIB top-down batches=-1\n",
     b"RS-DIB side range=1\n", b"RS-DIB top-down region=7\n", b"RS-DIB top-down range=-1\n",
     b"RS-DIB bottom-up rows=1 extra\n", b"RS-DIB bottom-up rows=123456789012345678901\n",
 ], uploads=uploads) == {}
-assert uploads == {("top-down", "range"): 4294967298, ("top-down", "rows"): 8,
+assert uploads == {("top-down", "batches"): 8, ("top-down", "range"): 4294967298, ("top-down", "rows"): 8,
                    ("bottom-up", "range"): 1, ("bottom-up", "rows"): 5}
 
 

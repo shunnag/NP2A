@@ -5,6 +5,7 @@
 #include "nd2_rect.h"
 #include "rs_mp.h"
 #include "runtime.h"
+#include "workers.h"
 #include "rs_voodoo2.h"
 #include "mix.h"
 #include "bits.h"
@@ -77,6 +78,13 @@ static uint64_t display_clock(uint32_t *hz, unsigned wait_ns)
     return ticks;
 }
 
+// Parallel guest blocks cannot execute MMIO. This callback runs on
+// the serial emulator thread, outside any speculative CPU group.
+static bool upload_jobs(unsigned count, void *context, void (*run)(void *, size_t))
+{
+    return (rs_runtime.mode == RS_AUTO || rs_runtime.mode == RS_TURBO) && rs_workers(count, context, run);
+}
+
 void rs_nd2_reset(void)
 {
     nd2_destroy(&rs_nd2);
@@ -86,6 +94,7 @@ void rs_nd2_reset(void)
     if (!rs_nd2_requested || np2cfg.usegd5430) return;
     if (nd2_create(&rs_nd2, guest_page, NULL)) {
         rs_nd2.read_pages = guest_read_pages;
+        rs_nd2.upload_jobs = upload_jobs;
         rs_nd2.extension = rs_v2_transfer;
         rs_nd2.audio = mix_port;
         rs_nd2.display_clock = display_clock;

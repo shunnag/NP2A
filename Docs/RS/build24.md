@@ -108,6 +108,8 @@ NP2A と NP21/W のどちらが実機に近いかは、この比較だけでは�
 RS-GPU 0.8.176 の通常版で、CPU 数を変えて測りました。1 CPU では順に 4,073 と 40 です。
 本家 NP21/W rev108β8 と純正 NPDISP 0.4 での 4,126 と 41 にはまだ届いていません。
 
+[RS-GPU 0.8.195 での再測定](windows2000-benchmarks.md#ビルド-24-と-rs-gpu-08195)でも、1 CPU の総合は HDBENCH が 4,064、CrystalMark Retro が 40 でした。大きな画像の転送を分割した後、HDBENCH で音声の補完時間は短くなり、Mac の CPU 時間は増えました。
+
 [同じ GDI 試験を 12 回実行](windows2000-benchmarks.md#同じ-10-項目を各-3-回実行する)し、延べ 476,236,332 画素の RGB が Windows の DIB と一致しました。
 直線の合成は、純正 NPDISP が 485 から 174 ms、RS-GPU が 546 から 204 ms に短縮しました。各 3 回の中央値です。
 

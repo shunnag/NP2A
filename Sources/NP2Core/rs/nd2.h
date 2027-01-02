@@ -366,6 +366,9 @@ typedef struct ND2 {
     // Optional read-only mapping for consecutive virtual pages. All
     // results expire at the end of the current synchronous request.
     bool (*read_pages)(void *context, uint32_t start, unsigned count, uint8_t **pages);
+    // Optional synchronous host copy. False means no job ran. The
+    // caller keeps every page pinned until the last job has returned.
+    bool (*upload_jobs)(unsigned count, void *context, void (*run)(void *, size_t));
     void *context;
     uint32_t *pixels, *scratch;
     ND2VramPages *vram; // non-NULL only with the larger allocation
@@ -397,6 +400,7 @@ typedef struct ND2 {
     // Host diagnostics only. Never part of the saved state or guest counters.
     bool track_gdi;
     uint64_t dib_uploads[2][2]; // [negative stride][mapped each row separately]
+    uint64_t dib_batches; // subset of top-down, single-range uploads
     uint64_t dd_keyed_blits, dd_dest_blits, dd_dual_blits, dd_stretch_blits;
     struct {
         uint64_t xlate, surface, source, mask, adjustment, rop;

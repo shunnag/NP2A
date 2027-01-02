@@ -142,7 +142,7 @@ git worktree add --detach "$trial/NP2A" "$base"
 | `floating` | `jit` を含み、NP2kai内のSoftFloatを使います。`Scripts/test-rs-floating` |
 | `apic` | 割り込み制御、MPテーブル、ワーカースレッド。`Scripts/test-rs-apic` と `Scripts/test-rs-workers` |
 | `boost` | フレーム時間と演算量の調整。`Scripts/test-rs-boost` |
-| `nd2` | Windows 2000用NPDISPのレジスタ、32ビット画面、画像転送、[文字、線、色の合成とポインタ](windows2000-nd2.md)。ページ変換はコールバックです。浮動小数点の画像転送などで共有するヘッダーも同梱します。単体試験は `Scripts/test-rs-nd2 --sanitize`、書き出した差分からのビルドは `Scripts/test-rs-export --build nd2` です。Windows の導入やドライバは不要です。 |
+| `nd2` | Windows 2000用NPDISPのレジスタ、32ビット画面、画像転送、[文字、線、色の合成とポインタ](windows2000-nd2.md)。ページ変換はコールバックです。画像転送用の共通ヘッダーと `apic` でも使う補助スレッドを同梱します。[大きな DIB](windows2000-nd2.md#大きな-dib-を-4-分割して転送する) は `Scripts/test-rs-nd2 --benchmark-upload-jobs` で比較できます。単体試験は `Scripts/test-rs-nd2 --sanitize`、書き出した差分からのビルドは `Scripts/test-rs-export --build nd2` です。Windows の導入やドライバは不要です。 |
 | `clip` | Windows 2000用NPCLIPのUTF-16転送。OSのクリップボードを使わずに `Scripts/test-rs-clip --sanitize` で試せます。 |
 
 これらは実験用ソースと試験を切り出したものです。例えば `apic` だけではPC-98から追加CPUは見えません。複数CPUをマシンに接続するにはCPU状態・割り込み・タイマー・保存状態をまとめて扱う `core` が必要です。[Windows 2000の自動検出](windows2000.md)に使うAPICのバイト読み出し（0102）と、1 CPUでの任意のAPIC（0103）も `core` で有効になります。設定画面も必要なら `settings` を選びます。

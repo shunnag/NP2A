@@ -3068,7 +3068,7 @@ def gdi_traffic(stream, scale_limits=None, directdraw=None, uploads=None):
     totals = {}
     limits = re.compile(rb"RS-SCALE limit=(xlate|surface|source|mask|adjustment|rop|blackonwhite|"
                         rb"whiteonblack|halftone|other|extent|snapshot) count=([0-9]{1,20})\n?")
-    dib = re.compile(rb"RS-DIB (top-down|bottom-up) (range|rows)=([0-9]{1,20})\n?")
+    dib = re.compile(rb"RS-DIB (top-down|bottom-up) (range|rows|batches)=([0-9]{1,20})\n?")
     # A stretched keyed transfer contributes to two counters.
     dd = re.compile(rb"RS-DD (stretch|source-key|dest-key|dual-key)=([0-9]{1,20})\n?")
     output = re.compile(rb"RS-OUTPUT accepted=([0-9]{1,20}) declined=([0-9]{1,20})\n?")
@@ -3085,6 +3085,8 @@ def gdi_traffic(stream, scale_limits=None, directdraw=None, uploads=None):
             a, d = totals.get("output", (0, 0))
             totals["output"] = a + accepted, d + declined
         elif uploads is not None and (copy := dib.fullmatch(line)):
+            if copy[2] == b"batches" and copy[1] != b"top-down":
+                continue
             key = (copy[1].decode("ascii"), copy[2].decode("ascii"))
             uploads[key] = uploads.get(key, 0) + int(copy[3])
         elif directdraw is not None and (blit := dd.fullmatch(line)):
@@ -3324,7 +3326,10 @@ def playback(args, binary, path, cpu_profile=None):
         for name, count in sorted(limits.items()):
             print(f"GDI stretch constraint (whole boot): {name}={count}")
         for (direction, mapping), count in sorted(uploads.items()):
-            print(f"DIB uploads (whole boot): {direction} {mapping}={count}")
+            if mapping == "batches":
+                print(f"DIB worker batches (subset of top-down range): {count}")
+            else:
+                print(f"DIB uploads (whole boot): {direction} {mapping}={count}")
         for name, count in sorted(directdraw.items()):
             print(f"DirectDraw blits (whole boot, overlapping categories): {name}={count}")
     if args.texture_heap:
