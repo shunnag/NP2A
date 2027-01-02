@@ -57,6 +57,7 @@ REG8 gdcbitreverse(REG8 data);
 #endif
 
 void gdcslavewait(NEVENTITEM item);
+void gdc_sync_edges(UINT32 *start, UINT32 *end);
 
 void gdcsub_initialize(void);
 void gdcsub_setslavewait(UINT32 clock);

@@ -760,48 +760,81 @@ static void IOOUTCALL gdc_o6e(UINT port, REG8 dat) {
 	(void)port;
 }
 
+/* The callback and a port read crossing the end of active display
+ * must round the same two positions, even with a zero front porch.
+ * Do not latch anything until the callback runs. */
+void gdc_sync_edges(UINT32 *start, UINT32 *end) {
+
+	UINT fp, pulse, bp, lines;
+	UINT32 blank = gdc.vsyncclock;
+
+	fp = gdc.m.para[GDC_SYNC + 5] & 63;
+	pulse = (LOADINTELWORD(gdc.m.para + GDC_SYNC + 2) >> 5) & 31;
+	bp = LOADINTELWORD(gdc.m.para + GDC_SYNC + 6) >> 10;
+	fp = GDC_VLINES(fp, 64);
+	pulse = GDC_VLINES(pulse, 32);
+	bp = GDC_VLINES(bp, 64);
+	lines = fp + pulse + bp;
+	*start = lines ? (UINT32)((UINT64)blank * fp / lines) : 0;
+	*end = lines ? (UINT32)((UINT64)blank * (fp + pulse) / lines) : blank;
+}
+
 static REG8 gdc_blank_status(SINT32 remain, const UINT8 *para) {
 	UINT32 lines, period;
-	UINT64 tail;
+	SINT64 tail = remain;
+	UINT64 pos;
+	BOOL vertical = np2cfg.uPD72020 && (para[GDC_SYNC + 5] & 0x80);
 
-	if (np2cfg.uPD72020 && (para[GDC_SYNC + 5] & 0x80)) {
-		/* VH selects the entire vertical blank, not the sync pulse. */
+	if (vertical && remain > 0)
 		return (GDC_PHASE != GDC_ACTIVE || gdc.vsync) ? 0x40 : 0;
+	/* Keep the signed offset until the end of the current frame. An
+	 * IN can cross a pending event without crossing the frame end. */
+	if (GDC_PHASE == GDC_ACTIVE) {
+		tail += gdc.vsyncclock;
+	} else if (GDC_PHASE == GDC_FRONT) {
+		tail += (SINT64)LOADINTELDWORD(GDC_WIDTH) + LOADINTELDWORD(GDC_TRAIL);
+	} else if (GDC_PHASE == GDC_PULSE) {
+		tail += LOADINTELDWORD(GDC_TRAIL);
 	}
-	if (remain < 0 || !gdc.rasterclock) return 0;
+	if (tail <= 0) return 0;
+	if (vertical) return 0x40;
+	if (!gdc.rasterclock) return 0;
 	lines = LOADINTELWORD(GDC_LINES);
 	period = gdc.dispclock + gdc.vsyncclock;
 	if (!lines || !period) {
 		/* State saved before the fractional line timing was added. */
-		UINT32 r = (UINT32)remain % gdc.rasterclock;
+		UINT32 r = remain > 0 ? (UINT32)remain % gdc.rasterclock : 0;
 		return r && r + gdc.hsyncclock <= gdc.rasterclock ? 0x40 : 0;
 	}
-	/* Time until the next frame, in units of 1/lines of a CPU clock.
-	 * A zero remainder starts the active part of the next raster. */
-	tail = (UINT32)remain;
-	if (GDC_PHASE == GDC_ACTIVE) {
-		tail += gdc.vsyncclock;
-	} else if (GDC_PHASE == GDC_FRONT) {
-		tail += (UINT64)LOADINTELDWORD(GDC_WIDTH) + LOADINTELDWORD(GDC_TRAIL);
-	} else if (GDC_PHASE == GDC_PULSE) {
-		tail += LOADINTELDWORD(GDC_TRAIL);
-	}
-	tail = (tail * lines) % period;
-	return tail && tail <= LOADINTELDWORD(GDC_HBLANK) ? 0x40 : 0;
+	pos = ((UINT64)tail * lines) % period;
+	return pos && pos <= LOADINTELDWORD(GDC_HBLANK) ? 0x40 : 0;
 }
 
-static REG8 gdc_pulse_status(SINT32 remain) {
+static REG8 gdc_raster_status(SINT32 remain, const UINT8 *para) {
+	REG8 pulse = gdc.vsync;
+
+	if (remain <= 0) {
+		/* -1 also means no frame event, e.g. between two frames. */
+		if (remain == -1 && !nevent_iswork(NEVENT_FLAMES)) {
+			if (np2cfg.uPD72020 && (para[GDC_SYNC + 5] & 0x80) &&
+					(GDC_PHASE != GDC_ACTIVE || pulse)) pulse |= 0x40;
+			return pulse;
+		}
 #ifdef TURE_SYNC
-	/* An IN can straddle the next event. Entry to the front porch and
-	 * exit from the back porch are not VSYNC transitions. */
-	if (remain < 0) {
+		/* Read the new phase at the event clock itself, just as
+		 * after dispatch. IRQ2 and the FIFO still belong to the event. */
 		if (GDC_PHASE == GDC_FRONT)
-			return (UINT32)(-(SINT64)remain) < LOADINTELDWORD(GDC_WIDTH) ? 0x20 : 0;
-		if (GDC_PHASE == GDC_PULSE)
-			return 0;
-	}
+			pulse = (UINT32)(-(SINT64)remain) < LOADINTELDWORD(GDC_WIDTH) ? 0x20 : 0;
+		else if (GDC_PHASE == GDC_PULSE)
+			pulse = 0;
+		else if (GDC_PHASE == GDC_ACTIVE) {
+			UINT32 start, end, late = (UINT32)(-(SINT64)remain);
+			gdc_sync_edges(&start, &end);
+			pulse = late >= start && late < end ? 0x20 : 0;
+		}
 #endif
-	return gdc.vsync;
+	}
+	return pulse | gdc_blank_status(remain, para);
 }
 
 static REG8 IOINPCALL gdc_i60(UINT port) {
@@ -810,8 +843,7 @@ static REG8 IOINPCALL gdc_i60(UINT port) {
 	SINT32	remain;
 
 	remain = nevent_getremain(NEVENT_FLAMES);
-	ret = 0x80 | gdc_pulse_status(remain);		// | m_drawing;
-	ret |= gdc_blank_status(remain, gdc.m.para);
+	ret = 0x80 | gdc_raster_status(remain, gdc.m.para);
 	if (gdc.m.snd) {
 		ret |= 0x01;
 	}
@@ -933,8 +965,7 @@ static REG8 IOINPCALL gdc_ia0(UINT port) {
 	SINT32	remain;
 
 	remain = nevent_getremain(NEVENT_FLAMES);
-	ret = 0x80 | gdc_pulse_status(remain) | gdc.s_drawing;
-	ret |= gdc_blank_status(remain, gdc.s.para);
+	ret = 0x80 | gdc_raster_status(remain, gdc.s.para) | gdc.s_drawing;
 	if (gdc.s.snd) {
 		ret |= 0x01;
 	}
