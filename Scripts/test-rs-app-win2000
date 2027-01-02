@@ -449,7 +449,7 @@ def check_demo(result, total, mode):
 
 # Each guest writes its own tag, operation count and number of DIB comparisons.
 # Require an exact match before accepting a capture from the requested test.
-GDI_PROBES = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))["GDI_PROBES"]
+GDI_PROBES = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))["GDI_SCREEN_PROBES"]
 
 
 def probe_floppy(path, *, probe=None):
@@ -670,21 +670,27 @@ def check_rop_panel(rows):
                 raise SystemExit(f"RSROP at ({x}, {y}): {got:06x}, expected {want & 0xffffff:06x}")
 
 
-def check_lmix_panel(rows):
-    # Explicit Win32 ROP2 formulas. The panel alternates the direction
-    # of each line, so every second line includes the right endpoint.
+def check_mix_panel(rows, probe):
+    # Win32 ROP2 formulas. Each line excludes its last point. Rectangle
+    # outlines include each corner once, even with reverse winding.
     d, p = 0xab2481, 0x236df7
     mix = (0, ~(d | p), d & ~p, ~p, p & ~d, ~d, d ^ p, ~(d & p),
            d & p, ~(d ^ p), d, d | ~p, p, p | ~d, d | p, -1)
     for y in range(143):
         for x in range(237):
             j, offset = divmod(x-5, 28)
-            pos = offset - (j & 1)
-            active = 0 <= j < 8 and 0 <= pos < 20 and y < 128 and y%8 == 6
-            want = mix[y//8] if active else d
+            if probe == "bmix":
+                k, dy = divmod(y-4, 8)
+                active = (0 <= j < 8 and 0 <= k < 16 and offset < 22 and dy < 6 and
+                          (offset in (0, 21) or dy in (0, 5)))
+            else:
+                k = y//8
+                pos = offset - (j & 1)
+                active = 0 <= j < 8 and 0 <= pos < 20 and k < 16 and y%8 == 6
+            want = mix[k] if active else d
             got = int.from_bytes(rows[y][3*x:3*x+3], "little")
             if got != want & 0xffffff:
-                raise SystemExit(f"RSLMIX at ({x}, {y}): {got:06x}, expected {want & 0xffffff:06x}")
+                raise SystemExit(f"RS{probe.upper()} at ({x}, {y}): {got:06x}, expected {want & 0xffffff:06x}")
 
 
 def gdi_result(rows, probe):
@@ -711,14 +717,14 @@ def gdi_result(rows, probe):
     require(value == checksum, f"Visible {name} image differs from the guest readback")
     # win32-shapes.h reports the mismatch count and a bit per failing
     # group instead of the usual operation and pixel counts.
-    if magic == 0x4552524f and probe in ("oval", "box", "upload", "rop", "lmix"):
+    if magic == 0x4552524f and probe in ("oval", "box", "upload", "rop", "lmix", "bmix"):
         detail = f" — {oval_failures(checked)}" if probe == "oval" and checked else ""
         raise SystemExit(f"{name} differs from the Windows DIB at {operations:,} pixels "
                          f"(group mask 0x{checked:08x}){detail}")
     require((magic, operations, checked) == (tag, calls, width*height*checks),
             f"Unexpected {name} record")
-    if probe == "lmix":
-        check_lmix_panel(parts)
+    if probe in ("lmix", "bmix"):
+        check_mix_panel(parts, probe)
     if probe == "rop":
         check_rop_panel(parts)
     if probe == "upload":

@@ -20,6 +20,13 @@ GDI_PROBES = {
     "upload": (0x52535550, 48, 48, "BLIT", "bottom-up and top-down DIB copies across page boundaries"),
 }
 
+# Keep the RSGDI 1 disk and logs reproducible. Extra window tests use
+# a separate FD and an independent pixel-by-pixel Mac reference.
+GDI_SCREEN_PROBES = {
+    **GDI_PROBES,
+    "bmix": (0x5253424d, 9344, 97, "EFFECTS", "clipped rectangle outlines in 16 mix modes"),
+}
+
 # One 1024-byte cluster per sector. Only the fixed geometry and short
 # names present in the checked NP21/W disks are needed. No host paths.
 SIZE = 1232 * 1024

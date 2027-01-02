@@ -23,7 +23,7 @@ RS-GPU 0.8.129で、32ビットのデスクトップ用に次の6つの処理を
 ```sh
 Scripts/test-rs-xpdm --check --verify-metal
 Scripts/test-rs-nd2 --sanitize
-for probe in fx scale text lines index oval box upload rop lmix
+for probe in fx scale text lines index oval box upload rop lmix bmix
 do
     Scripts/test-rs-app-win2000 --clone-only --app out/NP2A-RS.app --disk "$DISK" \
         --display rs-gpu --pci --memory-mb 256 --cpus 2 --cpu-multiplier 96 --mode auto \
@@ -32,7 +32,7 @@ do
 done
 ```
 
-それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host`、`--rsupload-no-host`、`--rsrop-no-host`、`--rslmix-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
+それぞれに `--rsfx-no-host`、`--rsscale-no-host`、`--rstext-no-host`、`--rslines-no-host`、`--rsindex-no-host`、`--rsoval-no-host`、`--rsbox-no-host`、`--rsupload-no-host`、`--rsrop-no-host`、`--rslmix-no-host`、`--rsbmix-no-host` を追加すると、対応する機能だけをその起動で無効にできます。合成・直線・楕円・矩形、拡大縮小とパレット画像の各組は同じ機能スイッチを使います。結果はゲスト時間で 120 秒間表示します。最後の画像に試験中の画面が残る場合はフレーム数を増やし、終了してデスクトップに戻った場合は減らしてください。文字の比較は 20,100 フレームでも確認しました。純正NPDISPの比較には同じ親から作った別のディスクを指定し、`--display npdisp` に変更します。
 
 ## 同じGDI試験を別の環境で実行する
 
@@ -155,6 +155,20 @@ OUTPUT は起動全体の受理件数です。切替待ちを修正した版の�
 この試験ではページの切替を使いません。短い試験では並行作業や計時の粒度によるばらつきが大きいため、
 この表から速度差は判断できません。長く繰り返す場合の差は
 [HDBENCH と CrystalMark Retro の測定記録](windows2000-benchmarks.md)にまとめました。
+
+## 矩形の輪郭で16種類の合成を比べる
+
+`--rsbmix-fd` で [RSBMIX.EXE](../../Tests/RS/Work/win32-bmix.c) を実行します。
+[比較用 FD](#同じgdi試験を別の環境で実行する) の 10 項目はそのままにし、専用のデータ用 FD を 1 枚作ります。
+`--rsbmix-no-host` を併用すると、Mac 側の合成処理を無効にして Windows での結果を調べられます。
+
+- `Rectangle` と `Polygon` で幅 1 画素の輪郭を描き、始点と回る向きを変えます。
+  辺を交差させたり重ねたりして、排他的論理和で同じ角を 2 回描く誤りも検出します。
+- `SetROP2` の 16 通りそれぞれで、クリップなし、矩形、穴が 2 個ある領域、左上と右下の画面端、細い矩形を試します。
+  一覧を加えた 97 段階で 9,344 個を描き、[各段階の RGB](../../Tests/RS/Work/win32-shapes.h) を
+  Windows の 32 ビット DIB と比較します。合計 3,287,427 画素です。
+- 最後の一覧は、Mac が[演算ごとに求めた値](../../Scripts/test-rs-app-win2000)と画面の 237 × 143 画素を比較します。
+  時間は Windows で画面に描いた区間の合計です。参照画像の作成と読み戻しは含みません。
 
 ## 楕円と塗りの照合
 

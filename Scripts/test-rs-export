@@ -690,7 +690,8 @@ def main():
                          "Tests/RS/Work/win32-index.c", "Tests/RS/Work/win32-oval.c",
                          "Tests/RS/Work/win32-shapes.h", "Tests/RS/Work/win32-box.c",
                          "Tests/RS/Work/win32-copy.c", "Tests/RS/Work/win32-upload.c",
-                         "Tests/RS/Work/win32-rop.c", "Tests/RS/Work/win32-lmix.c"} <= paths,
+                         "Tests/RS/Work/win32-rop.c", "Tests/RS/Work/win32-lmix.c",
+                         "Tests/RS/Work/win32-bmix.c"} <= paths,
                         label + " lost NPDISP setup or live Windows checks")
                 require({"Patches/NP2kai/0126-rs-voodoo2.patch", "Sources/NP2Core/rs/voodoo2.c",
                          "Patches/NP2kai/9001-rs-voodoo2-retrace.patch",

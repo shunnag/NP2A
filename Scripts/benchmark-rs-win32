@@ -136,7 +136,7 @@ def desktop_tools(tmp, *, timing=False, display_probe=None, console=False):
                                  "SetWorldTransform": 8}}
     if display_probe in ("rop", "lmix"):
         apis = {**apis, "gdi32": {**apis["gdi32"], "SetROP2": 8}}
-    if display_probe == "box":
+    if display_probe in ("box", "bmix"):
         apis = {**apis, "gdi32": {**apis["gdi32"], "Rectangle": 20,
                                 "Polygon": 12, "Polyline": 12, "SetROP2": 8}}
     api = imports(tmp, apis)
@@ -146,13 +146,13 @@ def desktop_tools(tmp, *, timing=False, display_probe=None, console=False):
     (tmp / "pcm-values.h").write_bytes(pcm["pcm_header"]("fir"))
     cases = ("info", "desktop", "gdi", "text", "fx", "scale", "copy", "pcm")
     if display_probe is not None:
-        if display_probe not in (*cases, *GDI_PROBES):
+        if display_probe not in (*cases, *MEDIA["GDI_SCREEN_PROBES"]):
             raise ValueError("Unknown display probe")
         cases = (display_probe,)
     for case in cases:
         exe = "RS" + case.upper() + ".EXE" if case != "desktop" else "RSDESK.EXE"
         header = ["-include", "pcm-values.h"] if case == "pcm" else []
-        if display_probe in GDI_PROBES:
+        if display_probe in MEDIA["GDI_SCREEN_PROBES"]:
             header = ["-DRS_GDI_DISPLAY"]
             if console:
                 header.append("-DRS_GDI_CONSOLE")

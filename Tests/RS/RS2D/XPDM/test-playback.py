@@ -279,6 +279,19 @@ def check_gdi(probe, tag, calls, checks):
     for y in range(h):
         for x in range(w):
             color = (x+1)*599+y*1537
+            if probe == "bmix":
+                color = 0xab2481
+                k = (y-4)//8
+                if 0 <= k < 16:
+                    for j in range(8):
+                        l, t = 5+28*j, 4+8*k
+                        if not (l <= x <= l+21 and t <= y <= t+5):
+                            continue
+                        if x in (l, l+21) or y in (t, t+5):
+                            for bit in range(24):
+                                slot = ((0x236df7 >> bit & 1) << 1) | (color >> bit & 1)
+                                if (k >> slot ^ color >> bit) & 1:
+                                    color ^= 1 << bit
             if probe == "lmix":
                 color = 0xab2481
                 if y < 128 and y%8 == 6:
@@ -319,7 +332,7 @@ def check_gdi(probe, tag, calls, checks):
             rows[-2][k:k+3] = bytes([ink])*3
             rows[-1][k:k+3] = bytes([255-ink])*3
 
-    if probe in ("oval", "box", "upload", "rop", "lmix"):
+    if probe in ("oval", "box", "upload", "rop", "lmix", "bmix"):
         for corrupt in (False, True):
             record(0x4552524f, 1751, 0x80638063, 235, 0x31dedbad, checksum ^ corrupt)
             try:
@@ -372,16 +385,19 @@ def check_gdi(probe, tag, calls, checks):
         else:
             raise AssertionError("accepted an incorrect final DIB image")
         rows[16+h-1][(16+w-1)*3] ^= 1
-    if probe == "lmix":
+    if probe in ("lmix", "bmix"):
         body = [row[16*3:] for row in rows[16:16+h]]
-        for x, y in ((5, 6), (25, 6), (33, 14), (53, 14), (75, 54), (221, 126)):
+        tests = ((5, 6), (25, 6), (33, 14), (53, 14), (75, 54), (221, 126))
+        if probe == "bmix":
+            tests = ((4, 4), (5, 4), (6, 5), (26, 9), (33, 12), (222, 129))
+        for x, y in tests:
             body[y][3*x] ^= 1
             try:
-                app["check_lmix_panel"](body)
+                app["check_mix_panel"](body, probe)
             except SystemExit as e:
                 assert f"({x}, {y})" in str(e)
             else:
-                raise AssertionError("accepted wrong line output")
+                raise AssertionError("accepted wrong mix output")
             body[y][3*x] ^= 1
     if probe == "rop":
         body = [row[16*3:] for row in rows[16:16+h]]
@@ -422,19 +438,20 @@ check_gdi("box", 0x52534258, 1152, 96)
 check_gdi("upload", 0x52535550, 48, 48)
 check_gdi("rop", 0x52535250, 960, 48)
 check_gdi("lmix", 0x52534c4d, 6272, 49)
+check_gdi("bmix", 0x5253424d, 9344, 97)
 
 
 def check_gdi_console():
     tools = runpy.run_path(str(root / "Scripts/benchmark-rs-win32"))
     cpu = "Windows processors=2 active_mask=3 process_mask=1"
     lines = ["RSGDI 1"]
-    for n, (magic, calls, panels, _, _) in enumerate(app["GDI_PROBES"].values()):
+    for n, (magic, calls, panels, _, _) in enumerate(tools["GDI_PROBES"].values()):
         tag = magic.to_bytes(4, "big").decode("ascii")
         lines.extend([cpu, f"{tag} calls={calls} checked={panels * 33891} guest_ms={n} rgb=4294967295 last={n}"])
     lines.append("RSGDI complete")
     data = "\r\n".join(lines) + "\r\n"
     parse = tools["gdi_log"]
-    assert parse(data) == (cpu, {key: (n, 0xffffffff, n) for n, key in enumerate(app["GDI_PROBES"])})
+    assert parse(data) == (cpu, {key: (n, 0xffffffff, n) for n, key in enumerate(tools["GDI_PROBES"])})
     for bad in (data + data, data[:100], data.replace("complete", "failed"),
                 data.replace("RSFX", "RSTX"), data.replace("calls=8192", "calls=1"),
                 data.replace("checked=", "checked=9", 1), data.replace("4294967295", "4294967296"),
@@ -2675,7 +2692,7 @@ with TemporaryDirectory() as folder:
                    ["--rskey-fd", "14000", "--rskey-mirror", "--rskey-no-mirror", "--display", "rs-gpu", "--llvm-mingw", folder],
                    ["--rskey-565"], ["--rskey-565", "--rskey-fd", "14000", "--display", "rs-gpu",
                                      "--llvm-mingw", folder, "--expect-size", "1024x768"],
-                   ["--rslmix-no-host"], ["--rsrop-no-host"], ["--rsupload-no-host"], ["--rsupload-fd", "14000", "--rsbox-fd", "14100"],
+                   ["--rsbmix-no-host"], ["--rslmix-no-host"], ["--rsrop-no-host"], ["--rsupload-no-host"], ["--rsupload-fd", "14000", "--rsbox-fd", "14100"],
                    ["--rsscale-fd", "14000", "--rsfx-no-host"],
                    ["--rsindex-fd", "14000", "--rsscale-no-host"],
                    ["--rsfx-fd", "14000", "--rsscale-fd", "14100"],
