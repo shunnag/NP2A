@@ -331,7 +331,13 @@ static void bitmap_uploads(void)
             for (unsigned i = 0; i < W * (H + 2); ++i) assert(pixels[i] == 0x5c5c5c5cu);
             assert(!device.dirty && !device.written && !device.changed_end && device.texture_epoch == 12);
             blocked = UINT32_MAX;
+            dib_walks = 0;
             draw(q, ND2_OK);
+            if (w >= 7) {
+                unsigned low = stride < 0 ? last : scan;
+                unsigned high = (stride < 0 ? scan : last) + 4 * w - 1;
+                assert(dib_walks == high / ND2_PAGE - low / ND2_PAGE + 1);
+            }
             assert(device.dirty && !device.texture_epoch && device.changed_start == 4 * W);
             assert(device.changed_end == 4 * W * (H + 1) && device.written == device.changed_end);
             const uint8_t *out = (const uint8_t *)pixels;
@@ -346,6 +352,44 @@ static void bitmap_uploads(void)
             }
         }
     }
+    // Three pages can feed one row. Put the end of the first row
+    // exactly on a page boundary and then three bytes beyond it.
+    // A complete padding page must remain invisible to the callback.
+    q[1] = 100; q[19] = q[20] = 0;
+    enum { COLS = ND2_PAGE / 4 + 1 };
+    memcpy(ram + RECT, (int32_t[]){0, 0, COLS, H}, 16);
+    for (unsigned gap = ND2_PAGE - 1; gap <= ND2_PAGE + 1; ++gap) {
+        unsigned pitch = 4 * COLS + gap;
+        for (unsigned k = 0; k < 4; ++k) {
+            unsigned base = IMAGE + ND2_PAGE - (k & 2 ? 1 : 4);
+            int stride = k & 1 ? -(int)pitch : (int)pitch;
+            unsigned top = base + (k & 1 ? (H - 1) * pitch : 0);
+            uint32_t b[13] = {0, 0, 0, 0, COLS, H, pitch * H, base, top, (uint32_t)stride, 0, 6, 0};
+            memcpy(ram + SURFACE, b, sizeof b);
+            unsigned mask = 0;
+            for (unsigned row = 0; row < H; ++row) {
+                unsigned a = base + pitch * row;
+                for (unsigned i = a / ND2_PAGE; i <= (a + 4*COLS - 1) / ND2_PAGE; ++i)
+                    mask |= 1u << i;
+            }
+            if (gap >= ND2_PAGE && !(k & 2)) blocked = IMAGE + 2 * ND2_PAGE;
+            memset(pixels, 0x5c, 4 * W * H);
+            dib_walks = 0;
+            draw(q, ND2_OK);
+            assert(dib_walks == (unsigned)__builtin_popcount(mask));
+            for (unsigned row = 0; row < H; ++row) {
+                const uint8_t *out = (const uint8_t *)(pixels + row * W);
+                for (unsigned j = 0; j < 4 * W; ++j) {
+                    unsigned a = top + row * stride + j;
+                    unsigned offset = a % ND2_PAGE;
+                    uint8_t expected = j < 4 * COLS ? dib_page(ram, a - offset, false)[offset] : 0x5c;
+                    assert(out[j] == expected);
+                }
+            }
+            blocked = UINT32_MAX;
+        }
+    }
+    puts("GDI padded uploads: 12 signed strides, page gaps and unaligned rows OK");
     // Full-width positive-stride copies start one row down on both
     // surfaces. Change the actual pages between requests, then deny
     // the final one. No mapping or partial write may survive.

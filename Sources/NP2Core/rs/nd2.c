@@ -358,58 +358,67 @@ static bool bitmap_view(ND2 *d, uint32_t address, Bitmap *b, int64_t x, int64_t 
            b->scan0 && b->stride && x >= 0 && y >= 0 && x + w <= b->width && y + h <= b->height;
 }
 
-// For tightly packed rows in the same direction, a page split is
-// independent of the scanline boundaries. A page can supply several
-// rows, or just one byte. Resolve it once for this request only.
-static bool upload_packed(ND2 *d, int64_t start, unsigned bytes, uint8_t *out)
+// Each page stays mapped for this MMIO transaction. A page may cover
+// several scanlines, but the next command must walk it again.
+static bool map_upload(ND2 *d, uint8_t **pages, uint32_t first, uint32_t last)
 {
-    if (start <= 0 || start > UINT32_MAX - (bytes - 1) || !d->page) return false;
-    unsigned offset = (uint32_t)start % ND2_PAGE;
-    unsigned count = (offset + bytes + ND2_PAGE - 1) / ND2_PAGE;
-    if (!reserve(d, count * (sizeof(uint8_t *) / 4))) return false;
-    uint8_t **pages = (uint8_t **)d->scratch;
-    uint32_t base = (uint32_t)start - offset;
-    for (unsigned i = 0; i < count; ++i) {
-        pages[i] = d->page(d->context, base + i * ND2_PAGE, false);
-        if (!pages[i]) return false;
-    }
-    // No screen write until even the final partial page is accessible.
-    for (unsigned i = 0; i < count; ++i, offset = 0) {
-        unsigned n = ND2_PAGE - offset;
-        if (n > bytes) n = bytes;
-        memcpy(out, pages[i] + offset, n);
-        out += n;
-        bytes -= n;
+    for (unsigned i = first / ND2_PAGE; i <= last / ND2_PAGE; ++i) {
+        *pages = d->page(d->context, i * ND2_PAGE, false);
+        if (!*pages) return false;
+        ++pages;
     }
     return true;
 }
 
-// A screen SRCCOPY can read ordinary RAM directly. The page callback
-// exposes no VRAM, and the mappings stay live for this MMIO transaction.
-// Resolve every page before writing anything, including the last split
-// row. Neither a new page walk nor a second image copy is then needed.
+// A screen SRCCOPY can read ordinary RAM directly. The callback exposes
+// no VRAM. Validate both ends of the signed stride in wide arithmetic
+// and resolve every source page before changing a single pixel.
 static bool upload_bitmap(ND2 *d, const Bitmap *b, int64_t x, int64_t y,
                           unsigned w, unsigned h, uint32_t *dst, unsigned pitch)
 {
-    const unsigned bytes = w * 4;
-    if (w == pitch && b->stride == (int32_t)bytes && h > 1)
-        return upload_packed(d, (int64_t)b->scan0 + y * b->stride + 4 * x, h * bytes, (uint8_t *)dst);
-    unsigned parts = (bytes + ND2_PAGE - 1) / ND2_PAGE;
-    if (!reserve(d, h * parts * (sizeof(Span) / 4))) return false;
-    Span *spans = (Span *)d->scratch, *next = spans;
-    for (unsigned row = 0; row < h; ++row) {
-        int64_t p = (int64_t)b->scan0 + (y + row) * b->stride + 4 * x;
-        if (p <= 0 || p > UINT32_MAX - (bytes - 1)) return false;
-        for (unsigned off = 0; off < bytes; off += ND2_PAGE) {
-            unsigned n = bytes - off;
-            if (!map(d, next++, (uint32_t)p + off, n < ND2_PAGE ? n : ND2_PAGE, false))
-                return false;
-        }
+    unsigned bytes = w * 4;
+    int64_t stride = b->stride;
+    int64_t start = (int64_t)b->scan0 + y * stride + 4 * x;
+    int64_t end = start + (h - 1) * stride;
+    int64_t lo = stride < 0 ? end : start;
+    int64_t hi = (stride < 0 ? start : end) + bytes - 1;
+    if (lo <= 0 || hi > UINT32_MAX || !d->page) return false;
+    if (w == pitch && stride == bytes) {
+        bytes *= h;
+        h = 1;
     }
-    next = spans;
+
+    // A gap shorter than one page cannot hide an unmapped page.
+    // With larger gaps, allocate a separate slice for each row and
+    // never probe any page that contains only padding.
+    unsigned base = (uint32_t)lo / ND2_PAGE;
+    unsigned count = (uint32_t)hi / ND2_PAGE - base + 1;
+    unsigned slots = 0;
+    if (h > 1 && (stride < 0 ? -stride : stride) >= bytes + ND2_PAGE) {
+        slots = (bytes + 2 * (ND2_PAGE - 1)) / ND2_PAGE;
+        count = slots * h;
+    }
+    if (!reserve(d, count * (sizeof(uint8_t *) / 4))) return false;
+    uint8_t **pages = (uint8_t **)d->scratch;
+    if (slots) {
+        for (unsigned row = 0; row < h; ++row) {
+            uint32_t a = (uint32_t)(start + row * stride);
+            if (!map_upload(d, pages + row * slots, a, a + (bytes - 1))) return false;
+        }
+    } else if (!map_upload(d, pages, (uint32_t)lo, (uint32_t)hi)) return false;
+
     for (unsigned row = 0; row < h; ++row) {
-        for (unsigned off = 0; off < bytes; off += ND2_PAGE)
-            receive(*next++, dst + row * pitch + off / 4);
+        uint32_t a = (uint32_t)(start + row * stride);
+        uint8_t **src = pages + (slots ? row * slots : a / ND2_PAGE - base);
+        uint8_t *out = (uint8_t *)(dst + row * pitch);
+        unsigned offset = a % ND2_PAGE;
+        for (unsigned left = bytes; left; offset = 0) {
+            unsigned n = ND2_PAGE - offset;
+            if (n > left) n = left;
+            memcpy(out, *src++ + offset, n);
+            out += n;
+            left -= n;
+        }
     }
     return true;
 }
