@@ -107,6 +107,34 @@ FreeDOS(98) の `VSIRRCHK.COM` で、13 倍率、3 CPU、2 GDC、2 クロック�
 
 **実機での注意**　拡張モード解除の前に 04A0h へ FFF0h を設定する指定があります。旧版の `N98 /C` はこの操作を省いていたため、実機では第 7 版以降を使います。対象は EGC と 09A0h の状態読み出しがある PC-9821 で、標準のテキスト DOS、チャージャ停止、EGC 互換モードから始めます。[実装](../../Tests/CoreBench/DOS/figures.inc)は書き込み禁止と許可を両方向で試し、読み値を順に 0、1、1、0 と予測します。互換モードの描画で保護を試す検査で、拡張モードでのシフト回数は測りません。
 
+### 合成と横長転送の所要時間
+
+[ReC98 の実機測定と NP21/W の測定](https://rec98.nmlgc.net/blog/2025-09-10#xfade-res-2025-09-10)から、幅 320 画素の値を抜粋しました。
+NP2A の行だけが[今回の測定](dos.md#rec98-で-egc-と-grcg-の所要時間を比べる)です。数値は垂直同期で数えたフレーム数で、小さいほど短時間です。
+
+| 機種・設定 | 4 面合成<br>EGC 最適化 | EGC 1 行ずつ | GRCG + CPU | CPU のみ | 横長転送<br>GRCG で REP MOVS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PC-9801DS/U2、i386SX 16 MHz | 3.82 | 5.35 | 5.52 | 5.66 | 7.89 |
+| PC-9821Na7、Pentium 75 MHz | 1.13 | 1.31 | 1.84 | 1.77 | 掲載なし |
+| NP21/W、16 MHz | 掲載なし | 掲載なし | 掲載なし | 掲載なし | 3.60 |
+| NP2A、15.9744 MHz | 1.6302 | 2.7005 | 2.8021 | 3.0104 | 3.6125 |
+| NP21/W、66 MHz | 0.40 | 0.71 | 0.68 | 0.72 | 0.85 |
+| NP2A、66.3552 MHz | 0.3997 | 0.7057 | 0.6719 | 0.7214 | 0.8406 |
+
+- [合成](https://github.com/nmlgc/ReC98/blob/master/Research/blitperf/xfade.cpp)は 320 × 400 画素の 4 面分です。最適化版は VRAM の余りに複数行をまとめて置き、EGC と `REP MOVSW` で転送します。1 行版はこの行数を 1 に制限します。
+- [横長転送](https://github.com/nmlgc/ReC98/blob/master/Research/blitperf/wide.cpp)は 1 ビット画像の公称 320 × 5,120 画素分です。合成とは単位が異なります。両試験とも [経過フレーム数](https://github.com/nmlgc/ReC98/blob/master/Research/blitperf/blitperf.cpp)を使います。たとえば 66.3552 MHz の最適化版では 307 ÷ (48 × 16) です。
+- 公開表と今回の試験で実行ファイルの種類、反復回数、入力画像がすべて同じかは未確認です。NP2A の IA-32 で周波数を近づけても、PC-9801DS/U2 のバスや命令ごとの所要時間までは再現できません。
+- 切り分けのため 15.9744 MHz、`xfade386 /s 8 /d 12` で GRCG・EGC の待ちだけを一時的に 0 にすると、最適化版の 96 回分は 157 から 121 フレームに短縮し、CPU のみは 289 のままでした。通常 VRAM の待ちだけを 0 にすると、それぞれ 103、173 になりました。既定値は変えていません。
+
+[『PC-9800シリーズ テクニカルデータブック』の読み方](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=38)と
+[PC-9801DS/CS の表](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=48)では、標準 RAM、ROM、I/O などの待ち時間を区別しています。
+[GRCG の説明](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=202)は動作中に CPU が待つとしていますが、この表から VRAM や EGC の待ち時間は求められません。
+[『PC-9801 Bible』451 頁](https://vtda.org/books/Computing/Programming/PC-9801Bible_%E6%9D%B1%E4%BA%AC%E7%90%86%E7%A7%91%E5%A4%A7%E5%AD%A6.pdf#page=453)には、GRCG の RMW では読み出しと書き込みが必要で、タイルレジスタの設定時間にも機種差があるという説明があります。
+
+短い測定では起動条件もそろえます。15.9744 MHz の横長転送で実行名を `WIDE386` から `R98` に短縮すると、最初の幅 32 の 1 方式で合計 119 が 120 になり、残る 79 件は同じでした。1 フレームの差をそのまま描画速度の差とはみなせません。
+
+ここで分かるのは CPU からの転送を含む所要時間です。画素の正しさ、EGC の先読み回数、GDC から EGC へ直接書く場合の動作は別に調べる必要があります。
+
 ## GDC の命令と表示
 
 | パッチ | 資料で確認できること | NP2A の検査と残る課題 |
