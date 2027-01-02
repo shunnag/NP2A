@@ -205,6 +205,7 @@ Launch the app with `NP2A_TRACE_PACING=1` to sample normal-speed frames. It keep
 
 - `NP2A_PACING` gives the frame number, lateness, elapsed core time, post-core time, queued and target audio frames, and cumulative underruns.
 - `NP2A_PUBLICATION` gives the frame number, start, end of core work, end of publication, thread CPU durations for core and publication, framebuffer ready, end of the copy decision, start of lock wait, lock acquired, lock released, dirty and resized flags, message count, queued audio frames at start and new underruns. The three lock timestamps are zero when no copy took place.
+- `NP2A_AUDIO_DROP` reports a latency trim between consecutive normal-speed samples. It gives the frame number, end time, time since the previous sample, time with no observed increase in rendered audio through the previous sample, previous and current queue levels, target level and increase in dropped frames. The last four values count audio frames. The trace keeps the first twelve observations and the largest later increase. The audio thread runs independently, so these samples cannot establish the exact callback timing or duration of a device stall.
 
 Elapsed time beyond thread CPU time includes waits and scheduling delays. No pixel data or message text is logged.
 

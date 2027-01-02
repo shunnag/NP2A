@@ -262,6 +262,7 @@ final class EmulationThread: Sendable {
                 command.run(context)
             }
             if context.scheduleInvalid {
+                trace.drops.invalidate()
                 pacer.invalidate()
                 meter.restartWindow()
                 context.scheduleInvalid = false
@@ -287,6 +288,7 @@ final class EmulationThread: Sendable {
             }
             if wasPaused {
                 wasPaused = false
+                trace.drops.invalidate()
                 pacer.resume(now: Self.now())
                 meter.restartWindow()
             }
@@ -421,6 +423,54 @@ final class EmulationThread: Sendable {
     }
 }
 
+/// Observe latency trims at frame boundaries. Render callbacks and the
+/// emulation thread run independently. An unchanged counter is evidence
+/// about the sampled interval, not the timing of a particular callback.
+struct AudioDropTrace {
+    struct Event {
+        let frame, end, interval, unchanged, dropped: UInt64
+        let previousQueued, queued, target: Int
+    }
+
+    private struct Point {
+        let frame, end, rendered, dropped: UInt64
+        let queued, target: Int
+    }
+
+    private var previous: Point?
+    private var since: UInt64 = 0
+    private(set) var events: [Event] = []
+
+    mutating func invalidate() {
+        previous = nil
+    }
+
+    mutating func record(frame: UInt64, end: UInt64, rendered: UInt64, dropped: UInt64,
+                         queued: Int, target: Int) {
+        let last = previous
+        previous = Point(frame: frame, end: end, rendered: rendered, dropped: dropped,
+                         queued: queued, target: target)
+        guard let last, frame > last.frame, frame - last.frame == 1, end >= last.end,
+              target > 0, target == last.target,
+              rendered >= last.rendered, dropped >= last.dropped else {
+            since = end
+            return
+        }
+        let unchanged = last.end - since
+        if rendered != last.rendered { since = end }
+        guard dropped > last.dropped else { return }
+        let event = Event(frame: frame, end: end, interval: end - last.end, unchanged: unchanged,
+                          dropped: dropped - last.dropped, previousQueued: last.queued,
+                          queued: queued, target: target)
+        // Keep the first twelve observations and the largest later one.
+        if events.count < 13 {
+            events.append(event)
+        } else if event.dropped > events[12].dropped {
+            events[12] = event
+        }
+    }
+}
+
 /// Optional diagnosis for the signed app. No printing during playback, guest
 /// addresses or image data. Retain only the worst time in each phase and a
 /// bounded sample of callbacks where the audio queue actually ran dry.
@@ -454,16 +504,20 @@ private struct PacingTrace {
     private var largestGap: UInt64 = 0
     private var audio: [Sample] = []
     private var lastUnderruns: UInt64 = 0
+    var drops = AudioDropTrace()
 
     mutating func record(frame: UInt64, deadline: UInt64?, start: UInt64,
                          coreDone: UInt64, cpu: UInt64, end: UInt64, before: Int, target: Int,
                          publication: Publication) {
-        let underruns = NP2AAudioRenderGetStats().underruns
+        let stats = NP2AAudioRenderGetStats()
+        let underruns = stats.underruns
         let sample = Sample(start: start, coreDone: coreDone, end: end, publication: publication,
                             frame: frame, late: start - min(start, deadline ?? start),
                             run: coreDone - start, cpu: cpu, publish: end - coreDone,
                             before: before, queued: EmulatorCore.audioAvailable, target: target,
                             underruns: underruns, gap: underruns - min(underruns, lastUnderruns))
+        drops.record(frame: frame, end: end, rendered: stats.renderedFrames, dropped: stats.droppedFrames,
+                     queued: sample.queued, target: target)
         if worstLate == nil || sample.late > (worstLate?.late ?? 0) { worstLate = sample }
         if sample.run > (worstRun?.run ?? 0) { worstRun = sample }
         if sample.cpu > (worstCPU?.cpu ?? 0) { worstCPU = sample }
@@ -482,6 +536,10 @@ private struct PacingTrace {
 
     func finish() {
         guard enabled else { return }
+        for event in drops.events {
+            print("NP2A_AUDIO_DROP", event.frame, event.end, event.interval, event.unchanged,
+                  event.previousQueued, event.queued, event.target, event.dropped)
+        }
         for sample in [worstLate, worstRun, worstCPU, worstWait, worstPublish, worstAudio].compactMap({ $0 }) + audio {
             // Keep the existing seven fields for trace readers.
             print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.publish,
