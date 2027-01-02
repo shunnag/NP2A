@@ -466,6 +466,8 @@ def main():
     kind.add_argument("--text", action="store_true", help="build or exercise the T98 text test instead of N98")
     kind.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
     kind.add_argument("--vsirrchk", type=Path, help="run NP21/W VSIRRCHK.COM or VSIRRCHK.zip with --freedos")
+    kind.add_argument("--read-n98", type=Path, metavar="FILE",
+                      help="compare /H or /B output from N98 8 or 9 with NP2A without running DOS")
     p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
     p.add_argument("--capture-cursor", type=Path, help="save the verified T98 underline frame as a PNG")
     p.add_argument("--capture-pitch", type=Path, help="save the verified G98 or T98 pitch frame as a PNG")
@@ -479,6 +481,16 @@ def main():
     p.add_argument("--multiplier", type=int, action="append",
                    help="guest CPU multiplier (1-96, default 8, repeatable)")
     options = p.parse_args()
+    if options.read_n98 is not None:
+        if any(value for key, value in vars(options).items() if key != "read_n98"):
+            p.error("--read-n98 takes only a redirected log")
+        compare = runpy.run_path(str(DOS / "observe.py"))["compare"]
+        try:
+            changed, report = compare(options.read_n98.read_text(encoding="ascii"), dgd_results, BUS_RESULTS)
+        except (OSError, ValueError) as e:
+            p.error(str(e))
+        print(report)
+        raise SystemExit(int(changed))
     multipliers = options.multiplier or [8]
     if not all(1 <= m <= 96 for m in multipliers):
         p.error("--multiplier must be 1-96")
@@ -523,6 +535,7 @@ def main():
     else:
         program = BENCH["assemble_text"](DOS / "n98.S")
         check_egc_vectors(program)
+        runpy.run_path(str(DOS / "observe.py"))["check"](dgd_results, BUS_RESULTS)
         if not 0 < len(program) <= 32768:
             raise ValueError("N98.COM must leave room for buffers and the stack")
         name = "N98"
