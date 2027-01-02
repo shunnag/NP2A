@@ -513,9 +513,19 @@ with TemporaryDirectory() as tmp:
     assert part["shown"] == 2 and part["display_intervals"] == 1
     assert part["display_worst_from"] == 2 and part["display_worst_at"] == 3
     assert part["display_worst_ms"] == 9.99967
+    # Use the same endpoints for the first submissions and the retried display.
+    longest = joined["window_longest_interval"]
+    assert longest == dict(
+        first=1, last=2, unconfirmed=0, first_recovered=False, last_recovered=True,
+        display_ms=10.00033, core_frames=None, render_span_ms=10, render_max_ms=10,
+        published=2, publication_max_ms=10, submitted=2, completed=2,
+        queue_span_ms=10, completion_max_ms=0.000001)
+    assert subset["window_longest_interval"] == dict(
+        longest, first=2, last=3, first_recovered=True, last_recovered=False, display_ms=9.99967)
     for journal, recoveries, n in [({}, {}, 0), ({2: {"presented": 0}}, {2: 4}, 1)]:
         t = report["display_timing"](range(1, 4), journal, recoveries)
         assert t["shown"] == n and t["display_intervals"] == 0
+        assert report["longest_window_interval"](t, [], journal, {}, recoveries) is None
         assert all(v is None for k, v in t.items() if k not in ("shown", "display_intervals"))
     assert report["window_coverage"](1, 4, {1: {"presented": 99}, 2: {"presented": 0}, 3: {}}, {}) == dict(
         first_shown=1, shown=1, recovered=0, skipped=1, pending=1, not_submitted=1, unconfirmed=3)
@@ -526,6 +536,20 @@ with TemporaryDirectory() as tmp:
     companion.write_text(json.dumps(dict(history, window=dict(draws=6, recovered_sources=[desktop]))))
     first_only = json.loads(subprocess.check_output(view))
     missed = first_only["window_gaps"]
+    assert first_only["window_longest_interval"] == dict(
+        longest, last=3, unconfirmed=1, last_recovered=False, display_ms=20,
+        render_span_ms=20, published=3, submitted=3, completed=3, queue_span_ms=20)
+    # Two visible endpoints, one incomplete callback, one failed completion,
+    # and a render without a publication or first submission in between.
+    sparse = report["longest_window_interval"](
+        first_only["window_timing"],
+        [dict(frame=i, ns=i*i, core_frames=10*i) for i in range(1, 4)],
+        {1: dict(queue=3, complete=0), 3: dict(queue=20)},
+        {1: dict(start=2), 3: dict(start=18)}, {})
+    assert sparse == dict(
+        longest, last=3, unconfirmed=1, last_recovered=False, display_ms=20, core_frames=20,
+        render_span_ms=0.000008, render_max_ms=0.000005, publication_max_ms=None,
+        completed=0, queue_span_ms=0.000017, completion_max_ms=None)
     assert first_only["window_timing"] == {k: first_only["delivery"][k] for k in joined["window_timing"]}
     assert missed == dict(runs=1, longest_run=dict(first=2, last=2, frames=1), black=0, nonblack=1,
                           no_source=0, no_successor=0, next_before_queue=0,

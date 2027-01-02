@@ -1808,6 +1808,13 @@ Scripts/report-rs-gpu --window-log black.json gpu.log
 たとえば 5、15、25 ms の 3 枚で中央の 1 枚だけが再送なら、初回だけの `delivery` では 20 ms が 1 区間、`window_timing` では 10 ms が 2 区間です。
 `--require-display-60` の判定では、引き続きすべての画像に初回の表示通知を要求します。
 
+`window_longest_interval` は、表示間隔が最も長かった 2 枚の間を調べます。同じ長さが並ぶときは最初の区間を選び、表示を確認できた画像が 2 枚未満なら `null` を返します。
+
+- `first` と `last` は両端の描画番号です。`first_recovered` と `last_recovered` は再送で表示を確認したかを示します。`unconfirmed` は両端に挟まれ、表示を確認できなかった枚数です。
+- `display_ms` は macOS の表示通知の間隔です。描画側では、両端の間の経過時間 `render_span_ms` と、隣り合う描画の最長間隔 `render_max_ms` を比べます。`core_frames` はエミュレーターのフレーム番号の差です。
+- `published`、`submitted`、`completed` は両端を含めた画像の発行、初回送信、初回の処理完了の枚数です。区間内に発行記録がない画像があれば、発行の最長間隔 `publication_max_ms` は `null` です。
+- `queue_span_ms` は両端の初回送信の間隔です。`completion_max_ms` は初回送信から完了通知までの最長時間で、正常な完了通知がなければ `null` です。表示時刻と送信時刻の時計は異なるため、時刻同士を引いて遅延を求めることはできません。
+
 `window_gaps` は表示を確認できなかった画像の連続回数 `runs` と、最長の並び `longest_run` を示します。
 
 - `black` と `nonblack` は元画像の全黒とそれ以外の枚数です。画像の記録がないものは `no_source` に分けます。

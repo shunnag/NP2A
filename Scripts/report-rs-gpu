@@ -730,6 +730,37 @@ def display_timing(frames, journal, recovered):
     }
 
 
+def longest_window_interval(timing, data, journal, publications, recovered):
+    """Trace one display interval back to its render IDs, without mixing clocks."""
+    first, last = timing["display_worst_from"], timing["display_worst_at"]
+    if first is None:
+        return None
+    # load_trace requires contiguous render IDs, also after a range selection.
+    offset = data[0]["frame"]
+    rows = data[first - offset:last - offset + 1]
+    ids = range(first, last + 1)
+    pages = [publications[i]["start"] for i in ids if i in publications]
+    events = [journal[i] for i in ids if i in journal]
+    completions = [e["complete"] - e["queue"] for e in events if e.get("complete")]
+    a, b = rows[0], rows[-1]
+    return {
+        "first": first, "last": last, "unconfirmed": last - first - 1,
+        "first_recovered": first in recovered, "last_recovered": last in recovered,
+        "display_ms": timing["display_worst_ms"],
+        "core_frames": b["core_frames"] - a["core_frames"] if "core_frames" in a else None,
+        "render_span_ms": (b["ns"] - a["ns"]) / 1e6,
+        "render_max_ms": max(y["ns"] - x["ns"] for x, y in zip(rows, rows[1:])) / 1e6,
+        # A draw to a back buffer may have no publication. Don't count
+        # time across such a hole as an interval between adjacent flips.
+        "published": len(pages),
+        "publication_max_ms": (max(y - x for x, y in zip(pages, pages[1:])) / 1e6
+                               if len(pages) == len(ids) else None),
+        "submitted": len(events), "completed": len(completions),
+        "queue_span_ms": (events[-1]["queue"] - events[0]["queue"]) / 1e6,
+        "completion_max_ms": max(completions) / 1e6 if completions else None,
+    }
+
+
 def delivery(first, last, journal):
     """Keep GPU completion and actual window display in separate time domains."""
     submitted = [i for i in range(first, last + 1) if i in journal]
@@ -866,7 +897,10 @@ def main():
                     section["window_coverage"] = window_coverage(first, last, journal, recovered,
                                                                  missing=missing)
                     section["window_gaps"] = window_gaps(missing, publications, journal)
-                    section["window_timing"] = display_timing(range(first, last + 1), journal, recovered)
+                    timing = display_timing(range(first, last + 1), journal, recovered)
+                    section["window_timing"] = timing
+                    section["window_longest_interval"] = longest_window_interval(
+                        timing, data, journal, publications, recovered)
     except (OSError, EOFError, zlib.error, ValueError, KeyError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))
