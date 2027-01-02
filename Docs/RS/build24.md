@@ -10,15 +10,23 @@
 
 - [N98・G98・T98](../ja/dos.md) は公開 ZIP とバイト単位で一致しました。FreeDOS(98) で各 108 構成を確認しました。3 種類の CPU、FD・内蔵 HDD・SCSI、μPD7220・μPD72020、2.5・5 MHz、1・8・96 倍の組み合わせです。
 - G98 の図形、領域分割、行幅と、T98 のブロックカーソル、下線カーソル、行幅、40 桁、縦線なしを比較しました。公開版と同じコードを試験用に署名した Mac アプリと RS コアで、各 640 × 400 画素の RGB が一致しました。PC-98 実機の画面や速度は未測定です。
-- [9001](../../Patches/NP2kai/9001-rs-voodoo2-retrace.md) は垂直同期の立ち上がりで Voodoo2 の表示予約を 1 回だけ進めます。IRQ2 の有無、前側の空白期間が 0 の場合、1 枚と 2 枚を検査しました。[Metal の比較](../../Scripts/test-rs-voodoo2)は 412 組で色、奥行き、テクスチャ、デバイスの状態が一致しました。CPU への切り替え 9 組と再実行 2 組を含みます。
+- [9001](../../Patches/NP2kai/9001-rs-voodoo2-retrace.md) は垂直同期の立ち上がりで Voodoo2 の表示予約を 1 回だけ進めます。1 枚と 2 枚のそれぞれで IRQ2 の無効・同期開始・同期終了を試し、前側の空白期間が 0 の場合と同期中の保存・復元も確認しました。[Metal の比較](../../Scripts/test-rs-voodoo2)は 412 組で色、奥行き、テクスチャ、デバイスの状態が一致しました。CPU への切り替え 9 組と再実行 2 組を含みます。
 
-ビルド24公開後の [N98 第7版と VSIRRCHK](../ja/display-evidence.md) も `main` の `77362000` から取り込みました。RS で第7版の 108 構成を再検査し、配布元の VSIRRCHK による GDC と IRQ2 の 156 条件も公開版と照合しました。機種ごとの IRQ2 の発生位置の違いは未対応です。
+ビルド24公開後の [N98 第7版と VSIRRCHK](../ja/display-evidence.md) も `main` の `77362000` から取り込みました。RS で第7版の 108 構成を再検査し、配布元の VSIRRCHK による GDC と IRQ2 の 156 条件も公開版と照合しました。この時点の IRQ2 は同期開始時に固定されていました。
 
 [N98 第8版](https://github.com/shunnag/NP2A/commit/1efb97e6f09b099e5a0aeb051fee782719d5a622) は、ビルド24の依存を保つため `77362000` に検査の変更だけを重ねました。[配布 ZIP](https://github.com/shunnag/NP2A/releases/download/v0.86.104.260905.24/N98-8.zip) と RS の出力はバイト単位で一致しました。RS で通常の 108 構成に加え、IA-32 の 36 構成で CPU の先読みと GDC 経由の転送を比較しました。[`/B` の観測値](../ja/display-evidence.md#gdc-から-egc-への転送)は実機での追試が必要です。
 
 [N98 第9版](https://github.com/shunnag/NP2A/commit/de8dc659cb02a384ceb903c761313f9eba106c73) と [0226 の行幅修正](https://github.com/shunnag/NP2A/commit/55c6968045678dfc9d7a4238f1f11944ac95305f) を取り込んだ共通部分は [dc578a85](https://github.com/shunnag/NP2A/commit/dc578a852870e8d8e5ec12c48ca25c762cfb1f93) です。RS から作成した第9版は [main の配布 ZIP](https://github.com/shunnag/NP2A/releases/download/v0.86.104.260905.24/N98-9.zip) と一致しました。通常の 108 構成に加え、縦送りの `/H` を 108 構成、EGC 転送の `/E /B` を 36 構成で検査しました。取り込み後に VSIRRCHK の 156 条件、G98 と T98 の各 108 構成を再確認しました。G98 の 3 画面と T98 の 5 画面はビルド24に RS を統合した時点の画像と一致しました。[DGD による縦送りの変化](../ja/display-evidence.md#dgd-と縦送り)は実機での照合が必要です。
 
 [観測ログの比較](../ja/dos.md#実機の観測値を-np2a-と比べる)までを含む[共通部分](https://github.com/shunnag/NP2A/commit/13d1ba785212a5baaabae803c3e150a188208708)では、NP2A 上の FreeDOS(98) からファイルへ出力した第8・9版の 6 件を確認しました。1 件では `/H /E /B` を併用しました。ログの複製で RDAT の縦送りを 40 から 20 に変え、輝度面だけ `00F0` の位置を変えると、DOS の `N98:OK` が残っていても両方の差を検出しました。配布済みの COM と ZIP は変更していません。
+
+### 同期と割り込みの設定
+
+[共通部分 550ddf25](https://github.com/shunnag/NP2A/commit/550ddf2538e2c78a102cfcbd8bc21d35f2bb2fc2) はビルド24の依存を維持し、[main の 270b2ce1](https://github.com/shunnag/NP2A/commit/270b2ce1d1deacf102b2322d5f8f02de20703f2f) までの同期処理を含みます。
+
+- [IRQ2 の位置](../ja/display-evidence.md#同期終了時に-irq2-を要求する)を「画面」で選べます。標準は同期開始時です。終了時を選んでも Voodoo2 の画面切り替えは同期開始時のままです。
+- RS を有効にして FreeDOS(98) 上で VSIRRCHK を実行すると、同期開始と終了の各 156 条件で main と同じ結果になりました。同期終了時を選んだ IA-32 の 2 倍速の 4 条件では、PIC の要求を検出したループが同期終了より 1 回早い点も共通です。
+- [表示幅が切り替わる直前](../ja/display-evidence.md#表示幅の変更中に保存した場合)に 2 回分の画面切り替えを予約し、各同期中に保存・復元しました。復元後に 64 Hz タイマーが動いたときも、次の画面までの残り時間と予約枚数を照合しました。
 
 ## CPU と保存状態
 

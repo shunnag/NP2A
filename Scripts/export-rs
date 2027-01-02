@@ -14,9 +14,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "0.86.104.260905.24"
 BASE = "ca946a285c21d0570fa1d1f56593d7fb9bb7c7c5"  # v0.86.104.260905.24^{}
-# N98 8 and 9, GDC pitch, log reader and porch checks on main 77362000.
-# Equivalent to c19e45dd except for eaf2f973. Pin ymfm-fix to the release.
-SHARED_TIP = "ebabf10635ecc665f847b9fe7f1a6e2d92c218af"
+# N98 through version 9, GDC pitch, IRQ2 selection and live raster restore.
+# Equivalent to 270b2ce1 except for eaf2f973. Pin ymfm-fix to the release.
+SHARED_TIP = "550ddf2538e2c78a102cfcbd8bc21d35f2bb2fc2"
 # Standalone components do not require the SwiftPM build. The floating
 # experiment links the same SoftFloat sources in the existing submodule.
 PARTS = {
@@ -225,7 +225,8 @@ def export(parts, work):
             # when the picker itself is omitted from the app export.
             value = read(path)
             for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"), ("rs_v2", "Machine"),
-                              ("rs_nd2", "Display"), ("USENP2ST", "Drives"), ("rs_clip", "Input"),
+                              ("rs_nd2", "Display"), ("VSIRQEND", "Display"), ("USENP2ST", "Drives"),
+                              ("rs_clip", "Input"),
                               ("rs_joy", "Input"), ("usehdrvn", "Devices")):
                 row = f"\t{key}\tpane:{pane}\t".encode()
                 value = replace(value, row, row + b"Optional settings UI. ")

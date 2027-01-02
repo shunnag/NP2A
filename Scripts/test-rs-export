@@ -348,15 +348,20 @@ def main():
             if label in ("core", "settings", "full"):
                 require(added <= paths, f"{label} lost patch files: {sorted(added - paths)}")
                 for path, expected in updates.items():
-                    # Only app exports wire up shared input and the Help command.
+                    # Only app exports wire up shared input, Help and the IRQ2 picker.
                     if label == "core" and path in ("App/macOS/Diagnostics.swift", "App/macOS/SelfTest.swift",
+                                                    "App/macOS/Settings/DisplayPane.swift", "App/macOS/Localizable.xcstrings",
                                                     "App/macOS/AppModel.swift", "Docs/ja/guide.md", "Docs/en/guide.md",
                                                     "Docs/ja/testing.md", "Docs/en/testing.md"):
                         require(path not in paths, "core unexpectedly included " + path)
                         continue
                     # Require the exact main diff for input files restored by core
                     # and for the normal app's guides in settings.
-                    if (path in ("App/macOS/SelfTest.swift", "Sources/NP2Kit/Presentation/MetalFrame.swift",
+                    if (path in ("App/macOS/Settings/DisplayPane.swift", "App/macOS/Localizable.xcstrings",
+                                 "Sources/NP2Core/patched/pccore.c", "Sources/NP2Core/port/np2a_ini.c",
+                                 "Sources/NP2CoreAPI/include/NP2A.h", "Docs/settings-map.tsv",
+                                 "Sources/NP2Kit/Library/SettingsCatalog.swift", "Tests/NP2KitTests/SettingsTests.swift",
+                                 "App/macOS/SelfTest.swift", "Sources/NP2Kit/Presentation/MetalFrame.swift",
                                  "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift",
                                  "Tests/NP2KitTests/KeyMappingTests.swift") or
                         (label != "core" and path in ("App/macOS/AppModel.swift",
@@ -367,7 +372,21 @@ def main():
                         # Check every contiguous insertion and deletion from main
                         # without requiring its line numbers or surrounding context.
                         body = expected[expected.index(b"@@ "):]
-                        if path == "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift":
+                        if path == "Sources/NP2Core/patched/pccore.c":
+                            # Only the RS board notification may split the pulse insertion.
+                            anchor = b"+  gdc.m.reserved = !!GDC_IRQ_AT_END;\r\n"
+                            body = X["replace"](body, anchor, anchor + b"+#if defined(NP2A_RS)\r\n"
+                                                b"+  if (rs_v2_count) rs_v2_retrace();\r\n+#endif\r\n")
+                        elif path == "Docs/settings-map.tsv" and label == "core":
+                            key = b"\tVSIRQEND\tpane:Display\t"
+                            body = X["replace"](body, key, key + b"Optional settings UI. ")
+                        elif path == "Tests/NP2KitTests/SettingsTests.swift":
+                            # RS exposes additional settings only on PC-9821.
+                            body = X["replace"](body, b"keys.count == 170 -",
+                                                b"keys.count == 170 + (catalog.hasFeature(.rs) ? Self.rsKeys.count : 0) -")
+                            body = X["replace"](body, b"keys21.count == 170 - optional",
+                                                b"keys21.count == keys98.count + Self.absentInPC9801.count")
+                        elif path == "Sources/NP2Kit/Presentation/MetalScreenRenderer.swift":
                             # RS can also present a brief flip superseded by a desktop update.
                             body = body.replace(b"+        let updated = frameStore.withStoredFrame(newerThan: lastSequence)",
                                                 b"+        let updated = frameStore.withStoredFrame(newerThan: lastSequence, presenting: presenting)")
