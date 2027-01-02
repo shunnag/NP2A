@@ -75,7 +75,7 @@ Since N98 2, the test with `/P` reproduces the [x87 cases](../upstream-reports/2
 
 ### Compare RAM and VRAM with the same word count
 
-The [transfer test](../../Tests/CoreBench/DOS/vrtime.inc) requires N98 10. **Start in standard planar text DOS with the charger off.** Avoid scroll or display modes and resident programs that use off-screen VRAM. Let the run finish without interrupting it.
+The [transfer test](../../Tests/CoreBench/DOS/vrtime.inc) requires N98 10 or later. **Start in standard planar text DOS with the charger off.** Avoid scroll or display modes and resident programs that use off-screen VRAM. Let the run finish without interrupting it.
 
 - `N98 /V` uses the blue plane and leaves the display mode and charger alone.
 - `N98 /V /E` requires a **PC-9821 with 16 colours, EGC and 09A0h readback** in EGC compatible mode. This runs the usual `/E` checks first and measures all four planes. The charger is off at exit. Tile and EGC register settings persist.
@@ -92,20 +92,24 @@ Each transfer moves 128 words per block for 256 blocks, or 32,768 CPU word opera
 
 The test saves 516 bytes at 7D7Eh–7F81h per plane. It checks source, destination and both guard words after each method and reads back the saved region after restoring it. Each bit of `VR check` flags a mismatch at the index above. The separate `restore` flag reports failed restoration. Both fields should read `00`.
 
-N98 10 and G98 4 [read 005Eh, 005Ch and 005Eh as words](../../Tests/CoreBench/DOS/clock.inc), following the [ARTIC port description](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=102). They retry if the upper 16 bits change or if the two ports disagree on bits 8–15. After 16 unsuccessful attempts the programs report `N/A`.
+N98 10 displayed `N/A` for all totals when RAM took a multiple of 256 ticks from 256 to 65,280. The zero check skipped the middle byte. N98 11 [checks all 24 bits](../../Tests/CoreBench/DOS/vr-report.inc). Repeat any N98 10 run that printed `N/A` to obtain new measurements.
+
+Both N98 (since version 10) and G98 (since version 4) [read 005Eh, 005Ch and 005Eh as words](../../Tests/CoreBench/DOS/clock.inc), following the [ARTIC port description](https://vtda.org/docs/computing/NEC/PC-9800TechnicalDataBookHARDWARE%2BOCR_1993.pdf#page=102). They retry if the upper 16 bits change or if the two ports disagree on bits 8–15. After 16 unsuccessful attempts the programs report `N/A`.
 
 ## Compare observations from a PC-98 with NP2A
 
-Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 9 or 10 for `/H` and 8 through 10 for `/B`. One log can include both groups. Copy the original file to the Mac and run the matching command from the repository with Python 3.
+Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /V > VR.TXT`, `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 10 or 11 for `/V`, 9 through 11 for `/H` and 8 through 11 for `/B`. You can combine groups in one run. Copy the original file to the Mac and run the matching command from the repository with Python 3.
 
 ```sh
+Scripts/test-core-dos --read-n98 VR.TXT
 Scripts/test-core-dos --read-n98 STEP.TXT
 Scripts/test-core-dos --read-n98 BUS.TXT
 ```
 
+- VR reports decimal ticks and milliseconds, including timing overhead. `time/RAM` divides each duration by the RAM copy duration for the same word count. Smaller ratios mean less time. The reader omits ratios if the clock is unavailable or a transfer or restoration check failed. No duration or missing count alone causes a failure.
 - Each DGD setting has two independent step estimates in words. `data-step` uses the observed data and `EAD-step` uses the next address. A `?` means the pattern did not identify 20, 40 or 80. The mask is hexadecimal. The decimal `extra` counts changes outside the sampled words, or anywhere in the input for RDAT.
 - BUS shows blue as `p00` and lists any planes that differ. `00F0=4` locates the marker in the fourth of the five subsequent words. This alone cannot establish how many internal transfers occurred.
-- Only the DGD and BUS groups present in the log are compared. A difference from the [NP2A predictions](../ja/display-evidence.md) prints `DIFF` and both values, even after `N98:OK`. Exit status 0 means the observations match and DOS checks passed. Status 1 indicates a difference or a DOS failure. Status 2 indicates an unreadable or incomplete input. A difference does not establish a hardware fault.
+- Only the DGD and BUS groups present in the log are compared. A difference from the [NP2A predictions](../ja/display-evidence.md) prints `DIFF` and both values, even after `N98:OK`. Exit status 0 means the observations match and DOS checks passed. Status 1 indicates a difference, a DOS failure or a nonzero VR check or restoration flag. Status 2 indicates an unreadable or incomplete input. A difference does not establish a hardware fault.
 
 ## Reproducing a run on the Mac
 
