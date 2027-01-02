@@ -1847,6 +1847,9 @@ int main(void)
             for (unsigned path = 0; path < 5; ++path)
                 mesh_eye_plane(mode, side, path);
     puts("RS-GPU colors across W=0, 327680 pixels exact on Metal, replay and CPU");
+    mesh_screen_fixed_axes(false);
+    mesh_screen_fixed_axes(true);
+    puts("RS-GPU fixed 2D and cube screen coordinates: 229376 pixels exact on CPU, Metal, compute and replay");
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_clipped_ramp(mask & 1, mask & 2, !!(mask & 4), mask & 8, mask & 16);
     puts("RS-GPU clipped flat and smooth colours with fog, 262144 pixels exact on Metal and replay");

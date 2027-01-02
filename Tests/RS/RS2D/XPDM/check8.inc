@@ -767,6 +767,87 @@ static void screen_nan8(void)
     puts("RS-GPU: 63 screen UV masks, adjacent triangles and strict ranges OK");
 }
 
+// Two XYZ coordinate sets, a shared edge, and a NaN on the unshared
+// corner only. Exercise actual FVF input, winding and face snapshots.
+static void screen_ps_axes(void)
+{
+    LongStream *m = calloc(1, sizeof *m);
+    assert(m);
+    uint16_t plane = 0;
+    ND2 d = {.context=m, .page=long_page, .gpu=&plane};
+    const uint16_t ix[] = {0,1,2, 0,2,3};
+    m->last = 0x10000;
+    memcpy(m->index + 1, ix, sizeof ix);
+    float raw[4][10] = {{0,0,0,1}, {8,0,0,.5f}, {8,8,0,.25f}, {0,8,0,1}};
+    RS8PSDraw call = {0};
+    RS8Packet q = {.width=8, .height=8, .op=RS8_PS_CASCADE, .fvf=0x50204, .stride=sizeof raw[0],
+                   .vertices=0x4003, .bytes=sizeof raw, .count=2,
+                   .indices=0x10001, .index_stride=6, .primitive=RS8_SINGLE,
+                   .style={.cull=1, .shade=2}};
+    RS8PSState ps = {.program={.addressing=2, .samples=3, .coords=3}, .cubes=3};
+    ps.map[1].stage.coord = 1;
+    for (unsigned i = 0; i < 4; ++i)
+        for (unsigned j = 0; j < 6; ++j) raw[i][4+j] = (1 + i*6 + j) / 32.f;
+    for (unsigned mask = 0; mask < 64; ++mask) {
+        for (unsigned j = 0; j < 6; ++j)
+            raw[1][4+j] = mask & (1u << j) ? NAN : (7+j) / 32.f;
+        memcpy(m->vertices + 3, raw, sizeof raw);
+        RS8PSBatch batch = {.budget=RS8_AREA_LIMIT};
+        bool ok = rs8_ps_geometry(&d, &q, &call, &ps, &batch, NULL);
+        if (!ok) fprintf(stderr, "screen PS axes rejected mask=%u\n", mask);
+        assert(ok && batch.visible == 2);
+        for (unsigned i = 0; i < 6; ++i) {
+            const RS8PSUV *attr = &batch.face[i/3].v[i%3];
+            for (unsigned j = 0; j < 6; ++j)
+                assert(attr->t[j/3][j%3] == (i < 3 && (mask & (1u << j)) ? 0.f : raw[ix[i]][4+j]));
+            assert(attr->t[0].w == 1.f && attr->t[1].w == 1.f);
+        }
+        free(batch.face);
+        free(batch.position);
+        assert(!memcmp(m->vertices + 3, raw, sizeof raw));
+    }
+    // A bad value on a shared corner cannot hide behind a NaN.
+    for (unsigned axis = 3; axis < 10; ++axis) {
+        const float bad[] = {INFINITY, -INFINITY, axis == 3 ? 0 : 0x1p28f};
+        float saved = raw[2][axis];
+        for (unsigned i = 0; i < 3; ++i) {
+            raw[2][axis] = bad[i];
+            memcpy(m->vertices + 3, raw, sizeof raw);
+            RS8PSBatch batch = {.budget=RS8_AREA_LIMIT};
+            assert(!rs8_ps_geometry(&d, &q, &call, &ps, &batch, NULL));
+            free(batch.face);
+            free(batch.position);
+        }
+        raw[2][axis] = saved;
+    }
+    // The ordinary UV path stays strict for projection, packed SM3
+    // inputs, unrelated hardware and a non-finite fourth component.
+    memcpy(m->vertices + 3, raw, sizeof raw);
+    for (unsigned test = 0; test < 3; ++test) {
+        d.gpu = test ? &plane : NULL;
+        ps.projection = test == 1 ? 3 : 0;
+        ps.program.count = test == 2;
+        q.op = test == 2 ? RS8_PS_DRAW : RS8_PS_CASCADE;
+        RS8PSBatch batch = {.budget=RS8_AREA_LIMIT};
+        assert(!rs8_ps_geometry(&d, &q, &call, &ps, &batch, NULL));
+        free(batch.face);
+        free(batch.position);
+    }
+    ps.program.count = 0;
+    RS8Vertex tri[3] = {{.rw=1}, {.x=1, .rw=1}, {.y=1, .rw=1}};
+    RS8PSFace f = {0};
+    f.v[1].t[0].x = NAN;
+    assert(!rs8_ps_coords(&ps, tri, &f));
+    ps.model20 = 2;
+    assert(!rs8_screen_ps_axes(&ps, &f) && isnan(f.v[1].t[0].x));
+    ps.model20 = 0;
+    f.v[1].t[0].w = NAN;
+    assert(rs8_screen_ps_axes(&ps, &f));
+    assert(!rs8_ps_coords(&ps, tri, &f) && isnan(f.v[1].t[0].w));
+    free(m);
+    puts("RS-GPU: 64 fixed screen XYZ masks, shared edges and strict ranges OK");
+}
+
 // Read the largest legal draw across page boundaries. The raw DWORDs
 // start unaligned and extend beyond the largest old WORD list.
 static void dword_indices(void)
@@ -1378,6 +1459,7 @@ static void stream_test(V2Card *pair, unsigned cards)
     check_wrap();
     screen_sets8();
     screen_nan8();
+    screen_ps_axes();
 
     long_indices();
     dword_indices();

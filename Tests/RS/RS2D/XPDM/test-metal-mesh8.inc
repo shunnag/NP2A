@@ -9,6 +9,84 @@ static uint8_t *mesh_page(void *ptr, uint32_t linear, bool write)
     return (uint8_t *)ptr + (linear - 0x100000);
 }
 
+// A single shared edge separates a bad XYZ input from a valid face.
+// Test both a 2D texture and a direction-dependent cube. Only the
+// first triangle should change its texture coordinates.
+static void mesh_screen_fixed_axes(bool cube)
+{
+    enum { SIDE = 64 };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels=calloc(1, XPDM_BYTES), .gpu=calloc(1, ND2_GPU_BYTES),
+             .context=input, .page=mesh_page};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    const uint32_t colors[4] = {0xff224466, 0xff884422, 0xff448822, 0xff228844};
+    memcpy((uint8_t *)d.pixels + XPDM_HEAP, colors, sizeof colors);
+    const uint16_t ix[] = {0,1,2, 0,2,3};
+    memcpy(input + 0x10000, ix, sizeof ix);
+    RS8PSState ps = {0};
+    ps.program.addressing = ps.program.samples = ps.program.coords = 1;
+    ps.map[0].stage = (RS8Stage){.color=2, .color1=2, .alpha=2, .alpha1=2,
+                                 .u=3, .v=3, .min=1, .mag=1, .mip=1};
+    const uint32_t faces[6] = {0xff226688, 0xff8833cc, 0xffccee77, 0xff4444ff, 0xff55eeee, 0xffff6699};
+    if (cube) {
+        ps.cubes = 1;
+        for (unsigned i = 0; i < 6; ++i) {
+            unsigned base = XPDM_HEAP + 64*i;
+            ps.map[0].face[i] = (RS8Image){3,3,RS8_8888,1,.pitch={12},.offset={base}};
+            for (unsigned k = 0; k < 9; ++k)
+                d.pixels[base/4+k] = !i && k != 4 ? 0xff112233 : faces[i];
+        }
+    } else ps.map[0].face[0] = (RS8Image){2,2,RS8_8888,1,.pitch={8},.offset={XPDM_HEAP}};
+    RS8PSDraw call = {0};
+    const float direction[3] = {-.875f,.5f,-.25f};
+    for (unsigned path = 0; path < 4; ++path) for (unsigned mask = 1; mask < 8; ++mask) {
+        float p[4][7] = {{0,0,.5f,1}, {SIDE,0,.5f,.5f}, {SIDE,SIDE,.5f,.25f}, {0,SIDE,.5f,1}};
+        for (unsigned i = 0; i < 4; ++i) for (unsigned j = 0; j < 3; ++j)
+            p[i][4+j] = i == 1 && (mask & (1u << j)) ? NAN : cube ? direction[j] : .75f;
+        memcpy(input+1, p, sizeof p);
+        memset(d.gpu, 0, ND2_GPU_BYTES);
+        RS8Packet q = {.op=RS8_PS_CASCADE, .version=RS8_VERSION_XRGB, .cards=1, .size=sizeof q,
+            .width=SIDE, .height=SIDE, .fvf=0x10104, .stride=sizeof p[0], .vertices=0x100001,
+            .bytes=sizeof p, .indices=0x110000, .index_stride=6, .primitive=RS8_SINGLE, .count=2,
+            .style={.cull=1, .shade=2, .stage={.color=1, .alpha=1}}};
+        RS8Target target;
+        assert(rs8_target(&target, NULL, 1, &d, &q));
+        RS8PSBatch batch = {.budget=RS8_AREA_LIMIT};
+        assert(rs8_ps_geometry(&d, &q, &call, &ps, &batch, NULL) && batch.visible == 2);
+        unsigned before = submissions;
+        v2_unavailable = path == 0;
+        compute_only = path == 2;
+        rs8_submit_expanded(&target, &q, &ps, &batch);
+        v2_unavailable = false;
+        free(batch.face);
+        free(batch.position);
+        assert(!memcmp(input+1, p, sizeof p));
+        memset(input+1, 0, sizeof p);
+        failed = false;
+        fail = path == 3;
+        rs8_flush();
+        assert(submissions == before + (path != 0) && failed == fail);
+        fail = compute_only = false;
+        RS8View v = target.view[0];
+        for (unsigned y = 0; y < SIDE; ++y) for (unsigned x = 0; x < SIDE; ++x) {
+            unsigned clear = x >= y ? mask : 0;
+            // -X wins until X is cleared, then +Y, then -Z.
+            // All three zero select the middle of +X in the RS sampler.
+            unsigned side = !(clear & 1) ? 1 : !(clear & 2) ? 2 : !(clear & 4) ? 5 : 0;
+            unsigned expected = (cube ? faces[side] : colors[3u & ~clear]) & 0xffffff;
+            unsigned got = v.xrgb[y*v.stride+x] & 0xffffff;
+            if (got != expected) {
+                fprintf(stderr, "fixed axes cube=%d mask=%u path=%u (%u,%u): %06x vs %06x\n",
+                        cube, mask, path, x, y, got, expected);
+                assert(0);
+            }
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // Omit a page between used vertices. Vertex 341 crosses a page and
 // vertex 65535 must stay addressable in both single and split streams.
 static uint8_t *mesh_sparse_page(void *ptr, uint32_t linear, bool write)

@@ -459,6 +459,29 @@ typedef struct {
     const uint8_t *stream;
 } RS8PSReplay;
 
+// Match transformed fixed-function input for independent texture
+// coordinates. Only retry a rejected face. Never edit the vertex
+// stream or apply this rule to a shader result, a projected divisor
+// or SM3's packed input registers (which can also carry colours).
+static bool rs8_screen_ps_axes(const RS8PSState *ps, RS8PSFace *face)
+{
+    if (!rs8_fixed_inputs(ps) || (ps->model20 && ps->model20 != RS8_FIXED_WIDE) || ps->projection)
+        return false;
+    bool changed = false;
+    for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) {
+        RS8Vec a = face->v[0].t[j], b = face->v[1].t[j], c = face->v[2].t[j];
+        for (unsigned i = 0; i < 3; ++i) {
+            if (fabsf(a[i]) > 0x1p27f || fabsf(b[i]) > 0x1p27f || fabsf(c[i]) > 0x1p27f)
+                return false;
+            if (isnan(a[i]) || isnan(b[i]) || isnan(c[i])) {
+                for (unsigned k = 0; k < 3; ++k) face->v[k].t[j][i] = 0.f;
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
 static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                             const RS8PSState *ps, RS8PSBatch *batch, const RS8PSReplay *saved)
 {
@@ -563,7 +586,10 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
             if (!rs8_order_corners(q, v, &batch->budget, &keep, face->v, index,
                                    rs8_four_bit_grid && !mask)) goto fail;
             if (!keep) continue;
-            if (!rs8_ps_coords(ps, v, face)) goto fail;
+            if (!rs8_ps_coords(ps, v, face)) {
+                if (!screen || !d || !d->gpu || !rs8_screen_ps_axes(ps, face) ||
+                    !rs8_ps_coords(ps, v, face)) goto fail;
+            }
             if (mask && !shape.uniform &&
                 !rs8_save_colors(&batch->colors, batch->visible, &q->style, &first,
                                   clip[shape.side], index)) goto fail;
