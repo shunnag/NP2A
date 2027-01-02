@@ -1431,6 +1431,15 @@ static void test_ps9(void)
     assert(PS9(0x10027, 3, 24, 0, 0x10034, 4, 0, 1));
     assert(f.fog_mode == 3 && f.w_fog && f.packet.op == (RS8_PS14_DRAW | RS8_TABLE_FOG));
     assert(sent_style.fog && f.packet.style.fog == 1 && f.packet.style.bias == ft);
+    // The WGL adapter can reuse the existing DP2 W-fog command with
+    // a Glide Z token. State blocks still contain the original values.
+    unsigned eye_tag = rs8_glide_tmu_tag(1, -5, 0);
+    assert(PS9(0x10008, 47, eye_tag, 0x10034, 4, 0, 1));
+    assert(f.packet.op == (RS8_PS14_DRAW | RS8_TABLE_FOG));
+    assert(sent_style.z == RS8_GLIDE_Z + 1 && sent_style.bias == 65531 && sent_style.fog);
+    assert(sent_style.stage.color == descriptor && f.packet.style.stage.color == old_color);
+    assert(f.packet.style.z == 1 && f.packet.style.bias == eye_tag && f.packet.style.fog == 1);
+    assert(PS9(0x10008, 47, ft));
     assert(PS9(0x1001d, 0x3f800000, 0x3f800000, 0x10008, 28, 0, 0x10034, 4, 0, 1));
     assert(!f.w_fog && f.packet.op == RS8_PS14_DRAW && !sent_style.fog);
     assert(PS9(0x10027, 3, 24, 0, 0x10027, 4, 24, 0) && f.w_fog);

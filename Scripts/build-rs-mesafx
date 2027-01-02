@@ -172,6 +172,32 @@ def enable_fog_coordinates(fx):
       }""")
 
 
+    # The default fog distance is |eye.z|. Glide receives 1/clip.w.
+    # They coincide for this projection row and positive visible W.
+    # Keep the ordinary lookup table as the fallback for every draw.
+    mode = "         grFogMode(GR_FOG_WITH_TABLE_ON_Q);"
+    patch(setup, mode, mode + """
+         if (ctx->Fog.Mode == GL_LINEAR) {
+            const GLfloat *m = ctx->ProjectionMatrixStack.Top->m;
+            if (m[3] == 0 && m[7] == 0 && m[11] == -1 && m[15] == 0) {
+               typedef int (__stdcall *Range)(const float *);
+               const float range[2] = { ctx->Fog.Start, ctx->Fog.End };
+               Range fn = (Range)grGetProcAddress("grNP2AEyeFog");
+               if (fn) fn(range);
+            }
+         }""")
+    # Recreate this Mesa-only parameter after restoring the public
+    # Glide snapshot or changing the projection with fog still on.
+    restore = "   grGlideSetState((GrState *) fxMesa->state);"
+    patch(fx / "fxapi.c", restore, restore + "\n   fxMesa->new_state |= FX_NEW_FOG;")
+
+    branch = "   if (new_gl_state & _FX_NEW_IS_IN_HARDWARE)"
+    patch(fx / "fxtris.c", branch, """   if ((new_gl_state & _NEW_PROJECTION) && ctx->Fog.Enabled)
+      fxMesa->new_state |= FX_NEW_FOG;
+
+""" + branch)
+
+
 def enable_large_textures(fx):
     """Use the continuous TEXUMA store when Glide reports large textures."""
     # MesaFX classifies an unfamiliar board as a first-generation
@@ -749,6 +775,7 @@ def notices(root, *, application=False):
               "The caller releases the WGL context instead of using _onexit.",
               "Read/write spans clip to flipped edges of half-open Y intervals.",
               "Explicit fog coordinates use Mesa vertex factors and an inverse Glide table.",
+              "With a compatible RS-GPU, linear depth fog uses the perspective eye distance.",
               "Use /fog to check explicit GL_EXT_fog_coord, depth and fog modes.",
               "Large textures use contiguous TEXUMA with format-aware software sampling.",
               "Use /large on RS-GPU 0.8.101 or later to check transfers and texture pairs.",
@@ -763,7 +790,9 @@ def notices(root, *, application=False):
         groups[:2] = ["Private NP2A-RS Windows 2000 tests. Use SYSTEM/RSWGL.EXE for the system driver.",
                       "Use MESA/RUN.CMD for MesaFX. Keep the DLLs with this copy of RSWGL.EXE."]
         groups = [s for s in groups if not s.startswith("Use /")]
-        groups.insert(2, "Options /resize and /desktop test resizing and a borderless desktop window.")
+        groups.insert(2, "Options /resize, /desktop and /edge test window resizing and clipping.")
+        groups.insert(3, "Use /depthfog and /depthfogz for linear fog without and with a Z comparison.")
+        groups.insert(4, "Use /slopefog and /slopefogz for a sloped texture and a projection change.")
     unique = set()
     for p in sorted(root.rglob("*")):
         if p.suffix not in {".c", ".h"}:

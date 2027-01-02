@@ -84,6 +84,17 @@ static BOOL use_aux_alpha(const State *s)
             s->dst == 3 || s->dst == 7);
 }
 
+#ifdef RS_GLIDE3
+static inline BOOL use_eye_fog(const State *s)
+{
+    return s->eye_start != s->eye_end && s->fog == 2 && s->depth <= 1 && !use_aux_alpha(s) &&
+           !s->transform.clip && s->dst != 15 &&
+           (s->transform.layout.enabled & ((1u << P_Q) | (1u << P_TEXQ))) == (1u << P_Q);
+}
+#else
+#define use_eye_fog(s) FALSE
+#endif
+
 static BOOL needs_alpha(const State *s)
 {
 #ifdef RS_GLIDE3
@@ -273,7 +284,7 @@ static BOOL apply_state(void)
         coords = D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1);
         coords |= keyed ? D3DFVF_TEX4 | D3DFVF_TEXCOORDSIZE3(2) | D3DFVF_TEXCOORDSIZE3(3) : D3DFVF_TEX2;
     }
-    unsigned fog = g.glide_fog ? s->fog : 0;
+    unsigned fog = g.glide_fog && !use_eye_fog(s) ? s->fog : 0;
     if (fog) coords |= D3DFVF_PSIZE;
     CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | coords));
 #ifdef RS_GLIDE3
@@ -361,6 +372,24 @@ static BOOL apply_state(void)
     R(SRCBLEND, s->mask ? blend_factor(s->src, TRUE) : D3DBLEND_ZERO);
     R(DESTBLEND, s->mask ? blend_factor(s->dst, FALSE) : D3DBLEND_ONE);
     R(TEXTUREFACTOR, factor);
+#ifdef RS_GLIDE3
+    BOOL eye = use_eye_fog(s);
+    if (eye) {
+        // XYZRHW vertices already carry 1/W. A valid perspective
+        // transform selects W-based table fog in the D3D8 runtime.
+        D3DMATRIX m = {0};
+        m._11 = m._22 = m._34 = 1;
+        m._33 = 2;
+        m._43 = -2;
+        CHECK(IDirect3DDevice8_SetTransform(d, D3DTS_PROJECTION, &m));
+        R(FOGSTART, s->eye_start);
+        R(FOGEND, s->eye_end);
+    }
+    if (eye || g.eye_active) {
+        R(FOGTABLEMODE, eye ? D3DFOG_LINEAR : D3DFOG_NONE);
+        g.eye_active = eye;
+    }
+#endif
     R(FOGENABLE, !!s->fog);
     if (s->fog) R(FOGCOLOR, s->fog & RS8_GLIDE_ADD2 ? 0 : s->fog_color);
     for (unsigned j = 0; j <= (unsigned)g.second_bound; ++j) {
@@ -396,7 +425,7 @@ static BOOL apply_state(void)
 
 static BOOL draw_list(unsigned count, const void *vertices, unsigned stride)
 {
-    if (g.glide_fog && g.state.fog) {
+    if (g.glide_fog && g.state.fog && !use_eye_fog(&g.state)) {
         // Keep the normal TL paths and their original stride for games
         // without fog. Even a keyed, two-TMU vertex fits in 21 words.
         static DWORD list[MAX_BATCH * 21];
@@ -489,7 +518,8 @@ static GlideVertex project(const Vertex2 *v)
     BOOL w_buffer = (s->depth == 2 || s->depth == 4) && g.pp.EnableAutoDepthStencil;
     // Unused vertex fields in old applications need not be initialized.
     // TMU0 shares the FBI's reciprocal W unless STWHINT says otherwise.
-    float q = !textured ? 1.f : (s->hints & 2) ? v->uv[0].q : v->oow;
+    float q = use_eye_fog(s) ? v->oow :
+              !textured ? 1.f : (s->hints & 2) ? v->uv[0].q : v->oow;
     if (!(q > 0.f && q < 65536.f)) q = 1.f;
     float depth = 0.f;
     if (s->depth && g.pp.EnableAutoDepthStencil) {

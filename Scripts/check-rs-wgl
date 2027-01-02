@@ -2,6 +2,9 @@
 """Verify the two consecutive window images from the Windows 2000 WGL probe."""
 # Copyright (c) 2027 shunnag. MIT licence (see LICENSE).
 import argparse
+from fractions import Fraction
+from hashlib import sha256
+from math import ceil
 from pathlib import Path
 import runpy
 
@@ -68,19 +71,140 @@ def check(rows, swap, mode="normal", *, texture_254=False):
                          f"line samples {horizontal}/552 and {vertical}/392")
 
 
+# Eye-space distances, in increasing order. Use rational arithmetic so
+# rounding here is independent of both the guest FPU and the Metal path.
+DEPTHS = (6, 10, 16, 25, 32, 50, 75, 110, 128, 192, 250, 384, 500, 512,
+          750, 920, 1024, 1280, 1500, 1580)
+RANGES = ((0, 10), (50, 167), (125, Fraction(805, 2)), (250, 795),
+          (500, 1580), (500, 1570), (0, 1600), None)
+
+# SHA-256 over the 160 RGB triples in range order. GDI Generic 1.1
+# rounds differently for FASTEST and NICEST, even on flat quads.
+GDI_FOG = ("91a366f1894c923fab62aaca74cadc32a8647e0c1ff7580af4d1cfcce4c9c0f8",
+           "f1c977d126f541c743ff34b9f7d7ae2470b2acaa37222c71197e91b15169bed6")
+
+
+def fog_colour(z, span, glide=False):
+    if span is None:
+        return bytes((255, 0, 0))
+    start, end = span
+
+    def amount(d):
+        return min(255, max(0, (Fraction(d) - start) * 255 / (end - start)))
+
+    if not glide:
+        blue = int(amount(z) + Fraction(1, 2))
+        return bytes((255-blue, 0, blue))
+
+    # Four entries per octave. W is nonlinear between the knots.
+    # Use distances to derive the blend instead of encoding float bits.
+    def knot(i):
+        return Fraction(8 << (i // 4), 8 - i % 4)
+
+    i = 0
+    while knot(i+1) <= z:
+        i += 1
+    a, b = knot(i), knot(i+1)
+    ratio = (1/a - Fraction(1, z)) / (1/a - 1/b)
+    k = ceil(1024 * ratio) // 4
+    d = (int(amount(a)) * (256-k) + int(amount(b)) * k) // 256
+    return bytes((255*(255-d)//256, 0, 255*(d+1)//256))
+
+
+def check_depth_fog(rows, swap, reference):
+    """Verify the full 320 x 240 area, including the seams between tiles."""
+    if reference not in ("linear", "glide", "gdi") or swap not in (0, 1):
+        raise ValueError("Unknown fog reference or buffer")
+    stack = list(rows)
+    if len(stack) != 768 or any(len(row) != 3072 for row in stack):
+        raise ValueError("Expected a 1024 by 768 BGR screen")
+    colours = bytearray()
+    errors = []
+    for j, span in enumerate(RANGES):
+        y = 96 + 30 * (j if swap else 7-j)
+        for i, z in enumerate(DEPTHS):
+            x = 96 + 16*i
+            rgb = stack[y+15][3*(x+8):3*(x+9)][::-1]
+            colours.extend(rgb)
+            expected = rgb if reference == "gdi" else fog_colour(z, span, reference == "glide")
+            row = expected[::-1] * 16
+            for top in range(y, y+30):
+                seen = stack[top][3*x:3*(x+16)]
+                if seen != row:
+                    k = next(k for k in range(0, 48, 3) if seen[k:k+3] != row[k:k+3])
+                    raise ValueError(f"Swap {swap+1}, screen ({x+k//3}, {top}), depth {z}, "
+                                     f"row {j}, RGB {seen[k:k+3][::-1].hex()}, expected {expected.hex()}")
+            errors.append(max(abs(a-b) for a, b in zip(rgb, fog_colour(z, span))))
+    if reference == "gdi" and sha256(colours).hexdigest() != GDI_FOG[swap]:
+        raise ValueError(f"Swap {swap+1} differs from the GDI Generic 1.1 fog image")
+    return sum(bool(e) for e in errors), max(errors)
+
+
+def slope_row(j, swap, reference):
+    """Blue fog, a nearest-filtered two-texel image and a varying W."""
+    if reference not in ("linear", "glide") or swap not in (0, 1) or j not in range(6):
+        raise ValueError("Unknown slope reference, strip or buffer")
+    row = bytearray()
+    for i in range(320):
+        # Interpolate 1/W and S/W, not W and S. Strip 2 translates in
+        # projection space, so the companion must fall back to the table.
+        t = Fraction(2*(319-i if swap else i)+1, 640)
+        inv = (1-t)/16 + t/64
+        coord = t/64 / inv
+        rgb = fog_colour(1/inv, None if j == 4 else (16, 64), reference == "glide" or j == 2)
+        r, g, b = rgb
+        row.extend((b, r, g) if j and coord >= Fraction(1, 2) else (b, g, r))
+    return bytes(row)
+
+
+def check_slope_fog(rows, swap, reference):
+    stack = list(rows)
+    if len(stack) != 768 or any(len(row) != 3072 for row in stack):
+        raise ValueError("Expected a 1024 by 768 BGR screen")
+    for j in range(6):
+        expected = slope_row(j, swap, reference)
+        for y in range(96 + (5-j)*40, 96 + (6-j)*40):
+            seen = stack[y][96*3:416*3]
+            if seen != expected:
+                k = next(i for i, (a, b) in enumerate(zip(seen, expected)) if a != b)//3*3
+                raise ValueError(f"Swap {swap+1}, screen ({96+k//3}, {y}), strip {j}, "
+                                 f"RGB {seen[k:k+3][::-1].hex()}, expected {expected[k:k+3][::-1].hex()}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("first", type=Path, help="first swap, red on the left")
-    parser.add_argument("second", type=Path, help="second swap, green on the left")
-    parser.add_argument("--mode", choices=("normal", "resize", "desktop"), default="normal",
+    parser.add_argument("first", type=Path, help="first swap, red on the left or unfogged row at the top")
+    parser.add_argument("second", type=Path, help="second swap, green on the left or unfogged row at the bottom")
+    parser.add_argument("--mode", choices=("normal", "resize", "desktop", "depthfog", "slopefog"), default="normal",
                         help="matching RSWGL.EXE command line")
     parser.add_argument("--texture-254", action="store_true",
                         help="check the observed GDI Generic pattern of 254 on full texture channels")
+    parser.add_argument("--fog-reference", choices=("linear", "glide", "gdi"),
+                        help="check linear RGB, the Glide table or (depthfog only) GDI Generic 1.1")
     args = parser.parse_args()
+    fog = args.mode in ("depthfog", "slopefog")
+    if fog and args.texture_254:
+        parser.error("--texture-254 does not apply to fog tests")
+    if not fog and args.fog_reference:
+        parser.error("--fog-reference requires --mode depthfog or slopefog")
+    if args.mode == "slopefog" and args.fog_reference == "gdi":
+        parser.error("--fog-reference gdi requires --mode depthfog")
     reader = runpy.run_path(str(Path(__file__).with_name("test-rs-app-win2000")))["screen_rows"]
     for swap, path in enumerate((args.first, args.second)):
         try:
-            check(reader(path, 1024, 768), swap, args.mode, texture_254=args.texture_254)
+            rows = reader(path, 1024, 768)
+            if args.mode == "slopefog":
+                ref = args.fog_reference or "linear"
+                check_slope_fog(rows, swap, ref)
+                print(f"Swap {swap+1} verified 76,800 pixels against {ref}, including projection changes")
+                continue
+            if args.mode == "depthfog":
+                ref = args.fog_reference or "linear"
+                different, worst = check_depth_fog(rows, swap, ref)
+                print(f"Swap {swap+1} verified 76,800 pixels against {ref}, "
+                      f"{different}/160 tiles differ from linear RGB, maximum error {worst}")
+                continue
+            check(rows, swap, args.mode, texture_254=args.texture_254)
         except ValueError as e:
             parser.error(str(e))
         print(f"Swap {swap + 1} verified 54,096 pixels and 944 line samples, "

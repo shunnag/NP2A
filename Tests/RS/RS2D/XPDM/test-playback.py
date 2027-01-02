@@ -86,7 +86,93 @@ def check_wgl():
                     raise AssertionError("Missed a stale pixel beyond the viewport")
 
 
+def check_wgl_slope():
+    fog = runpy.run_path(str(root / "Scripts/check-rs-wgl"))
+    inspect, row = fog["check_slope_fog"], fog["slope_row"]
+    # The texture boundary is at pixel 256. A translated projection
+    # deliberately keeps the old table through the middle two triangles.
+    assert row(4, 0, "linear") == b"\0\0\xff"*256 + b"\0\xff\0"*64
+    assert row(4, 1, "glide") == b"\0\xff\0"*64 + b"\0\0\xff"*256
+    for j, expected in enumerate(("d60029", "d62900", "da2400", "d62900", "00ff00", "d62900")):
+        assert row(j, 0, "linear")[915:918].hex() == expected
+        assert row(j, 1, "linear")[42:45].hex() == expected
+    for frame in range(2):
+        for ref in ("linear", "glide"):
+            desktop = [bytearray(3072) for _ in range(768)]
+            for j in range(6):
+                line = row(j, frame, ref)
+                for y in range(96 + j*40, 136 + j*40):
+                    desktop[y][288:1248] = line
+            # The test program and glReadPixels count from the bottom.
+            desktop[96:336] = reversed(desktop[96:336])
+            inspect(desktop, frame, ref)
+            for j in range(6):
+                line = desktop[96+40*j]
+                line[288+3*j] ^= 1
+                try:
+                    inspect(desktop, frame, ref)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError((frame, ref, j))
+                line[288+3*j] ^= 1
+            for swap, other in ((frame^1, ref), (frame, "linear" if ref == "glide" else "glide")):
+                try:
+                    inspect(desktop, swap, other)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError((ref, frame, swap, other))
+
+
+def check_wgl_depth():
+    fog = runpy.run_path(str(root / "Scripts/check-rs-wgl"))
+    inspect, colour = fog["check_depth_fog"], fog["fog_colour"]
+    # A table knot, a blended cell, a saturated cell and the no-fog row.
+    for z, limits, exact, table in (
+            (128, (0, 1600), "eb0014", "ea0014"),
+            (6, (0, 10), "660099", "650099"),
+            (10, (0, 10), "0000ff", "0800f6"),
+            (1580, (500, 1580), "0000ff", "0900f5"),
+            (1580, None, "ff0000", "ff0000")):
+        assert colour(z, limits).hex() == exact
+        assert colour(z, limits, True).hex() == table
+    for ref in ("linear", "glide"):
+        for frame in range(2):
+            desktop = [bytearray(3072) for _ in range(768)]
+            for j, limits in enumerate(fog["RANGES"]):
+                row = b"".join(colour(z, limits, ref == "glide")[::-1] * 16 for z in fog["DEPTHS"])
+                start = 30 * (7-j if frame else j)
+                for y in range(start, start+30):
+                    desktop[335-y][288:1248] = row
+            expected = (98, 10) if ref == "glide" else (0, 0)
+            assert inspect(desktop, frame, ref) == expected
+            # Include the outermost corners, both sides of a seam, a
+            # centre sample and the control row. A single bit must fail.
+            for x, y in ((0, 0), (15, 29), (16, 30), (168, 105), (319, 239)):
+                line, index = desktop[96+y], 3*(96+x)+1
+                line[index] ^= 1
+                try:
+                    inspect(desktop, frame, ref)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError((ref, frame, x, y))
+                line[index] ^= 1
+            for swap, other in ((frame^1, ref), (frame, "gdi"),
+                                (frame, "linear" if ref == "glide" else "glide")):
+                try:
+                    inspect(desktop, swap, other)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError((ref, frame, swap, other))
+            assert inspect(desktop, frame, ref) == expected
+
+
 check_wgl()
+check_wgl_depth()
+check_wgl_slope()
 
 
 def check_ddkeys():

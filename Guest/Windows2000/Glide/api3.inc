@@ -366,9 +366,24 @@ BOOL WINAPI grSurfaceCalcTextureWHDExt(const Texture2 *info, unsigned *w, unsign
     return surface_extent3(info, w, h, bits);
 }
 
+// Optional companion to the ordinary depth table set by MesaFX.
+static BOOL WINAPI eye_range(const float *range)
+{
+    if (!range) return FALSE;
+    float first = range[0], last = range[1];
+    if (!g.dev || !g.eye_supported || !g.glide_fog || g.state.fog != 2 ||
+        !(first >= 0 && last > first && last <= 65536)) return FALSE;
+    invalidate();
+    memcpy(&g.state.eye_start, &first, 4);
+    memcpy(&g.state.eye_end, &last, 4);
+    return TRUE;
+}
+
 FARPROC WINAPI grGetProcAddress(const char *name)
 {
     if (!name || *name != 'g') return NULL;
+    if (!lstrcmpA(name, "grNP2AEyeFog"))
+        return g.dev && g.eye_supported && g.glide_fog ? (FARPROC)eye_range : NULL;
     if (!lstrcmpA(name, "grNP2AResizeWindow"))
         return g.dev && g.pp.Windowed ? (FARPROC)resize_window3 : NULL;
     if ((!lstrcmpA(name, "grTextureBufferExt") || !lstrcmpA(name, "grTextureAuxBufferExt") ||
@@ -451,6 +466,7 @@ BOOL WINAPI grReset(unsigned what)
     case 0x1e: g.points = 0; break;
     case 0x21: g.incoming = g.submitted = 0; break;
     case 0x29:
+        if (g.state.eye_start != g.state.eye_end) invalidate();
         g.state.transform.layout = (Layout3){0};
         g.chain.count = 0;
         break;
@@ -464,6 +480,7 @@ void WINAPI grFinish(void) { grSstIdle(); }
 
 void WINAPI grVertexLayout(unsigned param, int offset, unsigned mode)
 {
+    if (g.state.eye_start != g.state.eye_end && (param == 4 || param == 0x50)) invalidate();
     if (set_layout3(&g.state.transform.layout, param, offset, mode)) g.chain.count = 0;
 }
 
@@ -478,6 +495,7 @@ void WINAPI grGlideSetVertexLayout(const void *ptr)
     Layout3 data;
     memcpy(&data, ptr, sizeof data);
     if (layout_fits3(&data, 65536)) {
+        if (g.state.eye_start != g.state.eye_end) invalidate();
         g.state.transform.layout = data;
         g.chain.count = 0;
     }
@@ -502,6 +520,7 @@ void WINAPI grDepthRange(float near_z, float far_z)
 void WINAPI grCoordinateSpace(unsigned clip)
 {
     if (clip > 1) return;
+    if (g.state.eye_start != g.state.eye_end) invalidate();
     g.state.transform.clip = clip;
     g.chain.count = 0;
 }

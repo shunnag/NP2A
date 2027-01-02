@@ -29,6 +29,35 @@ static void check_pixel_fog(ND2 *d)
             assert(d->gpu[(i/8)*ND2_GPU_PITCH + i%8] == ((red >> 3) << 11 | (blue >> 3)));
         }
     }
+    // The last pass used linear eye-space fog. Keep its RGB but write
+    // independent integer Z. An equal-depth retry must not change it.
+    RS8Packet g = q;
+    g.style.z = RS8_GLIDE_Z + 1;
+    g.style.write_z = 1;
+    g.style.bias = 19;
+    g.style.compare_z = 8;
+    uint16_t row[8];
+    memcpy(row, d->gpu, sizeof row);
+    assert(issue8(d, &g, cmd) == ND2_OK);
+    for (unsigned i = 0; i < 64; ++i) {
+        unsigned off = (i/8)*ND2_GPU_PITCH + i%8;
+        assert(d->gpu[off] == row[i%8]);
+        assert(d->gpu[ND2_GPU_WORDS+off] == 4096 + 8192*(i%8) + 19);
+    }
+    g.style.compare_z = 2;
+    g.style.fog_color = 0xff00;
+    assert(issue8(d, &g, cmd) == ND2_OK);
+    for (unsigned i = 0; i < 8; ++i)
+        assert(!memcmp(d->gpu + i*ND2_GPU_PITCH, row, sizeof row));
+    for (unsigned z = 2; z <= 5; ++z) {
+        g.style.z = RS8_GLIDE_Z + z;
+        assert(issue8(d, &g, cmd) == ND2_INVALID);
+    }
+    g.style.z = RS8_GLIDE_Z + 1;
+    for (unsigned mode = 1; mode < 7; ++mode) {
+        memcpy(params, &mode, sizeof mode);
+        assert(issue8(d, &g, cmd) == ND2_INVALID);
+    }
     // Include every change of the range-reduction exponent. Keep a
     // one-ULP bound before colour conversion and test the saturated tail.
     float previous = 1.f;

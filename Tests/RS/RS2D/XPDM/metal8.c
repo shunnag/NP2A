@@ -1931,7 +1931,11 @@ int main(void)
     puts("RS-GPU Glide A1R5G5B5: 524288 pixels exact on Metal, compute and replay");
     puts("RS-GPU Glide auxiliary alpha: 524288 pixels exact on Metal, compute and replay");
     puts("RS-GPU Glide fog + independent Z/W, 262144 pixels exact on Metal, compute and replay");
-    for (unsigned mask = 0; mask < 8; ++mask) metal_pixel_fog(mask & 1, mask & 2, mask & 4);
+    for (unsigned mask = 0; mask < 8; ++mask) {
+        metal_pixel_fog(mask & 1, mask & 2, mask & 4, false);
+        metal_pixel_fog(mask & 1, mask & 2, mask & 4, true);
+    }
+    puts("RS-GPU W fog + independent Glide Z16/Z24 and signed bias, 262144 samples exact");
     puts("RS-GPU Z/W linear, exp and exp2 fog, 262144 pixels exact on Metal, compute and replay");
     for (unsigned layout = 0; layout < 19; ++layout) for (unsigned mask = 0; mask < 8; ++mask) {
         metal_channels(mask & 1, mask & 2, mask & 4, layout, false);

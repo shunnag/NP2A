@@ -1496,8 +1496,12 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         ND2 request = *d;
         request.state.address = q.style.fog;
         RS8PixelFog *p = &r.pixel_fog;
-        if (!drawing || pair || !d->gpu || separate || glide_fog || q.style.z > 1 ||
+        // The WGL adapter keeps Glide's unbiased input Z and integer bias.
+        // Its linear fog uses RHW independently. No W-buffer, alpha plane
+        // or Z-based fog can enter through this combination.
+        if (!drawing || pair || !d->gpu || separate || glide_fog ||
             !q.style.fog || !nd2_request(&request, p, sizeof *p) ||
+            (q.style.z > 1 && (q.style.z != RS8_GLIDE_Z + 1 || p->mode != (RS8_FOG_W | 3))) ||
             !(p->mode & 3) || p->mode > 7 || !isfinite(rs8_float(p->start)) ||
             !isfinite(rs8_float(p->end)) || !isfinite(rs8_float(p->density))) return ND2_INVALID;
         q.style.fog = RS8_FOG_PIXEL | p->mode;

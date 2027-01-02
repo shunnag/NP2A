@@ -395,6 +395,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != ND2_LFB_ARGB_QUERY && escape != ND2_LFB_WINDOW_QUERY &&
                 escape != ND2_LFB_WINDOW565_QUERY &&
                 escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
+                escape != RS8_GLIDE_EYE_QUERY &&
                 escape != RS8_GLIDE_WINDOW_QUERY && escape != RS8_GLIDE_WINDOW_ACTIVE &&
                 escape != RS8_GLIDE_WINDOW_BUFFER_QUERY &&
                 escape != RS8_GLIDE_BUFFER_QUERY && escape != RS8_GLIDE_TALL_QUERY &&
@@ -649,6 +650,12 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL tmu = mip && primary->glide_tmu;
     BOOL combine = tmu && primary->glide_combine;
 #ifdef RS_XPDM_DDI9
+    if (escape == RS8_GLIDE_EYE_QUERY) {
+        BOOL ok = mip && primary->glide_fog && primary->table_fog && primary->registers &&
+                  nd2_features9(primary->registers[ND2_GPU_FEATURES9 / 4], ND2_GLIDE_EYE_FOG);
+        EngReleaseSemaphore(lock);
+        return ok ? RS8_GLIDE_EYE_REPLY : 0;
+    }
     // The regular D3D limit alone does not cover H5's TMU descriptor.
     if (escape == RS8_GLIDE_BIG_QUERY) {
         BOOL big = tmu && primary->registers &&

@@ -53,6 +53,10 @@ void WINAPI grFogMode(unsigned mode)
     unsigned kind = mode & 255;
 #ifdef RS_GLIDE3
     if (kind > 4) return;
+    if (g.state.eye_start != g.state.eye_end) {
+        invalidate();
+        g.state.eye_start = g.state.eye_end = 0;
+    }
     kind = kind == 1 ? 4 : kind == 4 ? 1 : kind;
 #else
     kind &= 3;
@@ -69,6 +73,9 @@ void WINAPI grFogTable(const BYTE *entries)
 {
     if (!entries) return;
     invalidate();
+#ifdef RS_GLIDE3
+    g.state.eye_start = g.state.eye_end = 0;
+#endif
     memcpy(g.state.fog_table, entries, sizeof g.state.fog_table);
 }
 

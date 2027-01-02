@@ -1672,7 +1672,10 @@ static void fp_rectangles(void)
     static const unsigned f32[] = {0xbf000000,0x3fc00000,0x3f400000,0x3e800000};
     uint8_t *src = (uint8_t *)pixels + A, *dst = (uint8_t *)pixels + B;
     assert(nd2_features8(get(ND2_GPU_FEATURES8), ND2_OFFSCREEN_565));
-    assert(!get(ND2_GPU_FEATURES9));
+    assert(!nd2_features9(ND2_FEATURE_TAG9 | ND2_OFFSCREEN_565_MS, ND2_GLIDE_EYE_FOG));
+    assert(!nd2_features9(0xffffffffu, ND2_GLIDE_EYE_FOG));
+    assert(nd2_features9(get(ND2_GPU_FEATURES9), ND2_GLIDE_EYE_FOG));
+    assert(!nd2_features9(get(ND2_GPU_FEATURES9), ND2_OFFSCREEN_565_MS));
     device.gpu_capacity = 4;
     assert(nd2_features9(get(ND2_GPU_FEATURES9), ND2_OFFSCREEN_565_MS));
     device.gpu_capacity = 0;

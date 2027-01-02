@@ -459,10 +459,13 @@ static void check_samples8(ND2 *d)
     unsigned features8 = nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4);
     assert(nd2_features8(features8, ND2_D32 | ND2_D32_SHADOW));
     assert(!nd2_features8(features8, ND2_D24FS8_MS));
-    assert(!nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES9, 4));
+    unsigned features9 = nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES9, 4);
+    assert(nd2_features9(features9, ND2_GLIDE_EYE_FOG));
+    assert(!nd2_features9(features9, ND2_OFFSCREEN_565_MS));
     d->gpu_capacity = 4;
     assert(nd2_features8(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES8, 4), ND2_D24FS8_MS));
-    assert(nd2_features9(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES9, 4), ND2_OFFSCREEN_565_MS));
+    assert(nd2_features9(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES9, 4),
+                         ND2_GLIDE_EYE_FOG | ND2_OFFSCREEN_565_MS));
     assert(!nd2_features9(features8, ND2_OFFSCREEN_565_MS));
     assert(issue8(d, &q, RS8_CLEAR | RS8_AA9) == ND2_INVALID);
     assert(!nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_MULTISAMPLE9));

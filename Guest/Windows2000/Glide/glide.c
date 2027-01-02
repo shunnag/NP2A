@@ -100,6 +100,8 @@ typedef struct {
     Pixel3 pixel;
     BYTE lfb_stencil;
     unsigned tbuffer;
+    // Supplied by the companion Mesa context, outside the public state ABI.
+    DWORD eye_start, eye_end;
 #else
     unsigned delta_rgb;
 #endif
@@ -121,6 +123,7 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL restore_pending;
+    BOOL eye_supported, eye_active;
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
     unsigned samples;
     BOOL h5_active, argb1555, rgba, rgba_mapped, wide_pixel, narrow_eq, prefog, aux_detached, aux_staged, big_textures;
@@ -623,6 +626,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_mips = has_glide_mips(rs, g.lod_supported);
     g.glide_tmu = g.glide_mips && g.ps14 && display_query(RS8_GLIDE_TMU_QUERY) == RS8_GLIDE_TMU_REPLY;
 #ifdef RS_GLIDE3
+    DWORD flags = D3DPRASTERCAPS_FOGTABLE | D3DPRASTERCAPS_WFOG;
+    g.eye_supported = rs && got_caps && (caps.RasterCaps & flags) == flags &&
+                      display_query(RS8_GLIDE_EYE_QUERY) == RS8_GLIDE_EYE_REPLY;
     g.big_textures = g.glide_tmu && got_caps && supports_big_textures(&caps);
     g.glide_combine = g.glide_tmu && display_query(RS8_GLIDE_COMBINE_QUERY) == RS8_GLIDE_COMBINE_REPLY;
 #endif
