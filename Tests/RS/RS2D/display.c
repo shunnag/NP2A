@@ -43,6 +43,7 @@ typedef struct {
     ULONG videoBytes;
     ND2Overlay video;
     BOOL video_uses_key;
+    DWORD video_blank;
 #endif
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample, texture4k, projected, sm3, lines, polygon_fill, smooth_lines, float_textures, fp_targets, independent_bits;
@@ -245,6 +246,7 @@ BOOL APIENTRY DrvAssertMode(DHPDEV display, BOOL enable)
         // The miniport has reset the scanout hardware.
         p->video.format = 0;
         p->video_uses_key = FALSE;
+        p->video_blank = 0;
 #endif
 #endif
 #ifdef RS_XPDM_LAB

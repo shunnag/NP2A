@@ -7,6 +7,7 @@
 #include <string.h>
 #include "nd2.h"
 #include "nd2_rect.h"
+#include "flip8.h"
 
 typedef uint32_t DWORD, ULONG;
 typedef int32_t LONG, HRESULT;
@@ -19,7 +20,8 @@ enum { TRUE = 1, FALSE = 0, XRES = 1024, YRES = 768, STRIDE = 4096, FB_SIZE = ST
 enum {
     DD_OK, DDERR_WASSTILLDRAWING, DDERR_NOOVERLAYHW, DDERR_UNSUPPORTED, DDERR_NOTAOVERLAYSURFACE,
     DDERR_INVALIDPARAMS, DDERR_NOOVERLAYDEST, DDERR_OVERLAYNOTVISIBLE, DDERR_OUTOFCAPS,
-    DDERR_INVALIDRECT, DDERR_NOCOLORKEY, DDHAL_DRIVER_NOTHANDLED = 0, DDHAL_DRIVER_HANDLED = 1,
+    DDERR_INVALIDRECT, DDERR_NOCOLORKEY, DDERR_GENERIC,
+    DDFLIP_WAIT = 1, DDFLIP_NOVSYNC = 8, DDFLIP_DONOTWAIT = 32, DDHAL_DRIVER_NOTHANDLED = 0, DDHAL_DRIVER_HANDLED = 1,
     DDSCAPS_FLIP = 16, DDSCAPS_OFFSCREENPLAIN = 64, DDSCAPS_OVERLAY = 128, DDSCAPS_PRIMARYSURFACE = 512,
     DDSCAPS_SYSTEMMEMORY = 2048, DDSCAPS_TEXTURE = 4096, DDSCAPS_3DDEVICE = 8192, DDSCAPS_VIDEOMEMORY = 16384,
     DDSCAPS_ZBUFFER = 0x20000, DDSCAPS_MIPMAP = 0x400000, DDSCAPS_NONLOCALVIDMEM = 0x20000000,
@@ -43,7 +45,8 @@ typedef struct {
 } Surface, *PDD_SURFACE_LOCAL;
 typedef struct {
     DWORD width, height, pitch, bpp, registers[64];
-    BOOL ddi9, video_uses_key;
+    BOOL ddi9, video_uses_key, raster;
+    DWORD video_blank;
     ND2Overlay video;
 } Display;
 typedef struct { Display *dhpdev; } Device;
@@ -85,6 +88,24 @@ static BOOL packet8(volatile ULONG *port, DWORD op, const void *v)
     return !fail;
 }
 
+static DWORD sample;
+static unsigned waits;
+static BOOL stopped_clock;
+static DWORD raster_sample(Display *p)
+{
+    assert(p == primary && p->raster && locked);
+    return sample;
+}
+static DWORD wait_edge(Display *p, DWORD first, BOOL begin)
+{
+    assert(p == primary && locked && begin && sample == first);
+    ++waits;
+    if (stopped_clock) return 0;
+    if (sample & ND2_VBLANK) sample += 1u << 16;
+    sample |= ND2_VBLANK;
+    return sample;
+}
+
 #include "packed9.inc"
 #include "overlay9.inc"
 
@@ -97,7 +118,7 @@ static void update(Event *e, HRESULT hr)
 
 static void exercise(unsigned bpp, DWORD format)
 {
-    Display p = {.width = 640, .height = 480, .pitch = 640*bpp/8, .bpp = bpp, .ddi9 = TRUE};
+    Display p = {.width = 640, .height = 480, .pitch = 640*bpp/8, .bpp = bpp, .ddi9 = TRUE, .raster = TRUE};
     primary = &p;
     Device dd = {&p};
     Image screen = {0, 640, 480, p.pitch, {0}};
@@ -190,10 +211,51 @@ static void exercise(unsigned bpp, DWORD format)
     second.fpVidMem -= 4;
     assert(flip_overlay9(&p, &e) && e.ddRVal == DDERR_INVALIDPARAMS && !locked);
     second.fpVidMem += 4;
+    // A visible chain gets its own retrace phase. A nonblocking
+    // flip outside blank must not publish an image or wait.
+    e.dwFlags = DDFLIP_DONOTWAIT;
+    sample = ND2_RASTER_VALID | (65534u << 16);
+    waits = 0;
+    unsigned before = packets;
+    assert(flip_overlay9(&p, &e) && e.ddRVal == DDERR_WASSTILLDRAWING && packets == before && !locked);
+    assert(v->base == FB_SIZE && !waits && !p.video_blank);
+    e.dwFlags = DDFLIP_WAIT;
+    stopped_clock = TRUE;
+    assert(flip_overlay9(&p, &e) && e.ddRVal == DDERR_GENERIC && packets == before && !locked);
+    assert(v->base == FB_SIZE && waits == 1 && !p.video_blank);
+    stopped_clock = FALSE;
     fail = TRUE;
     assert(flip_overlay9(&p, &e) && e.ddRVal == DDERR_WASSTILLDRAWING && v->base == FB_SIZE && !locked);
+    assert(!p.video_blank && waits == 2);
     fail = FALSE;
     assert(flip_overlay9(&p, &e) && e.ddRVal == DD_OK && v->base == second.fpVidMem && !locked);
+    assert(p.video_blank == sample && waits == 2);
+    // Simulate the NT5 exchange of surface addresses. Test sequence
+    // wrap, an early retry and an immediate flip with no clock.
+    for (unsigned i = 1; i <= 4; ++i) {
+        e.lpSurfCurr = i & 1 ? &b : &a;
+        e.lpSurfTarg = i & 1 ? &a : &b;
+        before = packets;
+        unsigned n = waits;
+        DWORD prior = p.video_blank;
+        e.dwFlags = DDFLIP_DONOTWAIT | (i << 24);
+        assert(flip_overlay9(&p, &e) && e.ddRVal == DDERR_WASSTILLDRAWING && packets == before && !locked);
+        assert(p.video_blank == prior && waits == n);
+        e.dwFlags = DDFLIP_WAIT | (i << 24);
+        assert(flip_overlay9(&p, &e) && e.ddRVal == DD_OK && waits == n+i && !locked);
+        assert(p.video_blank == prior + (i << 16) && v->base == e.lpSurfTarg->lpGbl->fpVidMem);
+    }
+    sample = 0;
+    e.dwFlags = DDFLIP_NOVSYNC;
+    e.lpSurfCurr = &b;
+    e.lpSurfTarg = &a;
+    assert(flip_overlay9(&p, &e) && e.ddRVal == DD_OK && v->base == FB_SIZE && !p.video_blank && !locked);
+    sample = ND2_RASTER_VALID | ND2_VBLANK;
+    e.dwFlags = DDFLIP_DONOTWAIT;
+    e.lpSurfCurr = &a;
+    e.lpSurfTarg = &b;
+    assert(flip_overlay9(&p, &e) && e.ddRVal == DD_OK && v->base == second.fpVidMem && !locked);
+    assert(p.video_blank == sample);
     e.lpDDSrcSurface = &b;
     e.lpDDDestSurface = NULL;
     e.dwFlags = DDOVER_HIDE;
@@ -202,7 +264,9 @@ static void exercise(unsigned bpp, DWORD format)
     fail = FALSE;
     update(&e, DD_OK);
     assert(!v->format && !p.video_uses_key);
+    assert(!p.video_blank);
     unsigned stopped = packets;
+    e.dwFlags = DDFLIP_WAIT;
     assert(flip_overlay9(&p, &e) && e.ddRVal == DD_OK && packets == stopped && !locked);
     primary = NULL;
 }
@@ -213,6 +277,6 @@ int main(void)
         exercise(bpp, ND2_RECT_YUY2);
         exercise(bpp, ND2_RECT_UYVY);
     }
-    printf("NT5 video overlay: 4 formats, clipping, keys, flips and failed submissions OK\n");
+    printf("NT5 video overlay: 4 formats, clipping, keys, retrace intervals and failed submissions OK\n");
     return 0;
 }

@@ -8,9 +8,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.53 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.53 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.196 | RS-GPU | なし |
-| [Direct3D 6・7 の画面切り替えを試す](#direct3d-6と7のページ切り替え) | RS-GPU 0.8.196 | RS-GPU | なし |
-| [DirectDraw 7 の動画を重ねて表示する](#動画を重ねて表示する) | RS-GPU 0.8.196 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.197 | RS-GPU | なし |
+| [Direct3D 6・7 の画面切り替えを試す](#direct3d-6と7のページ切り替え) | RS-GPU 0.8.197 | RS-GPU | なし |
+| [DirectDraw 7 の動画を重ねて表示する](#動画を重ねて表示する) | RS-GPU 0.8.197 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -409,6 +409,26 @@ Mac で合成した 60 画面にも差はありませんでした（計 18,432,0
 アプリからは表示先を渡します。ドライバは非表示時に限り表示先の省略も受け付けます。
 この試験で確認するのは色と位置、バッファの選択、背景の保存です。
 切り替え時刻と動画再生の滑らかさは測定しません。
+
+### 動画面を切り替える時刻
+
+0.8.196 は動画面を常に即座に切り替えていました。0.8.197 では
+[Flip の指定](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-idirectdrawsurface7-flip)
+に従い、動画面専用に最後の垂直同期の番号を記録します。
+プライマリ面と同じ走査位置を読み、互いの切り替え時刻に影響を与えません。
+
+- 通常は次に切り替えられる垂直帰線期間まで待ちます。間隔を 2〜4 にすると、
+  前回の切り替えから指定回数の垂直同期が済むまで待ちます。
+- `DDFLIP_NOVSYNC` なら直ちに切り替えます。待ちが必要なときに
+  `DDFLIP_DONOTWAIT` があれば、[ドライバ](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_surfcb_flip)
+  は画像と時刻を変えずに `DDERR_WASSTILLDRAWING` を返します。
+- [ドライバの試験](../../Tests/RS/RS2D/XPDM/overlay9.c)は走査位置を指定し、
+  同期の回数、16 ビットの周回、時計の停止、再試行、非表示を確認します。
+
+Windows 2000 の VIDEO7 ではバッファが 2 枚の 4 条件で、通常、間隔 2・3・4、
+同期なしの順に切り替え、毎回両方の内容を読み戻します。
+計 20 回の切り替えと背景の確認はすべて成功し、60 画面は 0.8.196 とも一致しました。
+実際のモニターの表示間隔はこの試験では測れません。
 
 ## DirectDrawで描いた背景をDirect3Dに引き継ぐ
 

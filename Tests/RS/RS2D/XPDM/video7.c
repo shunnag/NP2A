@@ -204,10 +204,17 @@ static HRESULT probe(BOOL chain)
     TRY(28, IDirectDrawSurface7_UpdateOverlay(overlay, &src, primary, &dst, DDOVER_SHOW | DDOVER_KEYDEST, NULL));
     TRY(29, observe());
     if (chain) {
-        TRY(30, IDirectDrawSurface7_Flip(overlay, NULL, DDFLIP_WAIT));
-        TRY(31, IDirectDrawSurface7_GetFlipStatus(overlay, DDGFS_ISFLIPDONE));
-        TRY(32, pixels(overlay, TRUE, FALSE));
-        TRY(33, pixels(back, FALSE, FALSE));
+        // Five exchanges leave the other image visible at checkpoint
+        // 34. Check both NT5 surfaces after each request, even when
+        // the runtime translates an explicit interval to a normal flip.
+        static const DWORD policy[] = {0, DDFLIP_INTERVAL2, DDFLIP_INTERVAL3,
+                                        DDFLIP_INTERVAL4, DDFLIP_NOVSYNC};
+        for (unsigned i = 0; i < sizeof policy / sizeof *policy; ++i) {
+            TRY(40 + 4*i, IDirectDrawSurface7_Flip(overlay, NULL, DDFLIP_WAIT | policy[i]));
+            TRY(41 + 4*i, IDirectDrawSurface7_GetFlipStatus(overlay, DDGFS_ISFLIPDONE));
+            TRY(42 + 4*i, pixels(overlay, !(i & 1), FALSE));
+            TRY(43 + 4*i, pixels(back, i & 1, FALSE));
+        }
         TRY(34, observe());
     }
     // The DirectDraw 7 method still takes the primary surface on hide.

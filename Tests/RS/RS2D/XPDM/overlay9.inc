@@ -46,6 +46,7 @@ static HRESULT overlay_hide9(Display *p)
         return DDERR_WASSTILLDRAWING;
     p->video.format = 0;
     p->video_uses_key = FALSE;
+    p->video_blank = 0;
     return DD_OK;
 }
 
@@ -135,6 +136,28 @@ static DWORD APIENTRY rs_overlay_key9(PDD_SETCOLORKEYDATA d)
     return DDHAL_DRIVER_HANDLED;
 }
 
+// The video plane and the primary share the beam, but each Flip
+// advances only its own chain. Do not use the primary scanout queue.
+static HRESULT overlay_swap9(Display *p, DWORD base, DWORD flags)
+{
+    DWORD blank = 0;
+    if (p->raster && !(flags & DDFLIP_NOVSYNC)) {
+        unsigned interval = flags >> 24; // validated by rs_flip
+        if (!interval) interval = 1;
+        blank = raster_sample(p);
+        for (unsigned i = 0; i < interval && (blank & ND2_RASTER_VALID) && !(flags & DDFLIP_DONOTWAIT) &&
+             !rs_blank_due(p->video_blank, blank, interval); ++i)
+            blank = wait_edge(p, blank, TRUE);
+        if (!rs_blank_due(p->video_blank, blank, interval))
+            return (blank & ND2_RASTER_VALID) ? DDERR_WASSTILLDRAWING : DDERR_GENERIC;
+    }
+    ND2Overlay v = p->video;
+    v.base = base;
+    HRESULT hr = overlay_show9(p, &v);
+    if (hr == DD_OK) p->video_blank = blank;
+    return hr;
+}
+
 // NT5 exchanges the two fpVidMem values after a successful DdFlip.
 // A hidden chain can rotate without changing the visible plane.
 static DWORD flip_overlay9(Display *p, PDD_FLIPDATA d)
@@ -149,9 +172,7 @@ static DWORD flip_overlay9(Display *p, PDD_FLIPDATA d)
             DWORD size = a->lPitch*a->wHeight;
             if (a->fpVidMem + size <= b->fpVidMem || b->fpVidMem + size <= a->fpVidMem) {
                 if (overlay_matches9(&p->video, a)) {
-                    ND2Overlay v = p->video;
-                    v.base = b->fpVidMem;
-                    d->ddRVal = overlay_show9(p, &v);
+                    d->ddRVal = overlay_swap9(p, b->fpVidMem, d->dwFlags);
                 } else if (!p->video.format ||
                            (p->video.base != a->fpVidMem && p->video.base != b->fpVidMem))
                     d->ddRVal = DD_OK;
