@@ -98,7 +98,7 @@ Both N98 (since version 10) and G98 (since version 4) [read 005Eh, 005Ch and 005
 
 ## Compare observations from a PC-98 with NP2A
 
-Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /V > VR.TXT`, `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 10 through 12 for `/V`, 9 through 12 for `/H` and 8 through 12 for `/B`. You can combine groups in one run. Copy the original file to the Mac and run the matching command from the repository with Python 3.
+Check the [hardware requirements](#on-a-pc-98) first. Redirect one run to a new file under DOS, for example `N98 /V > VR.TXT`, `N98 /H > STEP.TXT` or `N98 /B > BUS.TXT`. Use N98 10 through 12 for `/V`, 9 through 12 for `/H` and 8 through 12 for `/B`, `/E`, `/G`, `/L`, `/C` or `/X`. You can combine groups in one run. Copy the original file to the Mac and run the matching command from the repository with Python 3.
 
 ```sh
 Scripts/test-core-dos --read-n98 VR.TXT
@@ -106,10 +106,13 @@ Scripts/test-core-dos --read-n98 STEP.TXT
 Scripts/test-core-dos --read-n98 BUS.TXT
 ```
 
+- `/G` compares seven FIFO and drawing results. `/L` adds the interrupted line and next position. `/C` adds the gate and two four-plane writes. `/E` separates the initial write, the two prefetched rows and the control transfer. The first mismatch reported by DOS includes the plane and word within that plane, both zero-based decimal. A VRAM restoration failure is reported separately. Timings do not affect the comparison.
+- The report retains failed 09A0h checks and GDC timeouts. A skipped transfer adds no samples. An early failure before the four reads can also give `gate=00`.
+- `/X` reports which NP2A setting (μPD7220 or μPD72020) matches `WMASK`. A third pattern produces `DIFF`. This test cannot identify the chip in a physical PC.
 - VR reports decimal ticks and milliseconds, including timing overhead. `time/RAM` divides each duration by the RAM copy duration for the same word count. Smaller ratios mean less time. The reader omits ratios if the clock is unavailable or a transfer or restoration check failed. No duration or missing count alone causes a failure.
 - Each DGD setting has two independent step estimates in words. `data-step` uses the observed data and `EAD-step` uses the next address. A `?` means the pattern did not identify 20, 40 or 80. The mask is hexadecimal. The decimal `extra` counts changes outside the sampled words, or anywhere in the input for RDAT.
 - BUS shows blue as `p00` and lists any planes that differ. `00F0=4` locates the marker at the fourth subsequent write. For N98 12, `advance` is the number of words advanced modulo 30, assuming both trials advance by the same whole number of words. Ambiguous data gives `?`.
-- Only the DGD and BUS groups present in the log are compared. A difference from the [NP2A predictions](../ja/display-evidence.md) prints `DIFF` and both values, even after `N98:OK`. Exit status 0 means the observations match and DOS checks passed. Status 1 indicates a difference, a DOS failure or a nonzero VR check or restoration flag. Status 2 indicates an unreadable or incomplete input. A difference does not establish a hardware fault.
+- A difference from the [NP2A predictions](../ja/display-evidence.md) prints `DIFF` and both values, even after `N98:OK`. Exit status 0 means the observations match and DOS checks passed. Status 1 indicates a difference, a DOS failure or a nonzero VR check or restoration flag. Status 2 indicates an unreadable or incomplete input. The log omits the command line. Verify that it contains each group you requested. A difference alone cannot establish a hardware fault.
 
 ## Reproducing a run on the Mac
 
