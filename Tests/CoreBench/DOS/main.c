@@ -97,7 +97,8 @@ int main(int argc, char **argv)
 	bool step = !strcmp(action, "step") || escape;
 	bool text_card = step || !strcmp(action, "text");
 	bool interactive = step || !strcmp(action, "key");
-	bool vsync = !strcmp(action, "vsirrchk") && !strcmp(argv[8], "-");
+	bool trailing = !strcmp(action, "vsirrchk-end");
+	bool vsync = (trailing || !strcmp(action, "vsirrchk")) && !strcmp(argv[8], "-");
 	if (argc != 8 && argc != 9 && !text_card && !interactive && !vsync) return 2;
 	FILE *chart = argc >= 9 && !vsync ? fopen(argv[8], "wbx") : NULL;
 	if (argc >= 9 && !vsync && !chart) return 1;
@@ -122,6 +123,13 @@ int main(int argc, char **argv)
 	CHECK(api->setting_set("uPD72020", chip));
 	CHECK(api->setting_get("uPD72020", value, sizeof(value)));
 	if (strcmp(value, chip)) return 1;
+	if (vsync) {
+		/* Measure the normal run on a fresh configuration, without
+		   writing the preference. Check that the other run opts in. */
+		if (trailing) CHECK(api->setting_set("VSIRQEND", "true"));
+		CHECK(api->setting_get("VSIRQEND", value, sizeof(value)));
+		if (strcmp(value, trailing ? "true" : "false")) return 1;
+	}
 	CHECK(api->setting_get("DIPswtch", value, sizeof(value)));
 	unsigned a, b, c;
 	if (sscanf(value, "%x %x %x", &a, &b, &c) != 3) return 1;

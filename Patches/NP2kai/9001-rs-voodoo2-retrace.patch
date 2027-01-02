@@ -4,17 +4,18 @@ Upstream-Status: port integration
 Patch 0163 splits the blank interval into three events. Notify the optional
 boards from the pulse edge before IRQ 2, including modes with no front
 porch. A call at each event would shorten pending swap intervals.
-Keep 0163 unmodified so that NP2A and RS use the same timing patch.
+Apply after 0227. Choosing the trailing edge for the PC-98 interrupt
+leaves the Voodoo2 swap on the leading edge.
 
 --- a/pccore.c
 +++ b/pccore.c
-@@ -1683,6 +1683,9 @@
- static void gdc_start_pulse(void) {
+@@ -1698,6 +1698,9 @@
    GDC_PHASE = GDC_PULSE;
    gdc.vsync = 0x20;
+   gdc.m.reserved = !!GDC_IRQ_AT_END;
 +#if defined(NP2A_RS)
 +  if (rs_v2_count) rs_v2_retrace();
 +#endif
-   if (gdc.vsyncint) {
-     gdc.vsyncint = 0;
-     pic_setirq(2);
+   if (!gdc.m.reserved) {
+     gdc_request_irq();
+   }

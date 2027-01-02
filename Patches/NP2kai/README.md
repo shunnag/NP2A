@@ -241,6 +241,8 @@
 | [0224](0224-i286-shift-results.patch) · [解説](0224-i286-shift-results.md) | バグ修正 | V30 の大きなシフト回数と、両 CPU の回転後のフラグを修正 | Use the full V30 shift count and match both chips’ shift and rotate flags |
 | [0225](0225-i286-shift-cycles.patch) · [解説](0225-i286-shift-cycles.md) | バグ修正 | 286 でシフト回数の上位 3 ビットによる余分な待ち時間を解消 | Charge only the effective 286 shift and rotate count |
 | [0226](0226-gdc-sync-pitch.patch) · [解説](0226-gdc-sync-pitch.md) | バグ修正 | 同期の設定後も古い行幅が残り、次の行の位置がずれる問題を修正 | Reload pitch from active line width on SYNC and RESET |
+| [0227](0227-gdc-vsync-irq-edge.patch) · [解説](0227-gdc-vsync-irq-edge.md) | 機能追加 | 垂直同期の開始時と終了時から IRQ2 の位置を選択 | Select the leading or trailing edge of vertical sync for IRQ2 |
+| [0228](0228-gdc-restore-clock.patch) · [解説](0228-gdc-restore-clock.md) | バグ修正 | 表示幅の変更中に保存すると復元後の水平帰線がずれる問題を修正 | Preserve the current raster timing when restoring a pending SYNC change |
 | [9001](9001-rs-voodoo2-retrace.patch) · [解説](9001-rs-voodoo2-retrace.md) | バグ修正 | 同期信号の立ち上がりで Voodoo2 の画面切り替えを1回だけ進める | Advance Voodoo2 swaps once at the start of the GDC sync pulse |
 | [9002](9002-rs-x87-status.patch) · [解説](9002-rs-x87-status.md) | バグ修正 | RS の x87 でも実数・整数の保存と比較で状態語を正しく更新する | Share x87 store and comparison status with the RS core |
 

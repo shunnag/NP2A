@@ -175,7 +175,7 @@ def load_vsirrchk(path):
     return data
 
 
-def vsync_counts(screen):
+def vsync_counts(screen, trailing=False):
     # Read the hexadecimal counters, not the utility's coarse verdict string.
     def counter(name):
         rows = re.findall(rf"^{name} *: ([0-9A-F]{{4}})$", screen, re.MULTILINE)
@@ -188,8 +188,9 @@ def vsync_counts(screen):
     high, irq, low = (counter(k) for k in ("VSYNC HIGH", "IRR IRQ2", "VSYNC LOW"))
     if counter("Retries") or not 0 < high < low == counter("Samples") or not irq:
         raise ValueError("unexpected VSync sample sequence")
-    if abs(irq - high) > 1:
-        raise ValueError(f"IRQ2 at {irq}, expected near VSync start {high}")
+    edge = low if trailing else high
+    if abs(irq - edge) > 1:
+        raise ValueError(f"IRQ2 at {irq}, expected near VSync {'end' if trailing else 'start'} {edge}")
     # Loop paths differ in cost. Catch a blanking-length pulse without
     # treating sample counts as calibrated line or cycle measurements.
     if not 1 < 100 * (low - high) / low < 3:
@@ -197,19 +198,20 @@ def vsync_counts(screen):
     return high, irq, low
 
 
-def run_vsirrchk(exe, directory, source, cpu, chip, clock, multiplier, program):
+def run_vsirrchk(exe, directory, source, cpu, chip, clock, multiplier, program, trailing):
     disk = clone(directory, source, "fd")
     install(disk, False, program, "", name=b"VSIRRCHK")
     before = BENCH["disk_hash"](disk)
-    cmd = [exe, cpu, directory, disk, "fd", chip, clock, str(multiplier), "-", "vsirrchk"]
+    action = "vsirrchk-end" if trailing else "vsirrchk"
+    cmd = [exe, cpu, directory, disk, "fd", chip, clock, str(multiplier), "-", action]
     r = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, errors="replace", timeout=180)
-    info = f"{cpu} {chip} {clock} x{multiplier}"
+    info = f"{cpu} {chip} {clock} x{multiplier} edge={'end' if trailing else 'start'}"
     if BENCH["disk_hash"](disk) != before:
         raise SystemExit(f"VSIRRCHK modified the guest disk on {info}")
     try:
         if r.returncode:
             raise ValueError(f"host returned {r.returncode}")
-        high, irq, low = vsync_counts(r.stdout)
+        high, irq, low = vsync_counts(r.stdout, trailing)
     except ValueError as e:
         raise SystemExit(f"{info}: {e}\n{r.stdout}") from e
     print(f"{info} high={high} irq2={irq} low={low} span={100*(low-high)/low:.3f}%", flush=True)
@@ -465,7 +467,7 @@ def main():
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--text", action="store_true", help="build or exercise the T98 text test instead of N98")
     kind.add_argument("--display", action="store_true", help="build or exercise the G98 graphics test instead of N98")
-    kind.add_argument("--vsirrchk", type=Path, help="run NP21/W VSIRRCHK.COM or VSIRRCHK.zip with --freedos")
+    kind.add_argument("--vsirrchk", type=Path, help="measure both IRQ2 edges using NP21/W VSIRRCHK.COM or VSIRRCHK.zip with --freedos")
     kind.add_argument("--read-n98", type=Path, metavar="FILE",
                       help="compare /H or /B output from N98 8 or 9 with NP2A without running DOS")
     p.add_argument("--capture", type=Path, help="save the verified G98 lines or T98 block frame as a PNG")
@@ -561,11 +563,13 @@ def main():
             # Include V30 like the VX2 runs in the NP21/W survey. No XMS.
             for cpu, chip, clock, multiplier in itertools.product(
                     ("ia32", "i286", "v30"), ("7220", "72020"), ("2.5", "5"), multipliers):
-                with tempfile.TemporaryDirectory(dir=tmp) as folder:
-                    run_vsirrchk(exe, Path(folder), media["fd"], cpu, chip, clock, multiplier, program)
+                for trailing in (False, True):
+                    with tempfile.TemporaryDirectory(dir=tmp) as folder:
+                        run_vsirrchk(exe, Path(folder), media["fd"], cpu, chip, clock, multiplier,
+                                     program, trailing)
             if BENCH["disk_hash"](media["fd"]) != BENCH["SYSTEMS"]["freedos"]:
                 raise SystemExit("FreeDOS(98) source image changed")
-            print(f"{12 * len(multipliers)} VSIRRCHK configurations OK. Sample indices are decimal.")
+            print(f"{24 * len(multipliers)} VSIRRCHK configurations OK. Sample indices are decimal.")
             return
         cases = itertools.product(("ia32", "i286", "v30"), media, ("7220", "72020"), ("2.5", "5"), multipliers)
         if options.text:

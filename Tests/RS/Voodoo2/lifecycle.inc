@@ -1,7 +1,7 @@
 /* Full emulator lifecycle, separate from the standalone raster tests.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 extern void v2_pattern(unsigned count, unsigned action);
-extern void v2_gdc_swaps(unsigned, int, int);
+extern void v2_gdc_swaps(unsigned, int, int, int, const char *);
 extern void v2_textured_frames(unsigned);
 extern void v2_depth_frames(unsigned);
 extern void v2_publish(unsigned, int);
@@ -62,11 +62,15 @@ static void v2_lifecycle(const char *base)
             v2_publish(n, 0);
             api->reset();
         }
-        for (int newer = 0; newer < 2; ++newer)
-            for (int zero = 0; zero < 2; ++zero) {
-                v2_gdc_swaps(n, newer, zero);
-                api->reset();
-            }
+        for (int end = 0; end < 2; ++end) {
+            CHECK(api->setting_set("VSIRQEND", end ? "true" : "false") == NP2A_OK);
+            for (int newer = 0; newer < 2; ++newer)
+                for (int zero = 0; zero < 2; ++zero) {
+                    v2_gdc_swaps(n, newer, zero, end, state);
+                    api->reset();
+                }
+        }
+        CHECK(api->setting_set("VSIRQEND", "false") == NP2A_OK);
         // A pending direct PCI swap, masked stores and a second swap
         // must retire on the same two retraces across a save/restore.
         v2_pattern(n, 1);
@@ -126,6 +130,6 @@ static void v2_lifecycle(const char *base)
     CHECK(api->setting_set("rs_v2", "2") == NP2A_OK);
     api->reset();
     v2_verify_batches(6 + 2*(192 + 11), 2);
-    puts("Voodoo2: 7220 and 72020, zero and nonzero front porch, IRQ 2 off/on, 1/2 boards OK");
+    puts("Voodoo2: 7220 and 72020, zero and nonzero front porch, IRQ 2 off/start/end, pulse load, 1/2 boards OK");
     puts("Voodoo2: PCI off, 0/1/2, byte lanes, queued swap, planes, state, CRC and rebind OK");
 }

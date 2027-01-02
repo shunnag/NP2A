@@ -248,7 +248,7 @@ V2_API void v2_pattern(unsigned count, unsigned action)
 // Drive the real PC-98 frame callbacks with two outstanding swaps. The
 // first porch can disappear on a 7220, while a 72020 counts zero as 64.
 // Scanout must advance on the pulse alone, including with IRQ 2 disarmed.
-V2_API void v2_gdc_swaps(unsigned count, int newer, int zero)
+V2_API void v2_gdc_swaps(unsigned count, int newer, int zero, int end, const char *state)
 {
     UINT8 sync[] = {0x10, 0x4e, 0x07, 0x25, 0x07, 0x07, 0x90, 0x65};
     unsigned old = np2cfg.uPD72020;
@@ -275,13 +275,44 @@ V2_API void v2_gdc_swaps(unsigned count, int newer, int zero)
             if (phase == GDC_FRONT && zero && !newer) continue;
             V2_REQUIRE(GDC_PHASE == phase && nevent_getremain(NEVENT_FLAMES) > 0);
             V2_REQUIRE(!!gdc.vsync == (phase == GDC_PULSE));
-            V2_REQUIRE(!!(pic.pi[0].irr & PIC_CRTV) == (i && phase >= GDC_PULSE));
+            if (phase == GDC_PULSE && newer && !zero) {
+                // Save after the swap, before any trailing-edge IRQ. One
+                // more swap is waiting during the first of the two pulses.
+                unsigned border = LOADINTELDWORD(GDC_HBLANK);
+                int remain = nevent_getremain(NEVENT_FLAMES);
+                if (!i) {
+                    gdc.m.para[1] -= 2;
+                    gdc.m.para[4] += 2;
+                    gdcs.textdisp |= GDCSCRN_EXT;
+                } else {
+                    UINT64 frame = gdc.dispclock + gdc.vsyncclock;
+                    V2_REQUIRE(border == frame * 28 / 106);
+                }
+                V2_REQUIRE(np2a_state_save(state) == NP2A_OK);
+                nevent_allreset();
+                V2_REQUIRE(np2a_state_load(state) == NP2A_OK);
+                V2_REQUIRE(GDC_PHASE == phase && nevent_getremain(NEVENT_FLAMES) == remain);
+                V2_REQUIRE(LOADINTELDWORD(GDC_HBLANK) == border);
+            }
+            V2_REQUIRE(!!(pic.pi[0].irr & PIC_CRTV) == (i && phase >= (end ? GDC_BACK : GDC_PULSE)));
             unsigned pending = 2 - i - (phase >= GDC_PULSE);
             V2_REQUIRE((rs_v2_read(base, 4) >> 28) == pending);
             V2_REQUIRE(rs_v2_read(pixels, 2) == (pending == 2 ? 0 : pending ? 0xf800 : 0xbeef));
             V2_REQUIRE(rs_v2_read(pixels + 2048, 2) == (pending == 2 ? 0 : pending ? 0x07e0 : 0x3156));
-            CPU_REMCLOCK = 0;
-            nevent_progress();
+            // Reload can restart the 64 Hz timer. Let it run, requiring
+            // progress and the same display deadline across each callback.
+            int left = nevent_getremain(NEVENT_FLAMES);
+            do {
+                int step = CPU_BASECLOCK;
+                V2_REQUIRE(step > 0 && step <= left && step == CPU_REMCLOCK);
+                CPU_REMCLOCK = 0;
+                nevent_progress();
+                left -= step;
+                if (left) {
+                    V2_REQUIRE(GDC_PHASE == phase && nevent_getremain(NEVENT_FLAMES) == left);
+                    V2_REQUIRE((rs_v2_read(base, 4) >> 28) == pending);
+                }
+            } while (left);
         }
         V2_REQUIRE(GDC_PHASE == GDC_ACTIVE && !pcstat.screendispflag);
         V2_REQUIRE((rs_v2_read(base, 4) >> 28) == 1 - i);

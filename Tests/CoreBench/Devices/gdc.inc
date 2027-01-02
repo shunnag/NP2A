@@ -334,6 +334,7 @@ static int check_raster(const char *state)
     const unsigned multiple = pccore.multiple;
     const unsigned chip = np2cfg.uPD72020;
     const unsigned sync = np2cfg.DISPSYNC;
+    const unsigned irq_end = np2a_vsync_irq_end;
     const UINT8 wait[] = {1,2,3,4,5,6};
     UINT8 old_wait[6];
     memcpy(old_wait, np2cfg.wait, sizeof(old_wait));
@@ -343,7 +344,11 @@ static int check_raster(const char *state)
     for (unsigned mode = 0; mode < NELEMENTS(modes); mode++)
     /* Only the 72020 interprets the last row's zeroes as full counts. */
     for (unsigned advanced = mode == 4; advanced < 2; advanced++)
+    for (unsigned trailing = 0; trailing < 2; trailing++)
     for (unsigned speed = 0; speed < NELEMENTS(speeds); speed++) {
+        /* Change the setting before the pulse as well as during it. */
+        np2a_vsync_irq_end = mode == 3 ? !trailing : trailing;
+        int arm_inside = (mode == 1 && speed == 0) || (mode == 2 && speed == 2);
         pccore.multiple = speeds[speed];
         np2cfg.uPD72020 = advanced;
         GDC_PHASE = GDC_ACTIVE;
@@ -359,6 +364,25 @@ static int check_raster(const char *state)
         gdc_updateclock();
         unsigned lines = modes[mode].visible + modes[mode].front + modes[mode].pulse + modes[mode].back;
         unsigned frame = gdc.dispclock + gdc.vsyncclock;
+        GDC_TEST(gdc_resumeclock());
+        /* Inconsistent clocks should be rebuilt from SYNC. Corrupt
+         * individual fields, including a split with the same total. */
+        unsigned border = LOADINTELDWORD(GDC_HBLANK);
+        STOREINTELDWORD(GDC_HBLANK, border + 1);
+        GDC_TEST(!gdc_resumeclock());
+        STOREINTELDWORD(GDC_HBLANK, border);
+        ++gdc.hsyncclock;
+        GDC_TEST(!gdc_resumeclock());
+        --gdc.hsyncclock;
+        ++gdc.dispclock;
+        --gdc.vsyncclock;
+        GDC_TEST(!gdc_resumeclock());
+        --gdc.dispclock;
+        ++gdc.vsyncclock;
+        ++pccore.multiple;
+        GDC_TEST(!gdc_resumeclock());
+        --pccore.multiple;
+        GDC_TEST(gdc_resumeclock());
         unsigned t = 0, high = 0, vertical = 0;
         const unsigned boundary[] = {0, modes[mode].visible, modes[mode].visible + modes[mode].front,
                                      lines - modes[mode].back};
@@ -380,13 +404,27 @@ static int check_raster(const char *state)
              * place. Check every leading edge to within one CPU clock. */
             SINT64 error = (SINT64)t * lines - (SINT64)frame * boundary[phase];
             GDC_TEST(error > -(SINT64)lines && error < (SINT64)lines);
-            GDC_TEST(!!(pic.pi[0].irr & PIC_CRTV) == (phase >= GDC_PULSE && speed != 2));
+            if (phase == GDC_FRONT && mode == 3) np2a_vsync_irq_end = trailing;
+            if (phase == GDC_BACK && arm_inside) {
+                /* A write during the pulse is still armed on a leading-edge
+                 * machine, consumed on a trailing-edge machine. */
+                GDC_TEST(!!(pic.pi[0].irr & PIC_CRTV) == trailing);
+                GDC_TEST(gdc.vsyncint == !trailing);
+            } else {
+                int fired = speed != 2 && phase >= (trailing ? GDC_BACK : GDC_PULSE);
+                GDC_TEST(!!(pic.pi[0].irr & PIC_CRTV) == fired);
+                GDC_TEST(gdc.vsyncint == (speed != 2 && !fired));
+            }
             if (phase != GDC_ACTIVE) {
                 GDC_TEST(MEMWAIT_TRAM == 2 && MEMWAIT_VRAM == 4 && MEMWAIT_GRCG == 6);
             }
             int clocks = nevent_getremain(NEVENT_FLAMES);
             GDC_TEST(clocks > 0 && (unsigned)clocks <= frame - t);
             if (phase == GDC_FRONT && mode == 1 && speed == 1) {
+                /* Mimic a state without fractional line counters. */
+                STOREINTELWORD(GDC_LINES, 0);
+                STOREINTELDWORD(GDC_HBLANK, 0);
+                GDC_TEST(!gdc_resumeclock());
                 GDC_TEST(np2a_state_save(state) == NP2A_OK);
                 GDC_PHASE = GDC_ACTIVE;
                 memset(GDC_WIDTH, 0, 16);
@@ -394,11 +432,58 @@ static int check_raster(const char *state)
                 GDC_TEST(np2a_state_load(state) == NP2A_OK);
                 GDC_TEST(GDC_PHASE == GDC_FRONT && nevent_getremain(NEVENT_FLAMES) == clocks);
                 GDC_TEST(g_nevent.item[NEVENT_FLAMES].proc == screenvsync);
-                /* Changes during the porch must not lengthen this frame. */
-                gdc.m.para[2] ^= 0x80;
-                gdc.m.para[5] = 1;
+                GDC_TEST(LOADINTELWORD(GDC_LINES) == lines);
+                GDC_TEST(LOADINTELDWORD(GDC_HBLANK) == border);
+                /* Program 78 visible characters instead of 80 and lengthen the
+                 * back porch by two. On the 72020 also change the number of
+                 * lines. The current frame must retain its original timing. */
+                UINT8 next[8];
+                memcpy(next, modes[mode].sync, sizeof(next));
+                next[1] -= 2;
+                next[4] += 2;
+                if (advanced) {
+                    next[2] ^= 0x80;
+                    next[5] = 1;
+                }
+                gdc_o62(0x62, 0x0f);
+                for (unsigned k = 0; k < 8; ++k) gdc_o60(0x60, next[k]);
+                gdc_work(GDCWORK_MASTER);
+                GDC_TEST(!memcmp(gdc.m.para, next, 8) && !gdc.m.rcv);
             }
-            if (phase == GDC_PULSE) vertical = clocks;
+            if (phase == GDC_PULSE) {
+                vertical = clocks;
+                np2a_vsync_irq_end = !trailing;
+                if (arm_inside) {
+                    pic.pi[0].irr &= ~PIC_CRTV;
+                    gdc_o64(0x64, 0);
+                    GDC_TEST(gdc.vsyncint == 1);
+                }
+                if (mode == 1 && speed == 1) {
+                    /* The new SYNC is pending across the next save. */
+                    GDC_TEST(LOADINTELDWORD(GDC_HBLANK) == (UINT64)frame * 26 / 106);
+                    GDC_TEST(np2a_state_save(state) == NP2A_OK);
+                    nevent_allreset();
+                    GDC_TEST(np2a_state_load(state) == NP2A_OK);
+                    GDC_TEST(GDC_PHASE == GDC_PULSE && nevent_getremain(NEVENT_FLAMES) == clocks);
+                    GDC_TEST(gdc.m.para[1] == 76 && gdc.m.para[4] == 9);
+                    GDC_TEST(LOADINTELDWORD(GDC_HBLANK) == (UINT64)frame * 26 / 106);
+                    GDC_TEST(LOADINTELWORD(GDC_LINES) == lines && gdc.vclock == 564);
+                    GDC_TEST(gdc.dispclock + gdc.vsyncclock == frame);
+                }
+                if (mode == 1 && speed == 0) {
+                    /* A pending edge survives a save even after a live edit.
+                     * A consumed edge must not fire again on restore. */
+                    GDC_TEST(np2a_state_save(state) == NP2A_OK);
+                    gdc.m.reserved = !trailing;
+                    gdc.vsyncint = 0;
+                    nevent_allreset();
+                    GDC_TEST(np2a_state_load(state) == NP2A_OK);
+                    GDC_TEST(GDC_PHASE == GDC_PULSE && nevent_getremain(NEVENT_FLAMES) == clocks);
+                    GDC_TEST(g_nevent.item[NEVENT_FLAMES].proc == screenvsync);
+                    GDC_TEST(gdc.vsyncint && !(pic.pi[0].irr & PIC_CRTV));
+                    GDC_TEST(np2a_vsync_irq_end == !trailing);
+                }
+            }
             for (int i = 0; i < clocks; i++, t++) {
                 CPU_REMCLOCK = clocks - i;
                 unsigned v = phase == GDC_PULSE ? 0x20 : 0;
@@ -430,6 +515,13 @@ static int check_raster(const char *state)
             nevent_progress();
         }
         GDC_TEST(t == frame && !pcstat.screendispflag && GDC_PHASE == GDC_ACTIVE);
+        if (mode == 1 && speed == 1) {
+            /* The ordinary display update must still consume the new SYNC. */
+            unsigned next = gdc.dispclock + gdc.vsyncclock;
+            GDC_TEST(LOADINTELDWORD(GDC_HBLANK) == (UINT64)next * 28 / 106);
+            GDC_TEST(LOADINTELWORD(GDC_LINES) == (advanced ? 438 : 440));
+            GDC_TEST(gdc.vclock == (advanced ? 566 : 564));
+        }
         int expected = (UINT64)frame * modes[mode].pulse / lines;
         GDC_TEST(abs((int)vertical - expected) <= 1);
         int blank = (UINT64)frame * (modes[mode].x - 80) / modes[mode].x;
@@ -445,6 +537,7 @@ static int check_raster(const char *state)
     pccore.multiple = multiple;
     np2cfg.uPD72020 = chip;
     np2cfg.DISPSYNC = sync;
+    np2a_vsync_irq_end = irq_end;
     memcpy(np2cfg.wait, old_wait, sizeof(wait));
     return 1;
 }

@@ -1680,15 +1680,29 @@ void screendisp(NEVENTITEM item) {
   (void)item;
 }
 
-static void gdc_start_pulse(void) {
-  GDC_PHASE = GDC_PULSE;
-  gdc.vsync = 0x20;
-#if defined(NP2A_RS)
-  if (rs_v2_count) rs_v2_retrace();
+/* PC-98 boards differ in which transition of status bit 5 requests
+ * IRQ2. Sample once so a live preference change cannot lose or repeat
+ * a request. The reserved byte follows the master into a saved state. */
+#ifndef GDC_IRQ_AT_END
+#define GDC_IRQ_AT_END 0
 #endif
+
+static void gdc_request_irq(void) {
   if (gdc.vsyncint) {
     gdc.vsyncint = 0;
     pic_setirq(2);
+  }
+}
+
+static void gdc_start_pulse(void) {
+  GDC_PHASE = GDC_PULSE;
+  gdc.vsync = 0x20;
+  gdc.m.reserved = !!GDC_IRQ_AT_END;
+#if defined(NP2A_RS)
+  if (rs_v2_count) rs_v2_retrace();
+#endif
+  if (!gdc.m.reserved) {
+    gdc_request_irq();
   }
   nevent_set(NEVENT_FLAMES, LOADINTELDWORD(GDC_WIDTH), screenvsync, NEVENT_RELATIVE);
 }
@@ -1705,6 +1719,10 @@ void screenvsync(NEVENTITEM item) {
   if (GDC_PHASE == GDC_PULSE) {
     gdc.vsync = 0;
     GDC_PHASE = GDC_BACK;
+    if (gdc.m.reserved) {
+      gdc.m.reserved = 0;
+      gdc_request_irq();
+    }
     nevent_set(NEVENT_FLAMES, LOADINTELDWORD(GDC_TRAIL), screendisp, NEVENT_RELATIVE);
     return;
   }
